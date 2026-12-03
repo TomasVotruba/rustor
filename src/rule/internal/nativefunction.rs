@@ -1,0 +1,182 @@
+//! Knows the return types PHP 8 native functions declare.
+
+use php_parser::ast::Node;
+
+use super::callarg::is_first_class_callable;
+use super::funccall::single_name_part;
+use super::nodeutil::text;
+
+/// The single non-bool return type a known native function's PHP 8.0+
+/// signature declares, by lowercased name.
+fn return_type_of(name: &str) -> Option<&'static str> {
+    let type_name = match name {
+        "array_push"
+        | "array_unshift"
+        | "count"
+        | "crc32"
+        | "func_num_args"
+        | "intdiv"
+        | "intval"
+        | "iterator_count"
+        | "levenshtein"
+        | "memory_get_peak_usage"
+        | "memory_get_usage"
+        | "mt_getrandmax"
+        | "mt_rand"
+        | "ord"
+        | "rand"
+        | "random_int"
+        | "similar_text"
+        | "sizeof"
+        | "spl_object_id"
+        | "strcasecmp"
+        | "strcmp"
+        | "strlen"
+        | "strnatcasecmp"
+        | "strnatcmp"
+        | "strncasecmp"
+        | "strncmp"
+        | "substr_count"
+        | "time" => "int",
+        "acos" | "asin" | "atan" | "atan2" | "ceil" | "cos" | "cosh" | "deg2rad" | "exp" | "expm1" | "fdiv"
+        | "floatval" | "floor" | "fmod" | "hypot" | "lcg_value" | "log" | "log10" | "log1p" | "pi" | "rad2deg"
+        | "round" | "sin" | "sinh" | "sqrt" | "tan" | "tanh" => "float",
+        "addcslashes"
+        | "addslashes"
+        | "base64_encode"
+        | "basename"
+        | "bin2hex"
+        | "chr"
+        | "chunk_split"
+        | "date"
+        | "decbin"
+        | "dechex"
+        | "decoct"
+        | "dirname"
+        | "get_called_class"
+        | "get_debug_type"
+        | "gettype"
+        | "gmdate"
+        | "html_entity_decode"
+        | "htmlentities"
+        | "htmlspecialchars"
+        | "htmlspecialchars_decode"
+        | "http_build_query"
+        | "implode"
+        | "join"
+        | "lcfirst"
+        | "ltrim"
+        | "md5"
+        | "nl2br"
+        | "number_format"
+        | "preg_quote"
+        | "quotemeta"
+        | "rawurldecode"
+        | "rawurlencode"
+        | "rtrim"
+        | "serialize"
+        | "sha1"
+        | "spl_object_hash"
+        | "sprintf"
+        | "str_pad"
+        | "str_repeat"
+        | "str_rot13"
+        | "str_shuffle"
+        | "strip_tags"
+        | "stripcslashes"
+        | "stripslashes"
+        | "strrev"
+        | "strtolower"
+        | "strtoupper"
+        | "strval"
+        | "substr"
+        | "sys_get_temp_dir"
+        | "trim"
+        | "ucfirst"
+        | "ucwords"
+        | "uniqid"
+        | "urldecode"
+        | "urlencode"
+        | "vsprintf"
+        | "wordwrap" => "string",
+        "array_change_key_case"
+        | "array_chunk"
+        | "array_column"
+        | "array_combine"
+        | "array_count_values"
+        | "array_diff"
+        | "array_diff_assoc"
+        | "array_diff_key"
+        | "array_fill"
+        | "array_fill_keys"
+        | "array_filter"
+        | "array_flip"
+        | "array_intersect"
+        | "array_intersect_assoc"
+        | "array_intersect_key"
+        | "array_keys"
+        | "array_map"
+        | "array_merge"
+        | "array_merge_recursive"
+        | "array_pad"
+        | "array_replace"
+        | "array_replace_recursive"
+        | "array_reverse"
+        | "array_slice"
+        | "array_splice"
+        | "array_unique"
+        | "array_values"
+        | "compact"
+        | "explode"
+        | "func_get_args"
+        | "get_class_methods"
+        | "get_object_vars"
+        | "iterator_to_array"
+        | "range"
+        | "str_getcsv"
+        | "str_split" => "array",
+        _ => return None,
+    };
+    Some(type_name)
+}
+
+/// The return type a call to a known native function declares in its PHP 8.0+
+/// signature.
+pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    // a namespaced name is some other function
+    let part = single_name_part(call.function.as_ref())?;
+    let type_name = return_type_of(&text(part.value).to_ascii_lowercase())?;
+    // `strlen(...)` is a first-class callable, yielding a Closure rather than a call result
+    if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
+        return None;
+    }
+    Some(type_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::return_type;
+    use crate::testing::with_expression;
+
+    #[test]
+    fn maps_native_calls() {
+        for (expression, expected) in [
+            ("strlen($a)", Some("int")),
+            ("\\STRLEN($a)", Some("int")),
+            ("round($a)", Some("float")),
+            ("sprintf('%s', $a)", Some("string")),
+            ("array_map($f, $a)", Some("array")),
+            ("strlen(...)", None),
+            ("Foo\\strlen($a)", None),
+            ("in_array($a, $b)", None),
+            ("strpos($a, $b)", None),
+            ("$f($a)", None),
+            ("$a->strlen($b)", None),
+        ] {
+            assert_eq!(with_expression(expression, return_type), expected, "{expression}");
+        }
+    }
+}

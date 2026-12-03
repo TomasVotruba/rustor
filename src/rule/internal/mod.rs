@@ -3,6 +3,7 @@
 pub mod blankline;
 pub mod boolexpr;
 pub mod callarg;
+pub mod carboncall;
 pub mod classmember;
 pub mod classscope;
 pub mod docblock;
@@ -13,6 +14,7 @@ pub mod literalvalue;
 pub mod localcallee;
 pub mod localobject;
 pub mod methodparam;
+pub mod nativefunction;
 pub mod nodeutil;
 pub mod nodewalk;
 pub mod paramremove;
