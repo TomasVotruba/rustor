@@ -1,0 +1,39 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository.
+
+## What this is
+
+Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of Rector
+(`/var/www/reco` locally, `github.com/TomasVotruba/reco`), on top of the `php_parser` crate
+(path dependency `../php-parser-in-rust-wt-walk-mut`).
+
+## Porting a rule
+
+- Source: reco `rector/rule/<package>/<dir>/rule.go` and `rule_test.go`.
+- Target: `src/rule/<package>/<snake case of Name()>.rs`, declared in the package `mod.rs` (keep the list sorted).
+  The struct implements `crate::rector::Rule` and returns the same `name()` as Go's `Name()`.
+- Behavior must match Go exactly: same edge cases, same printed output.
+- Port every case of `rule_test.go` verbatim into a `#[cfg(test)] mod tests` using `crate::testing::assert_rule`.
+- Shared Go helpers from `rector/rule/internal/<pkg>/` live in `src/rule/internal/<pkg>.rs`. Port only what is used,
+  and reuse existing helpers before adding new ones.
+
+## Rust specifics
+
+- Resolved names are stored on the nodes, no resolved-names map is passed around.
+- Tokens are immutable: edits swap in new tokens allocated in the `Arena` from `FileContext`.
+- Helpers that read the tree (`nativetype::Resolver`, `objecttype::Resolver`, `MockUsage`) borrow it: collect the
+  decisions first, then mutate in a second pass, identifying nodes by address.
+- A class registry borrows its parsed file, so rules build one from the current file only.
+- Rules needing project-wide data take it through a constructor, e.g. `with_collector(Arc<classsignature::Collector>)`.
+
+## Style
+
+- Short `//!` module docs and `///` docs, no long comments.
+- Idiomatic Rust, no `unwrap` or panics outside tests, lines up to about 120 characters.
+- No regex crate: match patterns by hand.
+
+## Before you finish
+
+- `cargo build` and `cargo test` pass, with no new warnings.
+- Do not run `cargo fmt` over the whole crate - existing files are not fmt-clean. Format only files you created.
