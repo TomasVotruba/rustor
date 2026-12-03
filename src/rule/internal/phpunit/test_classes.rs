@@ -1,0 +1,157 @@
+use std::collections::HashSet;
+
+use php_parser::ast::{Node, StmtClass};
+use php_parser::visitor::classresolver::Registry;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+
+use crate::rule::internal::callarg;
+use crate::rule::internal::classscope::{Kind, Scope};
+use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodewalk::inspect;
+
+use super::call::read_call;
+use super::test_case_call::{is_self_reference, is_test_case_call};
+use super::{TEST_CASE_CLASS, extends_test_case};
+
+/// Answers which classes of one file are PHPUnit test cases: a class whose
+/// parent ends in `TestCase`, or one the registry proves extends
+/// PHPUnit\Framework\TestCase through collected classes. The registry is
+/// asked up front for the classes the file declares and calls statically.
+#[derive(Debug, Default)]
+pub struct TestClasses {
+    test_case_subclasses: HashSet<String>,
+}
+
+impl TestClasses {
+    /// Builds the lookup for one file. Without a registry the classes declared
+    /// in root are the project.
+    pub fn new(root: &Node<'_>, class_registry: Option<&Registry<'_, '_>>) -> Self {
+        match class_registry {
+            Some(registry) => Self::with_registry(root, registry),
+            None => {
+                let mut registry = Registry::new();
+                registry.collect_with_resolved_names(root);
+                Self::with_registry(root, &registry)
+            }
+        }
+    }
+
+    fn with_registry(root: &Node<'_>, registry: &Registry<'_, '_>) -> Self {
+        let mut test_case_subclasses = HashSet::new();
+        let mut check = |class_fqn: &str| {
+            if registry.is_subtype_of(class_fqn, TEST_CASE_CLASS) {
+                test_case_subclasses.insert(class_fqn.to_string());
+            }
+        };
+        inspect(root, &mut |node| {
+            match node {
+                Node::StmtClass(class) => {
+                    if let Some(class_fqn) = attributes_resolved_name(&class.attributes) {
+                        check(class_fqn);
+                    }
+                }
+                Node::ExprStaticCall(call) => {
+                    if let Some(class_fqn) = call.class.as_ref().and_then(resolved_name) {
+                        check(class_fqn.strip_prefix('\\').unwrap_or(class_fqn));
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+        TestClasses { test_case_subclasses }
+    }
+
+    /// Whether the class is a PHPUnit test case.
+    pub fn is_test_case(&self, class: &StmtClass<'_>) -> bool {
+        extends_test_case(class)
+            || attributes_resolved_name(&class.attributes)
+                .is_some_and(|class_fqn| self.test_case_subclasses.contains(class_fqn))
+    }
+
+    /// Whether a node in scope sits in a test case class body.
+    pub fn in_test_case(&self, scope: &Scope<&StmtClass<'_>>) -> bool {
+        scope.kind == Kind::Class && scope.class.is_some_and(|class| self.is_test_case(class))
+    }
+
+    /// The method name of an [`is_test_case_call`] call, in_test_case telling
+    /// whether the node sits in a test case; a static call on a class the
+    /// registry proves extends TestCase counts too. A first-class callable or
+    /// a computed name does not count.
+    pub fn call_name<'a>(&self, node: &Node<'a>, in_test_case: bool) -> Option<&'a str> {
+        let (method, arguments) = read_call(node)?;
+        if callarg::is_first_class_callable(arguments) {
+            return None;
+        }
+        if !is_test_case_call(node, in_test_case) && !self.is_test_case_subclass_call(node) {
+            return None;
+        }
+        identifier_name(method)
+    }
+
+    /// Whether the node is a static call on a class the registry proves
+    /// extends TestCase.
+    fn is_test_case_subclass_call(&self, node: &Node<'_>) -> bool {
+        let Node::ExprStaticCall(call) = node else {
+            return false;
+        };
+        if is_self_reference(call.class.as_ref()) {
+            return false;
+        }
+        call.class.as_ref().and_then(resolved_name).is_some_and(|class_fqn| {
+            self.test_case_subclasses
+                .contains(class_fqn.strip_prefix('\\').unwrap_or(class_fqn))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TestClasses;
+    use crate::rule::internal::classscope;
+    use crate::testing::with_root;
+
+    #[test]
+    fn names_test_case_calls() {
+        let cases: [(&str, &[&str]); 6] = [
+            (
+                r"<?php class FooTest extends \PHPUnit\Framework\TestCase { function test() { $this->assertTrue(1); self::assertSame(1, 2); static::assertNull(1); } }",
+                &["assertTrue", "assertSame", "assertNull"],
+            ),
+            (
+                r"<?php use PHPUnit\Framework\Assert; class Foo { function run() { Assert::assertTrue(1); } }",
+                &["assertTrue"],
+            ),
+            (
+                r"<?php abstract class Base extends \PHPUnit\Framework\TestCase {} class FooTest extends Base { function test() { $this->assertTrue(1); } }",
+                &["assertTrue"],
+            ),
+            (
+                r"<?php class FooTest extends \PHPUnit\Framework\TestCase { function test() { $this->callback(function () { $this->assertTrue(1); }); } }",
+                &["callback", "assertTrue"],
+            ),
+            (
+                r"<?php class Foo { function run() { $this->assertTrue(1); self::assertTrue(1); } }",
+                &[],
+            ),
+            (
+                r"<?php class FooTest extends \PHPUnit\Framework\TestCase { function test() { $other->assertTrue(1); $this->assertTrue(...); $this->$name(); } }",
+                &[],
+            ),
+        ];
+        for (source, expected) in cases {
+            let names = with_root(source, |_, root| {
+                let test_classes = TestClasses::new(root, None);
+                let mut names = Vec::new();
+                classscope::walk(root, &mut |node, scope| {
+                    if let Some(name) = test_classes.call_name(node, test_classes.in_test_case(scope)) {
+                        names.push(name.to_string());
+                    }
+                    true
+                });
+                names
+            });
+            assert_eq!(names, expected, "{source}");
+        }
+    }
+}

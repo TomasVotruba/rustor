@@ -25,11 +25,23 @@ pub fn inspect_assert_calls<'a>(
     visit: &mut dyn FnMut(&mut AssertCall<'_, 'a>),
 ) {
     inspect_scoped(root, false, &mut |node, in_test_case| {
-        if is_test_case_call(node, in_test_case) && call_name(node).is_some() {
-            visit(&mut AssertCall { arena, node });
+        if let Some(mut call) = assert_call_of(arena, node, in_test_case) {
+            visit(&mut call);
         }
         true
     });
+}
+
+/// The node as an assertion call, see [`is_test_case_call`]; in_test_case
+/// tells whether the node sits in a test case.
+pub fn assert_call_of<'t, 'a>(
+    arena: &'a Arena,
+    node: &'t mut Node<'a>,
+    in_test_case: bool,
+) -> Option<AssertCall<'t, 'a>> {
+    let is_call = matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_));
+    let is_assert = is_call && is_test_case_call(node, in_test_case) && call_name(node).is_some();
+    is_assert.then_some(AssertCall { arena, node })
 }
 
 /// Whether an expression can take another place in an argument list: only
@@ -160,4 +172,65 @@ pub fn class_constant<'a>(arena: &'a Arena, class_name: &str) -> Node<'a> {
         ..Default::default()
     }
     .node(arena)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inspect_assert_calls;
+    use crate::testing::{print, with_root};
+
+    #[test]
+    fn inspects_assert_calls() {
+        let source = r"<?php
+use PHPUnit\Framework\Assert;
+class SomeTest extends \PHPUnit\Framework\TestCase {
+    public function test() {
+        $this->first();
+        self::second();
+        $other->skipped();
+        new class { function run() { $this->skipped(); } };
+    }
+}
+class Service {
+    public function run() {
+        $this->skipped();
+        self::skipped();
+        Assert::third();
+    }
+}";
+        let names = with_root(source, |arena, root| {
+            let mut names = Vec::new();
+            inspect_assert_calls(arena, root, &mut |call| names.push(call.name().to_string()));
+            names
+        });
+        assert_eq!(names, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn sets_arguments() {
+        let cases = [
+            (
+                "$this->assertSame(null, $value, 'message');",
+                "$this->assertSame($value, 'message');",
+            ),
+            (
+                "$this->assertSame(\n            null,\n            $value,\n        );",
+                "$this->assertSame(\n            $value,\n        );",
+            ),
+        ];
+        let wrap = |body: &str| {
+            let class = "<?php\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase {\n";
+            format!("{class}    public function test() {{\n        {body}\n    }}\n}}\n")
+        };
+        for (source, expected) in cases {
+            let printed = with_root(&wrap(source), |arena, root| {
+                inspect_assert_calls(arena, root, &mut |call| {
+                    assert!(call.arguments().is_some());
+                    assert!(call.set_arguments_with(|mut expressions| expressions.split_off(1)));
+                });
+                print(root)
+            });
+            assert_eq!(printed, wrap(expected));
+        }
+    }
 }
