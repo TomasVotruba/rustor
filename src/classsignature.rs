@@ -346,7 +346,7 @@ fn normalize(name: &str) -> String {
     name.strip_prefix('\\').unwrap_or(name).to_lowercase()
 }
 
-fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
+pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
     let name = identifier_name(node.name.as_ref())?;
     let mut method = Method {
         name: name.to_string(),

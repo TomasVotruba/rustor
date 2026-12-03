@@ -1,0 +1,1272 @@
+//! Project-wide class hierarchy - parents, interfaces, traits, members and
+//! instantiations - keyed by fully qualified name, as a snapshot that does not
+//! hold on to the AST. Port of `classresolver.Registry` of php-parser-in-go.
+//!
+//! A name declared more than once is marked ambiguous and lookups against it
+//! fail, so callers stay on the safe side.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtInterface, StmtTrait};
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+
+use crate::classsignature::{self, Method};
+use crate::rule::internal::methodreturn::collect_returns;
+use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodewalk::inspect;
+
+/// A method a descendant class declares, as [`Registry::descendant_overrides`]
+/// reports it.
+#[derive(Debug, Clone, Default)]
+pub struct Override {
+    /// The declaring class.
+    pub class_fqn: String,
+    pub method: Method,
+    /// Whether the body returns a value or yields in its own scope.
+    pub returns_value: bool,
+}
+
+#[derive(Debug, Default)]
+struct ClassData {
+    /// Fully qualified parent name, empty when none.
+    parent: String,
+    /// Fully qualified names implemented, or extended by an interface.
+    interfaces: Vec<String>,
+    is_interface: bool,
+    /// Method name -> declared parameter names (with $), variadic methods left out.
+    methods: HashMap<String, Vec<String>>,
+    /// Method name -> declaration, variadic methods included.
+    overrides: HashMap<String, Override>,
+    /// Methods whose body reads its arguments via func_get_args() and friends.
+    reads_arguments: HashSet<String>,
+    /// Method name -> "public"/"protected"/"private".
+    visibility: HashMap<String, &'static str>,
+    /// Fully qualified names of the traits used here.
+    traits: Vec<String>,
+    /// Property names declared here (without $), promotion included.
+    properties: HashSet<String>,
+    /// Property name -> "public"/"protected"/"private".
+    property_visibility: HashMap<String, &'static str>,
+    /// Set when the name was declared more than once.
+    ambiguous: bool,
+}
+
+/// Class hierarchy and signatures of every collected file, plus the names
+/// instantiated with `new`. Collect each file, then share it read-only.
+#[derive(Debug, Default)]
+pub struct Registry {
+    classes: HashMap<String, ClassData>,
+    instantiated: HashSet<String>,
+    anonymous_parents: HashSet<String>,
+    extended_names: OnceLock<HashSet<String>>,
+    children_by_parent: OnceLock<HashMap<String, Vec<String>>>,
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records every class, interface and trait declared under root, and every
+    /// name instantiated with `new`. The names must be resolved already.
+    /// Variadic methods get no parameter names, so calls to them never match.
+    pub fn collect(&mut self, root: &Node<'_>) {
+        self.collect_nodes(root, false);
+    }
+
+    /// Records only the trait declarations under root, leaving its classes and
+    /// interfaces out - for traits of files that are never rewritten, such as
+    /// vendor ones.
+    pub fn collect_traits(&mut self, root: &Node<'_>) {
+        self.collect_nodes(root, true);
+    }
+
+    /// Folds in a registry collected from other files, as if they were
+    /// collected here. Lets each thread collect its own files first.
+    pub fn merge(&mut self, other: Registry) {
+        self.invalidate();
+        for (fqn, data) in other.classes {
+            match self.classes.get_mut(&fqn) {
+                Some(existing) => existing.ambiguous = true,
+                None => {
+                    self.classes.insert(fqn, data);
+                }
+            }
+        }
+        self.instantiated.extend(other.instantiated);
+        self.anonymous_parents.extend(other.anonymous_parents);
+    }
+
+    fn collect_nodes(&mut self, root: &Node<'_>, traits_only: bool) {
+        inspect(root, &mut |node| {
+            match node {
+                Node::StmtClass(class) if !traits_only => self.collect_class(node, class),
+                Node::StmtInterface(interface) if !traits_only => self.collect_interface(interface),
+                Node::StmtTrait(declaration) => self.collect_trait(declaration),
+                Node::ExprNew(new) => {
+                    if let Some(instantiated) = new.class.as_ref().and_then(resolved_name) {
+                        self.instantiated.insert(instantiated.to_string());
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+
+    fn collect_class(&mut self, class_node: &Node<'_>, node: &StmtClass<'_>) {
+        let parent = node
+            .extends
+            .as_ref()
+            .and_then(resolved_name)
+            .unwrap_or_default()
+            .to_string();
+
+        let Some(class_fqn) = attributes_resolved_name(&node.attributes) else {
+            // an anonymous class has no name to key it by, only what it extends counts
+            if !parent.is_empty() {
+                self.invalidate();
+                self.anonymous_parents.insert(parent);
+            }
+            return;
+        };
+
+        if has_self_instantiation(class_node) {
+            self.instantiated.insert(class_fqn.to_string());
+        }
+
+        let stmts = node.stmts.as_deref().unwrap_or_default();
+        let mut data = ClassData {
+            parent,
+            interfaces: resolved_list(node.implements.as_deref()),
+            traits: trait_fqns(stmts),
+            properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
+            property_visibility: declared_properties(stmts).into_iter().collect(),
+            ..ClassData::default()
+        };
+
+        for stmt in stmts {
+            let Node::StmtClassMethod(method) = stmt else {
+                continue;
+            };
+            let Some(method_name) = identifier_name(method.name.as_ref()) else {
+                continue;
+            };
+
+            // visibility and the declaration are kept for variadic methods too
+            data.visibility.insert(
+                method_name.to_string(),
+                modifiers_visibility(method.modifiers.as_deref()),
+            );
+            data.overrides
+                .insert(method_name.to_string(), override_of(class_fqn, method_name, method));
+
+            // a variadic swallows any argument count, so it is left unrecorded
+            if is_variadic(method.params.as_deref()) {
+                continue;
+            }
+            data.methods
+                .insert(method_name.to_string(), parameter_names(method.params.as_deref()));
+            if reads_arguments(method) {
+                data.reads_arguments.insert(method_name.to_string());
+            }
+        }
+
+        self.add(class_fqn, data);
+    }
+
+    /// An interface declares no method bodies, so only the hierarchy is kept.
+    fn collect_interface(&mut self, node: &StmtInterface<'_>) {
+        let Some(interface_fqn) = attributes_resolved_name(&node.attributes) else {
+            return;
+        };
+        let data = ClassData {
+            is_interface: true,
+            interfaces: resolved_list(node.extends.as_deref()),
+            ..ClassData::default()
+        };
+        self.add(interface_fqn, data);
+    }
+
+    /// A trait keeps its property names and the traits it uses in turn.
+    fn collect_trait(&mut self, node: &StmtTrait<'_>) {
+        let Some(trait_fqn) = attributes_resolved_name(&node.attributes) else {
+            return;
+        };
+        let stmts = node.stmts.as_deref().unwrap_or_default();
+        let data = ClassData {
+            traits: trait_fqns(stmts),
+            properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
+            ..ClassData::default()
+        };
+        self.add(trait_fqn, data);
+    }
+
+    fn add(&mut self, fqn: &str, data: ClassData) {
+        self.invalidate();
+        match self.classes.get_mut(fqn) {
+            Some(existing) => existing.ambiguous = true,
+            None => {
+                self.classes.insert(fqn.to_string(), data);
+            }
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.extended_names = OnceLock::new();
+        self.children_by_parent = OnceLock::new();
+    }
+
+    fn unambiguous(&self, fqn: &str) -> Option<&ClassData> {
+        self.classes.get(fqn).filter(|data| !data.ambiguous)
+    }
+
+    /// Whether any collected class or trait uses a trait the registry does not
+    /// hold. An ambiguous trait name counts as resolved.
+    pub fn has_unresolved_trait_reference(&self) -> bool {
+        self.classes
+            .values()
+            .flat_map(|data| &data.traits)
+            .any(|trait_fqn| !self.classes.contains_key(trait_fqn))
+    }
+
+    /// Declared parameter count of the method, looked up from the class up the
+    /// parent chain.
+    pub fn lookup_method_parameter_count(&self, class_fqn: &str, method_name: &str) -> Option<usize> {
+        self.lookup_method_parameter_names(class_fqn, method_name)
+            .map(<[String]>::len)
+    }
+
+    /// Declared parameter names (with $) of the method, looked up from the class
+    /// up the parent chain. None when a class in the chain is unknown or
+    /// ambiguous, the method is not found, or it reads func_get_args().
+    pub fn lookup_method_parameter_names(&self, class_fqn: &str, method_name: &str) -> Option<&[String]> {
+        let mut seen = HashSet::new();
+        let mut class_fqn = class_fqn;
+        while !class_fqn.is_empty() && seen.insert(class_fqn) {
+            let data = self.unambiguous(class_fqn)?;
+            if let Some(parameter_names) = data.methods.get(method_name) {
+                // a method reading func_get_args() takes more arguments than it declares
+                if data.reads_arguments.contains(method_name) {
+                    return None;
+                }
+                return Some(parameter_names);
+            }
+            class_fqn = &data.parent;
+        }
+        None
+    }
+
+    /// Whether a trait used by the class, directly or through another trait,
+    /// declares the property (without $). Best effort: a trait outside the
+    /// collected files is invisible.
+    pub fn trait_declares_property(&self, class_fqn: &str, property_name: &str) -> bool {
+        self.any_used_trait(class_fqn, &mut HashSet::new(), &|data| {
+            data.properties.contains(property_name)
+        })
+    }
+
+    /// Whether the class draws in a trait, directly or through another trait,
+    /// that declares any property at all.
+    pub fn uses_trait_declaring_property(&self, class_fqn: &str) -> bool {
+        self.any_used_trait(class_fqn, &mut HashSet::new(), &|data| !data.properties.is_empty())
+    }
+
+    fn any_used_trait<'s>(
+        &'s self,
+        fqn: &str,
+        seen: &mut HashSet<&'s str>,
+        matches: &dyn Fn(&ClassData) -> bool,
+    ) -> bool {
+        let Some(data) = self.unambiguous(fqn) else {
+            return false;
+        };
+        for trait_fqn in &data.traits {
+            if !seen.insert(trait_fqn) {
+                continue;
+            }
+            if self.unambiguous(trait_fqn).is_some_and(matches) || self.any_used_trait(trait_fqn, seen, matches) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the class draws in a trait, directly or through another trait,
+    /// whose declaration was not collected. An unknown or ambiguous class is
+    /// unresolved too.
+    pub fn uses_unresolved_trait(&self, class_fqn: &str) -> bool {
+        self.uses_unresolved_trait_seen(class_fqn, &mut HashSet::new())
+    }
+
+    fn uses_unresolved_trait_seen<'s>(&'s self, fqn: &str, seen: &mut HashSet<&'s str>) -> bool {
+        let Some(data) = self.unambiguous(fqn) else {
+            return true;
+        };
+        data.traits
+            .iter()
+            .any(|trait_fqn| seen.insert(trait_fqn) && self.uses_unresolved_trait_seen(trait_fqn, seen))
+    }
+
+    /// Walks up from `start_fqn` - the parent of the class in question - and
+    /// reports `(found, resolvable)`: found once an ancestor declares the method
+    /// protected or public, not resolvable when a class in the chain is unknown
+    /// or ambiguous.
+    pub fn inherits_visible_method(&self, start_fqn: &str, method_name: &str) -> (bool, bool) {
+        self.inherits_visible(start_fqn, |data| data.visibility.get(method_name).copied())
+    }
+
+    /// [`Registry::inherits_visible_method`] for a property (without $).
+    pub fn inherits_visible_property(&self, start_fqn: &str, property_name: &str) -> (bool, bool) {
+        self.inherits_visible(start_fqn, |data| data.property_visibility.get(property_name).copied())
+    }
+
+    fn inherits_visible(
+        &self,
+        start_fqn: &str,
+        visibility_of: impl Fn(&ClassData) -> Option<&'static str>,
+    ) -> (bool, bool) {
+        let mut seen = HashSet::new();
+        let mut start_fqn = start_fqn;
+        while !start_fqn.is_empty() && seen.insert(start_fqn) {
+            let Some(data) = self.unambiguous(start_fqn) else {
+                return (false, false);
+            };
+            if matches!(visibility_of(data), Some("protected" | "public")) {
+                return (true, true);
+            }
+            start_fqn = &data.parent;
+        }
+        (false, true)
+    }
+
+    /// Names at least one collected class extends, anonymous classes included,
+    /// so they are no leaf of the hierarchy. Memoized until the next collect.
+    pub fn extended_class_names(&self) -> &HashSet<String> {
+        self.extended_names.get_or_init(|| {
+            let mut extended: HashSet<String> = self
+                .classes
+                .values()
+                // an interface extending interfaces says nothing about a class having a child
+                .filter(|data| !data.is_interface && !data.parent.is_empty())
+                .map(|data| data.parent.clone())
+                .collect();
+            extended.extend(self.anonymous_parents.iter().cloned());
+            extended
+        })
+    }
+
+    /// `(declared, resolvable)`: whether a collected class below the class
+    /// declares the method with recorded parameters, so variadic overrides are
+    /// missed. Not resolvable when the class or a descendant is unknown or
+    /// ambiguous, or an anonymous class extends one of them.
+    pub fn descendant_declares_method(&self, class_fqn: &str, method_name: &str) -> (bool, bool) {
+        let mut declared = false;
+        let resolvable = self.walk_descendants(class_fqn, |child| {
+            declared = child.methods.contains_key(method_name);
+            declared
+        });
+        match resolvable {
+            Some(()) => (declared, true),
+            None => (false, false),
+        }
+    }
+
+    /// Every collected class below the class declaring the method, or None when
+    /// unresolvable under the same conditions as
+    /// [`Registry::descendant_declares_method`].
+    pub fn descendant_overrides(&self, class_fqn: &str, method_name: &str) -> Option<Vec<&Override>> {
+        let mut overrides = Vec::new();
+        self.walk_descendants(class_fqn, |child| {
+            if let Some(method) = child.overrides.get(method_name) {
+                overrides.push(method);
+            }
+            false
+        })?;
+        Some(overrides)
+    }
+
+    /// Visits every descendant of the class until visit returns true. None when
+    /// the hierarchy below is not provable.
+    fn walk_descendants<'s>(&'s self, class_fqn: &str, mut visit: impl FnMut(&'s ClassData) -> bool) -> Option<()> {
+        self.unambiguous(class_fqn)?;
+        let children = self.child_names();
+
+        let mut seen: HashSet<&str> = HashSet::from([class_fqn]);
+        let mut pending = vec![class_fqn];
+        while let Some(current_fqn) = pending.pop() {
+            if self.anonymous_parents.contains(current_fqn) {
+                return None;
+            }
+            for child_fqn in children.get(current_fqn).into_iter().flatten() {
+                if !seen.insert(child_fqn) {
+                    continue;
+                }
+                let child = self.unambiguous(child_fqn)?;
+                if visit(child) {
+                    return Some(());
+                }
+                pending.push(child_fqn);
+            }
+        }
+        Some(())
+    }
+
+    /// Collected classes indexed by their parent, memoized alongside
+    /// [`Registry::extended_class_names`].
+    fn child_names(&self) -> &HashMap<String, Vec<String>> {
+        self.children_by_parent.get_or_init(|| {
+            let mut children: HashMap<String, Vec<String>> = HashMap::new();
+            for (class_fqn, data) in &self.classes {
+                if !data.parent.is_empty() {
+                    children.entry(data.parent.clone()).or_default().push(class_fqn.clone());
+                }
+            }
+            children
+        })
+    }
+
+    /// Whether the class is the ancestor itself, extends it or implements it,
+    /// through any number of collected declarations. A lower bound: false only
+    /// means "not provable from the collected files".
+    pub fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
+        if class_fqn.is_empty() || ancestor_fqn.is_empty() {
+            return false;
+        }
+        self.is_subtype_of_seen(class_fqn, ancestor_fqn, &mut HashSet::new())
+    }
+
+    fn is_subtype_of_seen<'s>(&'s self, class_fqn: &'s str, ancestor_fqn: &str, seen: &mut HashSet<&'s str>) -> bool {
+        if class_fqn == ancestor_fqn {
+            return true;
+        }
+        if !seen.insert(class_fqn) {
+            return false;
+        }
+        let Some(data) = self.unambiguous(class_fqn) else {
+            return false;
+        };
+        if !data.parent.is_empty() && self.is_subtype_of_seen(&data.parent, ancestor_fqn, seen) {
+            return true;
+        }
+        data.interfaces
+            .iter()
+            .any(|interface_fqn| self.is_subtype_of_seen(interface_fqn, ancestor_fqn, seen))
+    }
+
+    /// Every interface the class implements, directly, through a parent class
+    /// or through interface inheritance, sorted.
+    pub fn interfaces_of(&self, class_fqn: &str) -> Vec<String> {
+        let mut interfaces = HashSet::new();
+        self.collect_interfaces(class_fqn, &mut interfaces, &mut HashSet::new());
+        let mut result: Vec<String> = interfaces.into_iter().map(str::to_string).collect();
+        result.sort();
+        result
+    }
+
+    fn collect_interfaces<'s>(&'s self, fqn: &'s str, interfaces: &mut HashSet<&'s str>, seen: &mut HashSet<&'s str>) {
+        if fqn.is_empty() || !seen.insert(fqn) {
+            return;
+        }
+        let Some(data) = self.unambiguous(fqn) else {
+            return;
+        };
+        for interface_fqn in &data.interfaces {
+            interfaces.insert(interface_fqn);
+            // pull in the interfaces it extends
+            self.collect_interfaces(interface_fqn, interfaces, seen);
+        }
+        // inherit the parent class's interfaces
+        self.collect_interfaces(&data.parent, interfaces, seen);
+    }
+
+    /// Whether the name was collected as an interface declaration.
+    pub fn is_interface(&self, interface_fqn: &str) -> bool {
+        self.unambiguous(interface_fqn).is_some_and(|data| data.is_interface)
+    }
+
+    /// Whether the name was declared exactly once.
+    pub fn is_unique(&self, class_fqn: &str) -> bool {
+        self.unambiguous(class_fqn).is_some()
+    }
+
+    /// Whether the class is the target of a `new` anywhere in the collected
+    /// files; `new self` and `new static` count for the enclosing class.
+    pub fn is_instantiated(&self, class_fqn: &str) -> bool {
+        self.instantiated.contains(class_fqn)
+    }
+}
+
+fn override_of(class_fqn: &str, method_name: &str, node: &StmtClassMethod<'_>) -> Override {
+    let method = classsignature::method(node).unwrap_or_else(|| Method {
+        name: method_name.to_string(),
+        visibility: modifiers_visibility(node.modifiers.as_deref()).to_string(),
+        ..Method::default()
+    });
+    Override {
+        class_fqn: class_fqn.to_string(),
+        method,
+        returns_value: returns_value(node),
+    }
+}
+
+/// Whether the method body returns a value or yields, in its own scope.
+fn returns_value(method: &StmtClassMethod<'_>) -> bool {
+    let Some(body) = &method.stmt else {
+        return false;
+    };
+    if collect_returns(body).iter().any(|statement| statement.expr.is_some()) {
+        return true;
+    }
+    let mut found = false;
+    inspect(body, &mut |node| {
+        match node {
+            Node::ExprYield(_) | Node::ExprYieldFrom(_) => found = true,
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                return false;
+            }
+            _ => {}
+        }
+        !found
+    });
+    found
+}
+
+/// Fully qualified names of the traits pulled in by `use` statements.
+fn trait_fqns(stmts: &[Node<'_>]) -> Vec<String> {
+    stmts
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Node::StmtTraitUse(trait_use) => Some(resolved_list(trait_use.traits.as_deref())),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// Resolved names of the name nodes, dropping the unresolved ones.
+fn resolved_list(name_nodes: Option<&[Node<'_>]>) -> Vec<String> {
+    name_nodes
+        .unwrap_or_default()
+        .iter()
+        .filter_map(resolved_name)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every declared property (without $) with its visibility: plain declarations
+/// and constructor-promoted parameters.
+fn declared_properties(stmts: &[Node<'_>]) -> Vec<(String, &'static str)> {
+    let mut properties = Vec::new();
+    for stmt in stmts {
+        match stmt {
+            Node::StmtPropertyList(list) => {
+                let visibility = modifiers_visibility(list.modifiers.as_deref());
+                for property in list.props.iter().flatten() {
+                    if let Node::StmtProperty(property) = property
+                        && let Some(name) = property_variable_name(property.var.as_ref())
+                    {
+                        properties.push((name, visibility));
+                    }
+                }
+            }
+            Node::StmtClassMethod(method) => {
+                if !identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct")) {
+                    continue;
+                }
+                for parameter in method.params.iter().flatten() {
+                    let Node::Parameter(promoted) = parameter else {
+                        continue;
+                    };
+                    let modifiers = promoted.modifiers.as_deref().unwrap_or_default();
+                    // a parameter with no modifier promotes nothing
+                    if modifiers.is_empty() {
+                        continue;
+                    }
+                    if let Some(name) = property_variable_name(promoted.var.as_ref()) {
+                        properties.push((name, modifiers_visibility(Some(modifiers))));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    properties
+}
+
+/// Visibility a modifier list declares, "public" when none is present.
+fn modifiers_visibility(modifiers: Option<&[Node<'_>]>) -> &'static str {
+    for modifier in modifiers.unwrap_or_default() {
+        let Some(value) = identifier_name(Some(modifier)) else {
+            continue;
+        };
+        for visibility in ["public", "protected", "private"] {
+            if value.eq_ignore_ascii_case(visibility) {
+                return visibility;
+            }
+        }
+    }
+    "public"
+}
+
+/// A property variable's name without its $.
+fn property_variable_name(node: Option<&Node<'_>>) -> Option<String> {
+    let Some(Node::ExprVariable(variable)) = node else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    Some(name.strip_prefix('$').unwrap_or(name).to_string())
+}
+
+/// Whether the class body instantiates itself with `new self` or `new static`.
+/// Nested classes count too, which only makes the answer more conservative.
+fn has_self_instantiation(class_node: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(class_node, &mut |node| {
+        if let Node::ExprNew(new) = node {
+            found |= match new.class.as_ref() {
+                // `static` is an identifier the namespace resolver leaves untouched
+                Some(Node::Identifier(identifier)) => {
+                    let value = text(identifier.value);
+                    value.eq_ignore_ascii_case("self") || value.eq_ignore_ascii_case("static")
+                }
+                Some(class) => matches!(resolved_name(class), Some("self" | "static")),
+                None => false,
+            };
+        }
+        !found
+    });
+    found
+}
+
+/// Whether the method body calls func_get_args(), func_get_arg() or
+/// func_num_args(), nested closures included.
+fn reads_arguments(method: &StmtClassMethod<'_>) -> bool {
+    let Some(stmt) = &method.stmt else {
+        return false;
+    };
+    let mut found = false;
+    inspect(stmt, &mut |node| {
+        if let Node::ExprFunctionCall(call) = node {
+            let parts = match call.function.as_ref() {
+                Some(Node::Name(name)) => name.parts.as_deref(),
+                Some(Node::NameFullyQualified(name)) => name.parts.as_deref(),
+                _ => None,
+            };
+            if let Some([Node::NamePart(part)]) = parts {
+                found |= matches!(
+                    text(part.value).to_lowercase().as_str(),
+                    "func_get_args" | "func_get_arg" | "func_num_args"
+                );
+            }
+        }
+        !found
+    });
+    found
+}
+
+/// Variable name (with $) of each parameter in declared order, empty when
+/// unresolvable, so the count always matches.
+fn parameter_names(parameters: Option<&[Node<'_>]>) -> Vec<String> {
+    parameters
+        .unwrap_or_default()
+        .iter()
+        .map(|parameter| match parameter {
+            Node::Parameter(parameter) => match parameter.var.as_ref() {
+                Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()).unwrap_or_default(),
+                _ => "",
+            },
+            _ => "",
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn is_variadic(parameters: Option<&[Node<'_>]>) -> bool {
+    parameters
+        .unwrap_or_default()
+        .iter()
+        .any(|parameter| matches!(parameter, Node::Parameter(parameter) if parameter.variadic_tkn.is_some()))
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::ast::Arena;
+    use php_parser::version::Version;
+    use php_parser::visitor::nsresolver::resolve_names;
+    use php_parser::{Config, parse};
+
+    use super::Registry;
+
+    fn collect_into(registry: &mut Registry, source: &str, traits_only: bool) {
+        let arena = Arena::new();
+        let config = Config {
+            version: Some(Version::new(8, 3)),
+        };
+        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
+        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
+        let mut root = result.root.expect("root node");
+        resolve_names(&arena, &mut root);
+        if traits_only {
+            registry.collect_traits(&root);
+        } else {
+            registry.collect(&root);
+        }
+    }
+
+    fn registry(source: &str) -> Registry {
+        let mut registry = Registry::new();
+        collect_into(&mut registry, source, false);
+        registry
+    }
+
+    #[test]
+    fn own_method() {
+        let registry = registry("<?php\nclass Calculator\n{\n    private function sum($first, $second) {}\n}");
+        assert_eq!(registry.lookup_method_parameter_count("Calculator", "sum"), Some(2));
+    }
+
+    #[test]
+    fn inherited_method() {
+        let registry = registry(
+            "<?php\nclass Base\n{\n    protected function change($reservation) {}\n}\n\nclass Child extends Base {}",
+        );
+        assert_eq!(registry.lookup_method_parameter_count("Child", "change"), Some(1));
+    }
+
+    #[test]
+    fn ambiguous_name() {
+        let registry = registry(
+            r#"<?php
+class Ledger
+{
+    private function record($entity, $data) {}
+}
+
+class Ledger
+{
+    private function record($row) {}
+}"#,
+        );
+        assert_eq!(registry.lookup_method_parameter_count("Ledger", "record"), None);
+    }
+
+    #[test]
+    fn unknown_method() {
+        let registry = registry("<?php\nclass Calculator\n{\n    private function sum($first) {}\n}");
+        assert_eq!(registry.lookup_method_parameter_count("Calculator", "missing"), None);
+        assert_eq!(registry.lookup_method_parameter_count("Unknown", "sum"), None);
+    }
+
+    #[test]
+    fn namespaced_inheritance() {
+        let mut registry = Registry::new();
+        collect_into(
+            &mut registry,
+            "<?php\nnamespace App\\Base;\n\nclass Controller\n{\n    protected function handle($request) {}\n}",
+            false,
+        );
+        collect_into(
+            &mut registry,
+            "<?php\nnamespace App\\Web;\n\nuse App\\Base\\Controller;\n\nclass RoomController extends Controller {}",
+            false,
+        );
+        assert_eq!(
+            registry.lookup_method_parameter_count(r"App\Web\RoomController", "handle"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn inherits_visible_method_protected() {
+        let registry =
+            registry("<?php\nclass Base\n{\n    protected function run() {}\n}\n\nclass Child extends Base {}");
+        assert_eq!(registry.inherits_visible_method("Child", "run"), (true, true));
+    }
+
+    #[test]
+    fn inherits_visible_method_private_imposes_no_constraint() {
+        let registry =
+            registry("<?php\nclass Base\n{\n    private function run() {}\n}\n\nclass Child extends Base {}");
+        assert_eq!(registry.inherits_visible_method("Child", "run"), (false, true));
+    }
+
+    #[test]
+    fn inherits_visible_method_unknown_ancestor() {
+        let registry = registry("<?php\nclass Child extends \\Vendor\\Base {}");
+        assert!(!registry.inherits_visible_method(r"Vendor\Base", "run").1);
+    }
+
+    #[test]
+    fn inherits_visible_property_protected() {
+        let registry = registry("<?php\nclass Base\n{\n    protected $value;\n}\n\nclass Child extends Base {}");
+        assert_eq!(registry.inherits_visible_property("Child", "value"), (true, true));
+    }
+
+    #[test]
+    fn inherits_visible_property_private_imposes_no_constraint() {
+        let registry = registry("<?php\nclass Base\n{\n    private $value;\n}\n\nclass Child extends Base {}");
+        assert_eq!(registry.inherits_visible_property("Child", "value"), (false, true));
+    }
+
+    #[test]
+    fn inherits_visible_property_unknown_ancestor() {
+        let registry = registry("<?php\nclass Child extends \\Vendor\\Base {}");
+        assert!(!registry.inherits_visible_property(r"Vendor\Base", "value").1);
+    }
+
+    #[test]
+    fn inherits_visible_property_promoted() {
+        let registry = registry(
+            "<?php\nclass Base\n{\n    public function __construct(protected string $value) {}\n}\n\nclass Child extends Base {}",
+        );
+        assert_eq!(registry.inherits_visible_property("Child", "value"), (true, true));
+    }
+
+    #[test]
+    fn descendant_declares_method_direct_child() {
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    protected function setFilters($name) {}
+}
+
+class Child extends Base
+{
+    protected function setFilters($name) {}
+}"#,
+        );
+        assert_eq!(registry.descendant_declares_method("Base", "setFilters"), (true, true));
+    }
+
+    #[test]
+    fn descendant_declares_method_grandchild() {
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    protected function setFilters($name) {}
+}
+
+class Middle extends Base {}
+
+class Leaf extends Middle
+{
+    protected function setFilters($name) {}
+}"#,
+        );
+        assert_eq!(registry.descendant_declares_method("Base", "setFilters"), (true, true));
+    }
+
+    #[test]
+    fn descendant_declares_method_unrelated_name() {
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    protected function setFilters($name) {}
+}
+
+class Child extends Base
+{
+    protected function other($name) {}
+}"#,
+        );
+        assert_eq!(registry.descendant_declares_method("Base", "setFilters"), (false, true));
+    }
+
+    #[test]
+    fn descendant_declares_method_unknown_class() {
+        let registry = registry("<?php\nclass Base\n{\n    protected function setFilters($name) {}\n}");
+        assert_eq!(
+            registry.descendant_declares_method("Missing", "setFilters"),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn descendant_declares_method_anonymous_child() {
+        let registry = registry(
+            "<?php\nclass Base\n{\n    protected function setFilters($name) {}\n}\n\n$extension = new class extends Base {};",
+        );
+        assert_eq!(
+            registry.descendant_declares_method("Base", "setFilters"),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn descendant_declares_method_cyclic_extends() {
+        let registry = registry("<?php\nclass First extends Second {}\n\nclass Second extends First {}");
+        assert_eq!(
+            registry.descendant_declares_method("First", "setFilters"),
+            (false, true)
+        );
+    }
+
+    #[test]
+    fn descendant_overrides_direct_child() {
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    protected function setFilters($name) {}
+}
+
+class Child extends Base
+{
+    protected function setFilters($name) {}
+}"#,
+        );
+        let overrides = registry.descendant_overrides("Base", "setFilters").expect("resolvable");
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].class_fqn, "Child");
+        assert_eq!(overrides[0].method.visibility, "protected");
+        assert!(!overrides[0].returns_value);
+    }
+
+    #[test]
+    fn descendant_overrides_unrelated_name() {
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    protected function setFilters($name) {}
+}
+
+class Child extends Base
+{
+    protected function other($name) {}
+}"#,
+        );
+        let overrides = registry.descendant_overrides("Base", "setFilters").expect("resolvable");
+        assert!(overrides.is_empty());
+    }
+
+    #[test]
+    fn descendant_overrides_variadic() {
+        // a variadic override is unrecorded in the parameter map, so
+        // descendant_declares_method misses it; descendant_overrides keeps it
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    protected function setFilters($name) {}
+}
+
+class Child extends Base
+{
+    protected function setFilters(...$names) {}
+}"#,
+        );
+        let overrides = registry.descendant_overrides("Base", "setFilters").expect("resolvable");
+        assert_eq!(overrides.len(), 1);
+    }
+
+    #[test]
+    fn descendant_overrides_unknown_class() {
+        let registry = registry("<?php\nclass Base\n{\n    protected function setFilters($name) {}\n}");
+        assert!(registry.descendant_overrides("Missing", "setFilters").is_none());
+    }
+
+    #[test]
+    fn descendant_overrides_anonymous_child() {
+        let registry = registry(
+            "<?php\nclass Base\n{\n    protected function setFilters($name) {}\n}\n\n$extension = new class extends Base {};",
+        );
+        assert!(registry.descendant_overrides("Base", "setFilters").is_none());
+    }
+
+    #[test]
+    fn descendant_overrides_returns_value() {
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    public function run() {}
+    public function items() {}
+    public function nested() {}
+}
+
+class Child extends Base
+{
+    public function run() { if (true) { return 1; } }
+    public function items() { yield 1; }
+    public function nested() { $callback = function () { yield 1; return 1; }; return; }
+}"#,
+        );
+        let returns_value =
+            |method: &str| registry.descendant_overrides("Base", method).expect("resolvable")[0].returns_value;
+        assert!(returns_value("run"));
+        assert!(returns_value("items"));
+        assert!(!returns_value("nested"));
+    }
+
+    #[test]
+    fn is_subtype_of() {
+        let registry = registry(
+            r#"<?php
+namespace App;
+
+use Symfony\Component\Console\Command\Command;
+use Symfony\Contracts\EventDispatcher\EventSubscriberInterface;
+
+abstract class BaseCommand extends Command {}
+
+class ImportCommand extends BaseCommand {}
+
+interface AuditableInterface extends LoggableInterface {}
+
+class Lead implements AuditableInterface {}
+
+class Listener implements EventSubscriberInterface {}
+
+class Plain {}"#,
+        );
+
+        let cases = [
+            (r"App\ImportCommand", r"Symfony\Component\Console\Command\Command", true),
+            (r"App\BaseCommand", r"Symfony\Component\Console\Command\Command", true),
+            (r"App\ImportCommand", r"App\BaseCommand", true),
+            (r"App\ImportCommand", r"App\ImportCommand", true),
+            (r"App\Plain", r"Symfony\Component\Console\Command\Command", false),
+            (
+                r"App\Listener",
+                r"Symfony\Contracts\EventDispatcher\EventSubscriberInterface",
+                true,
+            ),
+            (r"App\Lead", r"App\AuditableInterface", true),
+            (r"App\Lead", r"App\LoggableInterface", true),
+            (r"App\Lead", r"App\ImportCommand", false),
+            (r"App\Unknown", r"App\BaseCommand", false),
+            ("", r"App\BaseCommand", false),
+        ];
+        for (class_fqn, ancestor_fqn, expected) in cases {
+            assert_eq!(
+                registry.is_subtype_of(class_fqn, ancestor_fqn),
+                expected,
+                "is_subtype_of({class_fqn:?}, {ancestor_fqn:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn is_subtype_of_stops_at_ambiguous_name() {
+        let registry = registry(
+            "<?php\nclass Base extends \\Vendor\\Root {}\nclass Base extends \\Vendor\\Root {}\nclass Child extends Base {}",
+        );
+        assert!(!registry.is_subtype_of("Child", r"Vendor\Root"));
+        assert!(registry.is_subtype_of("Child", "Base"));
+    }
+
+    #[test]
+    fn interface_is_no_extended_class() {
+        let registry = registry(
+            "<?php\ninterface ChildInterface extends ParentInterface {}\nclass Service implements ChildInterface {}",
+        );
+        assert!(!registry.extended_class_names().contains("ParentInterface"));
+    }
+
+    #[test]
+    fn uses_trait_declaring_property() {
+        let registry = registry(
+            "<?php\ntrait HasCache\n{\n    private array $cache = [];\n}\nclass Service\n{\n    use HasCache;\n}",
+        );
+        assert!(registry.uses_trait_declaring_property("Service"));
+    }
+
+    #[test]
+    fn uses_trait_declaring_property_nested() {
+        let registry = registry(
+            r#"<?php
+trait HasCache
+{
+    private array $cache = [];
+}
+trait Cacheable
+{
+    use HasCache;
+}
+class Service
+{
+    use Cacheable;
+}"#,
+        );
+        assert!(registry.uses_trait_declaring_property("Service"));
+    }
+
+    #[test]
+    fn uses_trait_declaring_property_no_property() {
+        let registry = registry(
+            "<?php\ntrait Greets\n{\n    public function greet(): string { return 'hi'; }\n}\nclass Service\n{\n    use Greets;\n}",
+        );
+        assert!(!registry.uses_trait_declaring_property("Service"));
+    }
+
+    #[test]
+    fn has_unresolved_trait_reference() {
+        let registry = registry("<?php\nclass Service\n{\n    use HasCache;\n}");
+        assert!(registry.has_unresolved_trait_reference());
+    }
+
+    #[test]
+    fn has_unresolved_trait_reference_resolved() {
+        let registry = registry(
+            "<?php\ntrait HasCache\n{\n    private array $cache = [];\n}\nclass Service\n{\n    use HasCache;\n}",
+        );
+        assert!(!registry.has_unresolved_trait_reference());
+    }
+
+    #[test]
+    fn collect_traits_resolves_reference() {
+        let mut registry = Registry::new();
+        collect_into(&mut registry, "<?php\nclass Service\n{\n    use HasCache;\n}", false);
+        assert!(registry.has_unresolved_trait_reference());
+
+        collect_into(
+            &mut registry,
+            "<?php\ntrait HasCache\n{\n    private array $cache = [];\n}",
+            true,
+        );
+        assert!(!registry.has_unresolved_trait_reference());
+        assert!(registry.uses_trait_declaring_property("Service"));
+    }
+
+    #[test]
+    fn collect_traits_skips_classes() {
+        let mut registry = Registry::new();
+        collect_into(
+            &mut registry,
+            "<?php\ntrait HasCache\n{\n    private array $cache = [];\n}\nclass VendorClass\n{\n    public function handle($request) {}\n}",
+            true,
+        );
+        assert!(
+            registry
+                .lookup_method_parameter_names("VendorClass", "handle")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn method_reading_func_get_args() {
+        let registry = registry(
+            r#"<?php
+class Logger
+{
+    private function log($message) { return implode(',', func_get_args()); }
+    private function count($message) { return \func_num_args(); }
+    private function second($message) { return FUNC_GET_ARG(1); }
+    private function nested($message) { return function () { return func_get_args(); }; }
+    private function plain($message) { return $message; }
+}
+
+class ChildLogger extends Logger {}"#,
+        );
+        for method_name in ["log", "count", "second", "nested"] {
+            assert!(
+                registry.lookup_method_parameter_names("Logger", method_name).is_none(),
+                "{method_name}() reads its arguments"
+            );
+        }
+        assert!(registry.lookup_method_parameter_names("ChildLogger", "log").is_none());
+        assert_eq!(
+            registry.lookup_method_parameter_names("Logger", "plain"),
+            Some(&["$message".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn descendant_declares_method_reading_func_get_args() {
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    protected function log($message) {}
+}
+
+class Child extends Base
+{
+    protected function log($message) { return func_get_args(); }
+}"#,
+        );
+        assert_eq!(registry.descendant_declares_method("Base", "log"), (true, true));
+    }
+
+    #[test]
+    fn trait_declares_property_and_unresolved_trait() {
+        let registry = registry(
+            r#"<?php
+trait HasCache
+{
+    private array $cache = [];
+}
+trait Cacheable
+{
+    use HasCache;
+}
+class Service
+{
+    use Cacheable;
+}
+class Vendored
+{
+    use \Vendor\Unknown;
+}"#,
+        );
+        assert!(registry.trait_declares_property("Service", "cache"));
+        assert!(!registry.trait_declares_property("Service", "other"));
+        assert!(!registry.uses_unresolved_trait("Service"));
+        assert!(registry.uses_unresolved_trait("Vendored"));
+        assert!(registry.uses_unresolved_trait("Missing"));
+    }
+
+    #[test]
+    fn interfaces_uniqueness_and_instantiation() {
+        let registry = registry(
+            r#"<?php
+namespace App;
+interface Base {}
+interface Child extends Base {}
+class Parental implements Child {}
+class Service extends Parental implements \Countable
+{
+    public static function create() { return new static(); }
+}
+class Twice {}
+class Twice {}
+$parental = new Parental();"#,
+        );
+        assert_eq!(
+            registry.interfaces_of(r"App\Service"),
+            [r"App\Base", r"App\Child", "Countable"]
+        );
+        assert!(registry.is_interface(r"App\Child"));
+        assert!(!registry.is_interface(r"App\Service"));
+        assert!(!registry.is_interface("Countable"));
+        assert!(registry.is_unique(r"App\Service"));
+        assert!(!registry.is_unique(r"App\Twice"));
+        assert!(!registry.is_unique(r"App\Missing"));
+        assert!(registry.is_instantiated(r"App\Parental"));
+        assert!(registry.is_instantiated(r"App\Service"));
+        assert!(!registry.is_instantiated(r"App\Twice"));
+    }
+
+    #[test]
+    fn merge_matches_collecting_in_one_registry() {
+        let mut first = registry("<?php\nclass Base {}\nclass Twice {}");
+        let second = registry("<?php\nclass Child extends Base {}\nclass Twice {}\n$base = new Base();");
+        first.merge(second);
+        assert!(first.extended_class_names().contains("Base"));
+        assert!(first.is_unique("Child"));
+        assert!(!first.is_unique("Twice"));
+        assert!(first.is_instantiated("Base"));
+    }
+
+    #[test]
+    fn registry_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Registry>();
+    }
+}
