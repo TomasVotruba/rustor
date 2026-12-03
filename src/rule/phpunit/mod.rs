@@ -1,5 +1,6 @@
 //! Ports of the rector-phpunit rules.
 
+pub mod add_return_type_to_depended;
 pub mod assert_array_casted_object_to_assert_same;
 pub mod assert_equals_float_to_equals_with_delta;
 pub mod assert_false_strpos_to_contains;
