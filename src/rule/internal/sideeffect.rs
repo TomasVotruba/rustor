@@ -1,0 +1,196 @@
+//! Answers whether an expression can be evaluated twice, or dropped, without
+//! changing what the program does. The judgement is syntactic: a magic
+//! `__get` or an `ArrayAccess` reached through an operand runs code it cannot
+//! see.
+
+use php_parser::ast::{ExprFunctionCall, Node};
+
+use super::funccall::single_name_part;
+use super::nodeutil::text;
+
+/// Built-in functions that only compute a value from their arguments.
+const PURE_FUNCTIONS: &[&str] = &[
+    "array_key_exists",
+    "count",
+    "in_array",
+    "is_array",
+    "is_bool",
+    "is_float",
+    "is_int",
+    "is_integer",
+    "is_null",
+    "is_numeric",
+    "is_object",
+    "is_scalar",
+    "is_string",
+    "key_exists",
+    "sizeof",
+    "strlen",
+];
+
+/// Whether evaluating an expression twice is the same as evaluating it once:
+/// only the fetch forms and the literal keys that can appear inside them.
+pub fn free(node: &Node<'_>) -> bool {
+    match node {
+        Node::ExprVariable(variable) => matches!(variable.name, Some(Node::Identifier(_))),
+        Node::ExprPropertyFetch(fetch) => {
+            matches!(fetch.prop, Some(Node::Identifier(_))) && fetch.var.as_ref().is_some_and(free)
+        }
+        Node::ExprArrayDimFetch(fetch) => {
+            if fetch.dim.as_ref().is_some_and(|dim| !free(dim)) {
+                return false;
+            }
+            fetch.var.as_ref().is_some_and(free)
+        }
+        Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) => true,
+        Node::ExprConstFetch(_) | Node::ExprClassConstFetch(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether evaluating an expression can be dropped entirely: [`free`]
+/// extended with the operators, literals, casts, isset/empty checks and pure
+/// built-in calls a condition is usually made of. A missing node is pure.
+pub fn pure(node: Option<&Node<'_>>) -> bool {
+    let Some(node) = node else {
+        return true;
+    };
+    if free(node) {
+        return true;
+    }
+    if let Some((left, right)) = binary_operands(node) {
+        return pure(left) && pure(right);
+    }
+
+    match node {
+        Node::ExprVariable(variable) => matches!(variable.name, Some(Node::Identifier(_))),
+        Node::ScalarMagicConstant(_) => true,
+        Node::ExprStaticPropertyFetch(fetch) => {
+            matches!(fetch.prop, Some(Node::ExprVariable(_))) && is_name(fetch.class.as_ref())
+        }
+        Node::ExprBrackets(n) => pure(n.expr.as_ref()),
+        Node::ExprBooleanNot(n) => pure(n.expr.as_ref()),
+        Node::ExprBitwiseNot(n) => pure(n.expr.as_ref()),
+        Node::ExprUnaryMinus(n) => pure(n.expr.as_ref()),
+        Node::ExprUnaryPlus(n) => pure(n.expr.as_ref()),
+        Node::ExprErrorSuppress(n) => pure(n.expr.as_ref()),
+        Node::ExprCastArray(n) => pure(n.expr.as_ref()),
+        Node::ExprCastBool(n) => pure(n.expr.as_ref()),
+        Node::ExprCastDouble(n) => pure(n.expr.as_ref()),
+        Node::ExprCastInt(n) => pure(n.expr.as_ref()),
+        Node::ExprCastString(n) => pure(n.expr.as_ref()),
+        Node::ExprCastObject(n) => pure(n.expr.as_ref()),
+        Node::ExprInstanceOf(n) => pure(n.expr.as_ref()) && (is_name(n.class.as_ref()) || pure(n.class.as_ref())),
+        Node::ExprTernary(n) => pure(n.cond.as_ref()) && pure(n.if_true.as_ref()) && pure(n.if_false.as_ref()),
+        Node::ExprIsset(n) => n.vars.iter().flatten().all(|variable| pure(Some(variable))),
+        Node::ExprEmpty(n) => pure(n.expr.as_ref()),
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| {
+            let Node::ExprArrayItem(item) = item else {
+                return true;
+            };
+            // spreading a Traversable iterates it
+            item.ellipsis_tkn.is_none()
+                && item.ampersand_tkn.is_none()
+                && pure(item.key.as_ref())
+                && pure(item.val.as_ref())
+        }),
+        Node::ExprFunctionCall(call) => is_pure_call(call),
+        _ => false,
+    }
+}
+
+/// Whether a call is to a known pure built-in with plain, pure arguments.
+fn is_pure_call(call: &ExprFunctionCall<'_>) -> bool {
+    let Some(part) = single_name_part(call.function.as_ref()) else {
+        return false;
+    };
+    let name = text(part.value);
+    if !PURE_FUNCTIONS
+        .iter()
+        .any(|function| name.eq_ignore_ascii_case(function))
+    {
+        return false;
+    }
+    call.args.iter().flatten().all(|argument| {
+        matches!(argument, Node::Argument(argument)
+            if argument.variadic_tkn.is_none() && argument.ampersand_tkn.is_none() && pure(argument.expr.as_ref()))
+    })
+}
+
+fn is_name(node: Option<&Node<'_>>) -> bool {
+    matches!(
+        node,
+        Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))
+    )
+}
+
+/// Both sides of a binary operator expression.
+fn binary_operands<'t, 'a>(node: &'t Node<'a>) -> Option<(Option<&'t Node<'a>>, Option<&'t Node<'a>>)> {
+    let (left, right) = match node {
+        Node::ExprBinaryBitwiseAnd(n) => (&n.left, &n.right),
+        Node::ExprBinaryBitwiseOr(n) => (&n.left, &n.right),
+        Node::ExprBinaryBitwiseXor(n) => (&n.left, &n.right),
+        Node::ExprBinaryBooleanAnd(n) => (&n.left, &n.right),
+        Node::ExprBinaryBooleanOr(n) => (&n.left, &n.right),
+        Node::ExprBinaryCoalesce(n) => (&n.left, &n.right),
+        Node::ExprBinaryConcat(n) => (&n.left, &n.right),
+        Node::ExprBinaryDiv(n) => (&n.left, &n.right),
+        Node::ExprBinaryEqual(n) => (&n.left, &n.right),
+        Node::ExprBinaryGreater(n) => (&n.left, &n.right),
+        Node::ExprBinaryGreaterOrEqual(n) => (&n.left, &n.right),
+        Node::ExprBinaryIdentical(n) => (&n.left, &n.right),
+        Node::ExprBinaryLogicalAnd(n) => (&n.left, &n.right),
+        Node::ExprBinaryLogicalOr(n) => (&n.left, &n.right),
+        Node::ExprBinaryLogicalXor(n) => (&n.left, &n.right),
+        Node::ExprBinaryMinus(n) => (&n.left, &n.right),
+        Node::ExprBinaryMod(n) => (&n.left, &n.right),
+        Node::ExprBinaryMul(n) => (&n.left, &n.right),
+        Node::ExprBinaryNotEqual(n) => (&n.left, &n.right),
+        Node::ExprBinaryNotIdentical(n) => (&n.left, &n.right),
+        Node::ExprBinaryPlus(n) => (&n.left, &n.right),
+        Node::ExprBinaryPow(n) => (&n.left, &n.right),
+        Node::ExprBinaryShiftLeft(n) => (&n.left, &n.right),
+        Node::ExprBinaryShiftRight(n) => (&n.left, &n.right),
+        Node::ExprBinarySmaller(n) => (&n.left, &n.right),
+        Node::ExprBinarySmallerOrEqual(n) => (&n.left, &n.right),
+        Node::ExprBinarySpaceship(n) => (&n.left, &n.right),
+        _ => return None,
+    };
+    Some((left.as_ref(), right.as_ref()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pure;
+    use crate::testing::with_expression;
+
+    #[test]
+    fn pure_judges_syntax() {
+        let cases = [
+            ("$value", true),
+            ("$this->items['key']", true),
+            ("Foo::$bar", true),
+            ("!$value && $other === 1", true),
+            ("isset($value['key']) || empty($other)", true),
+            ("count($items) > 0", true),
+            ("$value instanceof Foo", true),
+            ("[1, 'key' => $value]", true),
+            ("(int) $value ? 'a' : 'b'", true),
+            ("$value = 1", false),
+            ("$value++", false),
+            ("$this->run()", false),
+            ("run()", false),
+            ("count(run())", false),
+            ("new Foo()", false),
+            ("[...$items]", false),
+            ("$$name", false),
+        ];
+        for (expression, expected) in cases {
+            assert_eq!(
+                with_expression(expression, |node| pure(Some(node))),
+                expected,
+                "{expression}"
+            );
+        }
+    }
+}
