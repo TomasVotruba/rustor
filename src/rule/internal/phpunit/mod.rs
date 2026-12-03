@@ -14,7 +14,11 @@ mod call;
 mod data_provider;
 mod data_provider_collector;
 mod doc_attribute;
+mod droppable;
 mod expects;
+mod mock_object;
+mod mock_usage;
+mod mocked_method;
 mod rename;
 mod test_case_call;
 mod test_classes;
@@ -40,6 +44,10 @@ pub use expects::{
     ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE, add_class_attribute, inspect_local_scope,
     inspect_local_scope_mut, is_mock_object_type, mentions_mock_object, method_statements, method_statements_mut,
 };
+pub use droppable::droppable_mock_arguments;
+pub use mock_object::is_mock_object;
+pub use mock_usage::{MockUsage, class_has_expects_call, create_mock_call, find_property, type_requires_mock};
+pub use mocked_method::mocked_method;
 pub use rename::TestMethodRenamer;
 pub use test_case_call::{
     CallSet, each_test_case, each_test_case_mut, inspect_body, inspect_body_mut, inspect_scoped, inspect_test_classes,

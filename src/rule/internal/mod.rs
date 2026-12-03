@@ -14,6 +14,7 @@ pub mod funccall;
 pub mod literalvalue;
 pub mod localcallee;
 pub mod localobject;
+pub mod mockpropertyvar;
 pub mod methodparam;
 pub mod methodreturn;
 pub mod nativefunction;
