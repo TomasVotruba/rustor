@@ -1,0 +1,7 @@
+[default.extend-words]
+# php_parser field name, e.g. `tilda_tkn`
+tilda = "tilda"
+# PHP native function `is_writeable`
+writeable = "writeable"
+# test fixture text, e.g. 'SomREGEPX'
+Som = "Som"
