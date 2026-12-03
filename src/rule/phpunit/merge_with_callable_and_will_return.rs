@@ -10,7 +10,9 @@
 
 use std::collections::HashMap;
 
-use php_parser::ast::{Arena, Argument, ExprClosure, ExprClosureUse, ExprMethodCall, ExprVariable, IntoNode, Node, Vec};
+use php_parser::ast::{
+    Arena, Argument, ExprClosure, ExprClosureUse, ExprMethodCall, ExprVariable, IntoNode, Node, Vec,
+};
 use php_parser::token::TokenId;
 
 use crate::rector::{FileContext, Rule};
@@ -161,7 +163,10 @@ fn merge(will_return: &ExprMethodCall<'_>, body: &[Node<'_>], test_classes: &Tes
     }
     for name in &variables {
         // a parameter or local of the closure by that name would shadow the value
-        let mentions: usize = closure_body.iter().map(|statement| count_variable(statement, name)).sum();
+        let mentions: usize = closure_body
+            .iter()
+            .map(|statement| count_variable(statement, name))
+            .sum();
         if is_param(closure, name) || mentions > 0 {
             return None;
         }
@@ -223,7 +228,11 @@ fn apply_merge<'a>(arena: &'a Arena, will_return: &mut ExprMethodCall<'a>, merge
         }
         .node(arena),
     );
-    with_call.separator_tkns = Some(reprint_arguments(arena, &mut arguments, &mut with_call.close_parenthesis_tkn));
+    with_call.separator_tkns = Some(reprint_arguments(
+        arena,
+        &mut arguments,
+        &mut with_call.close_parenthesis_tkn,
+    ));
     with_call.args = Some(arguments);
     Some(with)
 }
@@ -356,7 +365,11 @@ fn add_use<'a>(arena: &'a Arena, closure: &mut ExprClosure<'a>, name: &str) {
     .node(arena);
     if closure.uses.as_ref().is_none_or(|uses| uses.is_empty()) {
         let space = tokens::whitespace(arena, " ");
-        closure.use_tkn = Some(tokens::with_trivia(arena, tokens::token(arena, TokenId::T_USE, "use"), space));
+        closure.use_tkn = Some(tokens::with_trivia(
+            arena,
+            tokens::token(arena, TokenId::T_USE, "use"),
+            space,
+        ));
         closure.use_open_parenthesis_tkn = Some(tokens::with_trivia(arena, tokens::char_token(arena, b'('), space));
         closure.use_close_parenthesis_tkn = Some(tokens::char_token(arena, b')'));
         let mut uses = Vec::new_in(arena);

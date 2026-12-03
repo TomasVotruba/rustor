@@ -114,7 +114,10 @@ fn returned_type(expr: &Node<'_>, resolver: &nativetype::Resolver<'_, '_>, follo
                 return None;
             }
             let resolved = resolved_name(class)?;
-            if ["self", "static", "parent"].iter().any(|keyword| resolved.eq_ignore_ascii_case(keyword)) {
+            if ["self", "static", "parent"]
+                .iter()
+                .any(|keyword| resolved.eq_ignore_ascii_case(keyword))
+            {
                 return None;
             }
             Some(format!("\\{}", resolved.strip_prefix('\\').unwrap_or(resolved)))
@@ -143,7 +146,10 @@ fn returned_type(expr: &Node<'_>, resolver: &nativetype::Resolver<'_, '_>, follo
 /// Whether PHPUnit runs the public method as a test: named `test*`, or
 /// marked `#[Test]` or `@test`.
 fn is_test_method(method: &StmtClassMethod<'_>) -> bool {
-    if ["private", "protected", "static"].iter().any(|modifier| has_modifier(method, modifier)) {
+    if ["private", "protected", "static"]
+        .iter()
+        .any(|modifier| has_modifier(method, modifier))
+    {
         return false;
     }
     if identifier_name(method.name.as_ref()).is_some_and(|name| name.starts_with("test")) {
@@ -153,7 +159,9 @@ fn is_test_method(method: &StmtClassMethod<'_>) -> bool {
         return true;
     }
     doc_comment(method_leading_token(method)).is_some_and(|(_, comment)| {
-        comment.lines().any(|line| parse_tag_line(line).is_some_and(|tag| tag.name == "@test"))
+        comment
+            .lines()
+            .any(|line| parse_tag_line(line).is_some_and(|tag| tag.name == "@test"))
     })
 }
 

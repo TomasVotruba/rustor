@@ -91,8 +91,7 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, variable_counts: &HashMap
         return;
     }
     let loose = name.to_ascii_lowercase().contains("equals");
-    let Some(expected) = arguments[0].expr.as_ref().and_then(|expr| expected_value(expr, loose))
-    else {
+    let Some(expected) = arguments[0].expr.as_ref().and_then(|expr| expected_value(expr, loose)) else {
         return;
     };
 

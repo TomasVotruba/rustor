@@ -20,10 +20,34 @@ use crate::rule::internal::tokens;
 
 /// TestCase and Assert methods a renamed provider must not override, lowercased.
 const TEST_CASE_METHODS: [&str; 29] = [
-    "run", "count", "name", "tostring", "getname", "setname", "setup", "teardown", "setupbeforeclass",
-    "teardownafterclass", "runtest", "runbare", "status", "result", "groups", "size", "dataname",
-    "datasetasstring", "sortid", "provides", "requires", "assertpreconditions", "assertpostconditions",
-    "onnotsuccessfultest", "expectoutputstring", "expectoutputregex", "fail", "marktestskipped",
+    "run",
+    "count",
+    "name",
+    "tostring",
+    "getname",
+    "setname",
+    "setup",
+    "teardown",
+    "setupbeforeclass",
+    "teardownafterclass",
+    "runtest",
+    "runbare",
+    "status",
+    "result",
+    "groups",
+    "size",
+    "dataname",
+    "datasetasstring",
+    "sortid",
+    "provides",
+    "requires",
+    "assertpreconditions",
+    "assertpostconditions",
+    "onnotsuccessfultest",
+    "expectoutputstring",
+    "expectoutputregex",
+    "fail",
+    "marktestskipped",
     "marktestincomplete",
 ];
 
@@ -59,7 +83,9 @@ impl Rule for RemoveDataProviderTestPrefix {
                     continue;
                 };
                 let own = text(identifier.value);
-                let Some(new_name) = renames.iter().find_map(|(old, new)| old.eq_ignore_ascii_case(own).then_some(new))
+                let Some(new_name) = renames
+                    .iter()
+                    .find_map(|(old, new)| old.eq_ignore_ascii_case(own).then_some(new))
                 else {
                     continue;
                 };
@@ -177,7 +203,9 @@ impl<'l> DataProviderTag<'l> {
 
 fn is_identifier(name: &str) -> bool {
     let mut chars = name.chars();
-    chars.next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && chars.all(|each| each.is_ascii_alphanumeric() || each == '_')
 }
 
@@ -252,7 +280,10 @@ final class SomeClass extends \PHPUnit\Framework\TestCase
         return ['123'];
     }
 }"#;
-        assert_rule(&RemoveDataProviderTestPrefix, source, r#"<?php
+        assert_rule(
+            &RemoveDataProviderTestPrefix,
+            source,
+            r#"<?php
 
 final class SomeClass extends \PHPUnit\Framework\TestCase
 {
@@ -268,7 +299,8 @@ final class SomeClass extends \PHPUnit\Framework\TestCase
     {
         return ['123'];
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -302,7 +334,10 @@ final class MultipleDataProviders extends \PHPUnit\Framework\TestCase
         return ['123'];
     }
 }"#;
-        assert_rule(&RemoveDataProviderTestPrefix, source, r#"<?php
+        assert_rule(
+            &RemoveDataProviderTestPrefix,
+            source,
+            r#"<?php
 
 final class MultipleDataProviders extends \PHPUnit\Framework\TestCase
 {
@@ -330,7 +365,8 @@ final class MultipleDataProviders extends \PHPUnit\Framework\TestCase
     {
         return ['123'];
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -353,7 +389,10 @@ final class WithTestAnnotation extends \PHPUnit\Framework\TestCase
         return ['123'];
     }
 }"#;
-        assert_rule(&RemoveDataProviderTestPrefix, source, r#"<?php
+        assert_rule(
+            &RemoveDataProviderTestPrefix,
+            source,
+            r#"<?php
 
 final class WithTestAnnotation extends \PHPUnit\Framework\TestCase
 {
@@ -370,7 +409,8 @@ final class WithTestAnnotation extends \PHPUnit\Framework\TestCase
     {
         return ['123'];
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -392,7 +432,10 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
         return ['123'];
     }
 }"#;
-        assert_rule(&RemoveDataProviderTestPrefix, source, r#"<?php
+        assert_rule(
+            &RemoveDataProviderTestPrefix,
+            source,
+            r#"<?php
 
 final class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -408,7 +451,8 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     {
         return ['123'];
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -434,7 +478,10 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
         return ['123'];
     }
 }"#;
-        assert_rule(&RemoveDataProviderTestPrefix, source, r#"<?php
+        assert_rule(
+            &RemoveDataProviderTestPrefix,
+            source,
+            r#"<?php
 
 final class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -454,7 +501,8 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     {
         return ['123'];
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -475,7 +523,10 @@ class SomeTest extends \PHPUnit\Framework\TestCase
         return ['123'];
     }
 }"#;
-        assert_rule(&RemoveDataProviderTestPrefix, source, r#"<?php
+        assert_rule(
+            &RemoveDataProviderTestPrefix,
+            source,
+            r#"<?php
 
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -490,6 +541,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     {
         return ['123'];
     }
-}"#);
+}"#,
+        );
     }
 }

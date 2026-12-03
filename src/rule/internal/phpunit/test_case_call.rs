@@ -65,11 +65,7 @@ pub fn is_test_case_call(call: &Node<'_>, in_test_case: bool) -> bool {
 /// Calls visit for every node under node, root first, telling whether the
 /// node sits in a test case, judged by [`extends_test_case`]; a class nested
 /// inside one starts afresh. Children are walked only when visit returns true.
-pub fn inspect_scoped<'a>(
-    node: &mut Node<'a>,
-    in_test_case: bool,
-    visit: &mut dyn FnMut(&mut Node<'a>, bool) -> bool,
-) {
+pub fn inspect_scoped<'a>(node: &mut Node<'a>, in_test_case: bool, visit: &mut dyn FnMut(&mut Node<'a>, bool) -> bool) {
     if !visit(node, in_test_case) {
         return;
     }
@@ -135,14 +131,18 @@ pub fn each_test_case_mut<'a>(root: &mut Node<'a>, visit: &mut dyn FnMut(&mut No
 /// anonymous classes out, since `$this` there is another object.
 pub fn inspect_body<'t, 'a>(class: &'t StmtClass<'a>, visit: &mut dyn FnMut(&'t Node<'a>) -> bool) {
     for statement in class.stmts.iter().flatten() {
-        inspect(statement, &mut |node| !matches!(node, Node::StmtClass(_)) && visit(node));
+        inspect(statement, &mut |node| {
+            !matches!(node, Node::StmtClass(_)) && visit(node)
+        });
     }
 }
 
 /// Like [`inspect_body`], with nodes the visit may change.
 pub fn inspect_body_mut<'a>(class: &mut StmtClass<'a>, visit: &mut dyn FnMut(&mut Node<'a>) -> bool) {
     for statement in class.stmts.iter_mut().flatten() {
-        inspect_mut(statement, &mut |node| !matches!(node, Node::StmtClass(_)) && visit(node));
+        inspect_mut(statement, &mut |node| {
+            !matches!(node, Node::StmtClass(_)) && visit(node)
+        });
     }
 }
 
@@ -224,7 +224,10 @@ mod tests {
                 &[],
             ),
             ("<?php class Foo { function test() { $this->assertTrue(true); } }", &[]),
-            (r"<?php use PHPUnit\Framework\Assert; Assert::assertTrue(true);", &["assertTrue"]),
+            (
+                r"<?php use PHPUnit\Framework\Assert; Assert::assertTrue(true);",
+                &["assertTrue"],
+            ),
         ];
         for (source, expected) in cases {
             let names = with_root(source, |_, root| {

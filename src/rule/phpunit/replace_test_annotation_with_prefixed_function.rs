@@ -103,7 +103,9 @@ fn prefixed(name: &str) -> String {
 
 /// Whether a docblock line is a bare `@test` tag.
 fn has_test_annotation(comment: &str) -> bool {
-    comment.split('\n').any(|line| matches!(line.trim(), "*@test" | "* @test"))
+    comment
+        .split('\n')
+        .any(|line| matches!(line.trim(), "*@test" | "* @test"))
 }
 
 #[cfg(test)]

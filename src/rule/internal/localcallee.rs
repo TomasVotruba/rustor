@@ -8,9 +8,7 @@ use super::nodewalk::inspect;
 /// Whether the node is the `$this` variable.
 pub fn is_this(node: Option<&Node<'_>>) -> bool {
     match node {
-        Some(Node::ExprVariable(variable)) => {
-            identifier_name(variable.name.as_ref()) == Some("$this")
-        }
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()) == Some("$this"),
         _ => false,
     }
 }

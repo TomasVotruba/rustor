@@ -19,11 +19,7 @@ pub struct AssertCall<'t, 'a> {
 
 /// Calls visit for every assertion call under root, parents before the calls
 /// in their arguments.
-pub fn inspect_assert_calls<'a>(
-    arena: &'a Arena,
-    root: &mut Node<'a>,
-    visit: &mut dyn FnMut(&mut AssertCall<'_, 'a>),
-) {
+pub fn inspect_assert_calls<'a>(arena: &'a Arena, root: &mut Node<'a>, visit: &mut dyn FnMut(&mut AssertCall<'_, 'a>)) {
     inspect_scoped(root, false, &mut |node, in_test_case| {
         if let Some(mut call) = assert_call_of(arena, node, in_test_case) {
             visit(&mut call);
@@ -70,10 +66,7 @@ impl<'a> AssertCall<'_, 'a> {
     /// The argument expressions, or none unless they are all positional.
     pub fn arguments(&self) -> Option<std::vec::Vec<&Node<'a>>> {
         let arguments = call_positional_arguments(self.node)?;
-        arguments
-            .into_iter()
-            .map(|argument| argument.expr.as_ref())
-            .collect()
+        arguments.into_iter().map(|argument| argument.expr.as_ref()).collect()
     }
 
     /// Replaces the arguments with the expressions build makes of the current
@@ -95,16 +88,12 @@ impl<'a> AssertCall<'_, 'a> {
         }
 
         let old_arguments = parts.args.take().unwrap_or_else(|| Vec::new_in(arena));
-        let old_separators = parts
-            .separator_tkns
-            .take()
-            .unwrap_or_else(|| Vec::new_in(arena));
+        let old_separators = parts.separator_tkns.take().unwrap_or_else(|| Vec::new_in(arena));
         let slots: std::vec::Vec<Trivia<'a>> = old_arguments
             .iter()
             .map(|argument| leading_token(argument).and_then(|leading| leading.free_floating))
             .collect();
-        let trailing_comma =
-            !old_separators.is_empty() && old_separators.len() == old_arguments.len();
+        let trailing_comma = !old_separators.is_empty() && old_separators.len() == old_arguments.len();
 
         let mut old_expressions = std::vec::Vec::with_capacity(old_arguments.len());
         for argument in old_arguments {

@@ -331,10 +331,8 @@ fn single_instantiation<'t, 'a>(function: &'t Node<'a>, variable: &str, usage: &
                         }
                     }
                 }
-                Node::ExprAssignReference(assign) => {
-                    if assign.var.as_ref().and_then(variable_name) == Some(variable) {
-                        writes += 2;
-                    }
+                Node::ExprAssignReference(assign) if assign.var.as_ref().and_then(variable_name) == Some(variable) => {
+                    writes += 2;
                 }
                 _ => {}
             }

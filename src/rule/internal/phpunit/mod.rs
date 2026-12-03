@@ -40,11 +40,11 @@ pub use doc_attribute::{
     ATTRIBUTES_NAMESPACE, DocTags, append_attributes, attribute, attribute_texts, attribute_value, first_word,
     has_short_named_attribute, one_line_value, parse_attributes, quoted_string,
 };
+pub use droppable::droppable_mock_arguments;
 pub use expects::{
     ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE, add_class_attribute, inspect_local_scope,
     inspect_local_scope_mut, is_mock_object_type, mentions_mock_object, method_statements, method_statements_mut,
 };
-pub use droppable::droppable_mock_arguments;
 pub use mock_object::is_mock_object;
 pub use mock_usage::{MockUsage, class_has_expects_call, create_mock_call, find_property, type_requires_mock};
 pub use mocked_method::mocked_method;
@@ -91,7 +91,10 @@ mod tests {
     fn extends_test_case_by_short_name() {
         let cases = [
             (r"<?php class FooTest extends \PHPUnit\Framework\TestCase {}", true),
-            (r"<?php use PHPUnit\Framework\TestCase; class FooTest extends TestCase {}", true),
+            (
+                r"<?php use PHPUnit\Framework\TestCase; class FooTest extends TestCase {}",
+                true,
+            ),
             (r"<?php class FooTest extends KernelTestCase {}", true),
             (r"<?php class Foo extends Bar {}", false),
             (r"<?php class Foo {}", false),

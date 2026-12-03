@@ -96,7 +96,9 @@ fn is_class_name(text: &str) -> bool {
     let text = text.strip_prefix('\\').unwrap_or(text);
     text.split('\\').all(|segment| {
         let mut chars = segment.chars();
-        chars.next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
             && chars.all(|each| each.is_ascii_alphanumeric() || each == '_')
     })
 }
@@ -121,7 +123,10 @@ final class SomeTest extends TestCase
         return $this->createMock(Event::class);
     }
 }"#;
-        assert_rule(&ChangeMockObjectReturnUnionToIntersection, source, r#"<?php
+        assert_rule(
+            &ChangeMockObjectReturnUnionToIntersection,
+            source,
+            r#"<?php
 use PHPUnit\Framework\TestCase;
 
 final class SomeTest extends TestCase
@@ -133,7 +138,8 @@ final class SomeTest extends TestCase
     {
         return $this->createMock(Event::class);
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -149,7 +155,10 @@ final class StubTest extends TestCase
         return $this->createStub(Event::class);
     }
 }"#;
-        assert_rule(&ChangeMockObjectReturnUnionToIntersection, source, r#"<?php
+        assert_rule(
+            &ChangeMockObjectReturnUnionToIntersection,
+            source,
+            r#"<?php
 final class StubTest extends TestCase
 {
     /**
@@ -159,7 +168,8 @@ final class StubTest extends TestCase
     {
         return $this->createStub(Event::class);
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]

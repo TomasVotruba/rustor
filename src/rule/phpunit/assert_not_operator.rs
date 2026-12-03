@@ -30,7 +30,11 @@ impl Rule for AssertNotOperator {
             let Some(Node::ExprBooleanNot(negation)) = arguments.first() else {
                 return;
             };
-            if !negation.expr.as_ref().is_some_and(|inner| movable(without_brackets(inner))) {
+            if !negation
+                .expr
+                .as_ref()
+                .is_some_and(|inner| movable(without_brackets(inner)))
+            {
                 return;
             }
             if call.set_arguments_with(|mut expressions| {

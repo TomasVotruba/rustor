@@ -141,7 +141,10 @@ fn callback_closure<'t, 'a>(expr: Option<&'t Node<'a>>) -> Option<&'t Node<'a>> 
     if argument.name.is_some() || argument.variadic_tkn.is_some() {
         return None;
     }
-    argument.expr.as_ref().filter(|expr| matches!(expr, Node::ExprClosure(_)))
+    argument
+        .expr
+        .as_ref()
+        .filter(|expr| matches!(expr, Node::ExprClosure(_)))
 }
 
 /// Whether every value return of the closure is `true` or `return throw`, at

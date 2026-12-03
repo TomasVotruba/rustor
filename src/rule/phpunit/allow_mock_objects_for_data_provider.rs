@@ -46,7 +46,10 @@ impl Rule for AllowMockObjectsForDataProvider {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
             return;
         }
         let arena = context.arena;
@@ -77,7 +80,10 @@ fn has_data_provider_test_with_expectless_mock(class: &StmtClass<'_>) -> bool {
             return false;
         };
         is_test_method(method)
-            && has_attribute(method.attr_groups.as_deref().unwrap_or_default(), DATA_PROVIDER_ATTRIBUTE)
+            && has_attribute(
+                method.attr_groups.as_deref().unwrap_or_default(),
+                DATA_PROVIDER_ATTRIBUTE,
+            )
             && has_method_call_without_expects(method_statements(method))
     })
 }
@@ -98,7 +104,12 @@ fn has_method_call_without_expects(statements: &[Node<'_>]) -> bool {
         if matches!(call.var, Some(Node::ExprMethodCall(_))) {
             return;
         }
-        if call.var.as_ref().and_then(variable_name).is_some_and(|name| stubs.contains(name)) {
+        if call
+            .var
+            .as_ref()
+            .and_then(variable_name)
+            .is_some_and(|name| stubs.contains(name))
+        {
             return;
         }
         found = true;
@@ -163,7 +174,10 @@ final class SomeClass extends TestCase
         $someMock->method('some')->willReturn(true);
     }
 }";
-        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, r"<?php
+        assert_rule(
+            &AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)),
+            source,
+            r"<?php
 
 namespace App\Tests;
 
@@ -182,7 +196,8 @@ final class SomeClass extends TestCase
         $someMock = $this->createMock(\stdClass::class);
         $someMock->method('some')->willReturn(true);
     }
-}");
+}",
+        );
     }
 
     #[test]
@@ -198,7 +213,11 @@ final class SkipWithExpects extends TestCase
         $someMock->expects($this->once())->method('some')->willReturn(true);
     }
 }";
-        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+        assert_rule(
+            &AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)),
+            source,
+            source,
+        );
     }
 
     #[test]
@@ -212,7 +231,11 @@ final class SkipWithoutDataProvider extends TestCase
         $someMock->method('some')->willReturn(true);
     }
 }";
-        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+        assert_rule(
+            &AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)),
+            source,
+            source,
+        );
     }
 
     #[test]
@@ -228,7 +251,11 @@ final class SkipStubOnly extends TestCase
         $someStub->method('count')->willReturn($value);
     }
 }";
-        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+        assert_rule(
+            &AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)),
+            source,
+            source,
+        );
     }
 
     #[test]
@@ -244,7 +271,11 @@ final class SkipDynamicMethodCall extends TestCase
         $sut->$method();
     }
 }";
-        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+        assert_rule(
+            &AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)),
+            source,
+            source,
+        );
     }
 
     #[test]
@@ -262,7 +293,11 @@ final class SkipFilled extends TestCase
         $someMock->method('some');
     }
 }";
-        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+        assert_rule(
+            &AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)),
+            source,
+            source,
+        );
     }
 
     #[test]
@@ -277,6 +312,10 @@ final class SkipPhp7 extends TestCase
         $someMock->method('some');
     }
 }";
-        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(7, 4)), source, source);
+        assert_rule(
+            &AllowMockObjectsForDataProvider::with_version(Version::new(7, 4)),
+            source,
+            source,
+        );
     }
 }

@@ -32,7 +32,10 @@ impl Rule for TestWithAnnotationToAttribute {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
             return;
         }
         each_test_method_mut(root, &mut |node| {
@@ -86,7 +89,11 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         return;
     };
     let trivia = tokens::whitespace(arena, &format!("\n{keyword_indentation}"));
-    match method.modifiers.as_deref_mut().and_then(|modifiers| modifiers.first_mut()) {
+    match method
+        .modifiers
+        .as_deref_mut()
+        .and_then(|modifiers| modifiers.first_mut())
+    {
         Some(modifier) => set_leading_trivia(arena, modifier, trivia),
         None => {
             if let Some(keyword) = method.function_tkn {
@@ -132,7 +139,11 @@ struct JsonReader<'s> {
 
 impl JsonReader<'_> {
     fn skip_whitespace(&mut self) {
-        while self.bytes.get(self.position).is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) {
+        while self
+            .bytes
+            .get(self.position)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+        {
             self.position += 1;
         }
     }
@@ -302,7 +313,11 @@ impl JsonReader<'_> {
             }
         }
         // a number runs into the next token only through a delimiter
-        if self.bytes.get(self.position).is_some_and(|byte| byte.is_ascii_alphanumeric()) {
+        if self
+            .bytes
+            .get(self.position)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        {
             return None;
         }
         std::str::from_utf8(&self.bytes[start..self.position]).ok()
@@ -524,7 +539,10 @@ final class InvalidJsonTest extends \PHPUnit\Framework\TestCase
 
     #[test]
     fn prints_json_like_go() {
-        assert_eq!(print_json(r#"[1.50, -0, "\u00e9", null]"#).as_deref(), Some("[1.5, 0, 'é', null]"));
+        assert_eq!(
+            print_json(r#"[1.50, -0, "\u00e9", null]"#).as_deref(),
+            Some("[1.5, 0, 'é', null]")
+        );
         assert_eq!(print_json("[1e5]"), None);
         assert_eq!(print_json("[1,]"), None);
         assert_eq!(print_json(r#"{"1": 2}"#), None);

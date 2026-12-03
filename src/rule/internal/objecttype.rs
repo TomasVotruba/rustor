@@ -201,8 +201,7 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
         Resolver {
             root,
             registry: registry.map(|registry| {
-                Box::new(move |name: &str, target: &str| registry.is_subtype_of(name, target))
-                    as SubtypeCheck<'r>
+                Box::new(move |name: &str, target: &str| registry.is_subtype_of(name, target)) as SubtypeCheck<'r>
             }),
             declarations,
             variables: RefCell::new(HashMap::new()),
@@ -635,12 +634,10 @@ fn declared_property_type<'t, 'a>(class_like: Option<&'t Node<'a>>, variable_nam
     for statement in class_like_statements(class_like) {
         match statement {
             Node::StmtPropertyList(list) => {
-                let declares = list.props.iter().flatten().any(
-                    |property| {
-                        matches!(property, Node::StmtProperty(declared)
+                let declares = list.props.iter().flatten().any(|property| {
+                    matches!(property, Node::StmtProperty(declared)
                             if variable_name_of(declared.var.as_ref()) == variable_name)
-                    },
-                );
+                });
                 if declares {
                     return list.r#type.as_ref();
                 }

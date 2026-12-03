@@ -113,7 +113,11 @@ fn callback_checked_class<'a>(arena: &'a Arena, expr: &Node<'a>) -> Option<Node<
             if variable_name(checked_argument.expr.as_ref())? != parameter_name {
                 return None;
             }
-            if !returned.expr.as_ref().is_some_and(|returned| is_constant(returned, "true")) {
+            if !returned
+                .expr
+                .as_ref()
+                .is_some_and(|returned| is_constant(returned, "true"))
+            {
                 return None;
             }
             class_argument.expr.as_ref().map(|class| clone(arena, class))

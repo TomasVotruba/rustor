@@ -35,16 +35,14 @@ impl Rule for RemoveSetMethodsMethodCall {
             return;
         }
         let classes = declared_methods(root);
-        replace(root, &mut |node| {
-            match change_of(node, &calls, &classes)? {
-                Change::Drop => match node {
-                    Node::ExprMethodCall(call) => call.var.take(),
-                    _ => None,
-                },
-                Change::Rename => {
-                    rename_call(arena, node, "onlyMethods");
-                    None
-                }
+        replace(root, &mut |node| match change_of(node, &calls, &classes)? {
+            Change::Drop => match node {
+                Node::ExprMethodCall(call) => call.var.take(),
+                _ => None,
+            },
+            Change::Rename => {
+                rename_call(arena, node, "onlyMethods");
+                None
             }
         });
     }
@@ -148,7 +146,6 @@ fn declares_methods(declared: &HashSet<String>, methods: &ExprArray<'_>) -> bool
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::RemoveSetMethodsMethodCall;
@@ -166,7 +163,10 @@ class SomeTest extends \PHPUnit\Framework\TestCase
             ->getMock();
     }
 }"#;
-        assert_rule(&RemoveSetMethodsMethodCall, source, r#"<?php
+        assert_rule(
+            &RemoveSetMethodsMethodCall,
+            source,
+            r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
     public function test()
@@ -174,7 +174,8 @@ class SomeTest extends \PHPUnit\Framework\TestCase
         $someMock = $this->getMockBuilder(SomeClass::class)
             ->getMock();
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -196,7 +197,10 @@ class SomeTest extends \PHPUnit\Framework\TestCase
             ->getMock();
     }
 }"#;
-        assert_rule(&RemoveSetMethodsMethodCall, source, r#"<?php
+        assert_rule(
+            &RemoveSetMethodsMethodCall,
+            source,
+            r#"<?php
 class SomeClass
 {
     public function run()
@@ -212,7 +216,8 @@ class SomeTest extends \PHPUnit\Framework\TestCase
             ->onlyMethods(['run'])
             ->getMock();
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -227,7 +232,10 @@ class SomeTest extends \PHPUnit\Framework\TestCase
             ->getMock();
     }
 }"#;
-        assert_rule(&RemoveSetMethodsMethodCall, source, r#"<?php
+        assert_rule(
+            &RemoveSetMethodsMethodCall,
+            source,
+            r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
     public function test()
@@ -236,7 +244,8 @@ class SomeTest extends \PHPUnit\Framework\TestCase
             ->setMethods(['run'])
             ->getMock();
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -260,7 +269,10 @@ class SomeTest extends \PHPUnit\Framework\TestCase
             ->getMock();
     }
 }"#;
-        assert_rule(&RemoveSetMethodsMethodCall, source, r#"<?php
+        assert_rule(
+            &RemoveSetMethodsMethodCall,
+            source,
+            r#"<?php
 /**
  * @method void magic()
  */
@@ -278,7 +290,8 @@ class SomeTest extends \PHPUnit\Framework\TestCase
             ->setMethods(['run', 'magic'])
             ->getMock();
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -292,7 +305,10 @@ class SomeTest extends \PHPUnit\Framework\TestCase
         $other = $this->getMockBuilder(SomeClass::class)->setMethods(...);
     }
 }"#;
-        assert_rule(&RemoveSetMethodsMethodCall, source, r#"<?php
+        assert_rule(
+            &RemoveSetMethodsMethodCall,
+            source,
+            r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
     public function test()
@@ -300,6 +316,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
         $someMock = $this->setMethods([]);
         $other = $this->getMockBuilder(SomeClass::class)->setMethods(...);
     }
-}"#);
+}"#,
+        );
     }
 }

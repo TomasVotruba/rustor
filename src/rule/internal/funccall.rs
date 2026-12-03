@@ -12,11 +12,7 @@ use super::tokens;
 ///
 /// The name matches unqualified or root-qualified, and without regard to
 /// case, as PHP resolves function names.
-pub fn named<'t, 'a>(
-    node: &'t Node<'a>,
-    name: &str,
-    argument_count: usize,
-) -> Option<&'t ExprFunctionCall<'a>> {
+pub fn named<'t, 'a>(node: &'t Node<'a>, name: &str, argument_count: usize) -> Option<&'t ExprFunctionCall<'a>> {
     let Node::ExprFunctionCall(call) = node else {
         return None;
     };
@@ -59,8 +55,7 @@ pub fn is_constant(expr: &Node<'_>, name: &str) -> bool {
     let Node::ExprConstFetch(const_fetch) = expr else {
         return false;
     };
-    single_name_part(const_fetch.r#const.as_ref())
-        .is_some_and(|part| text(part.value).eq_ignore_ascii_case(name))
+    single_name_part(const_fetch.r#const.as_ref()).is_some_and(|part| text(part.value).eq_ignore_ascii_case(name))
 }
 
 /// The text of a quoted string literal written without escapes or
@@ -74,10 +69,7 @@ pub fn plain_string<'a>(expr: &Node<'a>) -> Option<&'a str> {
     }
     let raw = text(literal.value);
     let bytes = raw.as_bytes();
-    if bytes.len() < 2
-        || bytes[0] != bytes[bytes.len() - 1]
-        || (bytes[0] != b'\'' && bytes[0] != b'"')
-    {
+    if bytes.len() < 2 || bytes[0] != bytes[bytes.len() - 1] || (bytes[0] != b'\'' && bytes[0] != b'"') {
         return None;
     }
     let inner = &raw[1..raw.len() - 1];

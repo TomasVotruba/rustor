@@ -129,7 +129,11 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>, rewrite: Rewrite) {
     }
     arguments.push(value);
     arguments.extend(old);
-    call.separator_tkns = Some(reprint_arguments(arena, &mut arguments, &mut call.close_parenthesis_tkn));
+    call.separator_tkns = Some(reprint_arguments(
+        arena,
+        &mut arguments,
+        &mut call.close_parenthesis_tkn,
+    ));
     call.args = Some(arguments);
 }
 
@@ -145,7 +149,10 @@ fn constraint_argument<'a>(mut argument: Node<'a>) -> Option<Node<'a>> {
 }
 
 fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
-    table.iter().find(|(candidate, _)| *candidate == key).map(|(_, value)| *value)
+    table
+        .iter()
+        .find(|(candidate, _)| *candidate == key)
+        .map(|(_, value)| *value)
 }
 
 #[cfg(test)]
@@ -166,9 +173,18 @@ mod tests {
                 "$this->assertThat('value', $this->equalTo('expectedValue'));",
                 "$this->assertEquals('expectedValue', 'value');",
             ),
-            ("$this->assertThat('value', $this->isTrue());", "$this->assertTrue('value');"),
-            ("$this->assertThat('name', $this->isType('string'));", "$this->assertIsString('name');"),
-            ("$this->assertThat($value, $this->isNull(), 'message');", "$this->assertNull($value, 'message');"),
+            (
+                "$this->assertThat('value', $this->isTrue());",
+                "$this->assertTrue('value');",
+            ),
+            (
+                "$this->assertThat('name', $this->isType('string'));",
+                "$this->assertIsString('name');",
+            ),
+            (
+                "$this->assertThat($value, $this->isNull(), 'message');",
+                "$this->assertNull($value, 'message');",
+            ),
             (
                 "$this->assertThat($value, $this->isType('mixed'));",
                 "$this->assertThat($value, $this->isType('mixed'));",

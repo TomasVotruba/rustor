@@ -112,7 +112,11 @@ fn decoration<'t, 'a>(
     if identifier_name(topmost.method.as_ref()).is_none_or(|name| name.eq_ignore_ascii_case("expects")) {
         return None;
     }
-    if !topmost.var.as_ref().is_some_and(|var| is_mock_object(var, method, class)) {
+    if !topmost
+        .var
+        .as_ref()
+        .is_some_and(|var| is_mock_object(var, method, class))
+    {
         return None;
     }
     let count = array

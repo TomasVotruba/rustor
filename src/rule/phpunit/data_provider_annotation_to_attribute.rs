@@ -98,7 +98,11 @@ mod tests {
     use super::DataProviderAnnotationToAttribute;
 
     fn check(source: &str, expected: &str) {
-        crate::testing::assert_rule(&DataProviderAnnotationToAttribute { php_version: None }, source, expected);
+        crate::testing::assert_rule(
+            &DataProviderAnnotationToAttribute { php_version: None },
+            source,
+            expected,
+        );
     }
 
     #[test]
@@ -436,5 +440,4 @@ class WithCommentBelow extends \PHPUnit\Framework\TestCase
 }"#,
         );
     }
-
 }

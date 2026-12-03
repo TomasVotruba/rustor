@@ -40,7 +40,8 @@ impl Rule for UseSpecificWithMethod {
                 let Node::ExprMethodCall(equal_to) = equal_to else {
                     continue;
                 };
-                let Some(Node::Argument(inner)) = equal_to.args.take().and_then(|inner| inner.into_iter().next()) else {
+                let Some(Node::Argument(inner)) = equal_to.args.take().and_then(|inner| inner.into_iter().next())
+                else {
                     continue;
                 };
                 let mut value = inner.expr.take();

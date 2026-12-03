@@ -232,7 +232,11 @@ mod tests {
     const HEADER: &str = "<?php use PHPUnit\\Framework\\MockObject\\MockObject;\nuse PHPUnit\\Framework\\TestCase;\n\n";
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&SingleMockPropertyType, &format!("{HEADER}{source}"), &format!("{HEADER}{expected}"));
+        assert_rule(
+            &SingleMockPropertyType,
+            &format!("{HEADER}{source}"),
+            &format!("{HEADER}{expected}"),
+        );
     }
 
     #[test]

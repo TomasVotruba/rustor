@@ -253,7 +253,10 @@ fn name_length(bytes: &[u8]) -> usize {
 fn identifier_length(bytes: &[u8]) -> usize {
     match bytes.first() {
         Some(byte) if byte.is_ascii_alphabetic() || *byte == b'_' => {
-            1 + bytes[1..].iter().take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_').count()
+            1 + bytes[1..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
+                .count()
         }
         _ => 0,
     }
@@ -262,7 +265,12 @@ fn identifier_length(bytes: &[u8]) -> usize {
 /// Length of the `-?[0-9]+(\.[0-9]+)?` match at the start, 0 when there is none.
 fn number_length(bytes: &[u8]) -> usize {
     let sign = usize::from(bytes.first() == Some(&b'-'));
-    let digits = |from: usize| bytes[from.min(bytes.len())..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let digits = |from: usize| {
+        bytes[from.min(bytes.len())..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count()
+    };
     let integer = digits(sign);
     if integer == 0 {
         return 0;
@@ -412,7 +420,11 @@ impl ValueReader<'_> {
         if number > 0 {
             self.position += number;
             let number = &rest[..number];
-            let kind = if number.contains('.') { Kind::Float } else { Kind::Integer };
+            let kind = if number.contains('.') {
+                Kind::Float
+            } else {
+                Kind::Integer
+            };
             return Some(Value::new(kind, number));
         }
         let word = word_length(rest.as_bytes());
@@ -454,11 +466,7 @@ impl ValueReader<'_> {
 /// Drops the `[ \t]*\*` that opens each line of a string spanning lines.
 fn strip_star_prefixes(text: &str) -> String {
     text.split('\n')
-        .map(|line| {
-            line.trim_start_matches([' ', '\t'])
-                .strip_prefix('*')
-                .unwrap_or(line)
-        })
+        .map(|line| line.trim_start_matches([' ', '\t']).strip_prefix('*').unwrap_or(line))
         .collect::<std::vec::Vec<_>>()
         .join("\n")
 }
@@ -626,7 +634,12 @@ fn indentation(node: &Node<'_>) -> String {
     let Some(leading) = leading_token(node) else {
         return String::new();
     };
-    let trivia: String = leading.free_floating.unwrap_or_default().iter().map(|each| text(each.value)).collect();
+    let trivia: String = leading
+        .free_floating
+        .unwrap_or_default()
+        .iter()
+        .map(|each| text(each.value))
+        .collect();
     let Some((_, indent)) = trivia.rsplit_once('\n') else {
         return String::new();
     };
@@ -683,7 +696,10 @@ mod tests {
         let config = Config {
             version: Some(Version::new(8, 3)),
         };
-        let mut root = parse_php(&arena, source.as_bytes(), config).expect("version").root.expect("root");
+        let mut root = parse_php(&arena, source.as_bytes(), config)
+            .expect("version")
+            .root
+            .expect("root");
         super::super::nodewalk::inspect_mut(&mut root, &mut |node| {
             if matches!(node, Node::StmtClassMethod(_)) {
                 assert!(doc_comment(node).is_some());

@@ -71,7 +71,10 @@ impl Rule for BareCreateMockAssignToDirectUse {
                     true
                 });
                 rewrite_statements(body, &mut |statements| {
-                    if statements.iter().any(|statement| plan.removed.contains(&statement_key(statement))) {
+                    if statements
+                        .iter()
+                        .any(|statement| plan.removed.contains(&statement_key(statement)))
+                    {
                         remove_statements(arena, statements, &mut |statement| {
                             plan.removed.contains(&statement_key(statement))
                         });
@@ -137,12 +140,24 @@ fn plan_class<'a>(arena: &'a Arena, class: &StmtClass<'a>, abstract_classes: &Ha
         let Some(body @ Node::StmtStmtList(list)) = &method.stmt else {
             continue;
         };
-        plan_list(arena, list.stmts.as_deref().unwrap_or_default(), body, abstract_classes, &mut plan);
+        plan_list(
+            arena,
+            list.stmts.as_deref().unwrap_or_default(),
+            body,
+            abstract_classes,
+            &mut plan,
+        );
         inspect(body, &mut |node| match node {
             Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) | Node::StmtFunction(_) => false,
             Node::StmtForeach(foreach) => {
                 if let Some(Node::StmtStmtList(list)) = &foreach.stmt {
-                    plan_list(arena, list.stmts.as_deref().unwrap_or_default(), body, abstract_classes, &mut plan);
+                    plan_list(
+                        arena,
+                        list.stmts.as_deref().unwrap_or_default(),
+                        body,
+                        abstract_classes,
+                        &mut plan,
+                    );
                 }
                 true
             }
@@ -230,7 +245,10 @@ fn class_constant<'a>(expr: &Node<'a>) -> Option<&'a str> {
         return None;
     }
     let class = fetch.class.as_ref()?;
-    if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)) {
+    if !matches!(
+        class,
+        Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+    ) {
         return None;
     }
     let resolved = resolved_name(class)?;
@@ -307,16 +325,19 @@ fn is_test_case_call(receiver: Option<&Node<'_>>, method: Option<&Node<'_>>) -> 
 }
 
 fn argument_named<'t, 'a>(arguments: Option<&'t [Node<'a>]>, name: &str) -> Option<&'t Argument<'a>> {
-    arguments.unwrap_or_default().iter().find_map(|argument| match argument {
-        Node::Argument(argument)
-            if argument.variadic_tkn.is_none()
-                && argument.ampersand_tkn.is_none()
-                && argument.expr.as_ref().and_then(variable_name) == Some(name) =>
-        {
-            Some(&**argument)
-        }
-        _ => None,
-    })
+    arguments
+        .unwrap_or_default()
+        .iter()
+        .find_map(|argument| match argument {
+            Node::Argument(argument)
+                if argument.variadic_tkn.is_none()
+                    && argument.ampersand_tkn.is_none()
+                    && argument.expr.as_ref().and_then(variable_name) == Some(name) =>
+            {
+                Some(&**argument)
+            }
+            _ => None,
+        })
 }
 
 /// Counts every mention of the variable, nested closures included.
@@ -349,7 +370,10 @@ final class SomeTest extends TestCase
         $this->useMock($someMock);
     }
 }";
-        assert_rule(&BareCreateMockAssignToDirectUse, source, r"<?php
+        assert_rule(
+            &BareCreateMockAssignToDirectUse,
+            source,
+            r"<?php
 use PHPUnit\Framework\TestCase;
 
 final class SomeTest extends TestCase
@@ -358,7 +382,8 @@ final class SomeTest extends TestCase
     {
         $this->useMock($this->createMock(AnotherClass::class));
     }
-}");
+}",
+        );
     }
 
     #[test]
@@ -372,14 +397,18 @@ final class SomeTest extends TestCase
         $anotherClass = new AnotherClass(1, 2, 3, $someMock);
     }
 }";
-        assert_rule(&BareCreateMockAssignToDirectUse, source, r"<?php
+        assert_rule(
+            &BareCreateMockAssignToDirectUse,
+            source,
+            r"<?php
 final class SomeTest extends TestCase
 {
     public function test()
     {
         $anotherClass = new AnotherClass(1, 2, 3, $this->createMock(AnotherClass::class));
     }
-}");
+}",
+        );
     }
 
     #[test]

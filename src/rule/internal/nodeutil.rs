@@ -10,7 +10,7 @@ use super::nodewalk::{leading_token, set_leading_trivia};
 use super::tokens::{self, Trivia};
 
 /// Text of node or token bytes, empty when they are not UTF-8.
-pub fn text<'a>(bytes: Option<&'a [u8]>) -> &'a str {
+pub fn text(bytes: Option<&[u8]>) -> &str {
     std::str::from_utf8(bytes.unwrap_or_default()).unwrap_or_default()
 }
 
@@ -93,7 +93,11 @@ pub fn attributes<'t, 'a>(attribute_groups: &'t [Node<'a>], class_name: &str) ->
                 continue;
             };
             let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
-            if resolved.strip_prefix('\\').unwrap_or(resolved).eq_ignore_ascii_case(class_name) {
+            if resolved
+                .strip_prefix('\\')
+                .unwrap_or(resolved)
+                .eq_ignore_ascii_case(class_name)
+            {
                 found.push(&**attribute);
             }
         }

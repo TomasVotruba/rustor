@@ -214,7 +214,10 @@ final class SomeFileTest extends TestCase
     {
     }
 }";
-        assert_rule(&AddParamTypeFromDepends, source, r"<?php
+        assert_rule(
+            &AddParamTypeFromDepends,
+            source,
+            r"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddParamTypeFromDependsRector\Fixture;
 
@@ -233,7 +236,8 @@ final class SomeFileTest extends TestCase
     public function testWithDepends(\stdClass $value)
     {
     }
-}");
+}",
+        );
     }
 
     #[test]
@@ -258,7 +262,10 @@ final class DependsWithBrackets extends TestCase
     {
     }
 }";
-        assert_rule(&AddParamTypeFromDepends, source, r"<?php
+        assert_rule(
+            &AddParamTypeFromDepends,
+            source,
+            r"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddParamTypeFromDependsRector\Fixture;
 
@@ -277,7 +284,8 @@ final class DependsWithBrackets extends TestCase
     public function testWithDepends(\stdClass $value)
     {
     }
-}");
+}",
+        );
     }
 
     #[test]
@@ -301,7 +309,10 @@ final class SomeFileTest extends TestCase
     {
     }
 }";
-        assert_rule(&AddParamTypeFromDepends, source, r"<?php
+        assert_rule(
+            &AddParamTypeFromDepends,
+            source,
+            r"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddParamTypeFromDependsRector\Fixture;
 
@@ -319,7 +330,8 @@ final class SomeFileTest extends TestCase
     public function testWithDepends(\stdClass $value)
     {
     }
-}");
+}",
+        );
     }
 
     #[test]
