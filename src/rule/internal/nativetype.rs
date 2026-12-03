@@ -1,0 +1,634 @@
+//! Resolves the native type of an expression when its syntax alone proves it:
+//! a literal, a cast, a comparison, a call to a native function with a fixed
+//! return type, arithmetic over such operands, a concatenation, a `new`, a
+//! typed parameter (a class type counts as an object), or a local first
+//! assigned by a top-level statement that every write keeps at its type. A
+//! local reassigned to another type keeps the type of its last top-level
+//! assignment until the next write.
+//!
+//! A variable counts only when nothing can retype it behind the parser's back:
+//! no by-reference passing, list or foreach target, unset, global/static,
+//! variable-variable, compact/extract, eval or include.
+
+use std::collections::HashMap;
+
+use php_parser::ast::{ExprFunctionCall, ExprVariable, Node, Parameter, StmtClass};
+
+use super::boolexpr;
+use super::funccall;
+use super::nodeutil::{identifier_name, text};
+use super::nodewalk::inspect;
+
+mod scope;
+
+/// A native type the resolver can prove.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Unknown,
+    Bool,
+    Int,
+    Float,
+    Array,
+    String,
+    Object,
+}
+
+impl Kind {
+    /// Whether the kind is int or float.
+    pub fn is_number(self) -> bool {
+        self == Kind::Int || self == Kind::Float
+    }
+}
+
+/// Native functions, lowercased, that always return int.
+const INT_FUNCTIONS: &[&str] = &["count", "sizeof", "strlen", "intval", "ord"];
+
+/// Native functions, lowercased, that take every argument by value, so passing
+/// a variable to one cannot retype it.
+const BY_VALUE_FUNCTIONS: &[&str] = &[
+    "count",
+    "sizeof",
+    "strlen",
+    "intval",
+    "ord",
+    "abs",
+    "max",
+    "min",
+    "round",
+    "floor",
+    "ceil",
+    "sprintf",
+    "printf",
+    "var_dump",
+    "implode",
+    "explode",
+    "in_array",
+    "array_key_exists",
+    "array_keys",
+    "array_values",
+    "array_merge",
+    "json_encode",
+    "number_format",
+    "str_repeat",
+    "is_array",
+    "is_bool",
+    "is_int",
+    "is_float",
+    "is_string",
+    "is_numeric",
+    "is_null",
+    "is_object",
+    "is_scalar",
+    "setcookie",
+    "setrawcookie",
+    "method_exists",
+    "property_exists",
+    "filter_var",
+    "json_decode",
+    "array_filter",
+    "mb_strrpos",
+];
+
+/// Answers the kind of expressions inside one tree. Nodes are matched by
+/// identity, so the tree must not change while the resolver is in use.
+#[derive(Default)]
+pub struct Resolver<'t, 'a> {
+    scopes: Vec<Scope<'t, 'a>>,
+    /// The scope index of each variable inside an analysed body
+    variable_scopes: HashMap<usize, usize>,
+    method_calls: HashMap<usize, Kind>,
+    /// The `$this->name()` calls declaring `?T`
+    nullable_method_calls: HashMap<usize, Kind>,
+    /// The kind of a read that follows a top-level assignment
+    flow_kinds: HashMap<usize, Kind>,
+}
+
+#[derive(Default)]
+struct Scope<'t, 'a> {
+    kinds: HashMap<String, Kind>,
+    /// Per local, the offset its seed assignment ends at
+    defined_from: HashMap<String, i32>,
+    /// The variables that are either null or of a kind: a nullable parameter
+    /// never written, or a local written only by its seed
+    nullable: HashMap<String, Kind>,
+    /// The seed value of each local written only by its seed
+    values: HashMap<String, &'t Node<'a>>,
+}
+
+impl<'t, 'a> Resolver<'t, 'a> {
+    /// Analyses every function, method, closure and arrow function of the tree.
+    pub fn new(root: &'t Node<'a>) -> Self {
+        Self::build(root, None)
+    }
+
+    /// Like [`Resolver::new`], reading a variable passed to a method or static
+    /// call that by_value_call approves as not written by that call. The call
+    /// node is handed over as it sits in the tree.
+    pub fn with_by_value_calls(root: &'t Node<'a>, by_value_call: &dyn Fn(&Node<'a>) -> bool) -> Self {
+        Self::build(root, Some(by_value_call))
+    }
+
+    fn build(root: &'t Node<'a>, by_value_call: Option<&dyn Fn(&Node<'a>) -> bool>) -> Self {
+        let mut resolver = Resolver::default();
+        inspect(root, &mut |node| {
+            match node {
+                Node::StmtClass(class) => resolver.analyse_class(class),
+                Node::StmtFunction(function) => {
+                    resolver.analyse(slice(&function.params), slice(&function.stmts), by_value_call)
+                }
+                Node::StmtClassMethod(method) => {
+                    if let Some(Node::StmtStmtList(body)) = &method.stmt {
+                        resolver.analyse(slice(&method.params), slice(&body.stmts), by_value_call);
+                    }
+                }
+                Node::ExprClosure(closure) => {
+                    resolver.analyse(slice(&closure.params), slice(&closure.stmts), by_value_call)
+                }
+                Node::ExprArrowFunction(function) => {
+                    let body = function.expr.as_slice();
+                    resolver.analyse(slice(&function.params), body, by_value_call);
+                }
+                _ => {}
+            }
+            true
+        });
+        resolver
+    }
+
+    /// The native type an expression provably has, or [`Kind::Unknown`].
+    pub fn kind(&self, expr: &Node<'_>) -> Kind {
+        match expr {
+            Node::ExprBrackets(brackets) => return self.kind_of(brackets.expr.as_ref()),
+            Node::ScalarLnumber(number) => {
+                return if parses_as_int(text(number.value)) {
+                    Kind::Int
+                } else {
+                    Kind::Unknown
+                };
+            }
+            Node::ScalarDnumber(_) | Node::ExprCastDouble(_) => return Kind::Float,
+            Node::ExprCastInt(_) => return Kind::Int,
+            Node::ExprCastArray(_) | Node::ExprArray(_) => return Kind::Array,
+            Node::ScalarString(_)
+            | Node::ScalarEncapsed(_)
+            | Node::ScalarHeredoc(_)
+            | Node::ExprCastString(_)
+            | Node::ExprBinaryConcat(_) => return Kind::String,
+            Node::ExprNew(_) | Node::ExprClone(_) | Node::ExprCastObject(_) => return Kind::Object,
+            Node::ExprVariable(variable) => {
+                let variable: &ExprVariable<'_> = variable;
+                if let Some(&kind) = self.flow_kinds.get(&address(variable)) {
+                    return kind;
+                }
+                let Some(&index) = self.variable_scopes.get(&address(variable)) else {
+                    return Kind::Unknown;
+                };
+                let scope = &self.scopes[index];
+                let name = variable_name(variable);
+                if read_before_seed(scope, name, variable) {
+                    return Kind::Unknown;
+                }
+                return scope.kinds.get(name).copied().unwrap_or_default();
+            }
+            Node::ExprUnaryMinus(minus) => return number_only(self.kind_of(minus.expr.as_ref())),
+            Node::ExprUnaryPlus(plus) => return number_only(self.kind_of(plus.expr.as_ref())),
+            Node::ExprBinaryPlus(binary) => {
+                return arithmetic(self.kind_of(binary.left.as_ref()), self.kind_of(binary.right.as_ref()));
+            }
+            Node::ExprBinaryMinus(binary) => {
+                return arithmetic(self.kind_of(binary.left.as_ref()), self.kind_of(binary.right.as_ref()));
+            }
+            Node::ExprBinaryMul(binary) => {
+                return arithmetic(self.kind_of(binary.left.as_ref()), self.kind_of(binary.right.as_ref()));
+            }
+            Node::ExprBinaryDiv(binary) => {
+                let right = binary.right.as_ref();
+                return division(self.kind_of(binary.left.as_ref()), self.kind_of(right), right);
+            }
+            Node::ExprBinaryMod(binary) => {
+                let numbers =
+                    self.kind_of(binary.left.as_ref()).is_number() && self.kind_of(binary.right.as_ref()).is_number();
+                return if numbers { Kind::Int } else { Kind::Unknown };
+            }
+            Node::ExprMethodCall(call) => {
+                if let Some(&kind) = self.method_calls.get(&address(&**call)) {
+                    return kind;
+                }
+            }
+            Node::ExprFunctionCall(call) if is_function_call(call, INT_FUNCTIONS) => return Kind::Int,
+            _ => {}
+        }
+        if boolexpr::is_bool(expr) {
+            Kind::Bool
+        } else {
+            Kind::Unknown
+        }
+    }
+
+    /// The kind a variable holds whenever it is not null, for a parameter
+    /// declared nullable and never written, or a local written only by a seed
+    /// calling a `$this` method that declares a nullable return; else Unknown.
+    pub fn nullable_kind(&self, expr: &Node<'_>) -> Kind {
+        self.read_scope(expr)
+            .and_then(|(scope, name)| scope.nullable.get(name).copied())
+            .unwrap_or_default()
+    }
+
+    /// The value a local holds when the only write to it is its seed, a
+    /// top-level assignment that ran before this read.
+    pub fn value(&self, expr: &Node<'_>) -> Option<&'t Node<'a>> {
+        self.read_scope(expr)
+            .and_then(|(scope, name)| scope.values.get(name).copied())
+    }
+
+    fn kind_of(&self, expr: Option<&Node<'_>>) -> Kind {
+        expr.map(|expr| self.kind(expr)).unwrap_or_default()
+    }
+
+    /// The scope of a variable read, unless it reads a local before its seed
+    /// assignment ran.
+    fn read_scope<'s, 'e>(&'s self, mut expr: &'e Node<'_>) -> Option<(&'s Scope<'t, 'a>, &'e str)> {
+        while let Node::ExprBrackets(brackets) = expr {
+            expr = brackets.expr.as_ref()?;
+        }
+        let Node::ExprVariable(variable) = expr else {
+            return None;
+        };
+        let variable: &'e ExprVariable<'_> = variable;
+        let scope = &self.scopes[*self.variable_scopes.get(&address(variable))?];
+        let name = variable_name(variable);
+        if read_before_seed(scope, name, variable) {
+            return None;
+        }
+        Some((scope, name))
+    }
+}
+
+fn read_before_seed(scope: &Scope<'_, '_>, name: &str, variable: &ExprVariable<'_>) -> bool {
+    scope
+        .defined_from
+        .get(name)
+        .is_some_and(|&end| variable.position.is_none_or(|position| position.start_pos < end))
+}
+
+/// Whether an expression is the given int literal, written plainly in decimal.
+pub fn is_int_literal(expr: &Node<'_>, value: &str) -> bool {
+    matches!(expr, Node::ScalarLnumber(number) if text(number.value) == value)
+}
+
+/// Whether an int literal fits a 64-bit int, as Go's `strconv.ParseInt` with
+/// base 0 reads it once the digit separators are gone.
+fn parses_as_int(literal: &str) -> bool {
+    let literal = literal.replace('_', "");
+    let lower = literal.to_ascii_lowercase();
+    let (digits, radix) = if let Some(rest) = lower.strip_prefix("0x") {
+        (rest, 16)
+    } else if let Some(rest) = lower.strip_prefix("0b") {
+        (rest, 2)
+    } else if let Some(rest) = lower.strip_prefix("0o") {
+        (rest, 8)
+    } else if lower.len() > 1
+        && let Some(rest) = lower.strip_prefix('0')
+    {
+        (rest, 8)
+    } else {
+        (lower.as_str(), 10)
+    };
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && i64::from_str_radix(digits, radix).is_ok()
+}
+
+fn number_only(kind: Kind) -> Kind {
+    if kind.is_number() { kind } else { Kind::Unknown }
+}
+
+/// Types `+`, `-` and `*`. An int overflow turns into a huge float, never a
+/// signed zero, so treating it as int changes no rewrite these rules make.
+fn arithmetic(left: Kind, right: Kind) -> Kind {
+    if !left.is_number() || !right.is_number() {
+        return Kind::Unknown;
+    }
+    if left == Kind::Int && right == Kind::Int {
+        Kind::Int
+    } else {
+        Kind::Float
+    }
+}
+
+/// Types `/`: a float operand makes a float, an int divided by literal one
+/// stays an int, any other int division may yield either.
+fn division(left: Kind, right: Kind, divisor: Option<&Node<'_>>) -> Kind {
+    if !left.is_number() || !right.is_number() {
+        return Kind::Unknown;
+    }
+    if left == Kind::Float || right == Kind::Float {
+        return Kind::Float;
+    }
+    if divisor.is_some_and(|divisor| is_int_literal(divisor, "1")) {
+        return Kind::Int;
+    }
+    Kind::Unknown
+}
+
+fn is_function_call(call: &ExprFunctionCall<'_>, names: &[&str]) -> bool {
+    let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
+        return false;
+    };
+    let name = text(part.value).to_ascii_lowercase();
+    names.contains(&name.as_str()) && !is_first_class_callable(slice(&call.args))
+}
+
+fn is_first_class_callable(arguments: &[Node<'_>]) -> bool {
+    arguments.iter().any(|argument| {
+        matches!(argument, Node::Argument(argument) if argument.variadic_tkn.is_some() && argument.expr.is_none())
+    })
+}
+
+fn variable_name<'a>(variable: &ExprVariable<'a>) -> &'a str {
+    identifier_name(variable.name.as_ref()).unwrap_or_default()
+}
+
+fn address<T>(node: &T) -> usize {
+    node as *const T as usize
+}
+
+fn slice<'t, 'a>(nodes: &'t Option<php_parser::ast::Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
+    nodes.as_deref().unwrap_or_default()
+}
+
+/// The variable a chain of array dims and property fetches starts from.
+fn root_variable<'t, 'a>(mut expr: &'t Node<'a>) -> Option<&'t ExprVariable<'a>> {
+    loop {
+        expr = match expr {
+            Node::ExprVariable(variable) => return (!variable_name(variable).is_empty()).then_some(&**variable),
+            Node::ExprArrayDimFetch(fetch) => fetch.var.as_ref()?,
+            Node::ExprPropertyFetch(fetch) => fetch.var.as_ref()?,
+            Node::ExprNullsafePropertyFetch(fetch) => fetch.var.as_ref()?,
+            _ => return None,
+        };
+    }
+}
+
+fn is_null_default(parameter: &Parameter<'_>) -> bool {
+    parameter
+        .default_value
+        .as_ref()
+        .is_some_and(|value| funccall::is_constant(value, "null"))
+}
+
+fn parameter_variable<'a>(parameter: &Parameter<'a>) -> Option<&'a str> {
+    if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+        return None;
+    }
+    match &parameter.var {
+        Some(Node::ExprVariable(variable)) => Some(variable_name(variable)),
+        _ => None,
+    }
+}
+
+/// The kind a parameter's declared type guarantees.
+fn parameter_kind<'a>(parameter: &Parameter<'a>) -> Option<(&'a str, Kind)> {
+    // a null default makes the type implicitly nullable
+    if is_null_default(parameter) {
+        return None;
+    }
+    let name = parameter_variable(parameter)?;
+    let kind = type_kind(parameter.r#type.as_ref());
+    (kind != Kind::Unknown).then_some((name, kind))
+}
+
+/// The kind a parameter declared nullable holds whenever it is not null:
+/// `?T`, `T|null` or `T $name = null`.
+fn nullable_parameter_kind<'a>(parameter: &Parameter<'a>) -> Option<(&'a str, Kind)> {
+    let name = parameter_variable(parameter)?;
+    let mut kind = nullable_type_kind(parameter.r#type.as_ref());
+    if kind == Kind::Unknown && is_null_default(parameter) {
+        kind = type_kind(parameter.r#type.as_ref());
+    }
+    (kind != Kind::Unknown).then_some((name, kind))
+}
+
+/// Maps a `?T` or `T|null` type to the kind of T.
+fn nullable_type_kind(type_node: Option<&Node<'_>>) -> Kind {
+    match type_node {
+        Some(Node::Nullable(nullable)) => type_kind(nullable.expr.as_ref()),
+        Some(Node::Union(union)) => match slice(&union.types) {
+            [first, second] if is_null_type(first) => type_kind(Some(second)),
+            [first, second] if is_null_type(second) => type_kind(Some(first)),
+            _ => Kind::Unknown,
+        },
+        _ => Kind::Unknown,
+    }
+}
+
+fn is_null_type(type_node: &Node<'_>) -> bool {
+    match type_node {
+        Node::Identifier(identifier) => text(identifier.value).eq_ignore_ascii_case("null"),
+        Node::Name(name) => {
+            matches!(slice(&name.parts), [Node::NamePart(part)] if text(part.value).eq_ignore_ascii_case("null"))
+        }
+        _ => false,
+    }
+}
+
+/// Maps a declared type to its kind; a class name, `self` or `static` is an
+/// object.
+fn type_kind(type_node: Option<&Node<'_>>) -> Kind {
+    let type_name = match type_node {
+        Some(Node::Identifier(identifier)) => text(identifier.value),
+        Some(Node::Name(name)) => match slice(&name.parts) {
+            [Node::NamePart(part)] => text(part.value),
+            [_] => "",
+            _ => return Kind::Object,
+        },
+        Some(Node::NameFullyQualified(_) | Node::NameRelative(_)) => return Kind::Object,
+        _ => "",
+    };
+    if type_name.is_empty() {
+        return Kind::Unknown;
+    }
+    match type_name.to_ascii_lowercase().as_str() {
+        "bool" | "true" | "false" => Kind::Bool,
+        "int" => Kind::Int,
+        "float" => Kind::Float,
+        "array" => Kind::Array,
+        "string" => Kind::String,
+        "object" => Kind::Object,
+        // pseudo-types, and scalar names PHP reads as a class one may mean otherwise
+        "iterable" | "callable" | "mixed" | "null" | "void" | "never" | "boolean" | "integer" | "double"
+        | "resource" => Kind::Unknown,
+        _ => Kind::Object,
+    }
+}
+
+impl<'t, 'a> Resolver<'t, 'a> {
+    /// Types the `$this->name()` calls of a class's methods that reach one of
+    /// its own methods declaring a bool, int, float, array, string or object
+    /// return. An override must return a subtype, so the kind holds whichever
+    /// class runs it. Closures are skipped: they may be rebound to another
+    /// `$this`.
+    fn analyse_class(&mut self, class: &'t StmtClass<'a>) {
+        let mut kinds = HashMap::new();
+        let mut nullable_kinds = HashMap::new();
+        for statement in slice(&class.stmts) {
+            if let Node::StmtClassMethod(method) = statement
+                && let Some(name) = identifier_name(method.name.as_ref())
+            {
+                let kind = type_kind(method.return_type.as_ref());
+                if kind != Kind::Unknown {
+                    kinds.insert(name.to_ascii_lowercase(), kind);
+                }
+                let kind = nullable_type_kind(method.return_type.as_ref());
+                if kind != Kind::Unknown {
+                    nullable_kinds.insert(name.to_ascii_lowercase(), kind);
+                }
+            }
+        }
+        if kinds.is_empty() && nullable_kinds.is_empty() {
+            return;
+        }
+
+        for statement in slice(&class.stmts) {
+            let Node::StmtClassMethod(method) = statement else {
+                continue;
+            };
+            let Some(body) = &method.stmt else {
+                continue;
+            };
+            inspect(body, &mut |node| match node {
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) | Node::StmtFunction(_) => false,
+                Node::ExprMethodCall(call) => {
+                    if let Some(kind) = this_call_kind(call, &kinds) {
+                        self.method_calls.insert(address(&**call), kind);
+                    }
+                    if let Some(kind) = this_call_kind(call, &nullable_kinds) {
+                        self.nullable_method_calls.insert(address(&**call), kind);
+                    }
+                    true
+                }
+                _ => true,
+            });
+        }
+    }
+}
+
+fn this_call_kind(call: &php_parser::ast::ExprMethodCall<'_>, kinds: &HashMap<String, Kind>) -> Option<Kind> {
+    let Some(Node::ExprVariable(variable)) = &call.var else {
+        return None;
+    };
+    if variable_name(variable) != "$this" {
+        return None;
+    }
+    let name = identifier_name(call.method.as_ref())?;
+    // a first-class callable `$this->name(...)` yields a Closure
+    if is_first_class_callable(slice(&call.args)) {
+        return None;
+    }
+    kinds.get(&name.to_ascii_lowercase()).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::ast::Node;
+
+    use super::{Kind, Resolver};
+    use crate::rule::internal::nodewalk::inspect;
+    use crate::testing::with_root;
+
+    fn returned_kind(source: &str, by_value: bool) -> Kind {
+        with_root(source, |_, root| {
+            let root: &Node<'_> = root;
+            let mut returned = None;
+            inspect(root, &mut |node| {
+                if let Node::StmtReturn(statement) = node {
+                    returned = statement.expr.as_ref();
+                }
+                true
+            });
+            let returned = returned.expect("return expression");
+            if by_value {
+                Resolver::with_by_value_calls(root, &|_| true).kind(returned)
+            } else {
+                Resolver::new(root).kind(returned)
+            }
+        })
+    }
+
+    #[test]
+    fn new_resolver_with_by_value_calls() {
+        let source = "<?php\nfunction run() {\n    $count = 1;\n    $checker->check($count);\n    return $count;\n}\n";
+        assert_eq!(
+            returned_kind(source, false),
+            Kind::Unknown,
+            "a call that may take a reference"
+        );
+        assert_eq!(returned_kind(source, true), Kind::Int, "a by-value call");
+    }
+
+    #[test]
+    fn array_literal_argument_keeps_kind() {
+        let cases = [
+            (
+                "<?php\nfunction run() {\n    $count = 1;\n    $checker->check([1, $count]);\n    return $count;\n}\n",
+                Kind::Int,
+            ),
+            (
+                "<?php\nfunction run() {\n    $count = 1;\n    $checker->check([1, &$count]);\n    return $count;\n}\n",
+                Kind::Unknown,
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(returned_kind(source, false), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn resolves_kinds_of_returned_expressions() {
+        let cases = [
+            ("<?php\nfunction run(int $a) {\n    return $a;\n}\n", Kind::Int),
+            (
+                "<?php\nfunction run(int $a = null) {\n    return $a;\n}\n",
+                Kind::Unknown,
+            ),
+            ("<?php\nfunction run(Foo $a) {\n    return $a;\n}\n", Kind::Object),
+            (
+                "<?php\nfunction run(int $a) {\n    $a = 'x';\n    return $a;\n}\n",
+                Kind::String,
+            ),
+            (
+                "<?php\nfunction run() {\n    $a = 1;\n    $a += 1.5;\n    return $a;\n}\n",
+                Kind::Unknown,
+            ),
+            (
+                "<?php\nfunction run() {\n    $a = 1;\n    $a = 'x';\n    return $a;\n}\n",
+                Kind::String,
+            ),
+            (
+                "<?php\nfunction run() {\n    $a = 1;\n    foo($a);\n    return $a;\n}\n",
+                Kind::Unknown,
+            ),
+            (
+                "<?php\nfunction run() {\n    $a = 1;\n    count($a);\n    return $a / 1;\n}\n",
+                Kind::Int,
+            ),
+            (
+                "<?php\nfunction run() {\n    return 0x7FFFFFFFFFFFFFFF;\n}\n",
+                Kind::Int,
+            ),
+            (
+                "<?php\nfunction run() {\n    return 9223372036854775808;\n}\n",
+                Kind::Float,
+            ),
+            ("<?php\nfunction run() {\n    return 0b1_01;\n}\n", Kind::Int),
+            (
+                "<?php\nclass A {\n    function a(): array {}\n    function b() {\n        return $this->a();\n    }\n}\n",
+                Kind::Array,
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(returned_kind(source, false), expected, "{source}");
+        }
+    }
+}

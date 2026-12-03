@@ -13,6 +13,7 @@ pub mod literalvalue;
 pub mod localcallee;
 pub mod localobject;
 pub mod methodparam;
+pub mod nativetype;
 pub mod nodeutil;
 pub mod nodewalk;
 pub mod paramremove;
