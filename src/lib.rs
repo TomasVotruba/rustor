@@ -1,5 +1,6 @@
 //! Rustor fixes PHP code: a Rust port of reco on php-parser-in-rust.
 
+pub mod classsignature;
 pub mod cli;
 pub mod rector;
 pub mod registry;

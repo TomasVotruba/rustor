@@ -1,0 +1,824 @@
+//! Records project-wide what a class declares about itself - its parent and
+//! method signatures - as a snapshot that does not hold on to the AST. Names
+//! are compared lowercased, the way PHP compares class and method names.
+
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtInterface};
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+
+use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodewalk::inspect;
+
+/// Which kind of constant value a literal holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LiteralKind {
+    /// A value whose exact identity the collector cannot tell.
+    #[default]
+    NotLiteral,
+    Int,
+    String,
+    Bool,
+    Null,
+    EmptyArray,
+}
+
+/// A constant value normalised so two literals are `===` equal exactly when
+/// their kinds and values are equal.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Literal {
+    pub kind: LiteralKind,
+    pub value: String,
+}
+
+impl Literal {
+    fn new(kind: LiteralKind, value: &str) -> Self {
+        Literal {
+            kind,
+            value: value.to_string(),
+        }
+    }
+
+    /// Whether two literals are `===` equal.
+    pub fn identical(&self, other: &Literal) -> bool {
+        self.kind != LiteralKind::NotLiteral && self.kind == other.kind && self.value == other.value
+    }
+}
+
+/// A method parameter as declared.
+#[derive(Debug, Clone, Default)]
+pub struct Parameter {
+    pub name: String,
+    pub r#type: Type,
+    pub by_reference: bool,
+    pub variadic: bool,
+    pub has_default: bool,
+    pub default: Literal,
+}
+
+/// A declared type as normalised text. A type naming self or parent means a
+/// different class in each declaration, so it is not comparable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Type {
+    pub text: String,
+    pub comparable: bool,
+    /// The type as written with class names fully qualified; empty when absent
+    /// or naming self or parent.
+    pub source: String,
+}
+
+impl Type {
+    /// Whether two declared types are textually the same, both absent counting
+    /// as equal.
+    pub fn equal(&self, other: &Type) -> bool {
+        self.comparable && other.comparable && self.text == other.text
+    }
+}
+
+/// A method signature as declared.
+#[derive(Debug, Clone, Default)]
+pub struct Method {
+    pub name: String,
+    pub visibility: String,
+    pub is_static: bool,
+    pub is_abstract: bool,
+    pub is_final: bool,
+    pub by_reference_return: bool,
+    pub return_type: Type,
+    pub params: Vec<Parameter>,
+}
+
+#[derive(Debug, Default)]
+struct Class {
+    parent: String,
+    is_interface: bool,
+    uses_traits: bool,
+    ambiguous: bool,
+    methods: HashMap<String, Method>,
+}
+
+/// The declarations of every collected file.
+#[derive(Debug, Default)]
+pub struct Collector {
+    classes: HashMap<String, Class>,
+    /// trait name -> declaration count
+    traits: HashMap<String, usize>,
+}
+
+impl Collector {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records every class, interface and trait declared under root, reading
+    /// the fully qualified names the namespace resolver stored on the nodes.
+    pub fn collect(&mut self, root: &Node<'_>) {
+        inspect(root, &mut |node| {
+            match node {
+                Node::StmtClass(class) => self.collect_class(class),
+                Node::StmtInterface(interface) => self.collect_interface(interface),
+                Node::StmtTrait(declaration) => {
+                    if let Some(name) = attributes_resolved_name(&declaration.attributes) {
+                        *self.traits.entry(normalize(name)).or_default() += 1;
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+
+    /// The method a `parent::name()` call inside the class reaches: the first
+    /// declaration walking up from the class's parent. None when a class on the
+    /// way is unknown, declared twice or uses a trait, or when no class
+    /// declares it. PHP's own exception classes are known by their constructor.
+    pub fn parent_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
+        let current = self.classes.get(&normalize(class_fqn))?;
+        if current.ambiguous || current.is_interface {
+            return None;
+        }
+        let method_key = method_name.to_lowercase();
+        let mut seen = HashSet::new();
+        let mut name = current.parent.as_str();
+        while !name.is_empty() {
+            if !seen.insert(name) {
+                return None;
+            }
+            let Some(declaration) = self.classes.get(name) else {
+                return builtin_method(name, &method_key);
+            };
+            if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
+                return None;
+            }
+            if let Some(method) = declaration.methods.get(&method_key) {
+                return Some(method);
+            }
+            name = &declaration.parent;
+        }
+        None
+    }
+
+    /// The method a `$this->name()` call inside the class reaches: its own
+    /// declaration, or else the one [`Collector::parent_method`] finds.
+    pub fn method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
+        let current = self.classes.get(&normalize(class_fqn))?;
+        if current.ambiguous || current.is_interface {
+            return None;
+        }
+        if let Some(method) = current.methods.get(&method_name.to_lowercase()) {
+            return Some(method);
+        }
+        self.parent_method(class_fqn, method_name)
+    }
+
+    /// The method a call on an instance of the class or interface reaches: its
+    /// own declaration, else for a class the first one walking up its parents.
+    /// None when a class on the way is unknown, declared twice or uses a trait,
+    /// or when nothing declares it.
+    pub fn declared_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
+        let current = self.classes.get(&normalize(class_fqn))?;
+        if current.ambiguous {
+            return None;
+        }
+        if let Some(method) = current.methods.get(&method_name.to_lowercase()) {
+            return Some(method);
+        }
+        if current.is_interface || current.uses_traits {
+            return None;
+        }
+        self.parent_method(class_fqn, method_name)
+    }
+
+    /// Whether the name is known to be a class, not an interface: declared once
+    /// in a collected file, or one of PHP's own throwable classes.
+    pub fn is_class(&self, class_fqn: &str) -> bool {
+        let name = normalize(class_fqn);
+        if let Some(declaration) = self.classes.get(&name) {
+            return !declaration.ambiguous && !declaration.is_interface;
+        }
+        BUILTIN_THROWABLES.contains(&name.as_str()) && name != "throwable" && name != "stringable"
+    }
+
+    /// Whether the name is declared once in a collected file, as a trait, and
+    /// as no class or interface.
+    pub fn is_trait(&self, name: &str) -> bool {
+        let key = normalize(name);
+        self.traits.get(&key) == Some(&1) && !self.classes.contains_key(&key)
+    }
+
+    fn collect_class(&mut self, node: &StmtClass<'_>) {
+        // an anonymous class has no name to look up
+        let Some(name) = attributes_resolved_name(&node.attributes) else {
+            return;
+        };
+        let mut declared = Class::default();
+        if let Some(extends) = &node.extends {
+            match resolved_name(extends) {
+                Some(parent) => declared.parent = normalize(parent),
+                // an unresolvable parent must not read as "no parent"
+                None => declared.ambiguous = true,
+            }
+        }
+        for statement in node.stmts.iter().flatten() {
+            match statement {
+                Node::StmtTraitUse(_) => declared.uses_traits = true,
+                Node::StmtClassMethod(member) => {
+                    if let Some(method) = method(member) {
+                        declared.methods.insert(method.name.to_lowercase(), method);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.add(name, declared);
+    }
+
+    fn collect_interface(&mut self, node: &StmtInterface<'_>) {
+        let Some(name) = attributes_resolved_name(&node.attributes) else {
+            return;
+        };
+        let mut declared = Class {
+            is_interface: true,
+            ..Class::default()
+        };
+        for statement in node.stmts.iter().flatten() {
+            if let Node::StmtClassMethod(member) = statement
+                && let Some(method) = method(member)
+            {
+                declared.methods.insert(method.name.to_lowercase(), method);
+            }
+        }
+        self.add(name, declared);
+    }
+
+    fn add(&mut self, name: &str, declared: Class) {
+        match self.classes.entry(normalize(name)) {
+            Entry::Occupied(mut existing) => {
+                existing.insert(Class {
+                    ambiguous: true,
+                    ..Class::default()
+                });
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(declared);
+            }
+        }
+    }
+}
+
+/// PHP's own throwable classes and interfaces, lowercased.
+const BUILTIN_THROWABLES: &[&str] = &[
+    "stringable",
+    "throwable",
+    "exception",
+    "error",
+    "errorexception",
+    "jsonexception",
+    "logicexception",
+    "badfunctioncallexception",
+    "badmethodcallexception",
+    "domainexception",
+    "invalidargumentexception",
+    "lengthexception",
+    "outofrangeexception",
+    "runtimeexception",
+    "outofboundsexception",
+    "overflowexception",
+    "rangeexception",
+    "underflowexception",
+    "unexpectedvalueexception",
+    "typeerror",
+    "argumentcounterror",
+    "arithmeticerror",
+    "divisionbyzeroerror",
+    "compileerror",
+    "parseerror",
+    "assertionerror",
+    "valueerror",
+    "unhandledmatcherror",
+];
+
+/// The constructor every builtin throwable but ErrorException inherits from
+/// Exception or Error.
+static THROWABLE_CONSTRUCTOR: LazyLock<Method> = LazyLock::new(|| {
+    let parameter = |name: &str, text: &str, default: Literal| Parameter {
+        name: name.to_string(),
+        r#type: Type {
+            text: text.to_string(),
+            comparable: true,
+            source: String::new(),
+        },
+        has_default: true,
+        default,
+        ..Parameter::default()
+    };
+    Method {
+        name: "__construct".to_string(),
+        visibility: "public".to_string(),
+        return_type: Type {
+            comparable: true,
+            ..Type::default()
+        },
+        params: vec![
+            parameter("message", "string", Literal::new(LiteralKind::String, "")),
+            parameter("code", "int", Literal::new(LiteralKind::Int, "0")),
+            parameter("previous", "?throwable", Literal::new(LiteralKind::Null, "")),
+        ],
+        ..Method::default()
+    }
+});
+
+/// The constructor of a builtin throwable class; nothing else of a builtin
+/// class is known.
+fn builtin_method(class_name: &str, method_key: &str) -> Option<&'static Method> {
+    if !BUILTIN_THROWABLES.contains(&class_name)
+        || method_key != "__construct"
+        || matches!(class_name, "errorexception" | "throwable" | "stringable")
+    {
+        return None;
+    }
+    Some(&THROWABLE_CONSTRUCTOR)
+}
+
+fn normalize(name: &str) -> String {
+    name.strip_prefix('\\').unwrap_or(name).to_lowercase()
+}
+
+fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
+    let name = identifier_name(node.name.as_ref())?;
+    let mut method = Method {
+        name: name.to_string(),
+        visibility: "public".to_string(),
+        by_reference_return: node.ampersand_tkn.is_some(),
+        return_type: type_of(node.return_type.as_ref()),
+        ..Method::default()
+    };
+    for modifier in node.modifiers.iter().flatten() {
+        let Some(modifier) = identifier_name(Some(modifier)) else {
+            continue;
+        };
+        match modifier.to_lowercase().as_str() {
+            value @ ("public" | "protected" | "private") => method.visibility = value.to_string(),
+            "static" => method.is_static = true,
+            "abstract" => method.is_abstract = true,
+            "final" => method.is_final = true,
+            _ => {}
+        }
+    }
+    method.params = parameters(node.params.as_deref().unwrap_or_default())?;
+    Some(method)
+}
+
+fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
+    let mut declared_params = Vec::new();
+    for parameter in params {
+        let Node::Parameter(parameter) = parameter else {
+            return None;
+        };
+        let Some(Node::ExprVariable(variable)) = &parameter.var else {
+            return None;
+        };
+        let variable_name = identifier_name(variable.name.as_ref())?;
+        let mut declared = Parameter {
+            name: variable_name.strip_prefix('$').unwrap_or(variable_name).to_string(),
+            r#type: type_of(parameter.r#type.as_ref()),
+            by_reference: parameter.ampersand_tkn.is_some(),
+            variadic: parameter.variadic_tkn.is_some(),
+            has_default: parameter.default_value.is_some(),
+            default: Literal::default(),
+        };
+        if let Some(default) = &parameter.default_value {
+            declared.default = literal_of(default);
+        }
+        declared_params.push(declared);
+    }
+    Some(declared_params)
+}
+
+/// Renders a declared type as lowercased text with class names fully
+/// qualified, read from the names the resolver stored; an absent type renders
+/// empty.
+pub fn type_of(type_node: Option<&Node<'_>>) -> Type {
+    let Some(type_node) = type_node else {
+        return Type {
+            comparable: true,
+            ..Type::default()
+        };
+    };
+    let mut text = String::new();
+    let comparable = write_type(type_node, &mut text);
+    let mut source = String::new();
+    if !write_source(type_node, &mut source, false) {
+        source.clear();
+    }
+    Type {
+        text,
+        comparable,
+        source,
+    }
+}
+
+/// Renders a declared type keeping its case, with class names fully qualified;
+/// an intersection inside a union keeps its parentheses.
+fn write_source(type_node: &Node<'_>, builder: &mut String, in_union: bool) -> bool {
+    match type_node {
+        Node::Nullable(nullable) => {
+            builder.push('?');
+            nullable
+                .expr
+                .as_ref()
+                .is_some_and(|expr| write_source(expr, builder, false))
+        }
+        Node::Union(union) => {
+            for (index, member) in union.types.iter().flatten().enumerate() {
+                if index > 0 {
+                    builder.push('|');
+                }
+                if !write_source(member, builder, true) {
+                    return false;
+                }
+            }
+            true
+        }
+        Node::Intersection(intersection) => {
+            if in_union {
+                builder.push('(');
+            }
+            for (index, member) in intersection.types.iter().flatten().enumerate() {
+                if index > 0 {
+                    builder.push('&');
+                }
+                if !write_source(member, builder, false) {
+                    return false;
+                }
+            }
+            if in_union {
+                builder.push(')');
+            }
+            true
+        }
+        Node::Identifier(identifier) => {
+            builder.push_str(text(identifier.value));
+            true
+        }
+        Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) => {
+            let Some(resolved) = resolved_name(type_node) else {
+                return false;
+            };
+            let mut resolved = resolved.strip_prefix('\\').unwrap_or(resolved);
+            // a keyword type such as `mixed` is never a class of the namespace
+            if let Some(written) = single_part_name(type_node)
+                && is_builtin_type_name(&written.to_lowercase())
+            {
+                resolved = written;
+            }
+            let lowered = resolved.to_lowercase();
+            if lowered == "self" || lowered == "parent" {
+                return false;
+            }
+            if !is_builtin_type_name(&lowered) {
+                builder.push('\\');
+            }
+            builder.push_str(resolved);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether the name is a type keyword that names no class.
+fn is_builtin_type_name(lowered: &str) -> bool {
+    matches!(
+        lowered,
+        "int"
+            | "float"
+            | "string"
+            | "bool"
+            | "false"
+            | "true"
+            | "null"
+            | "array"
+            | "callable"
+            | "iterable"
+            | "object"
+            | "mixed"
+            | "void"
+            | "never"
+            | "static"
+    )
+}
+
+/// The text of an unqualified one-part name.
+fn single_part_name<'a>(type_node: &Node<'a>) -> Option<&'a str> {
+    let Node::Name(name) = type_node else {
+        return None;
+    };
+    let [Node::NamePart(part)] = name.parts.as_deref()? else {
+        return None;
+    };
+    Some(text(part.value))
+}
+
+fn write_type(type_node: &Node<'_>, builder: &mut String) -> bool {
+    match type_node {
+        Node::Nullable(nullable) => {
+            builder.push('?');
+            nullable.expr.as_ref().is_some_and(|expr| write_type(expr, builder))
+        }
+        Node::Union(union) => write_types(union.types.as_deref().unwrap_or_default(), "|", builder),
+        Node::Intersection(intersection) => {
+            builder.push('(');
+            let comparable = write_types(intersection.types.as_deref().unwrap_or_default(), "&", builder);
+            builder.push(')');
+            comparable
+        }
+        Node::Identifier(identifier) => {
+            builder.push_str(&text(identifier.value).to_lowercase());
+            true
+        }
+        Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) => {
+            let Some(resolved) = resolved_name(type_node) else {
+                return false;
+            };
+            let lowered = normalize(resolved);
+            if lowered == "self" || lowered == "parent" {
+                return false;
+            }
+            builder.push_str(&lowered);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn write_types(types: &[Node<'_>], separator: &str, builder: &mut String) -> bool {
+    for (index, member) in types.iter().enumerate() {
+        if index > 0 {
+            builder.push_str(separator);
+        }
+        if !write_type(member, builder) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The last part of a plain or fully qualified name; a namespaced call falls
+/// back to the global function, so the last part decides.
+fn last_name_part<'a>(node: &Node<'a>) -> Option<&'a str> {
+    let parts = match node {
+        Node::Name(name) => name.parts.as_deref(),
+        Node::NameFullyQualified(name) => name.parts.as_deref(),
+        _ => None,
+    }?;
+    let Some(Node::NamePart(part)) = parts.last() else {
+        return None;
+    };
+    Some(text(part.value))
+}
+
+fn is_single_part(node: &Node<'_>) -> bool {
+    let parts = match node {
+        Node::Name(name) => name.parts.as_deref(),
+        Node::NameFullyQualified(name) => name.parts.as_deref(),
+        _ => None,
+    };
+    parts.is_some_and(|parts| parts.len() == 1)
+}
+
+/// Normalises a constant expression: an int, a string without escapes or
+/// interpolation, true, false, null or an empty array. Anything else, floats
+/// included, is NotLiteral.
+pub fn literal_of(expr: &Node<'_>) -> Literal {
+    match expr {
+        Node::ScalarLnumber(number) => int_literal(text(number.value), false),
+        Node::ExprUnaryMinus(minus) => match &minus.expr {
+            Some(Node::ScalarLnumber(number)) => int_literal(text(number.value), true),
+            _ => Literal::default(),
+        },
+        Node::ScalarString(string) => match string_value(text(string.value)) {
+            Some(value) => Literal::new(LiteralKind::String, &value),
+            None => Literal::default(),
+        },
+        Node::ExprConstFetch(fetch) => {
+            let Some(name) = fetch.r#const.as_ref() else {
+                return Literal::default();
+            };
+            let Some(part) = last_name_part(name).filter(|_| is_single_part(name)) else {
+                return Literal::default();
+            };
+            match part.to_lowercase().as_str() {
+                "true" => Literal::new(LiteralKind::Bool, "true"),
+                "false" => Literal::new(LiteralKind::Bool, "false"),
+                "null" => Literal::new(LiteralKind::Null, ""),
+                _ => Literal::default(),
+            }
+        }
+        Node::ExprArray(array) if array.items.as_deref().unwrap_or_default().is_empty() => {
+            Literal::new(LiteralKind::EmptyArray, "")
+        }
+        _ => Literal::default(),
+    }
+}
+
+/// Reads 0x, 0b, 0o and a leading-zero octal like PHP, underscores too.
+fn int_literal(number: &str, negative: bool) -> Literal {
+    let digits = number.replace('_', "");
+    let lowered = digits.to_lowercase();
+    let (radix, body) = if let Some(rest) = lowered.strip_prefix("0x") {
+        (16, rest)
+    } else if let Some(rest) = lowered.strip_prefix("0b") {
+        (2, rest)
+    } else if let Some(rest) = lowered.strip_prefix("0o") {
+        (8, rest)
+    } else if lowered.len() > 1 && lowered.starts_with('0') {
+        (8, &lowered[1..])
+    } else {
+        (10, lowered.as_str())
+    };
+    if body.is_empty() || body.starts_with(['+', '-']) {
+        return Literal::default();
+    }
+    // past the int range PHP turns it into a float
+    let Ok(value) = i64::from_str_radix(body, radix) else {
+        return Literal::default();
+    };
+    let value = if negative { -value } else { value };
+    Literal::new(LiteralKind::Int, &value.to_string())
+}
+
+/// Decodes a quoted string literal whose text needs no escape processing
+/// beyond `\\` and `\'` in single quotes.
+fn string_value(quoted: &str) -> Option<String> {
+    let bytes = quoted.as_bytes();
+    if bytes.len() < 2 {
+        return None;
+    }
+    let quote = bytes[0];
+    if bytes[bytes.len() - 1] != quote {
+        return None;
+    }
+    let content = &quoted[1..quoted.len() - 1];
+    match quote {
+        b'\'' => Some(unescape_single_quoted(content)),
+        b'"' if !content.contains(['\\', '$']) => Some(content.to_string()),
+        _ => None,
+    }
+}
+
+/// Replaces `\\` with `\` and `\'` with `'`, left to right.
+fn unescape_single_quoted(content: &str) -> String {
+    let mut result = String::with_capacity(content.len());
+    let mut characters = content.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\\'
+            && let Some(&next) = characters.peek()
+            && (next == '\\' || next == '\'')
+        {
+            result.push(next);
+            characters.next();
+            continue;
+        }
+        result.push(character);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::ast::Arena;
+    use php_parser::version::Version;
+    use php_parser::visitor::nsresolver::resolve_names;
+    use php_parser::{Config, parse};
+
+    use super::*;
+
+    fn collect(sources: &[&str]) -> Collector {
+        let mut collector = Collector::new();
+        for source in sources {
+            let arena = Arena::new();
+            let config = Config {
+                version: Some(Version::new(8, 3)),
+            };
+            let result = parse(&arena, source.as_bytes(), config).expect("supported version");
+            assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
+            let mut root = result.root.expect("root node");
+            resolve_names(&arena, &mut root);
+            collector.collect(&root);
+        }
+        collector
+    }
+
+    #[test]
+    fn parent_method() {
+        let collector = collect(&[
+            r#"<?php
+namespace App;
+class Base
+{
+    protected function run(int $count = 10, ?Item $item = null, string $name = 'it\'s', $other = 1.5) {}
+    public function reads() { return func_get_args(); }
+}"#,
+            r#"<?php
+namespace App;
+class Middle extends Base {}
+class Child extends Middle {}
+class WithTrait extends Base { use SomeTrait; }
+class Below extends WithTrait {}
+class Orphan extends \Vendor\Unknown {}
+class Failure extends \RuntimeException {}"#,
+        ]);
+
+        let method = collector
+            .parent_method(r"App\Child", "RUN")
+            .expect("expected Base::run to be reached through Middle");
+        assert!(method.visibility == "protected" && method.params.len() == 4, "{method:?}");
+        assert!(method.params[0].default.identical(&Literal::new(LiteralKind::Int, "10")));
+        assert_eq!(method.params[1].r#type.text, r"?app\item");
+        assert_eq!(method.params[1].default.kind, LiteralKind::Null);
+        assert_eq!(method.params[2].default.value, "it's");
+        assert_eq!(method.params[3].default.kind, LiteralKind::NotLiteral, "a float is not a literal");
+
+        assert!(collector.parent_method(r"App\Below", "run").is_none(), "a parent trait may declare it");
+        assert!(collector.parent_method(r"App\Orphan", "run").is_none(), "unknown parent");
+        let constructor = collector.parent_method(r"App\Failure", "__construct");
+        assert_eq!(constructor.map(|method| method.params.len()), Some(3), "builtin exception constructor");
+    }
+
+    #[test]
+    fn ambiguous_class() {
+        let collector = collect(&["<?php\nclass Twice {}\nclass Twice {}\nclass Child extends Twice {}"]);
+        assert!(collector.parent_method("Child", "run").is_none());
+        assert!(!collector.is_class("Twice"));
+    }
+
+    #[test]
+    fn sources() {
+        let collector = collect(&[r#"<?php
+namespace App;
+class Base
+{
+    public function run(?Item $item, int|(Countable&Iterator) $mixed, array $list = ['a' => 1.5, 2], $self = self::NAME, self $own = null) {}
+}
+class Child extends Base {}"#]);
+
+        let method = collector.parent_method(r"App\Child", "run").expect("expected Base::run");
+        let expected_types = [r"?\App\Item", r"int|(\App\Countable&\App\Iterator)", "array", "", ""];
+        for (parameter, expected) in method.params.iter().zip(expected_types) {
+            assert_eq!(parameter.r#type.source, expected, "param {}", parameter.name);
+        }
+    }
+
+    #[test]
+    fn method_and_declared_method() {
+        let collector = collect(&[r#"<?php
+namespace App;
+interface Runs { public function run($foo); }
+abstract class Base { public function base() {} }
+class Child extends Base { public function own(): void {} }
+class Mixed extends Base { use Helps; }"#]);
+
+        assert_eq!(collector.method(r"App\Child", "OWN").map(|method| method.name.as_str()), Some("own"));
+        assert_eq!(collector.method(r"\App\Child", "base").map(|method| method.name.as_str()), Some("base"));
+        assert!(collector.method(r"App\Runs", "run").is_none(), "method() reads classes only");
+        assert_eq!(collector.declared_method(r"App\Runs", "run").map(|method| method.params.len()), Some(1));
+        assert!(collector.declared_method(r"App\Mixed", "base").is_none(), "a trait may bring it in");
+        assert_eq!(
+            collector.declared_method(r"App\Child", "own").map(|method| method.return_type.text.as_str()),
+            Some("void")
+        );
+    }
+
+    #[test]
+    fn is_class() {
+        let collector = collect(&["<?php\nnamespace App;\ninterface Runs {}\nclass Plain {}"]);
+        assert!(collector.is_class(r"App\Plain"));
+        assert!(collector.is_class(r"\RuntimeException"));
+        assert!(!collector.is_class(r"App\Runs"));
+        assert!(!collector.is_class("Throwable"));
+        assert!(!collector.is_class(r"App\Missing"));
+    }
+
+    #[test]
+    fn is_trait() {
+        let collector = collect(&[
+            "<?php\nnamespace App;\ntrait Logs {}\nclass Service {}\ntrait Twice {}",
+            "<?php\nnamespace App;\ntrait Twice {}",
+        ]);
+
+        assert!(collector.is_trait(r"\App\Logs"));
+        assert!(!collector.is_trait(r"App\Service"));
+        assert!(!collector.is_trait(r"App\Twice"));
+        assert!(!collector.is_trait(r"App\Missing"));
+    }
+
+    #[test]
+    fn int_literals() {
+        assert_eq!(int_literal("0x1F", false), Literal::new(LiteralKind::Int, "31"));
+        assert_eq!(int_literal("010", true), Literal::new(LiteralKind::Int, "-8"));
+        assert_eq!(int_literal("1_000", false), Literal::new(LiteralKind::Int, "1000"));
+        assert_eq!(int_literal("9223372036854775808", false).kind, LiteralKind::NotLiteral);
+    }
+}
