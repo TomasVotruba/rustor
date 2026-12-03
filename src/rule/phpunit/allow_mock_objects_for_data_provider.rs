@@ -1,0 +1,282 @@
+//! Marks a test case `#[AllowMockObjectsWithoutExpectations]` when a
+//! data-provided test configures a mock with `->method()` but sets no
+//! `expects()` on it, which PHPUnit 12.5 reports.
+
+use std::collections::HashSet;
+
+use php_parser::ast::{Node, StmtClass};
+use php_parser::version::Version;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::nodeutil::has_attribute;
+use crate::rule::internal::nodewalk::inspect_mut;
+use crate::rule::internal::phpunit::{
+    ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE, add_class_attribute, call_name, extends_test_case,
+    inspect_local_scope, is_test_case_call, is_test_method, method_statements, variable_name,
+};
+
+const DATA_PROVIDER_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\DataProvider";
+
+/// Ports Rector's AllowMockObjectsForDataProviderRector. Attributes need PHP 8.
+pub struct AllowMockObjectsForDataProvider {
+    php_version: Option<Version>,
+}
+
+impl AllowMockObjectsForDataProvider {
+    pub fn new() -> Self {
+        AllowMockObjectsForDataProvider { php_version: None }
+    }
+
+    pub fn with_version(php_version: Version) -> Self {
+        AllowMockObjectsForDataProvider {
+            php_version: Some(php_version),
+        }
+    }
+}
+
+impl Default for AllowMockObjectsForDataProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Rule for AllowMockObjectsForDataProvider {
+    fn name(&self) -> &'static str {
+        "allow-mock-objects-for-data-provider"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
+            return;
+        }
+        let arena = context.arena;
+        inspect_mut(root, &mut |node| {
+            let Node::StmtClass(class) = node else {
+                return true;
+            };
+            if !extends_test_case(class) {
+                return true;
+            }
+            if has_attribute(
+                class.attr_groups.as_deref().unwrap_or_default(),
+                ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE,
+            ) {
+                return true;
+            }
+            if has_data_provider_test_with_expectless_mock(class) {
+                add_class_attribute(arena, class, ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE);
+            }
+            true
+        });
+    }
+}
+
+fn has_data_provider_test_with_expectless_mock(class: &StmtClass<'_>) -> bool {
+    class.stmts.iter().flatten().any(|statement| {
+        let Node::StmtClassMethod(method) = statement else {
+            return false;
+        };
+        is_test_method(method)
+            && has_attribute(method.attr_groups.as_deref().unwrap_or_default(), DATA_PROVIDER_ATTRIBUTE)
+            && has_method_call_without_expects(method_statements(method))
+    })
+}
+
+/// Finds a `$x->method()` straight on a variable or property, not on an
+/// `expects()` chain; a variable only ever assigned a createStub() needs no
+/// expectations and is passed over.
+fn has_method_call_without_expects(statements: &[Node<'_>]) -> bool {
+    let stubs = stub_only_variables(statements);
+    let mut found = false;
+    inspect_local_scope(statements, &mut |node| {
+        let Node::ExprMethodCall(call) = node else {
+            return;
+        };
+        if found || !call_name(node).is_some_and(|name| name.eq_ignore_ascii_case("method")) {
+            return;
+        }
+        if matches!(call.var, Some(Node::ExprMethodCall(_))) {
+            return;
+        }
+        if call.var.as_ref().and_then(variable_name).is_some_and(|name| stubs.contains(name)) {
+            return;
+        }
+        found = true;
+    });
+    found
+}
+
+/// The variables whose every assignment in the scope is a createStub() or
+/// createConfiguredStub() call on the test case.
+fn stub_only_variables<'a>(statements: &[Node<'a>]) -> HashSet<&'a str> {
+    let mut stubs = HashSet::new();
+    let mut other = HashSet::new();
+    inspect_local_scope(statements, &mut |node| {
+        let Node::ExprAssign(assign) = node else {
+            return;
+        };
+        let Some(name) = assign.var.as_ref().and_then(variable_name) else {
+            return;
+        };
+        if assign.expr.as_ref().is_some_and(is_create_stub_call) {
+            stubs.insert(name);
+        } else {
+            other.insert(name);
+        }
+    });
+    stubs.retain(|name| !other.contains(name));
+    stubs
+}
+
+fn is_create_stub_call(expr: &Node<'_>) -> bool {
+    is_test_case_call(expr, true)
+        && call_name(expr).is_some_and(|name| {
+            name.eq_ignore_ascii_case("createStub") || name.eq_ignore_ascii_case("createConfiguredStub")
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::version::Version;
+
+    use super::AllowMockObjectsForDataProvider;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn adds_the_attribute_for_a_data_provided_test_configuring_a_mock_without_expects() {
+        let source = r"<?php
+
+namespace App\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Some test.
+ */
+final class SomeClass extends TestCase
+{
+    #[DataProvider('someDataProvider')]
+    public function test()
+    {
+        $someMock = $this->createMock(\stdClass::class);
+        $someMock->method('some')->willReturn(true);
+    }
+}";
+        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, r"<?php
+
+namespace App\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Some test.
+ */
+#[\PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations]
+final class SomeClass extends TestCase
+{
+    #[DataProvider('someDataProvider')]
+    public function test()
+    {
+        $someMock = $this->createMock(\stdClass::class);
+        $someMock->method('some')->willReturn(true);
+    }
+}");
+    }
+
+    #[test]
+    fn skips_a_test_with_expects() {
+        let source = r"<?php
+use PHPUnit\Framework\Attributes\DataProvider;
+final class SkipWithExpects extends TestCase
+{
+    #[DataProvider('someDataProvider')]
+    public function test()
+    {
+        $someMock = $this->createMock(\stdClass::class);
+        $someMock->expects($this->once())->method('some')->willReturn(true);
+    }
+}";
+        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+    }
+
+    #[test]
+    fn skips_a_test_without_a_data_provider() {
+        let source = r"<?php
+final class SkipWithoutDataProvider extends TestCase
+{
+    public function test()
+    {
+        $someMock = $this->createMock(\stdClass::class);
+        $someMock->method('some')->willReturn(true);
+    }
+}";
+        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+    }
+
+    #[test]
+    fn skips_a_stub() {
+        let source = r"<?php
+use PHPUnit\Framework\Attributes\DataProvider;
+final class SkipStubOnly extends TestCase
+{
+    #[DataProvider('someDataProvider')]
+    public function test(int $value)
+    {
+        $someStub = $this->createStub(\Countable::class);
+        $someStub->method('count')->willReturn($value);
+    }
+}";
+        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+    }
+
+    #[test]
+    fn skips_a_dynamic_method_call() {
+        let source = r"<?php
+use PHPUnit\Framework\Attributes\DataProvider;
+final class SkipDynamicMethodCall extends TestCase
+{
+    #[DataProvider('methodNameProvider')]
+    public function testUnusableMethods(string $method): void
+    {
+        $sut = new \stdClass();
+        $sut->$method();
+    }
+}";
+        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+    }
+
+    #[test]
+    fn skips_a_class_already_carrying_the_attribute() {
+        let source = r"<?php
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\Attributes\DataProvider;
+#[AllowMockObjectsWithoutExpectations]
+final class SkipFilled extends TestCase
+{
+    #[DataProvider('someDataProvider')]
+    public function test()
+    {
+        $someMock = $this->createMock(\stdClass::class);
+        $someMock->method('some');
+    }
+}";
+        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(8, 2)), source, source);
+    }
+
+    #[test]
+    fn skips_php_7() {
+        let source = r"<?php
+final class SkipPhp7 extends TestCase
+{
+    /** @dataProvider someDataProvider */
+    public function test()
+    {
+        $someMock = $this->createMock(\stdClass::class);
+        $someMock->method('some');
+    }
+}";
+        assert_rule(&AllowMockObjectsForDataProvider::with_version(Version::new(7, 4)), source, source);
+    }
+}
