@@ -15,6 +15,7 @@ pub mod localobject;
 pub mod methodparam;
 pub mod nodeutil;
 pub mod nodewalk;
+pub mod objecttype;
 pub mod paramremove;
 pub mod phpstring;
 pub mod phpunit;
