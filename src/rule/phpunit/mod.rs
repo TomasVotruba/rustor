@@ -15,4 +15,5 @@ pub mod prefer_phpunit_self_call;
 pub mod remove_empty_test_method;
 pub mod simplify_foreach_instance_of;
 pub mod specific_assert_internal_type;
+pub mod test_with_annotation_to_attribute;
 pub mod use_specific_with_method;
