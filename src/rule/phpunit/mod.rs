@@ -8,5 +8,8 @@ pub mod assert_regexp;
 pub mod assert_same_bool_null_to_specific_method;
 pub mod assert_same_true_false_to_assert_true_false;
 pub mod explicit_php_error_api;
+pub mod parent_test_class_constructor;
+pub mod remove_empty_test_method;
+pub mod simplify_foreach_instance_of;
 pub mod specific_assert_internal_type;
 pub mod use_specific_with_method;
