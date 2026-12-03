@@ -1,0 +1,190 @@
+//! Replaces a `with()` callback that only checks the argument's class with the
+//! `isInstanceOf()` constraint, which says the same and reports a clearer
+//! failure.
+
+use php_parser::ast::{Arena, Argument, ExprClassConstFetch, IntoNode, Node};
+use php_parser::token::TokenId;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::funccall::is_constant;
+use crate::rule::internal::localcallee::is_this;
+use crate::rule::internal::nodeutil::{identifier, identifier_name, move_leading_trivia};
+use crate::rule::internal::nodewalk::clone;
+use crate::rule::internal::phpunit::{call_arguments, inspect_test_classes, is_test_case_call, new_this_call};
+use crate::rule::internal::tokens;
+
+/// Replaces `->with($this->callback(function ($arg): bool { return $arg
+/// instanceof Foo; }))` with `->with($this->isInstanceOf(Foo::class))` inside
+/// a test case. The closure must check its sole parameter, either by a
+/// returned instanceof or by an assertInstanceOf() followed by `return true;`.
+pub struct SimplerWithIsInstanceOf;
+
+impl Rule for SimplerWithIsInstanceOf {
+    fn name(&self) -> &'static str {
+        "simpler-with-is-instance-of"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        let arena = context.arena;
+        inspect_test_classes(root, &mut |node| {
+            if !matches!(node, Node::ExprMethodCall(_)) || call_arguments(node, &["with"]).is_none() {
+                return true;
+            }
+            let Node::ExprMethodCall(call) = node else {
+                return true;
+            };
+            for argument in call.args.iter_mut().flatten() {
+                let Node::Argument(argument) = argument else {
+                    continue;
+                };
+                if argument.name.is_some() || argument.variadic_tkn.is_some() {
+                    continue;
+                }
+                let Some(expr) = argument.expr.as_ref() else {
+                    continue;
+                };
+                let Some(class_name) = callback_checked_class(arena, expr) else {
+                    continue;
+                };
+                let mut replacement = new_this_call(arena, "isInstanceOf", vec![class_name]);
+                move_leading_trivia(arena, expr, &mut replacement);
+                argument.expr = Some(replacement);
+            }
+            true
+        });
+    }
+}
+
+/// Matches `$this->callback(function ($arg) { ... })` whose closure only
+/// checks the class of $arg, and returns that class as an expression.
+fn callback_checked_class<'a>(arena: &'a Arena, expr: &Node<'a>) -> Option<Node<'a>> {
+    let Node::ExprMethodCall(call) = expr else {
+        return None;
+    };
+    if !is_this(call.var.as_ref()) {
+        return None;
+    }
+    let [Node::Argument(argument)] = call_arguments(expr, &["callback"])? else {
+        return None;
+    };
+    if !is_plain(argument) {
+        return None;
+    }
+    let Some(Node::ExprClosure(closure)) = &argument.expr else {
+        return None;
+    };
+    let [Node::Parameter(parameter)] = closure.params.as_deref().unwrap_or_default() else {
+        return None;
+    };
+    if parameter.variadic_tkn.is_some() || parameter.ampersand_tkn.is_some() {
+        return None;
+    }
+    let parameter_name = variable_name(parameter.var.as_ref())?;
+
+    match closure.stmts.as_deref().unwrap_or_default() {
+        [Node::StmtReturn(returned)] => {
+            let Some(Node::ExprInstanceOf(instance_of)) = &returned.expr else {
+                return None;
+            };
+            if variable_name(instance_of.expr.as_ref())? != parameter_name {
+                return None;
+            }
+            match &instance_of.class {
+                Some(class @ (Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))) => {
+                    Some(class_constant(arena, clone(arena, class)))
+                }
+                _ => None,
+            }
+        }
+        [Node::StmtExpression(statement), Node::StmtReturn(returned)] => {
+            let assert = statement.expr.as_ref()?;
+            if !is_test_case_call(assert, true) {
+                return None;
+            }
+            let [Node::Argument(class_argument), Node::Argument(checked_argument)] =
+                call_arguments(assert, &["assertInstanceOf"])?
+            else {
+                return None;
+            };
+            if class_argument.name.is_some() || checked_argument.name.is_some() || class_argument.variadic_tkn.is_some()
+            {
+                return None;
+            }
+            if variable_name(checked_argument.expr.as_ref())? != parameter_name {
+                return None;
+            }
+            if !returned.expr.as_ref().is_some_and(|returned| is_constant(returned, "true")) {
+                return None;
+            }
+            class_argument.expr.as_ref().map(|class| clone(arena, class))
+        }
+        _ => None,
+    }
+}
+
+fn is_plain(argument: &Argument<'_>) -> bool {
+    argument.name.is_none() && argument.variadic_tkn.is_none()
+}
+
+fn variable_name(node: Option<&Node<'_>>) -> Option<String> {
+    let Some(Node::ExprVariable(variable)) = node else {
+        return None;
+    };
+    let Some(Node::Identifier(_)) = &variable.name else {
+        return None;
+    };
+    identifier_name(variable.name.as_ref()).map(str::to_lowercase)
+}
+
+/// Builds `Name::class` from a class name node.
+fn class_constant<'a>(arena: &'a Arena, name: Node<'a>) -> Node<'a> {
+    ExprClassConstFetch {
+        class: Some(name),
+        double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+        r#const: Some(identifier(arena, TokenId::T_CLASS, "class")),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn replaces_a_returned_instanceof() {
+        assert_rule(
+            &SimplerWithIsInstanceOf,
+            "<?php\nfinal class SomeFile extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('trans')\n            ->with($this->callback(function ($args): bool {\n                return $args instanceof \\stdClass;\n            }));\n    }\n}",
+            "<?php\nfinal class SomeFile extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('trans')\n            ->with($this->isInstanceOf(\\stdClass::class));\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn replaces_assertinstanceof_callbacks_in_every_argument() {
+        assert_rule(
+            &SimplerWithIsInstanceOf,
+            "<?php\nfinal class MultipleWithArgs extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('dispatch')\n            ->with($this->callback(function ($event): bool {\n                $this->assertInstanceOf(\\stdClass::class, $event);\n                return true;\n            }), $this->callback(function ($name): bool {\n                $this->assertInstanceOf(\\Stringable::class, $name);\n                return true;\n            }));\n    }\n}",
+            "<?php\nfinal class MultipleWithArgs extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('dispatch')\n            ->with($this->isInstanceOf(\\stdClass::class), $this->isInstanceOf(\\Stringable::class));\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_different_assert() {
+        assert_rule(
+            &SimplerWithIsInstanceOf,
+            "<?php\nfinal class SkipDifferentAssert extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            $this->assertCount(50, $args);\n            return true;\n        }));\n    }\n}",
+            "<?php\nfinal class SkipDifferentAssert extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            $this->assertCount(50, $args);\n            return true;\n        }));\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_check_on_another_variable_or_a_callback_returning_false() {
+        assert_rule(
+            &SimplerWithIsInstanceOf,
+            "<?php\nfinal class SkipOther extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return $other instanceof \\stdClass;\n        }), $this->callback(function ($args): bool {\n            $this->assertInstanceOf(\\stdClass::class, $args);\n            return false;\n        }));\n    }\n}",
+            "<?php\nfinal class SkipOther extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return $other instanceof \\stdClass;\n        }), $this->callback(function ($args): bool {\n            $this->assertInstanceOf(\\stdClass::class, $args);\n            return false;\n        }));\n    }\n}",
+        );
+    }
+}
