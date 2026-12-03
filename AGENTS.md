@@ -35,5 +35,4 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 ## Before you finish
 
-- `cargo build` and `cargo test` pass, with no new warnings.
-- Do not run `cargo fmt` over the whole crate - existing files are not fmt-clean. Format only files you created.
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass - CI runs the same checks.
