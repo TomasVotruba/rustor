@@ -47,8 +47,9 @@ impl Rule for SimplifyForeachInstanceOf {
     }
 }
 
+/// Identifies a node by its payload, which stays put while slots move.
 fn address(node: &Node<'_>) -> usize {
-    node as *const Node<'_> as usize
+    std::ptr::from_ref(node.attributes()) as usize
 }
 
 fn simplify<'a>(arena: &'a Arena, foreach: &mut StmtForeach<'a>, asserts: &HashSet<usize>) -> Option<Node<'a>> {
