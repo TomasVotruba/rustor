@@ -118,7 +118,9 @@ impl Rule for WithConsecutive {
                 if !matches!(statement, Node::StmtClassMethod(_)) || uses_reserved_variable(statement) {
                     continue;
                 }
-                rewrite_statements(statement, &mut |statements| rewrite(arena, statements, &calls, &scalars));
+                rewrite_statements(statement, &mut |statements| {
+                    rewrite(arena, statements, &calls, &scalars)
+                });
             }
             true
         });
@@ -143,7 +145,10 @@ fn scalar_variables(root: &Node<'_>) -> HashSet<usize> {
             for item in array.items.iter().flatten() {
                 if let Node::ExprArrayItem(item) = item
                     && let Some(value @ Node::ExprVariable(variable)) = &item.val
-                    && matches!(resolver.kind(value), Kind::Int | Kind::Float | Kind::String | Kind::Bool)
+                    && matches!(
+                        resolver.kind(value),
+                        Kind::Int | Kind::Float | Kind::String | Kind::Bool
+                    )
                 {
                     scalars.insert(&**variable as *const _ as usize);
                 }
@@ -206,7 +211,10 @@ fn read_chain(mut expr: &Node<'_>, calls: &CallSet) -> Option<Chain> {
                 }
                 consecutive = Some(depth);
             }
-            "willreturn" | "willreturnonconsecutivecalls" | "willreturnself" | "willreturnargument"
+            "willreturn"
+            | "willreturnonconsecutivecalls"
+            | "willreturnself"
+            | "willreturnargument"
             | "willthrowexception" => {
                 if will.is_some() {
                     return None;
@@ -952,5 +960,4 @@ class SomeTest extends \PHPUnit\Framework\TestCase
 }"#;
         check(source, source);
     }
-
 }

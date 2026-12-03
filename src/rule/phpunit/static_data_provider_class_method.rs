@@ -128,10 +128,10 @@ fn reaches_instance(method: &StmtClassMethod<'_>, static_methods: &HashSet<Strin
             }
             Node::ExprStaticCall(call) => match keyword(call.class.as_ref()).to_lowercase().as_str() {
                 "parent" => found = true,
-                "self" | "static" => {
-                    if !call_name(node).is_some_and(|name| static_methods.contains(&name.to_lowercase())) {
-                        found = true;
-                    }
+                "self" | "static"
+                    if !call_name(node).is_some_and(|name| static_methods.contains(&name.to_lowercase())) =>
+                {
+                    found = true;
                 }
                 _ => {}
             },

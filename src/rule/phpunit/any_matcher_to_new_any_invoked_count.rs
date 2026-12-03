@@ -51,8 +51,16 @@ impl Rule for AnyMatcherToNewAnyInvokedCount {
 fn new_any_invoked_count<'a>(arena: &'a Arena, replaced: &Node<'a>) -> Node<'a> {
     let leading = leading_token(replaced).and_then(|token| token.free_floating);
     ExprNew {
-        new_tkn: Some(tokens::with_trivia(arena, tokens::token(arena, TokenId::T_NEW, "new"), leading)),
-        class: Some(fully_qualified_name(arena, ANY_INVOKED_COUNT_CLASS, tokens::whitespace(arena, " "))),
+        new_tkn: Some(tokens::with_trivia(
+            arena,
+            tokens::token(arena, TokenId::T_NEW, "new"),
+            leading,
+        )),
+        class: Some(fully_qualified_name(
+            arena,
+            ANY_INVOKED_COUNT_CLASS,
+            tokens::whitespace(arena, " "),
+        )),
         open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
         close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
         ..Default::default()
@@ -93,7 +101,11 @@ final class SomeTest extends TestCase
 
     #[test]
     fn skips_other_cases() {
-        for body in ["$mock->expects($this->any());", "$matcher = $this->any(1);", "$matcher = $other->any();"] {
+        for body in [
+            "$mock->expects($this->any());",
+            "$matcher = $this->any(1);",
+            "$matcher = $other->any();",
+        ] {
             assert_rule(&AnyMatcherToNewAnyInvokedCount, &test_case(body), &test_case(body));
         }
     }

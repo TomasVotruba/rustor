@@ -76,7 +76,10 @@ impl Rule for AddDoesNotPerformAssertionToNonAssertingTest {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 1))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 1)))
+        {
             return;
         }
         let marked = marked_methods(root, self.parents.as_deref());
@@ -262,7 +265,12 @@ fn lowered_name(name: &str) -> String {
 }
 
 fn parent_name(class: &StmtClass<'_>) -> String {
-    class.extends.as_ref().and_then(resolved_name).map(lowered_name).unwrap_or_default()
+    class
+        .extends
+        .as_ref()
+        .and_then(resolved_name)
+        .map(lowered_name)
+        .unwrap_or_default()
 }
 
 fn own_methods<'t, 'a>(class: &'t StmtClass<'a>) -> impl Iterator<Item = &'t StmtClassMethod<'a>> {
@@ -415,7 +423,11 @@ fn with_trait_methods(class: &StmtClass<'_>, declared: &Declarations<'_, '_, '_>
         let Node::StmtTraitUse(trait_use) = statement else {
             continue;
         };
-        if trait_use.adaptations.as_deref().is_some_and(|adaptations| !adaptations.is_empty()) {
+        if trait_use
+            .adaptations
+            .as_deref()
+            .is_some_and(|adaptations| !adaptations.is_empty())
+        {
             return None;
         }
         for trait_name in trait_use.traits.iter().flatten() {
@@ -432,7 +444,10 @@ fn with_trait_methods(class: &StmtClass<'_>, declared: &Declarations<'_, '_, '_>
                 {
                     continue;
                 }
-                methods.push(Arc::new(MethodInfo::read(method, MethodKey::Local(method_address(method)))));
+                methods.push(Arc::new(MethodInfo::read(
+                    method,
+                    MethodKey::Local(method_address(method)),
+                )));
             }
         }
     }
@@ -448,7 +463,11 @@ fn is_abstract(class: &StmtClass<'_>) -> bool {
 }
 
 fn uses_trait(class: &StmtClass<'_>) -> bool {
-    class.stmts.iter().flatten().any(|statement| matches!(statement, Node::StmtTraitUse(_)))
+    class
+        .stmts
+        .iter()
+        .flatten()
+        .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
 }
 
 fn is_hook(method: &StmtClassMethod<'_>) -> bool {
@@ -456,7 +475,10 @@ fn is_hook(method: &StmtClassMethod<'_>) -> bool {
     if HOOK_NAMES.contains(&name.as_str()) {
         return true;
     }
-    if HOOK_ATTRIBUTES.iter().any(|attribute| has_short_named_attribute(method, attribute)) {
+    if HOOK_ATTRIBUTES
+        .iter()
+        .any(|attribute| has_short_named_attribute(method, attribute))
+    {
         return true;
     }
     doc_comment(method_leading_token(method))
@@ -466,7 +488,10 @@ fn is_hook(method: &StmtClassMethod<'_>) -> bool {
 /// Whether the method is a concrete test not yet marked as asserting nothing
 /// or expecting an exception.
 fn is_candidate(method: &StmtClassMethod<'_>) -> bool {
-    if ["private", "protected", "abstract"].iter().any(|modifier| has_modifier(method, modifier)) {
+    if ["private", "protected", "abstract"]
+        .iter()
+        .any(|modifier| has_modifier(method, modifier))
+    {
         return false;
     }
     if !matches!(method.stmt, Some(Node::StmtStmtList(_))) {
@@ -496,7 +521,10 @@ struct Analyzer {
 impl Analyzer {
     /// The method a call reaches starting at a level of the chain.
     fn lookup(&self, name: &str, from: usize) -> Option<Arc<MethodInfo>> {
-        self.chain.iter().skip(from).find_map(|class| declared_method(class, name))
+        self.chain
+            .iter()
+            .skip(from)
+            .find_map(|class| declared_method(class, name))
     }
 
     fn lookup_key(&self, key: MethodKey) -> Option<Arc<MethodInfo>> {
@@ -565,8 +593,11 @@ impl Analyzer {
         let Some(name) = name.filter(|name| !is_asserting_name(name)) else {
             return true;
         };
-        let declarations: Vec<Arc<MethodInfo>> =
-            self.chain.iter().filter_map(|class| declared_method(class, name)).collect();
+        let declarations: Vec<Arc<MethodInfo>> = self
+            .chain
+            .iter()
+            .filter_map(|class| declared_method(class, name))
+            .collect();
         declarations.iter().any(|method| self.may_assert(method))
     }
 }
@@ -592,7 +623,10 @@ fn remove_add_to_assertion_count<'a>(arena: &'a Arena, method: &mut StmtClassMet
     let mut found = 0;
     inspect(body, &mut |node| {
         if let Some(statements) = holder(node) {
-            found += statements.iter().filter(|statement| is_add_to_assertion_count(statement)).count();
+            found += statements
+                .iter()
+                .filter(|statement| is_add_to_assertion_count(statement))
+                .count();
         }
         if let Node::ExprMethodCall(call) = node
             && is_this(call.var.as_ref())
@@ -685,7 +719,11 @@ mod tests {
     use crate::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&AddDoesNotPerformAssertionToNonAssertingTest::new(None), source, expected);
+        assert_rule(
+            &AddDoesNotPerformAssertionToNonAssertingTest::new(None),
+            source,
+            expected,
+        );
     }
 
     #[test]

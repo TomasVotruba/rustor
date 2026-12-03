@@ -734,17 +734,38 @@ class Failure extends \RuntimeException {}"#,
         let method = collector
             .parent_method(r"App\Child", "RUN")
             .expect("expected Base::run to be reached through Middle");
-        assert!(method.visibility == "protected" && method.params.len() == 4, "{method:?}");
-        assert!(method.params[0].default.identical(&Literal::new(LiteralKind::Int, "10")));
+        assert!(
+            method.visibility == "protected" && method.params.len() == 4,
+            "{method:?}"
+        );
+        assert!(
+            method.params[0]
+                .default
+                .identical(&Literal::new(LiteralKind::Int, "10"))
+        );
         assert_eq!(method.params[1].r#type.text, r"?app\item");
         assert_eq!(method.params[1].default.kind, LiteralKind::Null);
         assert_eq!(method.params[2].default.value, "it's");
-        assert_eq!(method.params[3].default.kind, LiteralKind::NotLiteral, "a float is not a literal");
+        assert_eq!(
+            method.params[3].default.kind,
+            LiteralKind::NotLiteral,
+            "a float is not a literal"
+        );
 
-        assert!(collector.parent_method(r"App\Below", "run").is_none(), "a parent trait may declare it");
-        assert!(collector.parent_method(r"App\Orphan", "run").is_none(), "unknown parent");
+        assert!(
+            collector.parent_method(r"App\Below", "run").is_none(),
+            "a parent trait may declare it"
+        );
+        assert!(
+            collector.parent_method(r"App\Orphan", "run").is_none(),
+            "unknown parent"
+        );
         let constructor = collector.parent_method(r"App\Failure", "__construct");
-        assert_eq!(constructor.map(|method| method.params.len()), Some(3), "builtin exception constructor");
+        assert_eq!(
+            constructor.map(|method| method.params.len()),
+            Some(3),
+            "builtin exception constructor"
+        );
     }
 
     #[test]
@@ -764,7 +785,9 @@ class Base
 }
 class Child extends Base {}"#]);
 
-        let method = collector.parent_method(r"App\Child", "run").expect("expected Base::run");
+        let method = collector
+            .parent_method(r"App\Child", "run")
+            .expect("expected Base::run");
         let expected_types = [r"?\App\Item", r"int|(\App\Countable&\App\Iterator)", "array", "", ""];
         for (parameter, expected) in method.params.iter().zip(expected_types) {
             assert_eq!(parameter.r#type.source, expected, "param {}", parameter.name);
@@ -780,13 +803,34 @@ abstract class Base { public function base() {} }
 class Child extends Base { public function own(): void {} }
 class Mixed extends Base { use Helps; }"#]);
 
-        assert_eq!(collector.method(r"App\Child", "OWN").map(|method| method.name.as_str()), Some("own"));
-        assert_eq!(collector.method(r"\App\Child", "base").map(|method| method.name.as_str()), Some("base"));
-        assert!(collector.method(r"App\Runs", "run").is_none(), "method() reads classes only");
-        assert_eq!(collector.declared_method(r"App\Runs", "run").map(|method| method.params.len()), Some(1));
-        assert!(collector.declared_method(r"App\Mixed", "base").is_none(), "a trait may bring it in");
         assert_eq!(
-            collector.declared_method(r"App\Child", "own").map(|method| method.return_type.text.as_str()),
+            collector.method(r"App\Child", "OWN").map(|method| method.name.as_str()),
+            Some("own")
+        );
+        assert_eq!(
+            collector
+                .method(r"\App\Child", "base")
+                .map(|method| method.name.as_str()),
+            Some("base")
+        );
+        assert!(
+            collector.method(r"App\Runs", "run").is_none(),
+            "method() reads classes only"
+        );
+        assert_eq!(
+            collector
+                .declared_method(r"App\Runs", "run")
+                .map(|method| method.params.len()),
+            Some(1)
+        );
+        assert!(
+            collector.declared_method(r"App\Mixed", "base").is_none(),
+            "a trait may bring it in"
+        );
+        assert_eq!(
+            collector
+                .declared_method(r"App\Child", "own")
+                .map(|method| method.return_type.text.as_str()),
             Some("void")
         );
     }

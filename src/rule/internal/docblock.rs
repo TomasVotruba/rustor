@@ -159,7 +159,10 @@ fn is_blank_line(line: &str) -> bool {
 /// whitespace token: the one after it first, else the one before it.
 pub fn remove_comment<'a>(free_floating: &[Token<'a>], doc_index: usize) -> std::vec::Vec<Token<'a>> {
     let (mut remove_from, mut remove_to) = (doc_index, doc_index + 1);
-    if free_floating.get(remove_to).is_some_and(|each| each.id == TokenId::T_WHITESPACE) {
+    if free_floating
+        .get(remove_to)
+        .is_some_and(|each| each.id == TokenId::T_WHITESPACE)
+    {
         remove_to += 1;
     } else if doc_index > 0 && free_floating[doc_index - 1].id == TokenId::T_WHITESPACE {
         remove_from = doc_index - 1;
@@ -279,7 +282,11 @@ pub fn parse_param_line(line: &str) -> Option<ParamTag> {
     let fields = tag_fields(line, "@param")?;
     let index = fields.iter().position(|field| field.starts_with('$'))?;
     Some(ParamTag {
-        r#type: if index > 0 { fields[index - 1].to_string() } else { String::new() },
+        r#type: if index > 0 {
+            fields[index - 1].to_string()
+        } else {
+            String::new()
+        },
         name: fields[index].to_string(),
         description: fields[index + 1..].join(" "),
     })
@@ -619,8 +626,10 @@ mod tests {
 
         for (name, free_floating, expected, added) in cases {
             let arena = Arena::new();
-            let trivia: std::vec::Vec<Token> =
-                free_floating.iter().map(|(id, value)| trivia_token(&arena, *id, value)).collect();
+            let trivia: std::vec::Vec<Token> = free_floating
+                .iter()
+                .map(|(id, value)| trivia_token(&arena, *id, value))
+                .collect();
             let mut carrier: &Token = tokens::with_trivia(
                 &arena,
                 tokens::token(&arena, TokenId::T_STRING, "foo"),
@@ -688,7 +697,9 @@ mod tests {
         ];
         for (line, expected) in cases {
             let actual = parse_param_line(line);
-            let actual = actual.as_ref().map(|p| (p.r#type.as_str(), p.name.as_str(), p.description.as_str()));
+            let actual = actual
+                .as_ref()
+                .map(|p| (p.r#type.as_str(), p.name.as_str(), p.description.as_str()));
             assert_eq!(actual, expected, "{line}");
         }
     }
@@ -725,7 +736,10 @@ mod tests {
             ),
             ("/** @var string */", tag_line("@var", "string", "", "")),
             (" * @param ...$items", tag_line("@param", "", "...$items", "")),
-            (" * @return int $notVariable", tag_line("@return", "int", "", "$notVariable")),
+            (
+                " * @return int $notVariable",
+                tag_line("@return", "int", "", "$notVariable"),
+            ),
             (" * @readonly", tag_line("@readonly", "", "", "")),
         ];
         for (line, expected) in cases {

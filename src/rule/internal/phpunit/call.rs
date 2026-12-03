@@ -47,13 +47,8 @@ impl<'a> CallParts<'_, 'a> {
 /// The method name node and arguments of a method call or static call.
 pub(super) fn read_call<'t, 'a>(node: &'t Node<'a>) -> Option<(Option<&'t Node<'a>>, &'t [Node<'a>])> {
     match node {
-        Node::ExprMethodCall(call) => Some((
-            call.method.as_ref(),
-            call.args.as_deref().unwrap_or_default(),
-        )),
-        Node::ExprStaticCall(call) => {
-            Some((call.call.as_ref(), call.args.as_deref().unwrap_or_default()))
-        }
+        Node::ExprMethodCall(call) => Some((call.method.as_ref(), call.args.as_deref().unwrap_or_default())),
+        Node::ExprStaticCall(call) => Some((call.call.as_ref(), call.args.as_deref().unwrap_or_default())),
         _ => None,
     }
 }
@@ -185,7 +180,12 @@ pub fn reprint_arguments<'a>(
                 .iter()
                 .filter(|trivia| trivia.id != TokenId::T_WHITESPACE);
             let trivia: std::vec::Vec<Token<'a>> = if index > 0 {
-                tokens::whitespace(arena, " ").unwrap_or_default().iter().chain(kept).copied().collect()
+                tokens::whitespace(arena, " ")
+                    .unwrap_or_default()
+                    .iter()
+                    .chain(kept)
+                    .copied()
+                    .collect()
             } else {
                 kept.copied().collect()
             };
@@ -294,7 +294,11 @@ fn without_whitespace<'a>(arena: &'a Arena, trivia: Trivia<'a>) -> Trivia<'a> {
 
 fn strip_whitespace<'a>(arena: &'a Arena, slot: &mut Option<&'a Token<'a>>) {
     if let Some(token) = *slot {
-        *slot = Some(tokens::with_trivia(arena, token, without_whitespace(arena, token.free_floating)));
+        *slot = Some(tokens::with_trivia(
+            arena,
+            token,
+            without_whitespace(arena, token.free_floating),
+        ));
     }
 }
 
@@ -303,8 +307,8 @@ mod tests {
     use php_parser::ast::Node;
 
     use super::{call_arguments, new_static_assert_call, new_this_call, rewrite_call_in_place};
-    use crate::rule::internal::phpunit::is_test_case_call;
     use crate::rule::internal::nodewalk::clone;
+    use crate::rule::internal::phpunit::is_test_case_call;
     use crate::testing::{print, with_expression, with_root};
 
     #[test]
@@ -338,12 +342,18 @@ mod tests {
         for (source, expected) in cases {
             let printed = with_root(&format!("<?php {source}"), |arena, root| {
                 let Node::Root(file) = root else { panic!("root") };
-                let Some(Node::StmtExpression(statement)) = file.stmts.as_deref_mut().and_then(|s| s.first_mut()) else {
+                let Some(Node::StmtExpression(statement)) = file.stmts.as_deref_mut().and_then(|s| s.first_mut())
+                else {
                     panic!("statement");
                 };
                 let call = statement.expr.as_mut().expect("call");
-                let Node::ExprMethodCall(typed) = &*call else { panic!("method call") };
-                let last = clone(arena, typed.args.as_deref().and_then(<[Node<'_>]>::last).expect("argument"));
+                let Node::ExprMethodCall(typed) = &*call else {
+                    panic!("method call")
+                };
+                let last = clone(
+                    arena,
+                    typed.args.as_deref().and_then(<[Node<'_>]>::last).expect("argument"),
+                );
                 rewrite_call_in_place(arena, call, "assertTrue", vec![last]);
                 print(root)
             });
@@ -363,10 +373,17 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            let this_call = new_this_call(arena, "assertSame", expressions.iter().map(|e| clone(arena, e)).collect());
+            let this_call = new_this_call(
+                arena,
+                "assertSame",
+                expressions.iter().map(|e| clone(arena, e)).collect(),
+            );
             let static_call = new_static_assert_call(arena, "assertSame", expressions);
             format!("{} {}", print(&this_call), print(&static_call))
         });
-        assert_eq!(printed, r"<?php $this->assertSame($a, $b) <?php \PHPUnit\Framework\Assert::assertSame($a, $b)");
+        assert_eq!(
+            printed,
+            r"<?php $this->assertSame($a, $b) <?php \PHPUnit\Framework\Assert::assertSame($a, $b)"
+        );
     }
 }

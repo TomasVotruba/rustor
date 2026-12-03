@@ -42,17 +42,12 @@ impl Rule for ExplicitPhpErrorApi {
             let [Node::ExprClassConstFetch(fetch)] = arguments.as_slice() else {
                 return;
             };
-            if !identifier_name(fetch.r#const.as_ref())
-                .is_some_and(|constant| constant.eq_ignore_ascii_case("class"))
-            {
+            if !identifier_name(fetch.r#const.as_ref()).is_some_and(|constant| constant.eq_ignore_ascii_case("class")) {
                 return;
             }
             let resolved = fetch.class.as_ref().and_then(resolved_name).unwrap_or_default();
             let class_name = resolved.strip_prefix('\\').unwrap_or(resolved).to_lowercase();
-            let Some((_, new_name)) = REPLACEMENTS
-                .iter()
-                .find(|(error_class, _)| *error_class == class_name)
-            else {
+            let Some((_, new_name)) = REPLACEMENTS.iter().find(|(error_class, _)| *error_class == class_name) else {
                 return;
             };
             call.rename(new_name);

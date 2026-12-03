@@ -108,7 +108,10 @@ class SomeTest extends \PHPUnit\Framework\TestCase
             ->getMock();
     }
 }"#;
-        assert_rule(&GetMockBuilderToCreateMock, source, r#"<?php
+        assert_rule(
+            &GetMockBuilderToCreateMock,
+            source,
+            r#"<?php
 
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -116,7 +119,8 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     {
         $applicationMock = $this->createMock('SomeClass');
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -131,7 +135,10 @@ class GetMockOnly extends \PHPUnit\Framework\TestCase
             ->getMock();
     }
 }"#;
-        assert_rule(&GetMockBuilderToCreateMock, source, r#"<?php
+        assert_rule(
+            &GetMockBuilderToCreateMock,
+            source,
+            r#"<?php
 
 class GetMockOnly extends \PHPUnit\Framework\TestCase
 {
@@ -139,7 +146,8 @@ class GetMockOnly extends \PHPUnit\Framework\TestCase
     {
         $applicationMock = $this->createMock('SomeClass');
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -162,7 +170,10 @@ class MockFactory
         return new \PHPUnit\Framework\MockObject\MockBuilder($this->testCase, $className);
     }
 }"#;
-        assert_rule(&GetMockBuilderToCreateMock, source, r#"<?php
+        assert_rule(
+            &GetMockBuilderToCreateMock,
+            source,
+            r#"<?php
 
 class MockFactory
 {
@@ -179,7 +190,8 @@ class MockFactory
     {
         return new \PHPUnit\Framework\MockObject\MockBuilder($this->testCase, $className);
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -195,7 +207,10 @@ class SkipOutsideCall
             ->getMock();
     }
 }"#;
-        assert_rule(&GetMockBuilderToCreateMock, source, r#"<?php
+        assert_rule(
+            &GetMockBuilderToCreateMock,
+            source,
+            r#"<?php
 
 class SkipOutsideCall
 {
@@ -205,7 +220,8 @@ class SkipOutsideCall
             ->disableOriginalConstructor()
             ->getMock();
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -222,7 +238,10 @@ final class SkipSetMethods extends \PHPUnit\Framework\TestCase
             ->getMock();
     }
 }"#;
-        assert_rule(&GetMockBuilderToCreateMock, source, r#"<?php
+        assert_rule(
+            &GetMockBuilderToCreateMock,
+            source,
+            r#"<?php
 
 final class SkipSetMethods extends \PHPUnit\Framework\TestCase
 {
@@ -233,6 +252,7 @@ final class SkipSetMethods extends \PHPUnit\Framework\TestCase
             ->setMethods(['addViolation'])
             ->getMock();
     }
-}"#);
+}"#,
+        );
     }
 }

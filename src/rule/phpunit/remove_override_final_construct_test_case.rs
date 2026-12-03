@@ -24,9 +24,11 @@ impl Rule for RemoveOverrideFinalConstructTestCase {
                 && extends_test_case(class)
                 && let Some(statements) = &mut class.stmts
             {
-                remove_statements(arena, statements, &mut |statement| {
-                    matches!(statement, Node::StmtClassMethod(method) if is_removable_constructor(method))
-                });
+                remove_statements(
+                    arena,
+                    statements,
+                    &mut |statement| matches!(statement, Node::StmtClassMethod(method) if is_removable_constructor(method)),
+                );
             }
             true
         });

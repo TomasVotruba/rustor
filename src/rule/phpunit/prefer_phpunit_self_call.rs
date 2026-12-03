@@ -114,7 +114,11 @@ fn declared_methods(class: &StmtClass<'_>) -> HashSet<String> {
 /// Builds `self::name(...)` from `$this->name(...)`, the class name taking
 /// over the variable's leading trivia.
 fn self_call<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>) -> Node<'a> {
-    let trivia = call.var.as_ref().and_then(leading_token).and_then(|leading| leading.free_floating);
+    let trivia = call
+        .var
+        .as_ref()
+        .and_then(leading_token)
+        .and_then(|leading| leading.free_floating);
     ExprStaticCall {
         class: Some(classscope::keyword(arena, "self", trivia)),
         double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
@@ -138,7 +142,11 @@ mod tests {
     const HEADER: &str = "<?php final class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n";
 
     fn check(body: &str, expected: &str) {
-        assert_rule(&PreferPhpunitSelfCall, &format!("{HEADER}{body}"), &format!("{HEADER}{expected}"));
+        assert_rule(
+            &PreferPhpunitSelfCall,
+            &format!("{HEADER}{body}"),
+            &format!("{HEADER}{expected}"),
+        );
     }
 
     #[test]

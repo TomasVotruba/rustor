@@ -83,7 +83,10 @@ impl Imports {
                     self.add_uses(list.uses.as_deref().unwrap_or_default(), &[]);
                 }
                 Node::StmtGroupUseList(list) if list.r#type.is_none() => {
-                    self.add_uses(list.uses.as_deref().unwrap_or_default(), name_parts(list.prefix.as_ref()));
+                    self.add_uses(
+                        list.uses.as_deref().unwrap_or_default(),
+                        name_parts(list.prefix.as_ref()),
+                    );
                 }
                 _ => {}
             }
@@ -156,7 +159,9 @@ fn is_class_name(name: &str) -> bool {
     let name = name.strip_prefix('\\').unwrap_or(name);
     name.split('\\').all(|segment| {
         let mut characters = segment.chars();
-        characters.next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        characters
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
             && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
     })
 }
@@ -203,7 +208,10 @@ final class Local {}
         let config = Config {
             version: Some(Version::new(8, 1)),
         };
-        let mut root = parse(&arena, source.as_bytes(), config).expect("version").root.expect("root");
+        let mut root = parse(&arena, source.as_bytes(), config)
+            .expect("version")
+            .root
+            .expect("root");
         let imports = collect(&root);
         let mut class_registry = Registry::new();
         class_registry.collect(&arena, &mut root);

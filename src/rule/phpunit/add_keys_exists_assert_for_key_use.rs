@@ -129,7 +129,11 @@ fn key_asserts<'a>(
         let Some(mut has_key) = has_key_statement(arena, dim, name) else {
             continue;
         };
-        set_leading_trivia(arena, &mut has_key, tokens::whitespace(arena, &format!("\n{}", indentation(statement))));
+        set_leading_trivia(
+            arena,
+            &mut has_key,
+            tokens::whitespace(arena, &format!("\n{}", indentation(statement))),
+        );
         insertions.push((index, has_key));
     }
     insertions
@@ -166,7 +170,10 @@ fn assert_arguments<'t, 'a>(expr: &'t Node<'a>, name: &str) -> Option<Vec<&'t Ar
             let resolved = resolved_name(class).unwrap_or_default();
             if keyword != "self"
                 && keyword != "static"
-                && !resolved.strip_prefix('\\').unwrap_or(resolved).eq_ignore_ascii_case(ASSERT_CLASS)
+                && !resolved
+                    .strip_prefix('\\')
+                    .unwrap_or(resolved)
+                    .eq_ignore_ascii_case(ASSERT_CLASS)
             {
                 return None;
             }
@@ -196,7 +203,10 @@ fn has_key_arguments<'a>(arguments: &[&Argument<'a>]) -> Option<(&'a str, &'a st
         return None;
     }
     let key = string_value(arguments[0].expr.as_ref()?)?;
-    let variable = arguments[1].expr.as_ref().filter(|expr| matches!(expr, Node::ExprVariable(_)))?;
+    let variable = arguments[1]
+        .expr
+        .as_ref()
+        .filter(|expr| matches!(expr, Node::ExprVariable(_)))?;
     Some((plain_variable_name(variable)?, key))
 }
 
@@ -359,7 +369,10 @@ final class SomeArrayValueAssert extends TestCase
         return [];
     }
 }"#;
-        assert_rule(&AddKeysExistsAssertForKeyUse, source, r#"<?php
+        assert_rule(
+            &AddKeysExistsAssertForKeyUse,
+            source,
+            r#"<?php
 use PHPUnit\Framework\TestCase;
 
 final class SomeArrayValueAssert extends TestCase
@@ -377,7 +390,8 @@ final class SomeArrayValueAssert extends TestCase
     {
         return [];
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]
@@ -392,7 +406,10 @@ final class HandleDifferentKey extends TestCase
         $this->assertSame(123, $data['key']);
     }
 }"#;
-        assert_rule(&AddKeysExistsAssertForKeyUse, source, r#"<?php
+        assert_rule(
+            &AddKeysExistsAssertForKeyUse,
+            source,
+            r#"<?php
 final class HandleDifferentKey extends TestCase
 {
     public function test(): void
@@ -402,7 +419,8 @@ final class HandleDifferentKey extends TestCase
         $this->assertArrayHasKey('key', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
         $this->assertSame(123, $data['key']);
     }
-}"#);
+}"#,
+        );
     }
 
     #[test]

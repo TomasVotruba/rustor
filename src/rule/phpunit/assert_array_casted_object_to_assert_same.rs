@@ -59,7 +59,10 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
             return;
         }
         rewrite_statements(root, &mut |statements| {
-            if !statements.iter().any(|statement| splits.contains_key(&address(statement))) {
+            if !statements
+                .iter()
+                .any(|statement| splits.contains_key(&address(statement)))
+            {
                 return;
             }
             let all = std::mem::replace(statements, php_parser::ast::Vec::new_in(arena));
@@ -95,7 +98,10 @@ fn split<'t, 'a>(
         return None;
     };
     let object = cast.expr.as_ref()?;
-    if resolver.object_types(object, scope).is_none_or(|types| types.is_empty()) {
+    if resolver
+        .object_types(object, scope)
+        .is_none_or(|types| types.is_empty())
+    {
         return None;
     }
     // a comment inside the assert would be lost
@@ -139,7 +145,9 @@ fn split<'t, 'a>(
 /// Matches `^[A-Za-z_][A-Za-z0-9_]*$`.
 fn is_property_name(name: &str) -> bool {
     let mut bytes = name.bytes();
-    bytes.next().is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 

@@ -585,6 +585,10 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
         for code in [callees, source] {
             crate::testing::with_root(code, |_, root| signatures.collect(root));
         }
-        assert_rule(&CreateStubOverCreateMockArg::with_collector(Arc::new(signatures)), source, expected);
+        assert_rule(
+            &CreateStubOverCreateMockArg::with_collector(Arc::new(signatures)),
+            source,
+            expected,
+        );
     }
 }

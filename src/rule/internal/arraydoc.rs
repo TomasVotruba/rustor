@@ -116,7 +116,11 @@ fn replace_tag_type(line: &str, tag_name: &str, tag: &TagLine, type_text: &str) 
     }
     if !tag.variable.is_empty() {
         let variable_index = rest.find(tag.variable.as_str())?;
-        return Some(format!("{head}{}{type_text} {}", &rest[..variable_index], &rest[variable_index..]));
+        return Some(format!(
+            "{head}{}{type_text} {}",
+            &rest[..variable_index],
+            &rest[variable_index..]
+        ));
     }
     if !rest.trim().is_empty() {
         return None;
@@ -151,8 +155,9 @@ fn starts_line(free_floating: &[Token<'_>]) -> bool {
     let Some(last) = free_floating.last() else {
         return false;
     };
-    let only_open_tag =
-        free_floating.iter().all(|each| matches!(each.id, TokenId::T_WHITESPACE | TokenId::T_OPEN_TAG));
+    let only_open_tag = free_floating
+        .iter()
+        .all(|each| matches!(each.id, TokenId::T_WHITESPACE | TokenId::T_OPEN_TAG));
     if only_open_tag {
         return true;
     }
@@ -231,7 +236,11 @@ mod tests {
                 "/**\n     * @return array the items\n     */\n    ",
                 "/**\n     * @return int[] the items\n     */\n    ",
             ),
-            ("types a bare tag", "/**\n     * @return\n     */\n    ", "/**\n     * @return int[]\n     */\n    "),
+            (
+                "types a bare tag",
+                "/**\n     * @return\n     */\n    ",
+                "/**\n     * @return int[]\n     */\n    ",
+            ),
         ];
         for (name, before, expected) in cases {
             let (written, actual) = set_on_method(before, "@return", "", "int[]");
@@ -252,7 +261,10 @@ mod tests {
         let before = "/**\n     * @param $items the items\n     */\n    ";
         let (written, actual) = set_on_method(before, "@param", "$items", "string[]");
         assert!(written);
-        assert_eq!(actual, source("/**\n     * @param string[] $items the items\n     */\n    "));
+        assert_eq!(
+            actual,
+            source("/**\n     * @param string[] $items the items\n     */\n    ")
+        );
     }
 
     #[test]

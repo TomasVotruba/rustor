@@ -150,7 +150,12 @@ fn arrow_to_closure<'a>(arena: &'a Arena, node: &mut Node<'a>, indent: &str) -> 
     let body_indentation = format!("{indent}{}", indent_unit(indent));
     let expr = arrow.expr.take()?;
     let mut statements = Vec::new_in(arena);
-    statements.extend(create_asserts(arena, expr, arrow.static_tkn.is_some(), &body_indentation));
+    statements.extend(create_asserts(
+        arena,
+        expr,
+        arrow.static_tkn.is_some(),
+        &body_indentation,
+    ));
     statements.push(return_true(arena, &body_indentation));
 
     let function_trivia = arrow.fn_tkn.and_then(|token| token.free_floating);
@@ -165,19 +170,37 @@ fn arrow_to_closure<'a>(arena: &'a Arena, node: &mut Node<'a>, indent: &str) -> 
         close_parenthesis_tkn: arrow.close_parenthesis_tkn,
         colon_tkn: arrow.colon_tkn,
         return_type: arrow.return_type.take(),
-        open_curly_bracket_tkn: Some(with_trivia(arena, TokenId::char(b'{'), "{", tokens::whitespace(arena, " "))),
+        open_curly_bracket_tkn: Some(with_trivia(
+            arena,
+            TokenId::char(b'{'),
+            "{",
+            tokens::whitespace(arena, " "),
+        )),
         stmts: Some(statements),
         close_curly_bracket_tkn: Some(with_trivia(arena, TokenId::char(b'}'), "}", newline(arena, indent))),
         ..Default::default()
     };
     if !uses.is_empty() {
-        closure.use_tkn = Some(with_trivia(arena, TokenId::T_USE, "use", tokens::whitespace(arena, " ")));
-        closure.use_open_parenthesis_tkn =
-            Some(with_trivia(arena, TokenId::char(b'('), "(", tokens::whitespace(arena, " ")));
+        closure.use_tkn = Some(with_trivia(
+            arena,
+            TokenId::T_USE,
+            "use",
+            tokens::whitespace(arena, " "),
+        ));
+        closure.use_open_parenthesis_tkn = Some(with_trivia(
+            arena,
+            TokenId::char(b'('),
+            "(",
+            tokens::whitespace(arena, " "),
+        ));
         let mut closure_uses = Vec::new_in(arena);
         let mut separators = Vec::new_in(arena);
         for (index, name) in uses.iter().enumerate() {
-            let trivia = if index > 0 { tokens::whitespace(arena, " ") } else { None };
+            let trivia = if index > 0 {
+                tokens::whitespace(arena, " ")
+            } else {
+                None
+            };
             if index > 0 {
                 separators.push(tokens::char_token(arena, b','));
             }
@@ -295,12 +318,7 @@ fn take_plain_argument<'a>(argument: Node<'a>) -> Option<Node<'a>> {
 }
 
 /// Turns the checks of an expr [`plan`] accepted into assert statements.
-fn create_asserts<'a>(
-    arena: &'a Arena,
-    expr: Node<'a>,
-    is_static: bool,
-    indent: &str,
-) -> std::vec::Vec<Node<'a>> {
+fn create_asserts<'a>(arena: &'a Arena, expr: Node<'a>, is_static: bool, indent: &str) -> std::vec::Vec<Node<'a>> {
     take_checks(expr)
         .into_iter()
         .filter_map(|check| {
@@ -317,11 +335,18 @@ fn assert_for<'a>(arena: &'a Arena, mut check: Node<'a>) -> Option<(&'static str
         Node::ExprMethodCall(_) => return Some((method, vec![check])),
         Node::ExprFunctionCall(call) => {
             let mut arguments = call.args.take()?.into_iter();
-            vec![take_plain_argument(arguments.next()?)?, take_plain_argument(arguments.next()?)?]
+            vec![
+                take_plain_argument(arguments.next()?)?,
+                take_plain_argument(arguments.next()?)?,
+            ]
         }
         Node::ExprInstanceOf(typed) => {
             let class = typed.class.take()?;
-            let class = if matches!(class, Node::ExprVariable(_)) { class } else { class_constant(arena, class) };
+            let class = if matches!(class, Node::ExprVariable(_)) {
+                class
+            } else {
+                class_constant(arena, class)
+            };
             vec![class, typed.expr.take()?]
         }
         Node::ExprBinaryIdentical(typed) => compare_arguments(method, typed.left.take()?, typed.right.take()?)?,
@@ -354,7 +379,11 @@ fn assert_statement<'a>(
     let mut call_arguments = Vec::new_in(arena);
     let mut separators = Vec::new_in(arena);
     for (index, mut argument) in arguments.into_iter().enumerate() {
-        let trivia = if index > 0 { tokens::whitespace(arena, " ") } else { None };
+        let trivia = if index > 0 {
+            tokens::whitespace(arena, " ")
+        } else {
+            None
+        };
         set_leading_trivia(arena, &mut argument, trivia);
         if index > 0 {
             separators.push(tokens::char_token(arena, b','));
@@ -467,7 +496,10 @@ fn count_returns(statements: &[Node<'_>]) -> usize {
 fn contains_function(node: &Node<'_>) -> bool {
     let mut found = false;
     inspect(node, &mut |child| {
-        found |= matches!(child, Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_));
+        found |= matches!(
+            child,
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_)
+        );
         !found
     });
     found
@@ -520,7 +552,10 @@ fn line_indentation(source: &[u8], node: &Node<'_>) -> String {
     if start > source.len() {
         return String::new();
     }
-    let line_start = source[..start].iter().rposition(|&byte| byte == b'\n').map_or(0, |index| index + 1);
+    let line_start = source[..start]
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |index| index + 1);
     let line = &source[line_start..start];
     let width = line.iter().take_while(|&&byte| byte == b' ' || byte == b'\t').count();
     String::from_utf8_lossy(&line[..width]).into_owned()

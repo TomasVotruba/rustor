@@ -58,7 +58,10 @@ impl AnnotationWithValueToAttribute {
             }
             self.conversions.push(Conversion {
                 annotation_name,
-                attribute_class: attribute_class.strip_prefix('\\').unwrap_or(&attribute_class).to_string(),
+                attribute_class: attribute_class
+                    .strip_prefix('\\')
+                    .unwrap_or(&attribute_class)
+                    .to_string(),
                 value_map: read_value_map(item.get("valueMap"))?,
                 is_on_class_level: item.get("isOnClassLevel").and_then(Value::as_bool).unwrap_or_default(),
             });
@@ -157,7 +160,11 @@ impl Rule for AnnotationWithValueToAttribute {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.conversions.is_empty() || self.php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
+        if self.conversions.is_empty()
+            || self
+                .php_version
+                .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
             return;
         }
         let arena = context.arena;
@@ -383,5 +390,4 @@ final class WithADataProvider extends TestCase
 }"#,
         );
     }
-
 }
