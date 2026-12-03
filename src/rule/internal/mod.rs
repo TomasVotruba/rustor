@@ -2,6 +2,9 @@
 
 pub mod boolexpr;
 pub mod callarg;
+pub mod docblock;
+pub mod docclass;
+pub mod doctrineannotation;
 pub mod funccall;
 pub mod localcallee;
 pub mod nodeutil;
