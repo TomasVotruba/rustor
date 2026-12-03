@@ -82,6 +82,7 @@ pub mod remove_never_used_mock_property;
 pub mod remove_override_final_construct_test_case;
 pub mod remove_set_methods_method_call;
 pub mod remove_standalone_create_mock;
+pub mod replace_at_method_with_desired_matcher;
 pub mod replace_test_annotation_with_prefixed_function;
 pub mod requires_annotation_to_attribute;
 pub mod scalar_argument_to_expected_param_type;

@@ -33,21 +33,26 @@ Every rule refuses to guess, exactly like reco:
 Rector parity
 -------------
 
-107 rustor rules are ports of Rector rules, all 107 of them from rector-phpunit. They cover 107 of the 109
-non-deprecated rules in rector-phpunit (98%). `TestListenerToHooksRector`, which reco skips, is ported with the hook
-signatures fixed: the listener's `Test $test` becomes the hook's `string $test`, and a listener whose methods read a
-parameter the hook no longer passes is left alone. The other 2 are skipped, as in reco:
-`EntityDocumentCreateMockToDirectNewRector` and `ReplaceAtMethodWithDesiredMatcherRector` - the latter maps the
-invocation index of `at(N)` to a call count, so `at(0)` of a mock that is called becomes `never()`. The other Rector packages are not ported yet.
+108 rustor rules are ports of Rector rules, all 108 of them from rector-phpunit. They cover all 108
+non-deprecated rules in rector-phpunit (100%). Two of them reco skips:
+
+- `TestListenerToHooksRector` is ported with the hook signatures fixed: the listener's `Test $test` becomes the hook's
+  `string $test`, and a listener whose methods read a parameter the hook no longer passes is left alone.
+- `ReplaceAtMethodWithDesiredMatcherRector` follows the fixed rule
+  ([rector-phpunit#862](https://github.com/rectorphp/rector-phpunit/pull/862)): `at($index)` is a call index, so all
+  `at()` expectations of a mock collapse into one `exactly(n)` expectation, or none changes.
+
+`EntityDocumentCreateMockToDirectNewRector` is deprecated in rector-phpunit, so it is not ported.
+The other Rector packages are not ported yet.
 
 | Rector package | Ported | Rules |
 |---|---:|---:|
 | core | 0 (0%) | 405 |
 | symfony | 0 (0%) | 108 |
 | doctrine | 0 (0%) | 58 |
-| phpunit | 107 (98%) | 109 |
+| phpunit | 108 (100%) | 108 |
 | downgrade-php | 0 (0%) | 97 |
-| **total** | **107 (14%)** | **777** |
+| **total** | **108 (14%)** | **776** |
 
 Rules counts only non-deprecated Rector rules, as reco counts them. The symfony, doctrine, phpunit and downgrade-php
 counts are the rule sets bundled with Rector dev-main.
