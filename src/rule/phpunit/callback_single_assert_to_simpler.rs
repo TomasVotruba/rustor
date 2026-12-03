@@ -1,0 +1,247 @@
+//! Turns a mock `->with()` argument that is a `$this->callback()` closure
+//! holding a sole `$this->assertSame()` against its parameter into the simpler
+//! `$this->equalTo($expected)`.
+//!
+//! The expected value moves out of the closure, so it may only read `$this`
+//! and the variables the closure captures by value - those hold the same value
+//! outside it.
+
+use std::collections::HashSet;
+
+use php_parser::ast::Node;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::callarg;
+use crate::rule::internal::classscope::{self, Kind};
+use crate::rule::internal::funccall;
+use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodewalk::{inspect, leading_token, set_leading_trivia};
+use crate::rule::internal::phpunit::{TestClasses, new_this_call};
+
+/// Replaces a single-assert callback constraint with equalTo().
+pub struct CallbackSingleAssertToSimpler;
+
+impl Rule for CallbackSingleAssertToSimpler {
+    fn name(&self) -> &'static str {
+        "callback-single-assert-to-simpler"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        let arena = context.arena;
+        let test_classes = TestClasses::new(root, None);
+        classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
+            let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
+            let Node::ExprMethodCall(call) = node else {
+                return true;
+            };
+            if !in_test_case
+                || identifier_name(call.method.as_ref()) != Some("with")
+                || callarg::is_first_class_callable(call.args.as_deref().unwrap_or_default())
+            {
+                return true;
+            }
+            for argument in call.args.iter_mut().flatten() {
+                let Node::Argument(argument) = argument else {
+                    continue;
+                };
+                let Some(expr) = &mut argument.expr else {
+                    continue;
+                };
+                let Some(index) = expected_index(expr, &test_classes, in_test_case) else {
+                    continue;
+                };
+                let Some(expected) = take_expected(expr, index) else {
+                    continue;
+                };
+                let leading = leading_token(expr).and_then(|token| token.free_floating);
+                let mut equal_to = new_this_call(arena, "equalTo", vec![expected]);
+                set_leading_trivia(arena, &mut equal_to, leading);
+                argument.expr = Some(equal_to);
+            }
+            true
+        });
+    }
+}
+
+/// The position of the expected value among the assertSame() arguments of a
+/// `$this->callback(function ($value) { $this->assertSame($expected, $value);
+/// return true; })` constraint.
+fn expected_index(expr: &Node<'_>, test_classes: &TestClasses, in_test_case: bool) -> Option<usize> {
+    if test_classes.call_name(expr, in_test_case) != Some("callback") {
+        return None;
+    }
+    let Node::ExprMethodCall(callback) = expr else {
+        return None;
+    };
+    let callback_arguments = callarg::positional_arguments(callback.args.as_deref().unwrap_or_default())?;
+    let [callback_argument] = callback_arguments.as_slice() else {
+        return None;
+    };
+    let Some(Node::ExprClosure(closure)) = &callback_argument.expr else {
+        return None;
+    };
+    let Some([Node::Parameter(param)]) = closure.params.as_deref() else {
+        return None;
+    };
+    if param.ampersand_tkn.is_some() || param.variadic_tkn.is_some() {
+        return None;
+    }
+    let param_name = variable_name(param.var.as_ref())?;
+    let mut captured = HashSet::from(["$this"]);
+    for usage in closure.uses.iter().flatten() {
+        let Node::ExprClosureUse(usage) = usage else {
+            return None;
+        };
+        if usage.ampersand_tkn.is_some() {
+            return None;
+        }
+        if let Some(name) = variable_name(usage.var.as_ref()) {
+            captured.insert(name);
+        }
+    }
+
+    let statements = closure.stmts.as_deref().unwrap_or_default();
+    match statements {
+        [_] => {}
+        [_, last] if is_return_true(last) => {}
+        _ => return None,
+    }
+    let Node::StmtExpression(expression) = &statements[0] else {
+        return None;
+    };
+    let assert = expression.expr.as_ref()?;
+    if !matches!(assert, Node::ExprMethodCall(_)) || test_classes.call_name(assert, in_test_case) != Some("assertSame")
+    {
+        return None;
+    }
+    let Node::ExprMethodCall(assert) = assert else {
+        return None;
+    };
+    let assert_arguments = callarg::positional_arguments(assert.args.as_deref().unwrap_or_default())?;
+    if assert_arguments.len() != 2 {
+        return None;
+    }
+    let index = if variable_name(assert_arguments[1].expr.as_ref()) == Some(param_name) {
+        0
+    } else if variable_name(assert_arguments[0].expr.as_ref()) == Some(param_name) {
+        1
+    } else {
+        return None;
+    };
+    reads_only(assert_arguments[index].expr.as_ref()?, &captured).then_some(index)
+}
+
+/// Takes the assertSame() argument at index out of a constraint
+/// [`expected_index`] matched.
+fn take_expected<'a>(expr: &mut Node<'a>, index: usize) -> Option<Node<'a>> {
+    let Node::ExprMethodCall(callback) = expr else {
+        return None;
+    };
+    let Some(Node::Argument(argument)) = callback.args.as_mut()?.first_mut() else {
+        return None;
+    };
+    let Some(Node::ExprClosure(closure)) = &mut argument.expr else {
+        return None;
+    };
+    let Some(Node::StmtExpression(expression)) = closure.stmts.as_mut()?.first_mut() else {
+        return None;
+    };
+    let Some(Node::ExprMethodCall(assert)) = &mut expression.expr else {
+        return None;
+    };
+    let Some(Node::Argument(argument)) = assert.args.as_mut()?.get_mut(index) else {
+        return None;
+    };
+    argument.expr.take()
+}
+
+/// Whether every variable the expression names is captured, and the
+/// expression defines no closure of its own.
+fn reads_only(expr: &Node<'_>, captured: &HashSet<&str>) -> bool {
+    let mut only = true;
+    inspect(expr, &mut |node| {
+        match node {
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => only = false,
+            Node::ExprVariable(_) if !variable_name(Some(node)).is_some_and(|name| captured.contains(name)) => {
+                only = false
+            }
+            _ => {}
+        }
+        only
+    });
+    only
+}
+
+fn is_return_true(statement: &Node<'_>) -> bool {
+    matches!(statement, Node::StmtReturn(statement)
+        if statement.expr.as_ref().is_some_and(|expr| funccall::is_constant(expr, "true")))
+}
+
+fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
+    match expr {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CallbackSingleAssertToSimpler;
+    use crate::testing::assert_rule;
+
+    const TEMPLATE: &str = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        BODY\n    }\n}\n";
+
+    fn check(template: &str, body: &str, expected: &str) {
+        assert_rule(
+            &CallbackSingleAssertToSimpler,
+            &template.replacen("BODY", body, 1),
+            &template.replacen("BODY", expected, 1),
+        );
+    }
+
+    #[test]
+    fn turns_a_sole_assert_same_callback_into_equal_to() {
+        check(
+            TEMPLATE,
+            "$mock->expects($this->once())\n            ->method('add')\n            ->with($this->callback(function ($type): bool {\n                $this->assertSame(TextType::class, $type);\n                return true;\n            }));",
+            "$mock->expects($this->once())\n            ->method('add')\n            ->with($this->equalTo(TextType::class));",
+        );
+    }
+
+    #[test]
+    fn reads_the_expected_value_from_either_side() {
+        check(
+            TEMPLATE,
+            "$mock->with($this->callback(function ($type): void {\n            $this->assertSame($type, 'some_value');\n        }));",
+            "$mock->with($this->equalTo('some_value'));",
+        );
+    }
+
+    #[test]
+    fn turns_every_argument() {
+        check(
+            TEMPLATE,
+            "$mock->with($this->callback(function ($type) {\n            $this->assertSame(1, $type);\n        }), $this->callback(function ($options) use ($expected) {\n            $this->assertSame($expected, $options);\n        }));",
+            "$mock->with($this->equalTo(1), $this->equalTo($expected));",
+        );
+    }
+
+    #[test]
+    fn keeps() {
+        for body in [
+            "$mock->with($this->callback(function (array $args): bool {\n            $this->assertSame('label', $args['label']);\n            return true;\n        }));",
+            "$mock->with($this->callback(function ($value) use (&$download): bool {\n            $this->assertSame($value, $download);\n            return true;\n        }));",
+            "$mock->with($this->callback(function ($value): bool {\n            $this->assertSame($expected, $value);\n            return true;\n        }));",
+            "$mock->with($this->callback(function ($value): bool {\n            $this->assertInstanceOf(TextType::class, $value);\n            return true;\n        }), $this->callback(function ($value): bool {\n            $this->assertSame(1, $value);\n            $this->assertNotNull($value);\n            return true;\n        }));",
+        ] {
+            check(TEMPLATE, body, body);
+        }
+    }
+
+    #[test]
+    fn skips_non_test_class() {
+        let template = TEMPLATE.replacen(" extends \\PHPUnit\\Framework\\TestCase", "", 1);
+        let body = "$mock->expects($this->once())\n            ->method('add')\n            ->with($this->callback(function ($type): bool {\n                $this->assertSame(TextType::class, $type);\n                return true;\n            }));";
+        check(&template, body, body);
+    }
+}
