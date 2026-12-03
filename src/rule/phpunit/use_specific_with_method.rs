@@ -70,3 +70,36 @@ fn wraps_equal_to(argument: &Argument<'_>) -> bool {
     };
     inner.name.is_none() && inner.variadic_tkn.is_none() && inner.expr.is_some()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn unwraps_equalto_arguments() {
+        assert_rule(
+            &UseSpecificWithMethod,
+            "<?php\nclass With extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $translator->expects($this->any())\n            ->method('trans')\n            ->with($this->equalTo('old max {{ max }}!'))\n            ->with($this->equalTo($log), $this->equalTo($parameters));\n    }\n}",
+            "<?php\nclass With extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $translator->expects($this->any())\n            ->method('trans')\n            ->with('old max {{ max }}!')\n            ->with($log, $parameters);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_an_equalto_with_a_delta() {
+        assert_rule(
+            &UseSpecificWithMethod,
+            "<?php\nclass SomeTest extends TestCase\n{\n    public function test()\n    {\n        $mock->with($this->equalTo(1.0, 0.1), $other->equalTo(2));\n    }\n}",
+            "<?php\nclass SomeTest extends TestCase\n{\n    public function test()\n    {\n        $mock->with($this->equalTo(1.0, 0.1), $other->equalTo(2));\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_class_that_is_not_a_test_case() {
+        assert_rule(
+            &UseSpecificWithMethod,
+            "<?php\nclass SomeService\n{\n    public function run()\n    {\n        $mock->with($this->equalTo(1));\n    }\n}",
+            "<?php\nclass SomeService\n{\n    public function run()\n    {\n        $mock->with($this->equalTo(1));\n    }\n}",
+        );
+    }
+}

@@ -70,3 +70,84 @@ impl Rule for SpecificAssertInternalType {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn replaces_with_type_specific_assertions() {
+        assert_rule(
+            &SpecificAssertInternalType,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($value)
+    {
+        $this->assertInternalType('string', $value);
+        $this->assertNotInternalType('boolean', $value, 'message');
+        self::assertInternalType('null', $value);
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($value)
+    {
+        $this->assertIsString($value);
+        $this->assertIsNotBool($value, 'message');
+        self::assertNull($value);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_unknown_or_dynamic_type_untouched() {
+        assert_rule(
+            &SpecificAssertInternalType,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($value, $type)
+    {
+        $this->assertInternalType('mixed', $value);
+        $this->assertInternalType($type, $value);
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($value, $type)
+    {
+        $this->assertInternalType('mixed', $value);
+        $this->assertInternalType($type, $value);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_call_outside_a_test_case_untouched() {
+        assert_rule(
+            &SpecificAssertInternalType,
+            r#"<?php
+class Some
+{
+    public function test($value)
+    {
+        $this->assertInternalType('string', $value);
+    }
+}"#,
+            r#"<?php
+class Some
+{
+    public function test($value)
+    {
+        $this->assertInternalType('string', $value);
+    }
+}"#,
+        );
+    }
+}

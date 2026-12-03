@@ -67,3 +67,54 @@ fn negated<'a>(node: Node<'a>) -> Option<Node<'a>> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn flips_asserttrue_of_a_negation() {
+        assert_rule(
+            &AssertNotOperator,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue(!$value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse($value);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn flips_assertfalse_and_drops_the_brackets() {
+        assert_rule(
+            &AssertNotOperator,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse(! ($value === false));\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($value === false);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_the_message_of_a_static_call() {
+        assert_rule(
+            &AssertNotOperator,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertTrue(!$value, 'message');\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertFalse($value, 'message');\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_a_call_outside_a_test_case() {
+        assert_rule(
+            &AssertNotOperator,
+            "<?php\nfinal class SomeService {\n    public function run() {\n        $this->assertTrue(!$value);\n    }\n}\n",
+            "<?php\nfinal class SomeService {\n    public function run() {\n        $this->assertTrue(!$value);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_a_comment_before_the_operand() {
+        assert_rule(
+            &AssertNotOperator,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue(! /* why */ $value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue(! /* why */ $value);\n    }\n}\n",
+        );
+    }
+}

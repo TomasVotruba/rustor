@@ -49,3 +49,54 @@ impl Rule for AssertSameBoolNullToSpecificMethod {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn turns_assertsame_null_into_assertnull() {
+        assert_rule(
+            &AssertSameBoolNullToSpecificMethod,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(NULL, 'something');\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNull('something');\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn turns_assertnotsame_false_into_assertnotfalse() {
+        assert_rule(
+            &AssertSameBoolNullToSpecificMethod,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotSame(false, 'something', 'message');\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotFalse('something', 'message');\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn turns_assertsame_true_into_asserttrue() {
+        assert_rule(
+            &AssertSameBoolNullToSpecificMethod,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(true, $value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($value);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_another_expected_value() {
+        assert_rule(
+            &AssertSameBoolNullToSpecificMethod,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(1, $value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(1, $value);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_an_unpacked_argument() {
+        assert_rule(
+            &AssertSameBoolNullToSpecificMethod,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(null, ...$values);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(null, ...$values);\n    }\n}\n",
+        );
+    }
+}

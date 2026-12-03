@@ -214,3 +214,159 @@ fn expected_value(expr: &Node<'_>, loose: bool) -> Option<bool> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn turns_comparisons_to_1_and_0_into_regular_expression_assertions() {
+        assert_rule(
+            &AssertRegexp,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string, $message)
+    {
+        $this->assertSame(1, preg_match('/^a/', $string), $message);
+        $this->assertEquals(false, preg_match('/^a/', $string));
+        $this->assertNotSame(0, preg_match('/^a/', $string));
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string, $message)
+    {
+        $this->assertMatchesRegularExpression('/^a/', $string, $message);
+        $this->assertDoesNotMatchRegularExpression('/^a/', $string);
+        $this->assertMatchesRegularExpression('/^a/', $string);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn renames_a_named_subject_argument() {
+        assert_rule(
+            &AssertRegexp,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string)
+    {
+        $this->assertSame(0, preg_match(subject: $string, pattern: '/^a/'));
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string)
+    {
+        $this->assertDoesNotMatchRegularExpression(string: $string, pattern: '/^a/');
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_an_unused_matches_argument() {
+        assert_rule(
+            &AssertRegexp,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string)
+    {
+        $this->assertNotEquals(true, preg_match('/^a/', $string, $matches));
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string)
+    {
+        $this->assertDoesNotMatchRegularExpression('/^a/', $string);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_matches_argument_read_later_untouched() {
+        assert_rule(
+            &AssertRegexp,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string)
+    {
+        $this->assertSame(1, preg_match('/^(a)/', $string, $matches));
+        $this->assertSame('a', $matches[1]);
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string)
+    {
+        $this->assertSame(1, preg_match('/^(a)/', $string, $matches));
+        $this->assertSame('a', $matches[1]);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_non_literal_or_strict_boolean_expectation_untouched() {
+        assert_rule(
+            &AssertRegexp,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string, $expected)
+    {
+        $this->assertSame($expected, preg_match('/^a/', $string));
+        $this->assertSame(2, preg_match('/^a/', $string));
+        $this->assertSame(false, preg_match('/^a/', $string));
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string, $expected)
+    {
+        $this->assertSame($expected, preg_match('/^a/', $string));
+        $this->assertSame(2, preg_match('/^a/', $string));
+        $this->assertSame(false, preg_match('/^a/', $string));
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_unpacked_and_offset_arguments_untouched() {
+        assert_rule(
+            &AssertRegexp,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string, array $args)
+    {
+        $this->assertSame(1, preg_match(...$args));
+        $this->assertSame(1, preg_match('/^a/', $string, $matches, 0, 3));
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($string, array $args)
+    {
+        $this->assertSame(1, preg_match(...$args));
+        $this->assertSame(1, preg_match('/^a/', $string, $matches, 0, 3));
+    }
+}"#,
+        );
+    }
+}

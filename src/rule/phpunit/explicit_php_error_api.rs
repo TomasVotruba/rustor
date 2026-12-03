@@ -63,3 +63,88 @@ impl Rule for ExplicitPhpErrorApi {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn replaces_the_error_classes_rector_matches() {
+        assert_rule(
+            &ExplicitPhpErrorApi,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $this->expectException(\PHPUnit\Framework\TestCase\Notice::class);
+        $this->expectException(\PHPUnit\Framework\TestCase\Deprecated::class);
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $this->expectNotice();
+        $this->expectDeprecation();
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn replaces_the_imported_error_classes_phpunit_ships() {
+        assert_rule(
+            &ExplicitPhpErrorApi,
+            r#"<?php
+use PHPUnit\Framework\Error\Warning;
+use PHPUnit\Framework\Error\Error;
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $this->expectException(Warning::class);
+        self::expectException(Error::class);
+    }
+}"#,
+            r#"<?php
+use PHPUnit\Framework\Error\Warning;
+use PHPUnit\Framework\Error\Error;
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $this->expectWarning();
+        self::expectError();
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_another_exception_untouched() {
+        assert_rule(
+            &ExplicitPhpErrorApi,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectException(Notice::class);
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectException(Notice::class);
+    }
+}"#,
+        );
+    }
+}

@@ -60,3 +60,54 @@ impl Rule for AssertEqualsFloatToEqualsWithDelta {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn adds_the_delta_to_assertsame() {
+        assert_rule(
+            &AssertEqualsFloatToEqualsWithDelta { php_version: None },
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(10.20, $value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEqualsWithDelta(10.20, $value, PHP_FLOAT_EPSILON);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_the_message_after_the_delta() {
+        assert_rule(
+            &AssertEqualsFloatToEqualsWithDelta { php_version: None },
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEquals(10.2, $value, 'message');\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEqualsWithDelta(10.2, $value, PHP_FLOAT_EPSILON, 'message');\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_an_int() {
+        assert_rule(
+            &AssertEqualsFloatToEqualsWithDelta { php_version: None },
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEquals(10, $value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEquals(10, $value);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_a_numeric_string() {
+        assert_rule(
+            &AssertEqualsFloatToEqualsWithDelta { php_version: None },
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEquals('10.20', $value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEquals('10.20', $value);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_the_old_signature_carrying_a_delta() {
+        assert_rule(
+            &AssertEqualsFloatToEqualsWithDelta { php_version: None },
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEquals(10.2, $value, '', 0.1);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertEquals(10.2, $value, '', 0.1);\n    }\n}\n",
+        );
+    }
+}

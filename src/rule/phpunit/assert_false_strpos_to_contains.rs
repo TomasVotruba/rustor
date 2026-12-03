@@ -56,3 +56,45 @@ impl Rule for AssertFalseStrposToContains {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn turns_assertnotfalse_strpos_into_assertstringcontainsstring() {
+        assert_rule(
+            &AssertFalseStrposToContains,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotFalse(strpos($node, 'foo'));\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertStringContainsString('foo', $node);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn maps_stripos_to_the_case_insensitive_assertion() {
+        assert_rule(
+            &AssertFalseStrposToContains,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse(stripos($node, 'foo'), 'message');\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertStringNotContainsStringIgnoringCase('foo', $node, 'message');\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_strpos_with_an_offset() {
+        assert_rule(
+            &AssertFalseStrposToContains,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse(strpos($node, 'foo', 2));\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse(strpos($node, 'foo', 2));\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_a_method_call() {
+        assert_rule(
+            &AssertFalseStrposToContains,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertFalse($someObject->someMethod());\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertFalse($someObject->someMethod());\n    }\n}\n",
+        );
+    }
+}

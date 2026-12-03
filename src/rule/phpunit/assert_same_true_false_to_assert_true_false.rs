@@ -43,3 +43,45 @@ impl Rule for AssertSameTrueFalseToAssertTrueFalse {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn turns_assertsame_true_into_asserttrue() {
+        assert_rule(
+            &AssertSameTrueFalseToAssertTrueFalse,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(true, $value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($value);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn turns_assertsame_false_into_assertfalse() {
+        assert_rule(
+            &AssertSameTrueFalseToAssertTrueFalse,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(false, $value, 'message');\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse($value, 'message');\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_assertnotsame_whose_meaning_would_flip() {
+        assert_rule(
+            &AssertSameTrueFalseToAssertTrueFalse,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotSame(true, $value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotSame(true, $value);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_an_asserttrue_already() {
+        assert_rule(
+            &AssertSameTrueFalseToAssertTrueFalse,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($value);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($value);\n    }\n}\n",
+        );
+    }
+}
