@@ -1,6 +1,7 @@
 //! Ports of the rector-phpunit rules.
 
 pub mod add_instanceof_assert_for_nullable_instance;
+pub mod add_intersection_param_to_mock_object_param;
 pub mod add_keys_exists_assert_for_key_use;
 pub mod add_param_type_from_depends;
 pub mod add_see_test_annotation;
@@ -31,16 +32,22 @@ pub mod construct_class_method_to_set_up_test_case;
 pub mod data_provider_annotation_to_attribute;
 pub mod data_provider_array_items_newlined;
 pub mod declare_strict_types_tests;
+pub mod depends_annotation_to_attribute;
 pub mod explicit_php_error_api;
 pub mod flip_assert;
 pub mod get_mock_builder_to_create_mock;
 pub mod get_mock_to_create_mock;
 pub mod inline_stub_property_to_create_stub_method_call;
+pub mod match_assert_same_expected_type;
 pub mod merge_with_callable_and_will_return;
+pub mod named_argument_for_data_provider;
 pub mod narrow_identical_with_consecutive;
 pub mod narrow_unused_set_up_defined_property;
+pub mod prefer_phpunit_this_call;
 pub mod prefer_tests_with_camel_case;
+pub mod public_data_provider_class_method;
 pub mod remove_data_provider_test_prefix;
+pub mod remove_expect_any_from_mock;
 pub mod remove_override_final_construct_test_case;
 pub mod remove_set_methods_method_call;
 pub mod replace_test_annotation_with_prefixed_function;
@@ -51,6 +58,7 @@ pub mod simpler_with_is_instance_of;
 pub mod single_mock_property_type;
 pub mod single_with_consecutive_to_with;
 pub mod specific_assert_contains;
+pub mod specific_assert_contains_without_identity;
 pub mod specific_assert_internal_type;
 pub mod static_data_provider_class_method;
 pub mod ticket_annotation_to_attribute;
