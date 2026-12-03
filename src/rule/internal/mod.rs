@@ -14,6 +14,7 @@ pub mod literalvalue;
 pub mod localcallee;
 pub mod localobject;
 pub mod methodparam;
+pub mod methodreturn;
 pub mod nativefunction;
 pub mod nodeutil;
 pub mod nodewalk;
