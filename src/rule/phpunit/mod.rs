@@ -95,6 +95,7 @@ pub mod specific_assert_contains_without_identity;
 pub mod specific_assert_internal_type;
 pub mod static_data_provider_class_method;
 pub mod string_cast_assert_string_contains_string;
+pub mod test_listener_to_hooks;
 pub mod test_with_annotation_to_attribute;
 pub mod test_with_to_data_provider;
 pub mod ticket_annotation_to_attribute;

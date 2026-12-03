@@ -33,19 +33,21 @@ Every rule refuses to guess, exactly like reco:
 Rector parity
 -------------
 
-106 rustor rules are ports of Rector rules, all 106 of them from rector-phpunit. They cover 106 of the 109
-non-deprecated rules in rector-phpunit (97%); the other 3 (`EntityDocumentCreateMockToDirectNewRector`,
-`ReplaceAtMethodWithDesiredMatcherRector`, `TestListenerToHooksRector`) are skipped, as reco skips them, since they
-cannot be ported safely. The other Rector packages are not ported yet.
+107 rustor rules are ports of Rector rules, all 107 of them from rector-phpunit. They cover 107 of the 109
+non-deprecated rules in rector-phpunit (98%). `TestListenerToHooksRector`, which reco skips, is ported with the hook
+signatures fixed: the listener's `Test $test` becomes the hook's `string $test`, and a listener whose methods read a
+parameter the hook no longer passes is left alone. The other 2 are skipped, as in reco:
+`EntityDocumentCreateMockToDirectNewRector` and `ReplaceAtMethodWithDesiredMatcherRector` - the latter maps the
+invocation index of `at(N)` to a call count, so `at(0)` of a mock that is called becomes `never()`. The other Rector packages are not ported yet.
 
 | Rector package | Ported | Rules |
 |---|---:|---:|
 | core | 0 (0%) | 405 |
 | symfony | 0 (0%) | 108 |
 | doctrine | 0 (0%) | 58 |
-| phpunit | 106 (97%) | 109 |
+| phpunit | 107 (98%) | 109 |
 | downgrade-php | 0 (0%) | 97 |
-| **total** | **106 (14%)** | **777** |
+| **total** | **107 (14%)** | **777** |
 
 Rules counts only non-deprecated Rector rules, as reco counts them. The symfony, doctrine, phpunit and downgrade-php
 counts are the rule sets bundled with Rector dev-main.
