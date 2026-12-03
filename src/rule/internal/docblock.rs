@@ -582,6 +582,52 @@ pub fn add_tags<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, tags:
     true
 }
 
+/// The token carrying a method's docblock: the first modifier, else the
+/// `function` keyword. None for an attributed method, whose docblock sits out
+/// of reach, or a first modifier that is no identifier.
+pub fn leading_token_mut<'t, 'a>(node: &'t mut StmtClassMethod<'a>) -> Option<&'t mut &'a Token<'a>> {
+    if has_attributes(&node.attr_groups) {
+        return None;
+    }
+    if node.modifiers.as_ref().is_some_and(|modifiers| !modifiers.is_empty()) {
+        return first_modifier_mut(&mut node.modifiers);
+    }
+    node.function_tkn.as_mut()
+}
+
+/// Reads a `@param <type>` line naming no variable and carrying nothing but
+/// the type.
+pub fn parse_nameless_param_line(line: &str) -> Option<String> {
+    let fields = tag_fields(line, "@param")?;
+    match fields.as_slice() {
+        [only] if !only.starts_with('$') => Some(only.to_string()),
+        _ => None,
+    }
+}
+
+/// Like [`leading_token_mut`], read only.
+pub fn leading_token<'a>(node: &StmtClassMethod<'a>) -> Option<&'a Token<'a>> {
+    if has_attributes(&node.attr_groups) {
+        return None;
+    }
+    if node.modifiers.as_ref().is_some_and(|modifiers| !modifiers.is_empty()) {
+        return first_modifier(&node.modifiers);
+    }
+    node.function_tkn
+}
+
+/// The token carrying an interface's docblock: the first attribute, else the
+/// `interface` keyword.
+pub fn interface_leading_token<'a>(node: &php_parser::ast::StmtInterface<'a>) -> Option<&'a Token<'a>> {
+    first_attribute(&node.attr_groups).or(node.interface_tkn)
+}
+
+/// The token carrying a trait's docblock: the first attribute, else the
+/// `trait` keyword.
+pub fn trait_leading_token<'a>(node: &php_parser::ast::StmtTrait<'a>) -> Option<&'a Token<'a>> {
+    first_attribute(&node.attr_groups).or(node.trait_tkn)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

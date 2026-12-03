@@ -5,3 +5,5 @@ tilda = "tilda"
 writeable = "writeable"
 # test fixture text, e.g. 'SomREGEPX'
 Som = "Som"
+invokable = "invokable"
+Invokable = "Invokable"

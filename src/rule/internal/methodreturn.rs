@@ -376,6 +376,469 @@ fn public_methods<'t, 'a>(statements: Option<&'t [Node<'a>]>) -> impl Iterator<I
         })
 }
 
+/// Identifies a node by its payload, which stays put while slots move.
+fn method_address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+/// The return type to declare on each private method the resolver
+/// recognises, by method node address, for [`add_types`]. resolve receives
+/// the method's own returns and its body. Already-typed and bodyless methods,
+/// methods without a return and methods that can fall off the end, returning
+/// null implicitly, are skipped.
+pub fn private_method_types<'t, 'a>(
+    root: &'t Node<'a>,
+    resolve: &mut dyn FnMut(&[&'t StmtReturn<'a>], &'t Node<'a>) -> Option<String>,
+) -> std::collections::HashMap<usize, String> {
+    let mut types = std::collections::HashMap::new();
+    inspect(root, &mut |node| {
+        let Node::StmtClassMethod(method) = node else {
+            return true;
+        };
+        let Some(body) = &method.stmt else {
+            return true;
+        };
+        if method.return_type.is_some() || !has_modifier(method, "private") {
+            return true;
+        }
+        let returns = collect_returns(body);
+        if returns.is_empty() {
+            return true;
+        }
+        if let Some(type_name) = resolve(&returns, body)
+            && always_returns(body)
+        {
+            types.insert(method_address(node), type_name);
+        }
+        true
+    });
+    types
+}
+
+/// Declares the return types [`private_method_types`] picked.
+pub fn add_types<'a>(arena: &'a Arena, root: &mut Node<'a>, types: &std::collections::HashMap<usize, String>) {
+    if types.is_empty() {
+        return;
+    }
+    super::nodewalk::inspect_mut(root, &mut |node| {
+        let address = method_address(node);
+        if let Node::StmtClassMethod(method) = node
+            && let Some(type_name) = types.get(&address)
+        {
+            add_type(arena, method, type_name);
+        }
+        true
+    });
+}
+
+/// Adds a return type to every private method the resolver recognises. The
+/// resolver gets the method's own returns and its body, and names the type.
+pub fn type_methods<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
+) {
+    type_methods_matching(arena, root, &mut |method| has_modifier(method, "private"), resolve);
+}
+
+/// Like [`type_methods`], with accept deciding which methods are eligible. A
+/// typed, bodyless or return-less method, or one that can fall off the end, is
+/// never typed.
+pub fn type_methods_matching<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    accept: &mut dyn FnMut(&StmtClassMethod<'a>) -> bool,
+    resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
+) {
+    super::nodewalk::inspect_mut(root, &mut |node| {
+        let Node::StmtClassMethod(method) = node else {
+            return true;
+        };
+        if method.return_type.is_some() || !accept(method) {
+            return true;
+        }
+        let Some(body) = &method.stmt else {
+            return true;
+        };
+        let returns = collect_returns(body);
+        if returns.is_empty() {
+            return true;
+        }
+        let Some(type_name) = resolve(&returns, body) else {
+            return true;
+        };
+        // a method that can fall off the end returns null implicitly
+        if always_returns(body) {
+            add_type(arena, method, &type_name);
+        }
+        true
+    });
+}
+
+/// A resolver for [`type_methods`] requiring every returned expression to
+/// classify as one and the same type.
+pub fn every_return<'a>(
+    classify: impl Fn(Option<&Node<'a>>) -> Option<&'static str>,
+) -> impl FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String> {
+    move |returns, _| {
+        let mut type_name: Option<&str> = None;
+        for return_node in returns {
+            let classified = classify(return_node.expr.as_ref())?;
+            if type_name.is_some_and(|type_name| type_name != classified) {
+                return None;
+            }
+            type_name = Some(classified);
+        }
+        type_name.map(str::to_string)
+    }
+}
+
+/// Like [`type_methods_matching`] for methods of any visibility: a public or
+/// protected method is held back when a subclass overrides it or its hierarchy
+/// cannot be proven, and so are the constructor, destructor and `__clone`.
+pub fn type_overridable_methods<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    class_registry: &crate::classresolver::Registry,
+    resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
+) {
+    let overridden = overridden_methods_in(root, class_registry);
+    type_methods_matching(
+        arena,
+        root,
+        &mut |method| {
+            !super::nodeutil::is_return_type_forbidden(method) && !overridden.contains(&std::ptr::from_ref(method))
+        },
+        resolve,
+    );
+}
+
+/// The registry of the classes declared under root, for a rule given none.
+pub fn file_registry(root: &Node<'_>) -> crate::classresolver::Registry {
+    let mut class_registry = crate::classresolver::Registry::new();
+    class_registry.collect(root);
+    class_registry
+}
+
+/// [`overridden_methods`] against a project-wide registry.
+pub fn overridden_methods_in<'a>(
+    root: &Node<'a>,
+    class_registry: &crate::classresolver::Registry,
+) -> HashSet<*const StmtClassMethod<'a>> {
+    let mut overridden = HashSet::new();
+    inspect(root, &mut |node| {
+        match node {
+            Node::StmtTrait(node) => {
+                for method in public_methods(node.stmts.as_deref()) {
+                    overridden.insert(std::ptr::from_ref(method));
+                }
+            }
+            Node::StmtClass(node) if node.name.is_some() => {
+                let class_fqn = attributes_resolved_name(&node.attributes);
+                for method in public_methods(node.stmts.as_deref()) {
+                    let resolvable = match (class_fqn, identifier_name(method.name.as_ref())) {
+                        (Some(class_fqn), Some(method_name)) if !class_registry.uses_unresolved_trait(class_fqn) => {
+                            class_registry
+                                .descendant_overrides(class_fqn, method_name)
+                                .is_some_and(|overrides| overrides.is_empty())
+                        }
+                        _ => false,
+                    };
+                    if !resolvable {
+                        overridden.insert(std::ptr::from_ref(method));
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    overridden
+}
+
+/// What the public-protected gate needs to know of a method's class.
+struct MethodOwner {
+    is_anonymous: bool,
+    has_parents: bool,
+    class_fqn: Option<String>,
+    parent_fqn: Option<String>,
+    has_extends: bool,
+}
+
+/// The method gate of a rule typing public and protected class methods.
+/// Beyond [`overridden_methods_in`] it holds back magic methods but
+/// `__invoke()`, methods of a class with an ancestor or interface the registry
+/// does not hold, and methods outside a class.
+pub fn public_protected_gate<'a, 'r>(
+    root: &Node<'a>,
+    class_registry: &'r crate::classresolver::Registry,
+) -> impl Fn(&StmtClassMethod<'a>) -> bool + use<'a, 'r>
+where
+    'a: 'r,
+{
+    let overridden = overridden_methods_in(root, class_registry);
+    let mut owners = std::collections::HashMap::new();
+    inspect(root, &mut |node| {
+        let Node::StmtClass(class) = node else {
+            return true;
+        };
+        for statement in class.stmts.iter().flatten() {
+            if let Node::StmtClassMethod(method) = statement {
+                let owner = MethodOwner {
+                    is_anonymous: class.name.is_none(),
+                    has_parents: class.extends.is_some()
+                        || class
+                            .implements
+                            .as_ref()
+                            .is_some_and(|implements| !implements.is_empty()),
+                    class_fqn: attributes_resolved_name(&class.attributes).map(str::to_string),
+                    parent_fqn: class
+                        .extends
+                        .as_ref()
+                        .and_then(php_parser::visitor::nsresolver::resolved_name)
+                        .map(str::to_string),
+                    has_extends: class.extends.is_some(),
+                };
+                owners.insert(std::ptr::from_ref(&**method), owner);
+            }
+        }
+        true
+    });
+
+    move |method| {
+        if has_modifier(method, "private") || overridden.contains(&std::ptr::from_ref(method)) {
+            return false;
+        }
+        let Some(method_name) = identifier_name(method.name.as_ref()) else {
+            return false;
+        };
+        if method_name.starts_with("__") && !method_name.eq_ignore_ascii_case("__invoke") {
+            return false;
+        }
+        let Some(owner) = owners.get(&std::ptr::from_ref(method)) else {
+            return false;
+        };
+        // an anonymous class has no name to look its ancestors up by
+        if owner.is_anonymous {
+            return !owner.has_parents;
+        }
+        ancestors_known(owner, method_name, class_registry)
+    }
+}
+
+/// Whether every ancestor class and interface that could declare the method is
+/// held by the registry.
+fn ancestors_known(owner: &MethodOwner, method_name: &str, class_registry: &crate::classresolver::Registry) -> bool {
+    let Some(class_fqn) = &owner.class_fqn else {
+        return false;
+    };
+    if !class_registry
+        .interfaces_of(class_fqn)
+        .iter()
+        .all(|interface_fqn| class_registry.is_interface(interface_fqn))
+    {
+        return false;
+    }
+    if !owner.has_extends {
+        return true;
+    }
+    let Some(parent_fqn) = &owner.parent_fqn else {
+        return false;
+    };
+    // PHPUnit's TestCase declares no test method of its own
+    if parent_fqn.eq_ignore_ascii_case("PHPUnit\\Framework\\TestCase") && method_name.to_lowercase().starts_with("test")
+    {
+        return true;
+    }
+    let (found, resolvable) = class_registry.inherits_visible_method(parent_fqn, method_name);
+    found || resolvable
+}
+
+/// [`is_written`] with `++` and `--` left out: they keep a number a number.
+pub fn is_written_besides_increment(body: &Node<'_>, name: &str) -> bool {
+    let mut count = 0;
+    inspect(body, &mut |node| {
+        let mut mark = |target: Option<&Node<'_>>| count += write_count(target, name);
+        match node {
+            Node::ExprAssign(node) => mark(node.var.as_ref()),
+            Node::ExprAssignReference(node) => {
+                mark(node.var.as_ref());
+                mark(node.expr.as_ref());
+            }
+            Node::ExprArrayItem(node) if node.ampersand_tkn.is_some() => mark(node.val.as_ref()),
+            Node::ExprClosureUse(node) if node.ampersand_tkn.is_some() => mark(node.var.as_ref()),
+            Node::StmtForeach(node) => {
+                mark(node.key.as_ref());
+                mark(node.var.as_ref());
+            }
+            Node::StmtCatch(node) => mark(node.var.as_ref()),
+            Node::StmtGlobal(node) => node.vars.iter().flatten().for_each(|variable| mark(Some(variable))),
+            Node::StmtStaticVar(node) => mark(node.var.as_ref()),
+            Node::StmtUnset(node) => node.vars.iter().flatten().for_each(|variable| mark(Some(variable))),
+            Node::ExprAssignBitwiseAnd(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseOr(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseXor(node) => mark(node.var.as_ref()),
+            Node::ExprAssignCoalesce(node) => mark(node.var.as_ref()),
+            Node::ExprAssignConcat(node) => mark(node.var.as_ref()),
+            Node::ExprAssignDiv(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMinus(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMod(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMul(node) => mark(node.var.as_ref()),
+            Node::ExprAssignPlus(node) => mark(node.var.as_ref()),
+            Node::ExprAssignPow(node) => mark(node.var.as_ref()),
+            Node::ExprAssignShiftLeft(node) => mark(node.var.as_ref()),
+            Node::ExprAssignShiftRight(node) => mark(node.var.as_ref()),
+            _ => {}
+        }
+        true
+    });
+    count > 0
+}
+
+/// The parameters, named with their `$`, declared with a plain `int`,
+/// `float`, `string` or `bool` type, lowercased. Nullable, by-reference,
+/// variadic and null-defaulting parameters are left out.
+pub fn scalar_parameter_types(parameters: Option<&[Node<'_>]>) -> std::collections::HashMap<String, String> {
+    let mut types = std::collections::HashMap::new();
+    for parameter in parameters.unwrap_or_default() {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+            continue;
+        }
+        let Some(type_name) = parameter.r#type.as_ref().and_then(type_text) else {
+            continue;
+        };
+        let type_name = type_name.to_lowercase();
+        if !["int", "float", "string", "bool"].contains(&type_name.as_str()) {
+            continue;
+        }
+        if let Some(Node::ExprConstFetch(fetch)) = &parameter.default_value
+            && is_null_name(fetch.r#const.as_ref())
+        {
+            continue;
+        }
+        let Some(Node::ExprVariable(variable)) = &parameter.var else {
+            continue;
+        };
+        if let Some(name) = identifier_name(variable.name.as_ref()) {
+            types.insert(name.to_string(), type_name);
+        }
+    }
+    types
+}
+
+fn is_null_name(node: Option<&Node<'_>>) -> bool {
+    let Some(Node::Name(name)) = node else {
+        return false;
+    };
+    matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("null"))
+}
+
+/// The plain scalar parameters of each method body under root, keyed by the
+/// body's address.
+pub fn method_parameter_types<'a>(
+    root: &Node<'a>,
+) -> std::collections::HashMap<*const Node<'a>, std::collections::HashMap<String, String>> {
+    let mut types = std::collections::HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClassMethod(method) = node
+            && let Some(body) = &method.stmt
+        {
+            types.insert(
+                std::ptr::from_ref(body),
+                scalar_parameter_types(method.params.as_deref()),
+            );
+        }
+        true
+    });
+    types
+}
+
+/// The public and protected class methods safe to type: not overridden, no
+/// magic method but `__invoke()`, and every ancestor or interface that could
+/// declare the method known. Without a registry one is built from root alone.
+/// Compare with `std::ptr::from_ref(method)`.
+pub fn public_protected_methods<'a>(
+    root: &Node<'a>,
+    class_registry: Option<&Registry<'_, 'a>>,
+) -> HashSet<*const StmtClassMethod<'a>> {
+    let mut own_registry = Registry::new();
+    let class_registry = match class_registry {
+        Some(class_registry) => class_registry,
+        None => {
+            own_registry.collect_with_resolved_names(root);
+            &own_registry
+        }
+    };
+    let overridden = overridden_methods(root, Some(class_registry));
+
+    let mut accepted = HashSet::new();
+    inspect(root, &mut |node| {
+        let Node::StmtClass(class) = node else {
+            return true;
+        };
+        for method in public_methods(class.stmts.as_deref()) {
+            let pointer = std::ptr::from_ref(method);
+            if overridden.contains(&pointer) {
+                continue;
+            }
+            let Some(method_name) = identifier_name(method.name.as_ref()) else {
+                continue;
+            };
+            if method_name.starts_with("__") && !method_name.eq_ignore_ascii_case("__invoke") {
+                continue;
+            }
+            // an anonymous class has no name to look its ancestors up by
+            let known = if class.name.is_none() {
+                class.extends.is_none() && class.implements.as_ref().is_none_or(|implements| implements.is_empty())
+            } else {
+                ancestors_known_in_file(class, method_name, class_registry)
+            };
+            if known {
+                accepted.insert(pointer);
+            }
+        }
+        true
+    });
+    accepted
+}
+
+/// Whether every ancestor class and interface that could declare the method is
+/// held by the registry.
+fn ancestors_known_in_file(
+    class: &php_parser::ast::StmtClass<'_>,
+    method_name: &str,
+    class_registry: &Registry<'_, '_>,
+) -> bool {
+    let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
+        return false;
+    };
+    if !class_registry
+        .interfaces_of(class_fqn)
+        .iter()
+        .all(|interface_fqn| class_registry.is_interface(interface_fqn))
+    {
+        return false;
+    }
+    let Some(extends) = &class.extends else {
+        return true;
+    };
+    let Some(parent_fqn) = php_parser::visitor::nsresolver::resolved_name(extends) else {
+        return false;
+    };
+    // PHPUnit's TestCase declares no test method of its own
+    if parent_fqn.eq_ignore_ascii_case("PHPUnit\\Framework\\TestCase")
+        && method_name.to_ascii_lowercase().starts_with("test")
+    {
+        return true;
+    }
+    // a known ancestor declaring the method is the one the new type is checked against
+    let (found, resolvable) = class_registry.inherits_visible_method(parent_fqn, method_name);
+    found || resolvable
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
