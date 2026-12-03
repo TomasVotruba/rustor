@@ -1,7 +1,10 @@
 //! Small reads and builders over single nodes.
 
-use php_parser::ast::{Arena, Identifier, IntoNode, NameFullyQualified, NamePart, Node, Vec};
+use php_parser::ast::{
+    Arena, Attribute, ExprConstFetch, Identifier, IntoNode, NameFullyQualified, NamePart, Node, StmtClassMethod, Vec,
+};
 use php_parser::token::TokenId;
+use php_parser::visitor::nsresolver::resolved_name;
 
 use super::nodewalk::{leading_token, set_leading_trivia};
 use super::tokens::{self, Trivia};
@@ -69,5 +72,81 @@ pub fn fully_qualified_name<'a>(arena: &'a Arena, name: &str, trivia: Trivia<'a>
 pub fn move_leading_trivia<'a>(arena: &'a Arena, from: &Node<'a>, to: &mut Node<'a>) {
     if let Some(from_token) = leading_token(from) {
         set_leading_trivia(arena, to, from_token.free_floating);
+    }
+}
+
+/// Whether one of the attribute groups holds an attribute resolving to the
+/// fully qualified class name.
+pub fn has_attribute(attribute_groups: &[Node<'_>], class_name: &str) -> bool {
+    !attributes(attribute_groups, class_name).is_empty()
+}
+
+/// The attributes resolving to the fully qualified class name.
+pub fn attributes<'t, 'a>(attribute_groups: &'t [Node<'a>], class_name: &str) -> std::vec::Vec<&'t Attribute<'a>> {
+    let mut found = std::vec::Vec::new();
+    for group in attribute_groups {
+        let Node::AttributeGroup(group) = group else {
+            continue;
+        };
+        for attribute in group.attrs.iter().flatten() {
+            let Node::Attribute(attribute) = attribute else {
+                continue;
+            };
+            let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
+            if resolved.strip_prefix('\\').unwrap_or(resolved).eq_ignore_ascii_case(class_name) {
+                found.push(&**attribute);
+            }
+        }
+    }
+    found
+}
+
+/// The parts of a name joined by `\`, without a leading `\`.
+pub fn name_text(node: &Node<'_>) -> String {
+    let parts = match node {
+        Node::Name(name) => name.parts.as_deref(),
+        Node::NameFullyQualified(name) => name.parts.as_deref(),
+        Node::NameRelative(name) => name.parts.as_deref(),
+        _ => return String::new(),
+    };
+    let values: std::vec::Vec<&str> = parts
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|part| match part {
+            Node::NamePart(part) => Some(text(part.value)),
+            _ => None,
+        })
+        .collect();
+    values.join("\\")
+}
+
+/// Whether a class method carries the named modifier, in any casing.
+pub fn has_modifier(method: &StmtClassMethod<'_>, name: &str) -> bool {
+    method.modifiers.iter().flatten().any(|modifier| {
+        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
+    })
+}
+
+/// Whether a method cannot carry a return type: the constructor, destructor
+/// or `__clone`.
+pub fn is_return_type_forbidden(method: &StmtClassMethod<'_>) -> bool {
+    identifier_name(method.name.as_ref()).is_some_and(|name| {
+        ["__construct", "__destruct", "__clone"]
+            .iter()
+            .any(|forbidden| name.eq_ignore_ascii_case(forbidden))
+    })
+}
+
+/// Whether a constant fetch is the unqualified literal true or false.
+pub fn is_boolean_constant(node: &ExprConstFetch<'_>) -> bool {
+    let Some(Node::Name(name)) = &node.r#const else {
+        return false;
+    };
+    match name.parts.as_deref().unwrap_or_default() {
+        [Node::NamePart(part)] => {
+            let value = text(part.value);
+            value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("false")
+        }
+        _ => false,
     }
 }

@@ -1,8 +1,9 @@
-//! Reads of the object a call is made on.
+//! Reads of the object a call is made on and of the method it reaches.
 
-use php_parser::ast::Node;
+use php_parser::ast::{Node, StmtClass, StmtClassMethod};
 
-use super::nodeutil::identifier_name;
+use super::nodeutil::{identifier_name, text};
+use super::nodewalk::inspect;
 
 /// Whether the node is the `$this` variable.
 pub fn is_this(node: Option<&Node<'_>>) -> bool {
@@ -12,4 +13,35 @@ pub fn is_this(node: Option<&Node<'_>>) -> bool {
         }
         _ => false,
     }
+}
+
+/// The method the class itself declares under the name, which PHP matches
+/// without regard to case.
+pub fn method<'t, 'a>(class: &'t StmtClass<'a>, name: &str) -> Option<&'t StmtClassMethod<'a>> {
+    class.stmts.iter().flatten().find_map(|statement| match statement {
+        Node::StmtClassMethod(method)
+            if identifier_name(method.name.as_ref()).is_some_and(|own| own.eq_ignore_ascii_case(name)) =>
+        {
+            Some(&**method)
+        }
+        _ => None,
+    })
+}
+
+/// Whether the file declares strict_types=1.
+pub fn strict_types(root: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(root, &mut |node| {
+        let Node::StmtConstant(constant) = node else {
+            return !found;
+        };
+        if identifier_name(constant.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("strict_types"))
+            && let Some(Node::ScalarLnumber(number)) = &constant.expr
+            && text(number.value) == "1"
+        {
+            found = true;
+        }
+        false
+    });
+    found
 }

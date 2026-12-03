@@ -1,8 +1,11 @@
 //! Checks shared by the rules that match a global function call.
 
-use php_parser::ast::{ExprFunctionCall, NamePart, Node};
+use php_parser::ast::{Arena, Argument, ExprFunctionCall, IntoNode, Name, NamePart, Node, Vec as ArenaVec};
+use php_parser::token::TokenId;
 
 use super::nodeutil::text;
+use super::nodewalk::{leading_token, set_leading_trivia};
+use super::tokens;
 
 /// The node as a call to the named global function taking exactly
 /// argument_count arguments, none of them named, spread or a placeholder.
@@ -95,4 +98,59 @@ pub fn take_argument_expressions<'a>(call: &mut ExprFunctionCall<'a>) -> Vec<Nod
         }
     }
     expressions
+}
+
+/// Moves the leading trivia of the operand being dropped onto the expression
+/// that survives it, so a yoda comparison's leading whitespace and comments
+/// are kept.
+pub fn adopt_leading_trivia<'a>(arena: &'a Arena, kept: &mut Node<'a>, dropped: &Node<'a>) {
+    if let Some(dropped_leading) = leading_token(dropped) {
+        set_leading_trivia(arena, kept, dropped_leading.free_floating);
+    }
+}
+
+/// Builds a call to a global function, its arguments separated by `, `.
+pub fn new<'a>(arena: &'a Arena, name: &str, arguments: Vec<Node<'a>>) -> Node<'a> {
+    let token = tokens::token(arena, TokenId::T_STRING, name);
+    let mut parts = ArenaVec::new_in(arena);
+    parts.push(
+        NamePart {
+            string_tkn: Some(token),
+            value: token.value,
+            ..Default::default()
+        }
+        .node(arena),
+    );
+    let mut args = ArenaVec::new_in(arena);
+    let mut separators = ArenaVec::new_in(arena);
+    for (index, mut argument) in arguments.into_iter().enumerate() {
+        if index > 0 {
+            separators.push(tokens::char_token(arena, b','));
+            if leading_token(&argument).is_some() {
+                set_leading_trivia(arena, &mut argument, tokens::whitespace(arena, " "));
+            }
+        }
+        args.push(
+            Argument {
+                expr: Some(argument),
+                ..Default::default()
+            }
+            .node(arena),
+        );
+    }
+    ExprFunctionCall {
+        function: Some(
+            Name {
+                parts: Some(parts),
+                ..Default::default()
+            }
+            .node(arena),
+        ),
+        open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+        args: (!args.is_empty()).then_some(args),
+        separator_tkns: (!separators.is_empty()).then_some(separators),
+        close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena)
 }
