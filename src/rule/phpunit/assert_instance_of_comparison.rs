@@ -1,0 +1,104 @@
+//! Turns `$this->assertTrue($value instanceof Foo)` into
+//! `$this->assertInstanceOf(Foo::class, $value)`, and
+//! `$this->assertSame(Foo::class, get_class($value))` likewise; assertFalse()
+//! and assertNotSame() become assertNotInstanceOf().
+
+use php_parser::ast::{Arena, Node};
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::funccall;
+use crate::rule::internal::phpunit::{AssertCall, class_constant, inspect_assert_calls, movable};
+
+/// Replaces instanceof and get_class() assertions with assertInstanceOf().
+pub struct AssertInstanceOfComparison;
+
+impl Rule for AssertInstanceOfComparison {
+    fn name(&self) -> &'static str {
+        "assert-instance-of-comparison"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        let arena = context.arena;
+        inspect_assert_calls(arena, root, &mut |call| {
+            if call.is_name(&["assertSame", "assertEquals"]) {
+                refactor_get_class(call, "assertInstanceOf");
+            } else if call.is_name(&["assertNotSame", "assertNotEquals"]) {
+                refactor_get_class(call, "assertNotInstanceOf");
+            } else if call.is_name(&["assertTrue"]) {
+                refactor_instance_of(arena, call, "assertInstanceOf");
+            } else if call.is_name(&["assertFalse"]) {
+                refactor_instance_of(arena, call, "assertNotInstanceOf");
+            }
+        });
+    }
+}
+
+fn refactor_get_class(call: &mut AssertCall<'_, '_>, method: &str) {
+    let Some(arguments) = call.arguments() else {
+        return;
+    };
+    if arguments.len() < 2 {
+        return;
+    }
+    let Some(get_class) = funccall::named(arguments[1], "get_class", 1) else {
+        return;
+    };
+    if !get_class.args.iter().flatten().all(movable) {
+        return;
+    }
+    if call.set_arguments_with(|mut expressions| {
+        if let Node::ExprFunctionCall(get_class) = expressions.remove(1) {
+            expressions.splice(1..1, funccall::take_argument_expressions(get_class));
+        }
+        expressions
+    }) {
+        call.rename(method);
+    }
+}
+
+fn refactor_instance_of<'a>(arena: &'a Arena, call: &mut AssertCall<'_, 'a>, method: &str) {
+    let Some(arguments) = call.arguments() else {
+        return;
+    };
+    let Some(Node::ExprInstanceOf(instance_of)) = arguments.first() else {
+        return;
+    };
+    // None keeps the variable of `$value instanceof $class`
+    let class_name = match &instance_of.class {
+        Some(class @ Node::ExprVariable(_)) => {
+            if !movable(class) {
+                return;
+            }
+            None
+        }
+        Some(class @ (Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))) => {
+            let Some(resolved) = resolved_name(class) else {
+                return;
+            };
+            if ["self", "static", "parent"]
+                .iter()
+                .any(|keyword| resolved.eq_ignore_ascii_case(keyword))
+            {
+                return;
+            }
+            Some(resolved)
+        }
+        _ => return,
+    };
+    if instance_of.expr.is_none() {
+        return;
+    }
+    if call.set_arguments_with(|mut expressions| {
+        if let Node::ExprInstanceOf(instance_of) = expressions.remove(0) {
+            let class = match class_name {
+                Some(class_name) => Some(class_constant(arena, class_name)),
+                None => instance_of.class.take(),
+            };
+            expressions.splice(0..0, class.into_iter().chain(instance_of.expr.take()));
+        }
+        expressions
+    }) {
+        call.rename(method);
+    }
+}

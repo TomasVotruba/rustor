@@ -1,0 +1,72 @@
+//! Applies AST refactoring rules to parsed PHP source.
+
+use php_parser::ast::{Arena, Node};
+use php_parser::visitor::nsresolver::resolve_names;
+
+/// A single AST refactoring. Rules mutate the tree in place.
+pub trait Rule: Send + Sync {
+    /// Identifies the rule on the command line and in reports.
+    fn name(&self) -> &'static str;
+
+    /// Runs the refactoring over the root, mutating it in place.
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>);
+}
+
+/// What every rule applied to one file shares: the arena new nodes and tokens
+/// go to. Building it resolves the names of the file, stored on the nodes.
+pub struct FileContext<'a> {
+    pub arena: &'a Arena,
+}
+
+impl<'a> FileContext<'a> {
+    pub fn new(arena: &'a Arena, root: &mut Node<'a>) -> Self {
+        resolve_names(arena, root);
+        FileContext { arena }
+    }
+}
+
+/// An ordered set of rules.
+pub struct Rector {
+    rules: Vec<Box<dyn Rule>>,
+}
+
+impl Rector {
+    pub fn new(rules: Vec<Box<dyn Rule>>) -> Self {
+        Rector { rules }
+    }
+
+    pub fn rules(&self) -> &[Box<dyn Rule>] {
+        &self.rules
+    }
+
+    /// Applies every rule to the root, in registration order.
+    pub fn process<'a>(&self, arena: &'a Arena, root: &mut Node<'a>) {
+        let context = FileContext::new(arena, root);
+        for rule in &self.rules {
+            rule.apply(root, &context);
+        }
+    }
+
+    /// Applies every rule and returns the names of those that changed the
+    /// tree, in the order they fired, judged by comparing the printed tree
+    /// before and after each rule.
+    pub fn process_tracked<'a>(
+        &self,
+        arena: &'a Arena,
+        root: &mut Node<'a>,
+        print_root: &dyn Fn(&Node<'a>) -> Vec<u8>,
+    ) -> Vec<&'static str> {
+        let context = FileContext::new(arena, root);
+        let mut previous = print_root(root);
+        let mut changed_by_rules = Vec::new();
+        for rule in &self.rules {
+            rule.apply(root, &context);
+            let current = print_root(root);
+            if current != previous {
+                changed_by_rules.push(rule.name());
+                previous = current;
+            }
+        }
+        changed_by_rules
+    }
+}

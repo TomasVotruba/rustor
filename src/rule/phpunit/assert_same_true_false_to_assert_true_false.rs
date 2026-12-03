@@ -1,0 +1,45 @@
+//! Turns `$this->assertSame(true, $value)` into `$this->assertTrue($value)`,
+//! and the same for `false`. Rector also rewrites assertNotSame() this way,
+//! which inverts the assertion, so that form is left alone.
+
+use php_parser::ast::Node;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::boolexpr::{is_false, is_true};
+use crate::rule::internal::phpunit::inspect_assert_calls;
+
+/// Replaces assertSame() against a bool literal.
+pub struct AssertSameTrueFalseToAssertTrueFalse;
+
+impl Rule for AssertSameTrueFalseToAssertTrueFalse {
+    fn name(&self) -> &'static str {
+        "assert-same-true-false-to-assert-true-false"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        inspect_assert_calls(context.arena, root, &mut |call| {
+            if !call.is_name(&["assertSame"]) {
+                return;
+            }
+            let Some(arguments) = call.arguments() else {
+                return;
+            };
+            if arguments.len() < 2 {
+                return;
+            }
+            let method = if is_true(arguments[0]) {
+                "assertTrue"
+            } else if is_false(arguments[0]) {
+                "assertFalse"
+            } else {
+                return;
+            };
+            if call.set_arguments_with(|mut expressions| {
+                expressions.remove(0);
+                expressions
+            }) {
+                call.rename(method);
+            }
+        });
+    }
+}
