@@ -1,1 +1,167 @@
-pub struct RuleDefinition;
+//! Every rule a set can name, built with the project-wide data some rules need.
+
+use std::sync::Arc;
+
+use php_parser::ast::Node;
+
+use crate::classresolver::Registry;
+use crate::classsignature::Collector;
+use crate::rector::Rule;
+use crate::rule::internal::phpunit::DataProviderCollector;
+use crate::rule::phpunit::add_does_not_perform_assertion_to_non_asserting_test::ParentCollector;
+use crate::rule::phpunit::assert_equals_to_same::ConstantCollector;
+use crate::rule::phpunit::*;
+
+/// Project-wide data, collected from every file before the rules run.
+#[derive(Default)]
+pub struct ProjectCollector {
+    signatures: Collector,
+    parents: ParentCollector,
+    constants: ConstantCollector,
+    providers: DataProviderCollector,
+    registry: Registry,
+}
+
+impl ProjectCollector {
+    /// Records one file, names resolved.
+    pub fn collect(&mut self, root: &Node<'_>) {
+        self.signatures.collect(root);
+        self.parents.collect(root);
+        self.constants.collect(root);
+        self.providers.collect(root);
+        self.registry.collect(root);
+    }
+
+    pub fn finish(self) -> ProjectData {
+        ProjectData {
+            signatures: Arc::new(self.signatures),
+            parents: Arc::new(self.parents),
+            constants: Arc::new(self.constants),
+            providers: Arc::new(self.providers),
+            registry: Arc::new(self.registry),
+        }
+    }
+}
+
+/// The collected data, shared read-only by the rules.
+pub struct ProjectData {
+    signatures: Arc<Collector>,
+    parents: Arc<ParentCollector>,
+    constants: Arc<ConstantCollector>,
+    providers: Arc<DataProviderCollector>,
+    registry: Arc<Registry>,
+}
+
+/// All phpunit rules, PHP version unrestricted. `annotation-with-value-to-attribute` is left out, as it does nothing
+/// without configuration.
+pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    vec![
+        Box::new(add_does_not_perform_assertion_to_non_asserting_test::AddDoesNotPerformAssertionToNonAssertingTest::with_parents(None, Arc::clone(&data.parents))),
+        Box::new(add_instanceof_assert_for_nullable_argument::AddInstanceofAssertForNullableArgument),
+        Box::new(add_instanceof_assert_for_nullable_instance::AddInstanceofAssertForNullableInstance::with_collector(Arc::clone(&data.signatures))),
+        Box::new(add_intersection_param_to_mock_object_param::AddIntersectionParamToMockObjectParam),
+        Box::new(add_intersection_var_to_mock_object_property::AddIntersectionVarToMockObjectProperty),
+        Box::new(add_keys_exists_assert_for_key_use::AddKeysExistsAssertForKeyUse),
+        Box::new(add_param_type_from_depends::AddParamTypeFromDepends),
+        Box::new(add_prophecy_trait::AddProphecyTrait),
+        Box::new(add_return_type_to_depended::AddReturnTypeToDepended),
+        Box::new(add_see_test_annotation::AddSeeTestAnnotation),
+        Box::new(add_stub_intersection_var_to_stub_property::AddStubIntersectionVarToStubProperty),
+        Box::new(allow_mock_objects_for_data_provider::AllowMockObjectsForDataProvider::new()),
+        Box::new(allow_mock_objects_where_parent_class::AllowMockObjectsWhereParentClass { php_version: None }),
+        Box::new(any_matcher_to_new_any_invoked_count::AnyMatcherToNewAnyInvokedCount),
+        Box::new(assert_array_casted_object_to_assert_same::AssertArrayCastedObjectToAssertSame),
+        Box::new(assert_class_to_this_assert::AssertClassToThisAssert),
+        Box::new(assert_compare_on_countable_with_method_to_assert_count::AssertCompareOnCountableWithMethodToAssertCount),
+        Box::new(assert_comparison_to_specific_method::AssertComparisonToSpecificMethod),
+        Box::new(assert_contains_only_method_call::AssertContainsOnlyMethodCall),
+        Box::new(assert_empty_nullable_object_to_assert_instanceof::AssertEmptyNullableObjectToAssertInstanceof),
+        Box::new(assert_equals_float_to_equals_with_delta::AssertEqualsFloatToEqualsWithDelta { php_version: None }),
+        Box::new(assert_equals_parameter_to_specific_methods_type::AssertEqualsParameterToSpecificMethodsType),
+        Box::new(assert_equals_to_same::AssertEqualsToSame::with_constants(Arc::clone(&data.constants))),
+        Box::new(assert_false_strpos_to_contains::AssertFalseStrposToContains),
+        Box::new(assert_func_call_to_phpunit_assert::AssertFuncCallToPhpunitAssert),
+        Box::new(assert_instance_of_comparison::AssertInstanceOfComparison),
+        Box::new(assert_is_type_method_call::AssertIsTypeMethodCall),
+        Box::new(assert_isset_to_specific_method::AssertIssetToSpecificMethod),
+        Box::new(assert_not_operator::AssertNotOperator),
+        Box::new(assert_regexp::AssertRegexp),
+        Box::new(assert_same_bool_null_to_specific_method::AssertSameBoolNullToSpecificMethod),
+        Box::new(assert_same_true_false_to_assert_true_false::AssertSameTrueFalseToAssertTrueFalse),
+        Box::new(assert_that_to_direct_assert::AssertThatToDirectAssert),
+        Box::new(assert_true_false_to_specific_method::AssertTrueFalseToSpecificMethod),
+        Box::new(bare_create_mock_assign_to_direct_use::BareCreateMockAssignToDirectUse),
+        Box::new(callback_single_assert_to_simpler::CallbackSingleAssertToSimpler),
+        Box::new(change_mock_object_return_union_to_intersection::ChangeMockObjectReturnUnionToIntersection),
+        Box::new(construct_class_method_to_set_up_test_case::ConstructClassMethodToSetUpTestCase { php_version: None }),
+        Box::new(covers_annotation_to_attribute::CoversAnnotationToAttribute::with_collector(None, Arc::clone(&data.signatures))),
+        Box::new(create_stub_in_coalesce_arg::CreateStubInCoalesceArg::with_signatures(Arc::clone(&data.signatures))),
+        Box::new(create_stub_over_create_mock_arg::CreateStubOverCreateMockArg::with_collector(Arc::clone(&data.signatures))),
+        Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: None }),
+        Box::new(data_provider_array_items_newlined::DataProviderArrayItemsNewlined),
+        Box::new(declare_strict_types_tests::DeclareStrictTypesTests { php_version: None }),
+        Box::new(decorate_will_return_map_with_expects_mock::DecorateWillReturnMapWithExpectsMock),
+        Box::new(delegate_exception_arguments::DelegateExceptionArguments),
+        Box::new(depends_annotation_to_attribute::DependsAnnotationToAttribute::new(None)),
+        Box::new(direct_instance_over_mock_arg::DirectInstanceOverMockArg),
+        Box::new(exception_annotation_to_expect_exception::ExceptionAnnotationToExpectException),
+        Box::new(expects_param_to_mock_object::ExpectsParamToMockObject),
+        Box::new(explicit_mock_expects_call::ExplicitMockExpectsCall),
+        Box::new(explicit_php_error_api::ExplicitPhpErrorApi),
+        Box::new(expression_create_mock_to_create_stub::ExpressionCreateMockToCreateStub),
+        Box::new(flip_assert::FlipAssert),
+        Box::new(get_mock_builder_to_create_mock::GetMockBuilderToCreateMock),
+        Box::new(get_mock_to_create_mock::GetMockToCreateMock),
+        Box::new(inline_stub_property_to_create_stub_method_call::InlineStubPropertyToCreateStubMethodCall),
+        Box::new(match_assert_same_expected_type::MatchAssertSameExpectedType),
+        Box::new(merge_with_callable_and_will_return::MergeWithCallableAndWillReturn),
+        Box::new(mock_object_arg_create_stub_to_create_mock::MockObjectArgCreateStubToCreateMock),
+        Box::new(mock_object_var_to_stub::MockObjectVarToStub),
+        Box::new(named_argument_for_data_provider::NamedArgumentForDataProvider),
+        Box::new(narrow_identical_with_consecutive::NarrowIdenticalWithConsecutive),
+        Box::new(narrow_single_will_return_callback::NarrowSingleWillReturnCallback),
+        Box::new(narrow_unused_set_up_defined_property::NarrowUnusedSetUpDefinedProperty),
+        Box::new(no_setup_with_parent_call_override::NoSetupWithParentCallOverride),
+        Box::new(parent_test_class_constructor::ParentTestClassConstructor),
+        Box::new(prefer_phpunit_self_call::PreferPhpunitSelfCall),
+        Box::new(prefer_phpunit_this_call::PreferPhpunitThisCall),
+        Box::new(prefer_tests_with_camel_case::PreferTestsWithCamelCase),
+        Box::new(prefer_tests_with_snake_case::PreferTestsWithSnakeCase),
+        Box::new(property_create_mock_to_create_stub::PropertyCreateMockToCreateStub),
+        Box::new(property_exists_without_assert::PropertyExistsWithoutAssert),
+        Box::new(public_data_provider_class_method::PublicDataProviderClassMethod::with_providers(Arc::clone(&data.providers))),
+        Box::new(remove_data_provider_test_prefix::RemoveDataProviderTestPrefix::with_registry(Arc::clone(&data.registry))),
+        Box::new(remove_empty_test_method::RemoveEmptyTestMethod),
+        Box::new(remove_expect_any_from_mock::RemoveExpectAnyFromMock),
+        Box::new(remove_never_used_mock_property::RemoveNeverUsedMockProperty),
+        Box::new(remove_override_final_construct_test_case::RemoveOverrideFinalConstructTestCase),
+        Box::new(remove_set_methods_method_call::RemoveSetMethodsMethodCall),
+        Box::new(remove_standalone_create_mock::RemoveStandaloneCreateMock),
+        Box::new(replace_at_method_with_desired_matcher::ReplaceAtMethodWithDesiredMatcher),
+        Box::new(replace_test_annotation_with_prefixed_function::ReplaceTestAnnotationWithPrefixedFunction),
+        Box::new(requires_annotation_to_attribute::RequiresAnnotationToAttribute { php_version: None }),
+        Box::new(scalar_argument_to_expected_param_type::ScalarArgumentToExpectedParamType::with_collector(Arc::clone(&data.signatures))),
+        Box::new(scenario_to_test_annotation::ScenarioToTestAnnotation),
+        Box::new(simpler_with_is_instance_of::SimplerWithIsInstanceOf),
+        Box::new(simplify_foreach_instance_of::SimplifyForeachInstanceOf),
+        Box::new(single_mock_property_type::SingleMockPropertyType),
+        Box::new(single_with_consecutive_to_with::SingleWithConsecutiveToWith),
+        Box::new(specific_assert_contains::SpecificAssertContains),
+        Box::new(specific_assert_contains_without_identity::SpecificAssertContainsWithoutIdentity),
+        Box::new(specific_assert_internal_type::SpecificAssertInternalType),
+        Box::new(static_data_provider_class_method::StaticDataProviderClassMethod),
+        Box::new(string_cast_assert_string_contains_string::StringCastAssertStringContainsString),
+        Box::new(test_listener_to_hooks::TestListenerToHooks),
+        Box::new(test_with_annotation_to_attribute::TestWithAnnotationToAttribute::new(None)),
+        Box::new(test_with_to_data_provider::TestWithToDataProvider),
+        Box::new(ticket_annotation_to_attribute::TicketAnnotationToAttribute { php_version: None }),
+        Box::new(type_will_return_callable_arrow_function::TypeWillReturnCallableArrowFunction::with_collector(Arc::clone(&data.signatures))),
+        Box::new(use_specific_will_method::UseSpecificWillMethod),
+        Box::new(use_specific_with_method::UseSpecificWithMethod),
+        Box::new(void_method_with_callback_to_will_return_callback::VoidMethodWithCallbackToWillReturnCallback::with_collector(Arc::clone(&data.signatures))),
+        Box::new(will_return_callback_fallback_to_return_false::WillReturnCallbackFallbackToReturnFalse),
+        Box::new(with_callback_identical_to_standalone_asserts::WithCallbackIdenticalToStandaloneAsserts),
+        Box::new(with_consecutive::WithConsecutive),
+        Box::new(yield_data_provider::YieldDataProvider),
+    ]
+}

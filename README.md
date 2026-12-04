@@ -19,6 +19,26 @@ It is written in Rust on top of its own PHP parser. No PHP runtime, no Composer 
  }
 ```
 
+Usage
+-----
+
+```bash
+cargo build --release
+
+# print the diff, change nothing
+target/release/rustor run --set phpunit --dry-run tests
+
+# rewrite the files
+target/release/rustor run --set phpunit --set phpunit-upgrade tests
+```
+
+Directories are walked for `*.php` files, `vendor` directories are skipped. The diff goes to stdout, the summary
+- changed files and per-rule counts - goes to stderr. Files that do not parse are skipped and listed.
+
+Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations), `phpunit-upgrade` (migrations to
+newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other). Repeat `--set` to combine
+them. There is no config file yet and the PHP version is not restricted.
+
 Why the changes are safe
 ------------------------
 
@@ -70,6 +90,7 @@ Layout
 - `src/rule/<package>/` - the rules, one file per rule, e.g. `src/rule/phpunit/assert_not_operator.rs`.
 - `src/rule/internal/` - analysis and edits shared by the rules: node walking, docblocks, types, PHPUnit calls and mocks.
 - `src/classsignature.rs` - method signatures collected across the project, for rules that need a parent's signature.
+- `src/cli/` - the `rustor` command, `src/set.rs` - the sets, `src/registry.rs` - builds the rules with project data.
 - `src/testing.rs` - test helpers, `assert_rule(&rule, source, expected)`.
 
 Development

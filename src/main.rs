@@ -1,3 +1,3 @@
-fn main() {
-    rustor::cli::run();
+fn main() -> std::process::ExitCode {
+    rustor::cli::run()
 }
