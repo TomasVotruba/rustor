@@ -30,14 +30,23 @@ target/release/rustor run --set phpunit --dry-run tests
 
 # rewrite the files
 target/release/rustor run --set phpunit --set phpunit-upgrade tests
+
+# single rules
+target/release/rustor run --rule data-provider-annotation-to-attribute --dry-run tests
 ```
 
-Directories are walked for `*.php` files, `vendor` directories are skipped. The diff goes to stdout, the summary
-- changed files and per-rule counts - goes to stderr. Files that do not parse are skipped and listed.
+Directories are walked for `*.php` files, `vendor` directories are skipped. The diff goes to stdout, the summary goes
+to stderr: changed files, per-rule counts and files that do not parse.
 
 Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations), `phpunit-upgrade` (migrations to
-newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other). Repeat `--set` to combine
-them. There is no config file yet and the PHP version is not restricted.
+newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other). Repeat `--set` or `--rule` to
+combine them. There is no config file yet and the PHP version is not restricted.
+
+Names the rules add, like `#[\PHPUnit\Framework\Attributes\DataProvider('items')]`, are imported with a `use` when the
+project prefers imports: its coding standard enforces them (PHP-CS-Fixer or Pint `fully_qualified_strict_types` with
+`import_symbols`, Slevomat `ReferenceUsedNamesOnly`), or its files import classes of that namespace more often than
+they write them fully qualified. A clashing short name keeps the name fully qualified. `--import-names` and
+`--no-import-names` override the detection.
 
 Why the changes are safe
 ------------------------

@@ -3,6 +3,7 @@
 pub mod classresolver;
 pub mod classsignature;
 pub mod cli;
+pub mod importnames;
 pub mod rector;
 pub mod registry;
 pub mod rule;

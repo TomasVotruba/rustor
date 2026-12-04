@@ -1,0 +1,6 @@
+error: the following required arguments were not provided:
+  --set <SETS>
+
+Usage: rustor run --dry-run --set <SETS> <PATHS>...
+
+For more information, try '--help'.

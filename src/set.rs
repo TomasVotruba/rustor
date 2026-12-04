@@ -128,23 +128,33 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("phpunit-style", PHPUNIT_STYLE),
 ];
 
-/// The rules of the named sets, in set order, each rule once.
-pub fn rules(set_names: &[String], data: &ProjectData) -> Result<Vec<Box<dyn Rule>>, String> {
+/// The rules of the named sets in set order, then the single rules in the given order, each rule once.
+pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) -> Result<Vec<Box<dyn Rule>>, String> {
     let mut available: Vec<Option<Box<dyn Rule>>> = phpunit_rules(data).into_iter().map(Some).collect();
     let mut rules = Vec::new();
+    let mut take = |rule_name: &str, rules: &mut Vec<Box<dyn Rule>>| {
+        let slot = available
+            .iter_mut()
+            .find(|slot| slot.as_ref().is_some_and(|rule| rule.name() == rule_name));
+        if let Some(rule) = slot.and_then(Option::take) {
+            rules.push(rule);
+        }
+    };
     for set_name in set_names {
-        let Some((_, rule_names)) = SETS.iter().find(|(name, _)| name == set_name) else {
+        let Some((_, set_rules)) = SETS.iter().find(|(name, _)| name == set_name) else {
             let known: Vec<&str> = SETS.iter().map(|(name, _)| *name).collect();
             return Err(format!("unknown set {set_name:?}, pick one of: {}", known.join(", ")));
         };
-        for rule_name in *rule_names {
-            let slot = available
-                .iter_mut()
-                .find(|slot| slot.as_ref().is_some_and(|rule| rule.name() == *rule_name));
-            if let Some(rule) = slot.and_then(Option::take) {
-                rules.push(rule);
-            }
+        for rule_name in *set_rules {
+            take(rule_name, &mut rules);
         }
+    }
+    let registered: Vec<&str> = SETS.iter().flat_map(|(_, names)| names.iter().copied()).collect();
+    for rule_name in rule_names {
+        if !registered.contains(&rule_name.as_str()) {
+            return Err(format!("unknown rule {rule_name:?}"));
+        }
+        take(rule_name, &mut rules);
     }
     Ok(rules)
 }
@@ -169,8 +179,22 @@ mod tests {
     }
 
     #[test]
+    fn picks_single_rules_once() {
+        let data = ProjectCollector::default().finish();
+        let picked = rules(
+            &["phpunit".to_string()],
+            &["flip-assert".to_string(), "get-mock-to-create-mock".to_string()],
+            &data,
+        )
+        .expect("known rules");
+        assert_eq!(picked.len(), PHPUNIT.len() + 1);
+        assert_eq!(picked.last().map(|rule| rule.name()), Some("get-mock-to-create-mock"));
+    }
+
+    #[test]
     fn rejects_unknown_set() {
         let data = ProjectCollector::default().finish();
-        assert!(rules(&["nope".to_string()], &data).is_err());
+        assert!(rules(&["nope".to_string()], &[], &data).is_err());
+        assert!(rules(&[], &["nope".to_string()], &data).is_err());
     }
 }
