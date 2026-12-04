@@ -1,0 +1,220 @@
+//! Adds a `string` return type to a private method when every return yields a
+//! string literal - quoted, interpolated, heredoc or nowdoc. Requires PHP 7.0+.
+//!
+//! [`AddPrivateMethodStringReturnType::new_public_protected`] builds the
+//! add-public-protected-method-string-return-type sibling, which types public
+//! and protected methods unless a subclass overrides one or its hierarchy
+//! cannot be proven.
+
+use php_parser::ast::Node;
+use php_parser::version::Version;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::methodreturn::{
+    every_return, public_protected_methods, type_methods, type_methods_matching,
+};
+
+/// Types methods returning string literals only.
+#[derive(Default)]
+pub struct AddPrivateMethodStringReturnType {
+    pub php_version: Option<Version>,
+    public_protected: bool,
+}
+
+impl AddPrivateMethodStringReturnType {
+    pub fn new(php_version: Option<Version>) -> Self {
+        AddPrivateMethodStringReturnType {
+            php_version,
+            public_protected: false,
+        }
+    }
+
+    /// Types public and protected methods, judging overrides against the
+    /// classes of the current file.
+    pub fn new_public_protected(php_version: Option<Version>) -> Self {
+        AddPrivateMethodStringReturnType {
+            php_version,
+            public_protected: true,
+        }
+    }
+}
+
+impl Rule for AddPrivateMethodStringReturnType {
+    fn name(&self) -> &'static str {
+        if self.public_protected {
+            return "add-public-protected-method-string-return-type";
+        }
+        "add-private-method-string-return-type"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self
+            .php_version
+            .as_ref()
+            .is_some_and(|version| version.less(&Version::new(7, 0)))
+        {
+            return;
+        }
+        let mut resolve = every_return(classify_string_return);
+        if !self.public_protected {
+            type_methods(context.arena, root, &mut resolve);
+            return;
+        }
+        let accepted = public_protected_methods(root, None);
+        type_methods_matching(
+            context.arena,
+            root,
+            &mut |method| accepted.contains(&std::ptr::from_ref(method)),
+            &mut resolve,
+        );
+    }
+}
+
+/// Maps a string literal return to `string`.
+fn classify_string_return(expr: Option<&Node<'_>>) -> Option<&'static str> {
+    match expr? {
+        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) => Some("string"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    fn returns(body: &str) -> String {
+        format!("<?php\nclass Repository\n{{\n    private function handle($x)\n    {{\n        {body}\n    }}\n}}")
+    }
+
+    fn returns_typed(body: &str, return_type: &str) -> String {
+        format!(
+            "<?php\nclass Repository\n{{\n    private function handle($x){return_type}\n    {{\n        {body}\n    }}\n}}"
+        )
+    }
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&AddPrivateMethodStringReturnType::default(), source, expected);
+    }
+
+    fn check_public_protected(source: &str, expected: &str) {
+        assert_rule(
+            &AddPrivateMethodStringReturnType::new_public_protected(None),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn types_a_string_return_from_a_string_literal() {
+        check(
+            &returns("return 'total';"),
+            &returns_typed("return 'total';", ": string"),
+        );
+    }
+
+    #[test]
+    fn types_string_from_two_string_returns() {
+        check(
+            &returns("if ($x) { return 'a'; }\n        return 'b';"),
+            &returns_typed("if ($x) { return 'a'; }\n        return 'b';", ": string"),
+        );
+    }
+
+    #[test]
+    fn types_a_string_return_from_an_interpolated_string() {
+        check(
+            &returns("return \"id $x\";"),
+            &returns_typed("return \"id $x\";", ": string"),
+        );
+    }
+
+    #[test]
+    fn types_a_string_return_from_a_heredoc() {
+        check(
+            &returns("return <<<SQL\nSELECT * FROM $x\nSQL;"),
+            &returns_typed("return <<<SQL\nSELECT * FROM $x\nSQL;", ": string"),
+        );
+    }
+
+    #[test]
+    fn types_a_string_return_from_a_nowdoc() {
+        check(
+            &returns("return <<<'SQL'\nSELECT 1\nSQL;"),
+            &returns_typed("return <<<'SQL'\nSELECT 1\nSQL;", ": string"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_concatenation_to_the_strict_string_rule() {
+        check(&returns("return 'a' . $x;"), &returns("return 'a' . $x;"));
+    }
+
+    #[test]
+    fn leaves_a_public_method_to_the_public_protected_sibling() {
+        let source =
+            "<?php\nclass Repository\n{\n    public function handle()\n    {\n        return 'total';\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_an_int_return_to_the_numeric_rule() {
+        check(&returns("return 5;"), &returns("return 5;"));
+    }
+
+    #[test]
+    fn leaves_untyped_when_a_path_falls_through() {
+        check(&returns("if ($x) { return 'a'; }"), &returns("if ($x) { return 'a'; }"));
+    }
+
+    #[test]
+    fn types_a_public_method_of_a_final_class() {
+        check_public_protected(
+            "<?php\nfinal class Repository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}",
+            "<?php\nfinal class Repository\n{\n    public function name(): string\n    {\n        return 'total';\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn types_a_protected_method() {
+        check_public_protected(
+            "<?php\nclass Repository\n{\n    protected function name()\n    {\n        return \"total\";\n    }\n}",
+            "<?php\nclass Repository\n{\n    protected function name(): string\n    {\n        return \"total\";\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_method_a_subclass_overrides_untouched() {
+        let source = "<?php\nclass Repository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}\n\nfinal class ChildRepository extends Repository\n{\n    public function name()\n    {\n        return 5;\n    }\n}";
+        check_public_protected(source, source);
+    }
+
+    #[test]
+    fn leaves_a_method_of_a_class_with_an_unknown_parent_untouched() {
+        let source = "<?php\nfinal class Repository extends VendorRepository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}";
+        check_public_protected(source, source);
+    }
+
+    #[test]
+    fn leaves_a_magic_method_untouched() {
+        let source = "<?php\nfinal class Repository\n{\n    public function __toString()\n    {\n        return 'total';\n    }\n}";
+        check_public_protected(source, source);
+    }
+
+    #[test]
+    fn leaves_a_private_method_to_the_private_sibling() {
+        let source =
+            "<?php\nfinal class Repository\n{\n    private function name()\n    {\n        return 'total';\n    }\n}";
+        check_public_protected(source, source);
+    }
+
+    #[test]
+    fn skips_below_php_70() {
+        let source = returns("return 'total';");
+        assert_rule(
+            &AddPrivateMethodStringReturnType::new(Some(Version::new(5, 6))),
+            &source,
+            &source,
+        );
+    }
+}

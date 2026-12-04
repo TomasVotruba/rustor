@@ -1,0 +1,1852 @@
+//! Drops a method's or function's `@param` and `@return` docblock lines that
+//! document nothing the native signature does not already say: a tag only
+//! restating the declared type, a bare `@param $name`, a nameless `@param
+//! <type>` restating a declared type, and a `@return` the native return type
+//! makes pointless. A tag with a description stays. When pruning empties the
+//! docblock, the whole comment goes.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use php_parser::ast::{Arena, Node};
+use php_parser::token::Token;
+
+use crate::classresolver::Registry;
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::classscope::has_final_modifier;
+use crate::rule::internal::docblock::{
+    canonical_type, comment_index, function_leading_token_mut, is_empty, leading_token_mut, parse,
+    parse_nameless_param_line, parse_param_line, parse_return_line, remove_comment, tidy, type_to_string,
+};
+use crate::rule::internal::nodeutil::text;
+use crate::rule::internal::nodewalk::{inspect, inspect_mut};
+use crate::rule::internal::tokens::with_trivia;
+
+/// Removes `@param` and `@return` tags the native signature makes redundant.
+#[derive(Default)]
+pub struct RemoveRedundantTags {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl RemoveRedundantTags {
+    pub fn new() -> Self {
+        RemoveRedundantTags::default()
+    }
+
+    /// Sees the class hierarchy declared in other files, so a `@param
+    /// Child|Base` over a native `Base` is known to say nothing more.
+    pub fn with_registry(class_registry: Arc<Registry>) -> Self {
+        RemoveRedundantTags {
+            class_registry: Some(class_registry),
+        }
+    }
+}
+
+impl Rule for RemoveRedundantTags {
+    fn name(&self) -> &'static str {
+        "remove-redundant-tags"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        let final_class_methods = final_class_methods(root);
+        let local_registry;
+        let class_registry = match &self.class_registry {
+            Some(class_registry) => class_registry.as_ref(),
+            None => {
+                let mut registry = Registry::new();
+                registry.collect(root);
+                local_registry = registry;
+                &local_registry
+            }
+        };
+        let pruner = Pruner {
+            imports: FileImports::collect(root),
+            class_registry,
+        };
+        let arena = context.arena;
+
+        inspect_mut(root, &mut |node| {
+            match node {
+                Node::StmtClassMethod(method) => {
+                    let in_final_class = final_class_methods.contains(&(&**method as *const _ as usize));
+                    let signature = Signature::read(method.params.as_deref(), method.return_type.as_ref());
+                    if let Some(carrier) = leading_token_mut(method) {
+                        pruner.prune(arena, carrier, &signature, in_final_class);
+                    }
+                }
+                Node::StmtFunction(function) => {
+                    let signature = Signature::read(function.params.as_deref(), function.return_type.as_ref());
+                    if let Some(carrier) = function_leading_token_mut(function) {
+                        pruner.prune(arena, carrier, &signature, false);
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+}
+
+/// The addresses of the methods declared directly in a final class, where
+/// `static` can only ever be the class itself.
+fn final_class_methods(root: &Node<'_>) -> HashSet<usize> {
+    let mut methods = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && has_final_modifier(class)
+        {
+            for statement in class.stmts.iter().flatten() {
+                if let Node::StmtClassMethod(method) = statement {
+                    methods.insert(&**method as *const _ as usize);
+                }
+            }
+        }
+        true
+    });
+    methods
+}
+
+/// The native types of a signature, read before its docblock is rewritten.
+struct Signature {
+    /// Canonical declared type by parameter name, untyped parameters omitted.
+    declared_types: HashMap<String, String>,
+    /// Declared type as written by parameter name.
+    native_spellings: HashMap<String, String>,
+    /// Declared parameter types as written, in order.
+    native_types: Vec<String>,
+    native_return: Option<String>,
+}
+
+impl Signature {
+    fn read(params: Option<&[Node<'_>]>, return_type: Option<&Node<'_>>) -> Self {
+        let mut signature = Signature {
+            declared_types: HashMap::new(),
+            native_spellings: HashMap::new(),
+            native_types: Vec::new(),
+            native_return: return_type.map(type_to_string),
+        };
+        for param in params.unwrap_or_default() {
+            let Node::Parameter(parameter) = param else {
+                continue;
+            };
+            let Some(param_type) = &parameter.r#type else {
+                continue;
+            };
+            let native_type = type_to_string(param_type);
+            signature.native_types.push(native_type.clone());
+            let Some(name) = variable_name(parameter.var.as_ref()) else {
+                continue;
+            };
+            signature
+                .declared_types
+                .insert(name.to_string(), canonical_type(&native_type));
+            signature.native_spellings.insert(name.to_string(), native_type);
+        }
+        signature
+    }
+}
+
+struct Pruner<'r> {
+    imports: FileImports,
+    class_registry: &'r Registry,
+}
+
+impl Pruner<'_> {
+    fn prune<'a>(&self, arena: &'a Arena, carrier: &mut &'a Token<'a>, signature: &Signature, in_final_class: bool) {
+        let Some(free_floating) = carrier.free_floating else {
+            return;
+        };
+        let Some(doc_index) = comment_index(free_floating) else {
+            return;
+        };
+        let mut new_value = String::from_utf8_lossy(free_floating[doc_index].bytes()).into_owned();
+        let mut changed = false;
+
+        // drop `@param`/`@return` lines that only restate a declared native type
+        if !signature.declared_types.is_empty()
+            && let Some(pruned) = self.prune_param_lines(&new_value, signature)
+        {
+            new_value = pruned;
+            changed = true;
+        }
+
+        if let Some(native_return) = &signature.native_return
+            && let Some(pruned) = prune_return_lines(&new_value, native_return, in_final_class, &self.imports)
+        {
+            new_value = pruned;
+            changed = true;
+        }
+
+        // drop `@param $name` lines that give neither a type nor a description
+        if let Some(pruned) = prune_typeless_param_lines(&new_value) {
+            new_value = pruned;
+            changed = true;
+        }
+
+        // drop nameless `@param <type>` lines restating a declared native type
+        if !signature.native_types.is_empty()
+            && let Some(pruned) = prune_nameless_param_lines(&new_value, &signature.native_types, &self.imports)
+        {
+            new_value = pruned;
+            changed = true;
+        }
+
+        if !changed {
+            return;
+        }
+
+        let new_value = tidy(&new_value);
+        let trivia = if is_empty(&new_value) {
+            remove_comment(free_floating, doc_index)
+        } else {
+            let mut trivia = free_floating.to_vec();
+            let value: &'a str = arena.alloc_str(&new_value);
+            trivia[doc_index].value = Some(value.as_bytes());
+            trivia
+        };
+        let trivia: Option<&'a [Token<'a>]> = if trivia.is_empty() {
+            None
+        } else {
+            Some(arena.alloc_slice_copy(&trivia))
+        };
+        *carrier = with_trivia(arena, carrier, trivia);
+    }
+
+    /// Removes `@param` lines whose type restates the declared type of the
+    /// same-named parameter. A tag with a description stays.
+    fn prune_param_lines(&self, comment: &str, signature: &Signature) -> Option<String> {
+        let mut drop_names = self.redundant_param_names(comment, signature);
+        if drop_names.is_empty() {
+            return None;
+        }
+        let mut changed = false;
+        let kept: Vec<&str> = comment
+            .split('\n')
+            .filter(|line| {
+                if let Some(param) = parse_param_line(line)
+                    && drop_names.remove(&param.name)
+                {
+                    changed = true;
+                    return false;
+                }
+                true
+            })
+            .collect();
+        changed.then(|| kept.join("\n"))
+    }
+
+    /// The parameter names whose `@param` tag only restates the declared
+    /// native type and carries no description.
+    fn redundant_param_names(&self, comment: &str, signature: &Signature) -> HashSet<String> {
+        let mut drop_names = HashSet::new();
+        for param in parse(comment).params {
+            if param.r#type.is_empty() || !param.description.is_empty() {
+                continue;
+            }
+            let Some(declared_type) = signature.declared_types.get(&param.name) else {
+                continue;
+            };
+            let native_spelling = signature
+                .native_spellings
+                .get(&param.name)
+                .map(String::as_str)
+                .unwrap_or_default();
+            if *declared_type != canonical_type(&param.r#type) {
+                if self
+                    .imports
+                    .collapses_to_class(&param.r#type, native_spelling, self.class_registry)
+                {
+                    drop_names.insert(param.name);
+                }
+                continue;
+            }
+            if self.imports.types_conflict(native_spelling, &param.r#type) {
+                continue;
+            }
+            drop_names.insert(param.name);
+        }
+        drop_names
+    }
+}
+
+/// Removes a `@return` line that tells nothing past the declared return type.
+/// A tag with a description stays.
+fn prune_return_lines(
+    comment: &str,
+    native_return: &str,
+    in_final_class: bool,
+    imports: &FileImports,
+) -> Option<String> {
+    let return_tag = parse(comment).return_tag?;
+    if !return_tag.description.is_empty()
+        || !is_useless_return_type(&return_tag.r#type, native_return, in_final_class, imports)
+    {
+        return None;
+    }
+    let mut removed = false;
+    let kept: Vec<&str> = comment
+        .split('\n')
+        .filter(|line| {
+            if !removed && parse_return_line(line).is_some() {
+                removed = true;
+                return false;
+            }
+            true
+        })
+        .collect();
+    removed.then(|| kept.join("\n"))
+}
+
+/// Whether a documented return type adds nothing to the native one: it
+/// restates it, it is `mixed` or `void`, the native type is `void` (unless the
+/// tag narrows it to `never`) or `never`, it only adds `null` to a
+/// non-nullable native type, or it is `static` over `self` in a final class.
+fn is_useless_return_type(
+    docblock_type: &str,
+    native_return: &str,
+    in_final_class: bool,
+    imports: &FileImports,
+) -> bool {
+    let canonical_docblock = canonical_type(docblock_type);
+    let canonical_native = canonical_type(native_return);
+    if canonical_docblock == canonical_native {
+        return !imports.types_conflict(native_return, docblock_type);
+    }
+    if docblock_type.contains(['<', '>', '(', ')', '{', '}']) {
+        return false;
+    }
+
+    let lower_docblock = canonical_docblock.to_lowercase();
+    let lower_native = canonical_native.to_lowercase();
+    if lower_docblock == "mixed" || lower_docblock == "void" || lower_native == "never" {
+        return true;
+    }
+    if lower_native == "void" {
+        return lower_docblock != "never";
+    }
+    if in_final_class && lower_docblock == "static" && lower_native == "self" {
+        return true;
+    }
+
+    let (without_null, had_null) = without_null_member(&canonical_docblock);
+    if !had_null || without_null.is_empty() || lower_native.split('|').any(|member| member == "null") {
+        return false;
+    }
+    without_null == canonical_native && !imports.types_conflict(native_return, docblock_type)
+}
+
+/// Drops the `null` member from a canonical union, reporting whether it held
+/// one.
+fn without_null_member(canonical: &str) -> (String, bool) {
+    let members: Vec<&str> = canonical.split('|').collect();
+    let kept: Vec<&str> = members
+        .iter()
+        .copied()
+        .filter(|member| !member.eq_ignore_ascii_case("null"))
+        .collect();
+    (kept.join("|"), kept.len() != members.len())
+}
+
+/// Removes `@param` lines that hold only a variable name.
+fn prune_typeless_param_lines(comment: &str) -> Option<String> {
+    let mut changed = false;
+    let kept: Vec<&str> = comment
+        .split('\n')
+        .filter(|line| {
+            if is_typeless_param_line(line) {
+                changed = true;
+                return false;
+            }
+            true
+        })
+        .collect();
+    changed.then(|| kept.join("\n"))
+}
+
+/// Matches `^\s*\*?\s*@param\s+\$\w+\s*$`.
+fn is_typeless_param_line(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let skip_space = |mut index: usize| {
+        while index < bytes.len() && is_space(bytes[index]) {
+            index += 1;
+        }
+        index
+    };
+    let mut index = skip_space(0);
+    if bytes.get(index) == Some(&b'*') {
+        index += 1;
+    }
+    index = skip_space(index);
+    if !bytes[index..].starts_with(b"@param") {
+        return false;
+    }
+    index += "@param".len();
+    let after_tag = skip_space(index);
+    if after_tag == index || bytes.get(after_tag) != Some(&b'$') {
+        return false;
+    }
+    let name_start = after_tag + 1;
+    index = name_start;
+    while index < bytes.len() && is_word(bytes[index]) {
+        index += 1;
+    }
+    index > name_start && skip_space(index) == bytes.len()
+}
+
+/// RE2's `\s`.
+fn is_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r')
+}
+
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Removes each nameless `@param <type>` line whose type restates a declared
+/// native type the imports do not tell apart.
+fn prune_nameless_param_lines(comment: &str, native_types: &[String], imports: &FileImports) -> Option<String> {
+    let mut changed = false;
+    let kept: Vec<&str> = comment
+        .split('\n')
+        .filter(|line| {
+            if let Some(param_type) = parse_nameless_param_line(line)
+                && restates_native_type(&param_type, native_types, imports)
+            {
+                changed = true;
+                return false;
+            }
+            true
+        })
+        .collect();
+    changed.then(|| kept.join("\n"))
+}
+
+fn restates_native_type(docblock_type: &str, native_types: &[String], imports: &FileImports) -> bool {
+    let canonical_docblock = canonical_type(docblock_type);
+    native_types.iter().any(|native_spelling| {
+        canonical_type(native_spelling) == canonical_docblock && !imports.types_conflict(native_spelling, docblock_type)
+    })
+}
+
+fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
+    let Some(Node::ExprVariable(variable)) = node else {
+        return None;
+    };
+    match &variable.name {
+        Some(Node::Identifier(identifier)) => Some(text(identifier.value)),
+        _ => None,
+    }
+}
+
+/// The file's namespace and class `use` aliases, which tell apart two types
+/// sharing a short name.
+#[derive(Default)]
+struct FileImports {
+    namespace: String,
+    /// Fully qualified name by lowercased alias.
+    aliases: HashMap<String, String>,
+}
+
+/// The built-in type keywords that name no class.
+const RESERVED_TYPE_NAMES: &[&str] = &[
+    "int", "float", "bool", "string", "array", "object", "mixed", "callable", "iterable", "void", "never", "null",
+    "false", "true", "self", "static", "parent",
+];
+
+fn is_reserved_type_name(name: &str) -> bool {
+    RESERVED_TYPE_NAMES.contains(&name.to_lowercase().as_str())
+}
+
+impl FileImports {
+    fn collect(root: &Node<'_>) -> Self {
+        let mut imports = FileImports::default();
+        if let Node::Root(file) = root {
+            imports.scan(file.stmts.as_deref().unwrap_or_default());
+        }
+        imports
+    }
+
+    fn scan(&mut self, statements: &[Node<'_>]) {
+        for statement in statements {
+            match statement {
+                Node::StmtNamespace(namespace) => {
+                    if let Some(name) = &namespace.name {
+                        self.namespace = concat_parts(&[name_parts(name)]);
+                    }
+                    self.scan(namespace.stmts.as_deref().unwrap_or_default());
+                }
+                Node::StmtUseList(use_list) if use_list.r#type.is_none() => {
+                    self.add_uses(use_list.uses.as_deref().unwrap_or_default(), &[]);
+                }
+                Node::StmtGroupUseList(group) if group.r#type.is_none() => {
+                    let prefix = group.prefix.as_ref().map(name_parts).unwrap_or_default();
+                    self.add_uses(group.uses.as_deref().unwrap_or_default(), prefix);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn add_uses<'a>(&mut self, uses: &[Node<'a>], prefix: &[Node<'a>]) {
+        for entry in uses {
+            let Node::StmtUse(use_entry) = entry else {
+                continue;
+            };
+            if use_entry.r#type.is_some() {
+                continue;
+            }
+            let parts = use_entry.r#use.as_ref().map(name_parts).unwrap_or_default();
+            if parts.is_empty() {
+                continue;
+            }
+            let fully_qualified = concat_parts(&[prefix, parts]);
+            let mut alias = match parts.last() {
+                Some(Node::NamePart(part)) => text(part.value).to_string(),
+                _ => String::new(),
+            };
+            if let Some(Node::Identifier(identifier)) = &use_entry.alias {
+                alias = text(identifier.value).to_string();
+            }
+            self.aliases.insert(alias.to_lowercase(), fully_qualified);
+        }
+    }
+
+    /// The fully qualified name a class-name spelling refers to, without a
+    /// leading separator.
+    fn resolve(&self, name: &str) -> String {
+        if let Some(rest) = name.strip_prefix('\\') {
+            return rest.to_string();
+        }
+        let (first, rest) = match name.split_once('\\') {
+            Some((first, rest)) => (first, Some(rest)),
+            None => (name, None),
+        };
+        if let Some(fully_qualified) = self.aliases.get(&first.to_lowercase()) {
+            return match rest {
+                Some(rest) => format!("{fully_qualified}\\{rest}"),
+                None => fully_qualified.clone(),
+            };
+        }
+        if self.namespace.is_empty() {
+            return name.to_string();
+        }
+        format!("{}\\{name}", self.namespace)
+    }
+
+    /// Whether a native and a documented type sharing a canonical spelling
+    /// resolve to different classes. Only lone class names are judged.
+    fn types_conflict(&self, native_spelling: &str, docblock_spelling: &str) -> bool {
+        let native_class = class_member_spelling(native_spelling);
+        let docblock_class = class_member_spelling(docblock_spelling);
+        if native_class.is_empty() || docblock_class.is_empty() {
+            return false;
+        }
+        self.resolve(&native_class) != self.resolve(&docblock_class)
+    }
+
+    /// Whether a docblock union of class names names the native class and
+    /// otherwise only its subtypes.
+    fn collapses_to_class(&self, docblock_type: &str, native_spelling: &str, class_registry: &Registry) -> bool {
+        if !is_plain_class_name(native_spelling) {
+            return false;
+        }
+        let native_class = self.resolve(native_spelling);
+        let joined: String = docblock_type.split_whitespace().collect();
+        let members: Vec<&str> = joined.split('|').collect();
+        if members.len() < 2 {
+            return false;
+        }
+        let mut names_native = false;
+        for member in members {
+            if !is_plain_class_name(member) {
+                return false;
+            }
+            let member_class = self.resolve(member);
+            if member_class == native_class {
+                names_native = true;
+                continue;
+            }
+            if !class_registry.is_subtype_of(&member_class, &native_class) {
+                return false;
+            }
+        }
+        names_native
+    }
+}
+
+/// Whether a spelling is a single class name, no keyword: matches
+/// `^\\?[A-Za-z_][A-Za-z0-9_]*(\\[A-Za-z_][A-Za-z0-9_]*)*$`.
+fn is_plain_class_name(spelling: &str) -> bool {
+    let name = spelling.strip_prefix('\\').unwrap_or(spelling);
+    let well_formed = name.split('\\').all(|segment| {
+        let mut bytes = segment.bytes();
+        bytes
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+            && bytes.all(is_word)
+    });
+    well_formed && !is_reserved_type_name(spelling)
+}
+
+/// The lone class-name member of a type spelling, or "" for a scalar, a union
+/// of several types or an array or generic shape. A leading `?` and a `null`
+/// member are ignored.
+fn class_member_spelling(type_text: &str) -> String {
+    let joined: String = type_text.split_whitespace().collect();
+    let stripped = joined.strip_prefix('?').unwrap_or(&joined);
+    let mut class_member = "";
+    for member in stripped.split('|') {
+        if member.is_empty() || member.eq_ignore_ascii_case("null") {
+            continue;
+        }
+        if !class_member.is_empty() {
+            return String::new();
+        }
+        class_member = member;
+    }
+    if class_member.is_empty() || is_reserved_type_name(class_member) {
+        return String::new();
+    }
+    if class_member.contains(['[', ']', '<', '>', '(', ')', '{', '}', '&', ',']) {
+        return String::new();
+    }
+    class_member.to_string()
+}
+
+fn name_parts<'t, 'a>(name: &'t Node<'a>) -> &'t [Node<'a>] {
+    match name {
+        Node::Name(name) => name.parts.as_deref(),
+        Node::NameRelative(name) => name.parts.as_deref(),
+        Node::NameFullyQualified(name) => name.parts.as_deref(),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+
+fn concat_parts(part_lists: &[&[Node<'_>]]) -> String {
+    let segments: Vec<&str> = part_lists
+        .iter()
+        .flat_map(|parts| parts.iter())
+        .filter_map(|part| match part {
+            Node::NamePart(part) => Some(text(part.value)),
+            _ => None,
+        })
+        .collect();
+    segments.join("\\")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RemoveRedundantTags;
+    use crate::testing::assert_rule;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&RemoveRedundantTags::new(), source, expected);
+    }
+
+    #[test]
+    fn removes_both_param_and_return_tags_in_one_docblock() {
+        check(
+            r##"<?php
+class BookingRowBuilder
+{
+    /**
+     * @param RoomReservation $reservation
+     * @return RoomReservation
+     */
+    private function build(RoomReservation $reservation): RoomReservation
+    {
+    }
+}"##,
+            r##"<?php
+class BookingRowBuilder
+{
+    private function build(RoomReservation $reservation): RoomReservation
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_param_tags_that_restate_declared_class_types() {
+        check(
+            r##"<?php
+class BookingRowBuilder
+{
+    /**
+     *
+     * @param RoomReservation $reservation
+     * @param ScopingService $scoping_service
+     * @return (int|string|null|Contact|float)[]
+     */
+    private function buildRow(RoomReservation $reservation, ScopingService $scoping_service)
+    {
+    }
+}"##,
+            r##"<?php
+class BookingRowBuilder
+{
+    /**
+     * @return (int|string|null|Contact|float)[]
+     */
+    private function buildRow(RoomReservation $reservation, ScopingService $scoping_service)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_the_whole_docblock_when_only_useless_param_tags_remain() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param Request $request
+     */
+    private function handle(Request $request)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(Request $request)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_param_tag_that_carries_a_description() {
+        let source = r##"<?php
+class Handler
+{
+    /**
+     * @param Request $request the incoming request
+     */
+    private function handle(Request $request)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_param_tag_when_the_parameter_has_no_declared_type() {
+        let source = r##"<?php
+class Handler
+{
+    /**
+     * @param Request $request
+     */
+    private function handle($request)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_param_tag_whose_type_differs_from_the_declaration() {
+        let source = r##"<?php
+class Handler
+{
+    /**
+     * @param Request[] $requests
+     */
+    private function handle(array $requests)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_param_tag_that_restates_a_scalar_type() {
+        check(
+            r##"<?php
+class Counter
+{
+    /**
+     * @param int $count
+     * @param string $label
+     */
+    private function record(int $count, string $label)
+    {
+    }
+}"##,
+            r##"<?php
+class Counter
+{
+    private function record(int $count, string $label)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_param_tag_that_restates_a_nullable_type() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param ?Request $request
+     */
+    private function handle(?Request $request)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(?Request $request)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_param_tag_whose_union_members_are_reordered() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param string|int $value
+     */
+    private function handle(int|string $value)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(int|string $value)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_param_tag_that_spells_nullability_as_a_union() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param Request|null $request
+     */
+    private function handle(?Request $request)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(?Request $request)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_param_tag_with_reordered_nullable_union() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param null|Request $request
+     */
+    private function handle(Request|null $request)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(Request|null $request)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_return_tag_that_restates_the_declared_class_type() {
+        check(
+            r##"<?php
+class BookingRowBuilder
+{
+    /**
+     * Builds one row.
+     *
+     * @return RoomReservation
+     */
+    private function build(): RoomReservation
+    {
+    }
+}"##,
+            r##"<?php
+class BookingRowBuilder
+{
+    /**
+     * Builds one row.
+     */
+    private function build(): RoomReservation
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_the_whole_docblock_when_only_the_useless_return_tag_remains() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @return void
+     */
+    public function handle(): void
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    public function handle(): void
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_nullable_tag_written_as_a_union_of_the_declared_shorthand() {
+        check(
+            r##"<?php
+class Repository
+{
+    /**
+     * @return Contact|null
+     */
+    public function find(): ?Contact
+    {
+    }
+}"##,
+            r##"<?php
+class Repository
+{
+    public function find(): ?Contact
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_return_tag_that_carries_a_description() {
+        let source = r##"<?php
+class Repository
+{
+    /**
+     * @return Contact the freshly loaded contact
+     */
+    public function find(): Contact
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_return_tag_that_says_more_than_the_declared_array_does() {
+        let source = r##"<?php
+class Repository
+{
+    /**
+     * @return array<string, int>
+     */
+    public function counts(): array
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_the_return_tag_when_the_method_declares_no_return_type() {
+        let source = r##"<?php
+class Repository
+{
+    /**
+     * @return Contact
+     */
+    public function find()
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_other_tags_in_the_docblock() {
+        check(
+            r##"<?php
+class Repository
+{
+    /**
+     * @throws NotFoundException
+     * @return Contact
+     */
+    public function find(): Contact
+    {
+    }
+}"##,
+            r##"<?php
+class Repository
+{
+    /**
+     * @throws NotFoundException
+     */
+    public function find(): Contact
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_bare_return_array_that_documents_a_multi_line_shape() {
+        let source = r##"<?php
+class AccountingService
+{
+    /**
+     * @return array
+     *     [
+     *         9991 => [
+     *             amount: "500.00",
+     *             account_id: 9629,
+     *         ],
+     *     ]
+     */
+    private function _calculateDebitSplitRatiosForAccountingEntry(): array
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_an_attributed_method_untouched() {
+        let source = r##"<?php
+class Repository
+{
+    /**
+     * @return Contact
+     */
+    #[Route('/contact')]
+    public function find(): Contact
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_param_tag_that_names_only_the_variable() {
+        check(
+            r##"<?php
+class Rounder
+{
+    /**
+     * Round the amount.
+     *
+     * @param $precision
+     */
+    private function round($precision)
+    {
+    }
+}"##,
+            r##"<?php
+class Rounder
+{
+    /**
+     * Round the amount.
+     */
+    private function round($precision)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_the_whole_docblock_when_only_typeless_param_tags_remain() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param $request
+     * @param $response
+     */
+    private function handle($request, $response)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle($request, $response)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_the_blank_line_separating_the_method_from_the_one_above_it() {
+        check(
+            r##"<?php
+class Handler
+{
+    private function first()
+    {
+    }
+
+    /**
+     * @param $request
+     */
+    private function handle($request)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function first()
+    {
+    }
+
+    private function handle($request)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn collapses_the_blank_lines_the_dropped_tags_leave_behind() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * Handle the request.
+     *
+     * @param $request
+     *
+     * @param $response
+     *
+     * @return bool
+     */
+    private function handle($request, $response)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    /**
+     * Handle the request.
+     *
+     * @return bool
+     */
+    private function handle($request, $response)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_typeless_param_tag_that_carries_a_description() {
+        let source = r##"<?php
+class Rounder
+{
+    /**
+     * @param $precision digits to keep
+     */
+    private function round($precision)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_param_tag_that_states_a_type() {
+        let source = r##"<?php
+class Handler
+{
+    /**
+     * @param Request[] $requests
+     */
+    private function handle(array $requests)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_the_surrounding_tags() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param $request
+     * @return bool
+     */
+    private function handle($request)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    /**
+     * @return bool
+     */
+    private function handle($request)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn leaves_a_docblock_without_param_tags_untouched() {
+        let source = r##"<?php
+class Handler
+{
+    /**
+     * Handle the request.
+     */
+    private function handle($request)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_nameless_param_tag_and_the_redundant_return_tag_together() {
+        check(
+            r##"<?php
+class Service
+{
+    /**
+     * @param array
+     * @return AccountingEntry
+     */
+    private function createAccountingEntryForPaymentData(array $data): AccountingEntry
+    {
+    }
+}"##,
+            r##"<?php
+class Service
+{
+    private function createAccountingEntryForPaymentData(array $data): AccountingEntry
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_nameless_param_tag_when_the_return_tag_it_sits_beside_stays() {
+        check(
+            r##"<?php
+class Service
+{
+    /**
+     * @param array
+     * @return AccountingEntry the created entry
+     */
+    private function createAccountingEntryForPaymentData(array $data): AccountingEntry
+    {
+    }
+}"##,
+            r##"<?php
+class Service
+{
+    /**
+     * @return AccountingEntry the created entry
+     */
+    private function createAccountingEntryForPaymentData(array $data): AccountingEntry
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn drops_the_whole_docblock_when_only_a_matching_nameless_tag_remains() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param string
+     */
+    private function handle(string $name)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(string $name)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_nameless_tag_whose_type_no_parameter_declares() {
+        let source = r##"<?php
+class Handler
+{
+    /**
+     * @param int
+     */
+    private function handle(string $name)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_nameless_tag_alone_when_the_parameter_is_untyped() {
+        let source = r##"<?php
+class Handler
+{
+    /**
+     * @param array
+     */
+    private function handle($data)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_nameless_tag_that_carries_a_trailing_description() {
+        let source = r##"<?php
+class Handler
+{
+    /**
+     * @param array of payment rows
+     */
+    private function handle(array $data)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_named_param_tag_that_restates_the_declared_native_type() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param array $data
+     */
+    private function handle(array $data)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(array $data)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn matches_nullable_spelling_variants() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param ?Item
+     */
+    private function handle(Item|null $item)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(Item|null $item)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_tags_that_restate_a_fully_qualified_native_type() {
+        check(
+            r##"<?php
+class PeriodChecker
+{
+    /**
+     * @param DateTime $start_date
+     * @param DateTime $last_moment_in_period
+     * @return bool
+     * @throws Exception
+     */
+    private function checkInDateRange(\DateTime $start_date, \DateTime $last_moment_in_period): bool
+    {
+    }
+}"##,
+            r##"<?php
+class PeriodChecker
+{
+    /**
+     * @throws Exception
+     */
+    private function checkInDateRange(\DateTime $start_date, \DateTime $last_moment_in_period): bool
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_param_tag_that_spells_the_type_fully_qualified_against_a_bare_native_type() {
+        check(
+            r##"<?php
+class Handler
+{
+    /**
+     * @param \DateTime $when
+     */
+    private function handle(DateTime $when)
+    {
+    }
+}"##,
+            r##"<?php
+class Handler
+{
+    private function handle(DateTime $when)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_tags_that_spell_an_imported_type_as_a_fully_qualified_name() {
+        check(
+            r##"<?php
+use FOS\UserBundle\Model\UserInterface;
+use Symfony\Component\HttpFoundation\Response;
+
+class Authenticator
+{
+    /**
+     * Authenticate a user with Symfony Security
+     *
+     * @param \FOS\UserBundle\Model\UserInterface        $user
+     * @param \Symfony\Component\HttpFoundation\Response $response
+     */
+    protected function authenticateUser(UserInterface $user, Response $response): void
+    {
+    }
+}"##,
+            r##"<?php
+use FOS\UserBundle\Model\UserInterface;
+use Symfony\Component\HttpFoundation\Response;
+
+class Authenticator
+{
+    /**
+     * Authenticate a user with Symfony Security
+     */
+    protected function authenticateUser(UserInterface $user, Response $response): void
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_param_tag_whose_qualified_type_differs_from_the_imported_native_type() {
+        let source = r##"<?php
+namespace MauticPlugin\MauticTagManagerBundle\Controller;
+
+use Mautic\LeadBundle\Entity\Tag;
+
+class TagController
+{
+    /**
+     * @param \MauticPlugin\MauticTagManagerBundle\Entity\Tag $tag
+     */
+    private function modify(Tag $tag): void
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_param_tag_whose_qualified_type_matches_the_imported_native_type() {
+        check(
+            r##"<?php
+namespace App\Controller;
+
+use App\Entity\Tag;
+
+class TagController
+{
+    /**
+     * @param \App\Entity\Tag $tag
+     */
+    private function modify(Tag $tag): void
+    {
+    }
+}"##,
+            r##"<?php
+namespace App\Controller;
+
+use App\Entity\Tag;
+
+class TagController
+{
+    private function modify(Tag $tag): void
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_return_tag_whose_qualified_type_differs_from_the_imported_native_type() {
+        let source = r##"<?php
+namespace App\Controller;
+
+use App\Entity\Tag;
+
+class TagController
+{
+    /**
+     * @return \App\Legacy\Tag
+     */
+    private function find(): Tag
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_nameless_param_tag_whose_qualified_type_differs_from_the_imported_native_type() {
+        let source = r##"<?php
+namespace App\Controller;
+
+use App\Entity\Tag;
+
+class TagController
+{
+    /**
+     * @param \App\Legacy\Tag
+     */
+    private function modify(Tag $tag): void
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_return_tag_restating_the_native_type_of_a_function() {
+        check(
+            r##"<?php
+/**
+ * @return stdClass
+ */
+function create(): stdClass
+{
+}"##,
+            r##"<?php
+function create(): stdClass
+{
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_mixed_return_tag_over_a_native_type() {
+        check(
+            r##"<?php
+class Factory
+{
+    /**
+     * @return mixed
+     */
+    public function create(): stdClass
+    {
+    }
+}"##,
+            r##"<?php
+class Factory
+{
+    public function create(): stdClass
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_a_void_return_tag_over_a_native_type() {
+        check(
+            r##"<?php
+class Builder
+{
+    /**
+     * @return void
+     */
+    public function withName(): self
+    {
+    }
+}"##,
+            r##"<?php
+class Builder
+{
+    public function withName(): self
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn removes_any_return_tag_over_a_native_void_or_never() {
+        check(
+            r##"<?php
+class Thrower
+{
+    /**
+     * @return int|string
+     */
+    public function fail(): void
+    {
+    }
+
+    /**
+     * @return stdClass
+     */
+    public function stop(): never
+    {
+    }
+}"##,
+            r##"<?php
+class Thrower
+{
+    public function fail(): void
+    {
+    }
+
+    public function stop(): never
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_never_return_tag_over_a_native_void() {
+        let source = r##"<?php
+class Thrower
+{
+    /**
+     * @return never
+     */
+    public function fail(): void
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_generic_return_tag_over_a_native_void() {
+        let source = r##"<?php
+class Thrower
+{
+    /**
+     * @return array<int>
+     */
+    public function fail(): void
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_nullable_return_tag_over_the_same_non_nullable_native_type() {
+        check(
+            r##"<?php
+class Factory
+{
+    /**
+     * @return stdClass|null
+     */
+    public function create(): stdClass
+    {
+    }
+}"##,
+            r##"<?php
+class Factory
+{
+    public function create(): stdClass
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_lone_null_return_tag_over_a_nullable_native_type() {
+        let source = r##"<?php
+class Factory
+{
+    /**
+     * @return null
+     */
+    public function create(): ?int
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_static_return_tag_over_self_in_a_final_class() {
+        check(
+            r##"<?php
+final class Registry
+{
+    /**
+     * @return static
+     */
+    public static function resolve(): self
+    {
+    }
+}"##,
+            r##"<?php
+final class Registry
+{
+    public static function resolve(): self
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_static_return_tag_over_self_in_a_non_final_class_or_a_trait() {
+        let source = r##"<?php
+class Registry
+{
+    /**
+     * @return static
+     */
+    public static function resolve(): self
+    {
+    }
+}
+
+trait RegistryTrait
+{
+    /**
+     * @return static
+     */
+    public static function resolve(): self
+    {
+    }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_param_union_of_the_native_interface_and_its_implementer() {
+        check(
+            r##"<?php
+interface Shape {}
+class Circle implements Shape {}
+class Canvas
+{
+    /**
+     * @param Circle|Shape $shape
+     */
+    public function draw(Shape $shape)
+    {
+    }
+}"##,
+            r##"<?php
+interface Shape {}
+class Circle implements Shape {}
+class Canvas
+{
+    public function draw(Shape $shape)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn keeps_a_param_union_with_a_class_outside_the_native_type() {
+        let source = r##"<?php
+interface Shape {}
+class Square {}
+class Canvas
+{
+    /**
+     * @param Square|Shape $shape
+     */
+    public function draw(Shape $shape)
+    {
+    }
+}"##;
+        check(source, source);
+    }
+}

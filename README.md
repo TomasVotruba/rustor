@@ -33,8 +33,9 @@ Every rule refuses to guess, exactly like reco:
 Rector parity
 -------------
 
-108 rustor rules are ports of Rector rules, all 108 of them from rector-phpunit. They cover all 108
-non-deprecated rules in rector-phpunit (100%). Two of them reco skips:
+177 rustor rules are ports of Rector rules: 69 of the 405 non-deprecated rules in Rector core (88 reco rules, as
+reco merges some Rector rules into one), and all 108 non-deprecated rules in rector-phpunit (100%). Two of the
+phpunit ones reco skips:
 
 - `TestListenerToHooksRector` is ported with the hook signatures fixed: the listener's `Test $test` becomes the hook's
   `string $test`, and a listener whose methods read a parameter the hook no longer passes is left alone.
@@ -47,12 +48,12 @@ The other Rector packages are not ported yet.
 
 | Rector package | Ported | Rules |
 |---|---:|---:|
-| core | 0 (0%) | 405 |
+| core | 69 (17%) | 405 |
 | symfony | 0 (0%) | 108 |
 | doctrine | 0 (0%) | 58 |
 | phpunit | 108 (100%) | 108 |
 | downgrade-php | 0 (0%) | 97 |
-| **total** | **108 (14%)** | **776** |
+| **total** | **177 (23%)** | **776** |
 
 Rules counts only non-deprecated Rector rules, as reco counts them. The symfony, doctrine, phpunit and downgrade-php
 counts are the rule sets bundled with Rector dev-main.
