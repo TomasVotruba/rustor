@@ -1,1 +1,330 @@
-pub fn run() {}
+//! The `rustor` command line: `rustor run --set phpunit [--rule <name>] [--dry-run] <paths...>`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Mutex, PoisonError};
+
+use clap::{Parser, Subcommand};
+use php_parser::ast::{Arena, Node};
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolve_names;
+use php_parser::visitor::printer::Printer;
+use php_parser::{Config, parse};
+use rayon::prelude::*;
+use similar::TextDiff;
+
+use crate::importnames::{self, Convention, FileImports, ImportNames};
+use crate::rector::Rector;
+use crate::registry::ProjectCollector;
+use crate::set;
+
+/// The grammar files are parsed with.
+const PHP_VERSION: Version = Version::new(8, 4);
+
+#[derive(Parser)]
+#[command(name = "rustor", version, about = "Fixes PHP code, a Rust port of Rector")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Applies the rules of the sets to the PHP files under the paths.
+    Run {
+        /// Set to apply, repeat for more: phpunit, phpunit-upgrade, phpunit-style
+        #[arg(long = "set", required_unless_present = "rules")]
+        sets: Vec<String>,
+        /// Single rule to apply, repeat for more.
+        #[arg(long = "rule")]
+        rules: Vec<String>,
+        /// Import the names rules add, whatever the project does.
+        #[arg(long, conflicts_with = "no_import_names")]
+        import_names: bool,
+        /// Keep the names rules add fully qualified.
+        #[arg(long)]
+        no_import_names: bool,
+        /// Print the diff instead of writing the files.
+        #[arg(long)]
+        dry_run: bool,
+        /// Files or directories, `vendor` directories are skipped.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+}
+
+pub fn run() -> ExitCode {
+    let Command::Run {
+        sets,
+        rules,
+        dry_run,
+        import_names,
+        no_import_names,
+        paths,
+    } = Cli::parse().command;
+    let import_flag = match (import_names, no_import_names) {
+        (true, _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
+    };
+    match run_sets(&sets, &rules, import_flag, dry_run, &paths) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// What the rules did to one file.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// Parse errors, or the printer does not reproduce the source - the file is left alone.
+    Skipped(&'static str),
+    Unchanged,
+    Changed {
+        output: Vec<u8>,
+        rules: Vec<&'static str>,
+        imports: FileImports,
+    },
+}
+
+fn run_sets(
+    set_names: &[String],
+    rule_names: &[String],
+    import_flag: Option<bool>,
+    dry_run: bool,
+    paths: &[PathBuf],
+) -> Result<(), String> {
+    let mut files = Vec::new();
+    for path in paths {
+        collect_php_files(path, &mut files).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    files.sort();
+    files.dedup();
+
+    let sources: Vec<(PathBuf, Vec<u8>)> = files
+        .into_par_iter()
+        .map(|path| {
+            fs::read(&path)
+                .map(|source| (path.clone(), source))
+                .map_err(|error| format!("{}: {error}", path.display()))
+        })
+        .collect::<Result<_, _>>()?;
+
+    // first pass: the project-wide data some rules need
+    let collector = Mutex::new((ProjectCollector::default(), Convention::default()));
+    sources.par_iter().for_each(|(_, source)| {
+        let arena = Arena::new();
+        if let Some(mut root) = parse_source(&arena, source) {
+            resolve_names(&arena, &mut root);
+            let mut collectors = collector.lock().unwrap_or_else(PoisonError::into_inner);
+            collectors.0.collect(&root);
+            collectors.1.collect(&root);
+        }
+    });
+    let (project, convention) = collector.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let data = project.finish();
+    let rector = Rector::new(set::rules(set_names, rule_names, &data)?);
+    let decision = import_decision(import_flag, paths, convention);
+
+    // second pass: apply the rules, results stay in path order
+    let outcomes: Vec<Outcome> = sources
+        .par_iter()
+        .map(|(_, source)| process(&rector, source, &decision))
+        .collect();
+
+    let mut changed_files = 0;
+    let mut rule_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut skipped = Vec::new();
+    let mut namespaces: Vec<String> = Vec::new();
+    let mut kept_qualified = Vec::new();
+    for ((path, source), outcome) in sources.iter().zip(outcomes) {
+        match outcome {
+            Outcome::Skipped(reason) => skipped.push(format!("{} ({reason})", path.display())),
+            Outcome::Unchanged => {}
+            Outcome::Changed { output, rules, imports } => {
+                changed_files += 1;
+                for namespace in imports.namespaces {
+                    if !namespaces.contains(&namespace) {
+                        namespaces.push(namespace);
+                    }
+                }
+                for reason in imports.skipped {
+                    kept_qualified.push(format!("{} ({reason})", path.display()));
+                }
+                for rule in &rules {
+                    *rule_counts.entry(rule).or_default() += 1;
+                }
+                if dry_run {
+                    print!("{}", unified_diff(&path.display().to_string(), source, &output));
+                } else {
+                    fs::write(path, &output).map_err(|error| format!("{}: {error}", path.display()))?;
+                }
+            }
+        }
+    }
+
+    let verb = if dry_run { "would change" } else { "changed" };
+    eprintln!("{changed_files} of {} files {verb}", sources.len());
+    let mut counts: Vec<(&str, usize)> = rule_counts.into_iter().collect();
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    for (rule, count) in counts {
+        eprintln!("{count:>6}  {rule}");
+    }
+    namespaces.sort();
+    for line in decision.describe(&namespaces) {
+        eprintln!("{line}");
+    }
+    if !kept_qualified.is_empty() {
+        eprintln!("{} files keep added names fully qualified:", kept_qualified.len());
+        for file in kept_qualified {
+            eprintln!("  {file}");
+        }
+    }
+    if !skipped.is_empty() {
+        eprintln!("{} files skipped:", skipped.len());
+        for file in skipped {
+            eprintln!("  {file}");
+        }
+    }
+    Ok(())
+}
+
+/// The flag when given, else the coding standard of the project root, else the convention of the files.
+fn import_decision(import_flag: Option<bool>, paths: &[PathBuf], convention: Convention) -> ImportNames {
+    match import_flag {
+        Some(true) => return ImportNames::Always("--import-names".to_string()),
+        Some(false) => return ImportNames::Never("--no-import-names".to_string()),
+        None => {}
+    }
+    let standard = paths
+        .first()
+        .and_then(|path| importnames::project_root(path))
+        .and_then(|root| importnames::coding_standard_import(&root));
+    match standard {
+        Some(reason) => ImportNames::Always(reason),
+        None => ImportNames::Convention(convention),
+    }
+}
+
+/// Collects the `*.php` files under path, sorted later. A file given directly is taken whatever its extension.
+fn collect_php_files(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if !path.is_dir() {
+        fs::metadata(path)?;
+        files.push(path.to_path_buf());
+        return Ok(());
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let entry_path = entry.path();
+        if file_type.is_dir() {
+            if entry.file_name() != "vendor" {
+                collect_php_files(&entry_path, files)?;
+            }
+        } else if file_type.is_file() && entry_path.extension().is_some_and(|extension| extension == "php") {
+            files.push(entry_path);
+        }
+    }
+    Ok(())
+}
+
+fn parse_source<'a>(arena: &'a Arena, source: &'a [u8]) -> Option<Node<'a>> {
+    let config = Config {
+        version: Some(PHP_VERSION),
+    };
+    let result = parse(arena, source, config).ok()?;
+    if !result.errors.is_empty() {
+        return None;
+    }
+    result.root
+}
+
+fn print(node: &Node<'_>) -> Vec<u8> {
+    let mut printer = Printer::new(Vec::new());
+    match printer.print(node) {
+        Ok(()) => printer.into_inner(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Applies the rules to one file's source, then imports the names they added as decided.
+pub fn process(rector: &Rector, source: &[u8], decision: &ImportNames) -> Outcome {
+    let arena = Arena::new();
+    let Some(mut root) = parse_source(&arena, source) else {
+        return Outcome::Skipped("parse error");
+    };
+    if print(&root) != source {
+        return Outcome::Skipped("printer does not round-trip");
+    }
+    let rules = rector.process_tracked(&arena, &mut root, &print);
+    if rules.is_empty() {
+        return Outcome::Unchanged;
+    }
+    let imports = importnames::import_added_names(&arena, &mut root, source, decision);
+    Outcome::Changed {
+        output: print(&root),
+        rules,
+        imports,
+    }
+}
+
+/// A unified diff with 3 lines of context, `--- path` and `+++ path` headers.
+pub fn unified_diff(path: &str, before: &[u8], after: &[u8]) -> String {
+    let before = String::from_utf8_lossy(before);
+    let after = String::from_utf8_lossy(after);
+    TextDiff::from_lines(before.as_ref(), after.as_ref())
+        .unified_diff()
+        .context_radius(3)
+        .header(path, path)
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rule::phpunit::assert_not_operator::AssertNotOperator;
+
+    const SOURCE: &str = "<?php\n\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $this->assertTrue(!$value);\n    }\n}\n";
+
+    fn never() -> ImportNames {
+        ImportNames::Never("test".to_string())
+    }
+
+    #[test]
+    fn changes_file_and_names_rule() {
+        let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
+        let Outcome::Changed { output, rules, .. } = process(&rector, SOURCE.as_bytes(), &never()) else {
+            panic!("expected a change");
+        };
+        assert_eq!(rules, vec!["assert-not-operator"]);
+        assert_eq!(
+            output,
+            SOURCE
+                .replace("assertTrue(!$value)", "assertFalse($value)")
+                .into_bytes()
+        );
+    }
+
+    #[test]
+    fn leaves_unchanged_and_broken_files() {
+        let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
+        assert_eq!(process(&rector, b"<?php echo 1;\n", &never()), Outcome::Unchanged);
+        assert_eq!(
+            process(&rector, b"<?php function (\n", &never()),
+            Outcome::Skipped("parse error")
+        );
+    }
+
+    #[test]
+    fn prints_unified_diff() {
+        let diff = unified_diff("a.php", b"<?php\n$a = 1;\n", b"<?php\n$a = 2;\n");
+        assert_eq!(
+            diff,
+            "--- a.php\n+++ a.php\n@@ -1,2 +1,2 @@\n <?php\n-$a = 1;\n+$a = 2;\n"
+        );
+    }
+}

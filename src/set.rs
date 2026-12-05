@@ -1,1 +1,200 @@
+//! Named groups of rules, mirroring reco's sets. Rules run in the order listed.
 
+use crate::rector::Rule;
+use crate::registry::{ProjectData, phpunit_rules};
+
+/// Stricter assertions, attributes over annotations.
+const PHPUNIT: &[&str] = &[
+    "direct-instance-over-mock-arg",
+    "add-intersection-param-to-mock-object-param",
+    "add-intersection-var-to-mock-object-property",
+    "add-stub-intersection-var-to-stub-property",
+    "add-param-type-from-depends",
+    "add-return-type-to-depended",
+    "add-see-test-annotation",
+    "construct-class-method-to-set-up-test-case",
+    "inline-stub-property-to-create-stub-method-call",
+    "add-instanceof-assert-for-nullable-argument",
+    "remove-empty-test-method",
+    "no-setup-with-parent-call-override",
+    "assert-class-to-this-assert",
+    "change-mock-object-return-union-to-intersection",
+    "data-provider-array-items-newlined",
+    "add-keys-exists-assert-for-key-use",
+    "add-instanceof-assert-for-nullable-instance",
+    "bare-create-mock-assign-to-direct-use",
+    "remove-standalone-create-mock",
+    "replace-test-annotation-with-prefixed-function",
+    "prefer-phpunit-this-call",
+    "single-mock-property-type",
+    "remove-never-used-mock-property",
+    "narrow-unused-set-up-defined-property",
+    "test-with-to-data-provider",
+    "simplify-foreach-instance-of",
+    "assert-comparison-to-specific-method",
+    "assert-compare-on-countable-with-method-to-assert-count",
+    "assert-func-call-to-phpunit-assert",
+    "yield-data-provider",
+    "decorate-will-return-map-with-expects-mock",
+    "assert-array-casted-object-to-assert-same",
+    "void-method-with-callback-to-will-return-callback",
+    "type-will-return-callable-arrow-function",
+    "assert-empty-nullable-object-to-assert-instanceof",
+    "assert-equals-float-to-equals-with-delta",
+    "assert-equals-to-same",
+    "assert-false-strpos-to-contains",
+    "assert-instance-of-comparison",
+    "assert-isset-to-specific-method",
+    "assert-not-operator",
+    "assert-same-bool-null-to-specific-method",
+    "assert-same-true-false-to-assert-true-false",
+    "assert-that-to-direct-assert",
+    "assert-true-false-to-specific-method",
+    "callback-single-assert-to-simpler",
+    "flip-assert",
+    "match-assert-same-expected-type",
+    "merge-with-callable-and-will-return",
+    "narrow-identical-with-consecutive",
+    "narrow-single-will-return-callback",
+    "remove-expect-any-from-mock",
+    "string-cast-assert-string-contains-string",
+    "use-specific-will-method",
+    "use-specific-with-method",
+    "simpler-with-is-instance-of",
+    "single-with-consecutive-to-with",
+    "will-return-callback-fallback-to-return-false",
+    "with-callback-identical-to-standalone-asserts",
+    "scalar-argument-to-expected-param-type",
+    "data-provider-annotation-to-attribute",
+    "test-with-annotation-to-attribute",
+    "ticket-annotation-to-attribute",
+    "depends-annotation-to-attribute",
+    "requires-annotation-to-attribute",
+    "covers-annotation-to-attribute",
+];
+
+/// Migrations to the API of a newer PHPUnit version.
+const PHPUNIT_UPGRADE: &[&str] = &[
+    "get-mock-to-create-mock",
+    "get-mock-builder-to-create-mock",
+    "delegate-exception-arguments",
+    "exception-annotation-to-expect-exception",
+    "scenario-to-test-annotation",
+    "remove-data-provider-test-prefix",
+    "add-does-not-perform-assertion-to-non-asserting-test",
+    "specific-assert-contains",
+    "specific-assert-contains-without-identity",
+    "assert-regexp",
+    "specific-assert-internal-type",
+    "assert-equals-parameter-to-specific-methods-type",
+    "explicit-php-error-api",
+    "replace-at-method-with-desired-matcher",
+    "test-listener-to-hooks",
+    "property-exists-without-assert",
+    "remove-set-methods-method-call",
+    "add-prophecy-trait",
+    "parent-test-class-constructor",
+    "public-data-provider-class-method",
+    "static-data-provider-class-method",
+    "with-consecutive",
+    "assert-contains-only-method-call",
+    "assert-is-type-method-call",
+    "any-matcher-to-new-any-invoked-count",
+    "remove-override-final-construct-test-case",
+    "named-argument-for-data-provider",
+    "expects-param-to-mock-object",
+    "mock-object-arg-create-stub-to-create-mock",
+    "allow-mock-objects-for-data-provider",
+    "allow-mock-objects-where-parent-class",
+    "explicit-mock-expects-call",
+    "create-stub-in-coalesce-arg",
+    "create-stub-over-create-mock-arg",
+    "expression-create-mock-to-create-stub",
+    "property-create-mock-to-create-stub",
+    "mock-object-var-to-stub",
+];
+
+/// Style preferences, some opposite to each other - pick the rules with care.
+const PHPUNIT_STYLE: &[&str] = &[
+    "prefer-phpunit-self-call",
+    "prefer-tests-with-camel-case",
+    "prefer-tests-with-snake-case",
+    "declare-strict-types-tests",
+];
+
+pub const SETS: &[(&str, &[&str])] = &[
+    ("phpunit", PHPUNIT),
+    ("phpunit-upgrade", PHPUNIT_UPGRADE),
+    ("phpunit-style", PHPUNIT_STYLE),
+];
+
+/// The rules of the named sets in set order, then the single rules in the given order, each rule once.
+pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) -> Result<Vec<Box<dyn Rule>>, String> {
+    let mut available: Vec<Option<Box<dyn Rule>>> = phpunit_rules(data).into_iter().map(Some).collect();
+    let mut rules = Vec::new();
+    let mut take = |rule_name: &str, rules: &mut Vec<Box<dyn Rule>>| {
+        let slot = available
+            .iter_mut()
+            .find(|slot| slot.as_ref().is_some_and(|rule| rule.name() == rule_name));
+        if let Some(rule) = slot.and_then(Option::take) {
+            rules.push(rule);
+        }
+    };
+    for set_name in set_names {
+        let Some((_, set_rules)) = SETS.iter().find(|(name, _)| name == set_name) else {
+            let known: Vec<&str> = SETS.iter().map(|(name, _)| *name).collect();
+            return Err(format!("unknown set {set_name:?}, pick one of: {}", known.join(", ")));
+        };
+        for rule_name in *set_rules {
+            take(rule_name, &mut rules);
+        }
+    }
+    let registered: Vec<&str> = SETS.iter().flat_map(|(_, names)| names.iter().copied()).collect();
+    for rule_name in rule_names {
+        if !registered.contains(&rule_name.as_str()) {
+            return Err(format!("unknown rule {rule_name:?}"));
+        }
+        take(rule_name, &mut rules);
+    }
+    Ok(rules)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::ProjectCollector;
+
+    #[test]
+    fn every_listed_rule_is_registered() {
+        let data = ProjectCollector::default().finish();
+        let registered: Vec<&str> = phpunit_rules(&data).iter().map(|rule| rule.name()).collect();
+        for (set_name, rule_names) in SETS {
+            for rule_name in *rule_names {
+                assert!(
+                    registered.contains(rule_name),
+                    "{set_name}: {rule_name} is not registered"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn picks_single_rules_once() {
+        let data = ProjectCollector::default().finish();
+        let picked = rules(
+            &["phpunit".to_string()],
+            &["flip-assert".to_string(), "get-mock-to-create-mock".to_string()],
+            &data,
+        )
+        .expect("known rules");
+        assert_eq!(picked.len(), PHPUNIT.len() + 1);
+        assert_eq!(picked.last().map(|rule| rule.name()), Some("get-mock-to-create-mock"));
+    }
+
+    #[test]
+    fn rejects_unknown_set() {
+        let data = ProjectCollector::default().finish();
+        assert!(rules(&["nope".to_string()], &[], &data).is_err());
+        assert!(rules(&[], &["nope".to_string()], &data).is_err());
+    }
+}

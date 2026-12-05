@@ -19,6 +19,35 @@ It is written in Rust on top of its own PHP parser. No PHP runtime, no Composer 
  }
 ```
 
+Usage
+-----
+
+```bash
+cargo build --release
+
+# print the diff, change nothing
+target/release/rustor run --set phpunit --dry-run tests
+
+# rewrite the files
+target/release/rustor run --set phpunit --set phpunit-upgrade tests
+
+# single rules
+target/release/rustor run --rule data-provider-annotation-to-attribute --dry-run tests
+```
+
+Directories are walked for `*.php` files, `vendor` directories are skipped. The diff goes to stdout, the summary goes
+to stderr: changed files, per-rule counts and files that do not parse.
+
+Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations), `phpunit-upgrade` (migrations to
+newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other). Repeat `--set` or `--rule` to
+combine them. There is no config file yet and the PHP version is not restricted.
+
+Names the rules add, like `#[\PHPUnit\Framework\Attributes\DataProvider('items')]`, are imported with a `use` when the
+project prefers imports: its coding standard enforces them (PHP-CS-Fixer or Pint `fully_qualified_strict_types` with
+`import_symbols`, Slevomat `ReferenceUsedNamesOnly`), or its files import classes of that namespace more often than
+they write them fully qualified. A clashing short name keeps the name fully qualified. `--import-names` and
+`--no-import-names` override the detection.
+
 Why the changes are safe
 ------------------------
 
@@ -70,6 +99,7 @@ Layout
 - `src/rule/<package>/` - the rules, one file per rule, e.g. `src/rule/phpunit/assert_not_operator.rs`.
 - `src/rule/internal/` - analysis and edits shared by the rules: node walking, docblocks, types, PHPUnit calls and mocks.
 - `src/classsignature.rs` - method signatures collected across the project, for rules that need a parent's signature.
+- `src/cli/` - the `rustor` command, `src/set.rs` - the sets, `src/registry.rs` - builds the rules with project data.
 - `src/testing.rs` - test helpers, `assert_rule(&rule, source, expected)`.
 
 Development
