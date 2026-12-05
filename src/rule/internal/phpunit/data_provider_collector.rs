@@ -60,6 +60,17 @@ impl DataProviderCollector {
         }
         Some(names)
     }
+
+    /// The lowercased parent names of the class, nearest first, as far as the collected classes reach.
+    pub fn ancestors(&self, class_name: &str) -> std::vec::Vec<String> {
+        let mut ancestors = std::vec::Vec::new();
+        let mut current = self.parents.get(&normalize_class_name(class_name));
+        while let Some(class) = current.filter(|class| !class.is_empty() && !ancestors.contains(*class)) {
+            ancestors.push(class.clone());
+            current = self.parents.get(class);
+        }
+        ancestors
+    }
 }
 
 fn normalize_class_name(name: &str) -> String {

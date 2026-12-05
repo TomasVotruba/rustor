@@ -1,30 +1,39 @@
-//! Makes data providers static, as PHPUnit 10 expects.
+//! Makes data providers static, as PHPUnit 10 expects - port of Rector's StaticDataProviderClassMethodRector.
 //!
-//! A static method cannot override or be overridden by an instance one, so the
-//! class must extend PHPUnit's TestCase itself, implement no interface, and be
-//! final or have no subclass in the file declaring the method. The body must
-//! not reach the instance: no `$this`, no `parent::` call, and no `self::` or
-//! `static::` call to a method of the class that is not static.
+//! In a test case, a method that a test of the class or of a parent class names through `@dataProvider` or
+//! `#[DataProvider]` becomes static, unless it is static already or its body reads `$this`.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod};
-use php_parser::visitor::classresolver::Registry;
-use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use crate::rector::{FileContext, Rule};
-use crate::rule::internal::classmember::rewrite_modifiers;
-use crate::rule::internal::classscope::has_final_modifier;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::classmember::{self, rewrite_modifiers};
+use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use crate::rule::internal::nodewalk::{inspect, inspect_mut};
-use crate::rule::internal::phpunit::{call_name, data_provider_methods};
+use crate::rule::internal::phpunit::{DataProviderCollector, data_provider_names, extends_test_case};
 
-const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
+/// Rewrites `public function provideData()`, named by a test of the class or of a parent class below TestCase, to
+/// `public static function provideData()`.
+#[derive(Default)]
+pub struct StaticDataProviderClassMethod {
+    providers: Option<Arc<DataProviderCollector>>,
+}
 
-/// Rewrites `public function provideData()`, named by a test of the same class
-/// through `@dataProvider` or `#[DataProvider]`, to `public static function
-/// provideData()`.
-pub struct StaticDataProviderClassMethod;
+impl StaticDataProviderClassMethod {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Proves test cases through parents declared in other files, and reads the data providers their tests name.
+    pub fn with_providers(providers: Arc<DataProviderCollector>) -> Self {
+        StaticDataProviderClassMethod {
+            providers: Some(providers),
+        }
+    }
+}
 
 impl Rule for StaticDataProviderClassMethod {
     fn name(&self) -> &'static str {
@@ -32,7 +41,17 @@ impl Rule for StaticDataProviderClassMethod {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        let providers = static_providers(root);
+        let local;
+        let collector = match &self.providers {
+            Some(providers) => providers.as_ref(),
+            None => {
+                let mut file_collector = DataProviderCollector::new();
+                file_collector.collect(root);
+                local = file_collector;
+                &local
+            }
+        };
+        let providers = static_providers(root, collector);
         if providers.is_empty() {
             return;
         }
@@ -49,249 +68,530 @@ impl Rule for StaticDataProviderClassMethod {
     }
 }
 
-/// The addresses of the data providers that can become static.
-fn static_providers(root: &Node<'_>) -> HashSet<usize> {
-    let mut registry = Registry::new();
-    registry.collect_with_resolved_names(root);
+/// The addresses of the data providers to make static.
+fn static_providers(root: &Node<'_>, collector: &DataProviderCollector) -> HashSet<usize> {
     let mut providers = HashSet::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if class
-            .implements
-            .as_ref()
-            .is_some_and(|implements| !implements.is_empty())
-        {
+        let class_name = attributes_resolved_name(&class.attributes).filter(|_| class.name.is_some());
+        if !is_test_class(class, class_name, collector) {
             return true;
         }
-        let parent = class.extends.as_ref().and_then(resolved_name).unwrap_or_default();
-        if !parent
-            .strip_prefix('\\')
-            .unwrap_or(parent)
-            .eq_ignore_ascii_case(TEST_CASE_CLASS)
-        {
-            return true;
+        let mut names = data_provider_names(class);
+        if let Some(class_name) = class_name {
+            names.extend(collector.inherited_provider_names(class_name).unwrap_or_default());
         }
-        let mut static_methods = static_method_names(class);
-        for method in data_provider_methods(class) {
-            let Some(name) = identifier_name(method.name.as_ref()) else {
-                continue;
-            };
-            let lowered = name.to_lowercase();
-            if static_methods.contains(&lowered)
-                || reaches_instance(method, &static_methods)
-                || !no_subclass_declares(class, name, &registry)
-            {
-                continue;
+        for method in classmember::methods(class) {
+            let named = identifier_name(method.name.as_ref()).is_some_and(|name| names.contains(&name.to_lowercase()));
+            if named && !has_modifier(method, "static") && !reads_this(method) {
+                providers.insert(method as *const StmtClassMethod<'_> as usize);
             }
-            providers.insert(method as *const StmtClassMethod<'_> as usize);
-            static_methods.insert(lowered);
         }
         true
     });
     providers
 }
 
-fn static_method_names(class: &StmtClass<'_>) -> HashSet<String> {
-    let mut names = HashSet::new();
-    for statement in class.stmts.iter().flatten() {
-        let Node::StmtClassMethod(method) = statement else {
-            continue;
-        };
-        let Some(name) = identifier_name(method.name.as_ref()) else {
-            continue;
-        };
-        let is_static = method.modifiers.iter().flatten().any(|modifier| {
-            matches!(modifier, Node::Identifier(keyword) if text(keyword.value).eq_ignore_ascii_case("static"))
-        });
-        if is_static {
-            names.insert(name.to_lowercase());
-        }
-    }
-    names
+/// Whether the class extends PHPUnit's TestCase: its parent, or a parent the collector knows, is a `*TestCase`.
+fn is_test_class(class: &StmtClass<'_>, class_name: Option<&str>, collector: &DataProviderCollector) -> bool {
+    extends_test_case(class)
+        || class_name.is_some_and(|class_name| {
+            collector
+                .ancestors(class_name)
+                .iter()
+                .any(|ancestor| ancestor.rsplit('\\').next().unwrap_or_default().ends_with("testcase"))
+        })
 }
 
-/// Whether the body needs an object: it reads `$this`, calls through
-/// `parent::`, or calls an instance method through `self::` or `static::`.
-fn reaches_instance(method: &StmtClassMethod<'_>, static_methods: &HashSet<String>) -> bool {
+/// Whether the body reads `$this`, nested closures and classes included.
+fn reads_this(method: &StmtClassMethod<'_>) -> bool {
     let Some(body) = &method.stmt else {
         return false;
     };
     let mut found = false;
     inspect(body, &mut |node| {
-        match node {
-            Node::ExprVariable(variable) => {
-                if !matches!(&variable.name, Some(Node::Identifier(name)) if text(name.value) != "$this") {
-                    found = true;
-                }
-            }
-            Node::ExprStaticCall(call) => match keyword(call.class.as_ref()).to_lowercase().as_str() {
-                "parent" => found = true,
-                "self" | "static"
-                    if !call_name(node).is_some_and(|name| static_methods.contains(&name.to_lowercase())) =>
-                {
-                    found = true;
-                }
-                _ => {}
-            },
-            _ => {}
+        if let Node::ExprVariable(variable) = node
+            && matches!(&variable.name, Some(Node::Identifier(name)) if text(name.value) == "$this")
+        {
+            found = true;
         }
         !found
     });
     found
 }
 
-fn keyword<'a>(class: Option<&Node<'a>>) -> &'a str {
-    match class {
-        Some(Node::Identifier(name)) => text(name.value),
-        Some(Node::Name(name)) => match name.parts.as_deref().unwrap_or_default() {
-            [Node::NamePart(part)] => text(part.value),
-            _ => "",
-        },
-        _ => "",
-    }
-}
-
-fn no_subclass_declares(class: &StmtClass<'_>, method_name: &str, registry: &Registry<'_, '_>) -> bool {
-    if has_final_modifier(class) {
-        return true;
-    }
-    let Some(class_name) = attributes_resolved_name(&class.attributes) else {
-        return false;
-    };
-    let (declared, resolvable) =
-        registry.descendant_declares_method(class_name.strip_prefix('\\').unwrap_or(class_name), method_name);
-    resolvable && !declared
-}
-
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::StaticDataProviderClassMethod;
-    use crate::testing::assert_rule;
+    use crate::rule::internal::phpunit::DataProviderCollector;
+    use crate::testing::{assert_rule, with_root};
+
+    /// The rule with the data of other files of the project collected.
+    fn with_sources(sources: &[&str]) -> StaticDataProviderClassMethod {
+        let mut collector = DataProviderCollector::new();
+        for source in sources {
+            with_root(source, |_, root| collector.collect(root));
+        }
+        StaticDataProviderClassMethod::with_providers(Arc::new(collector))
+    }
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&with_sources(&[source]), source, expected);
+    }
 
     #[test]
-    fn makes_data_providers_static() {
-        let source = r#"<?php
+    fn some_class() {
+        check(
+            r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
 use PHPUnit\Framework\TestCase;
+
 final class SomeTest extends TestCase
 {
     /**
      * @dataProvider provideData()
-     * @dataProvider provideMoreData
      */
     public function test()
     {
     }
+
     public function provideData()
     {
         yield [1];
     }
-    public function provideMoreData()
-    {
-        yield self::provideData();
-    }
-}"#;
+}
 
-        assert_rule(
-            &StaticDataProviderClassMethod,
-            source,
-            r#"<?php
+?>
+",
+            r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
 use PHPUnit\Framework\TestCase;
+
 final class SomeTest extends TestCase
 {
     /**
      * @dataProvider provideData()
-     * @dataProvider provideMoreData
      */
     public function test()
     {
     }
+
     public static function provideData()
     {
         yield [1];
     }
+}
+
+?>
+",
+        );
+    }
+
+    #[test]
+    fn cover_no_bracket_name() {
+        check(
+            r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use PHPUnit\Framework\TestCase;
+
+final class CoverNoBracketName extends TestCase
+{
+    /**
+     * @dataProvider provideData
+     */
+    public function test()
+    {
+    }
+
+    public function provideData()
+    {
+        yield [1];
+    }
+}
+
+?>
+",
+            r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use PHPUnit\Framework\TestCase;
+
+final class CoverNoBracketName extends TestCase
+{
+    /**
+     * @dataProvider provideData
+     */
+    public function test()
+    {
+    }
+
+    public static function provideData()
+    {
+        yield [1];
+    }
+}
+
+?>
+",
+        );
+    }
+
+    #[test]
+    fn handle_abstract_data_provider() {
+        check(
+            r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use PHPUnit\Framework\TestCase;
+
+abstract class HandleAbstractDataProvider extends TestCase
+{
+    /**
+     * @dataProvider provideData
+     */
+    public function test()
+    {
+    }
+
+    public abstract function provideData();
+}
+
+?>
+",
+            r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use PHPUnit\Framework\TestCase;
+
+abstract class HandleAbstractDataProvider extends TestCase
+{
+    /**
+     * @dataProvider provideData
+     */
+    public function test()
+    {
+    }
+
+    abstract public static function provideData();
+}
+
+?>
+",
+        );
+    }
+
+    #[test]
+    fn multiple_data_providers() {
+        check(
+            r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use PHPUnit\Framework\TestCase;
+
+final class MultipleDataProviders extends TestCase
+{
+    /**
+     * @dataProvider provideData
+     * @dataProvider provideMoreData()
+     */
+    public function test()
+    {
+    }
+
+    public function provideData()
+    {
+        yield [1];
+    }
+
+    public function provideMoreData()
+    {
+        yield [1];
+    }
+}
+
+?>
+",
+            r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use PHPUnit\Framework\TestCase;
+
+final class MultipleDataProviders extends TestCase
+{
+    /**
+     * @dataProvider provideData
+     * @dataProvider provideMoreData()
+     */
+    public function test()
+    {
+    }
+
+    public static function provideData()
+    {
+        yield [1];
+    }
+
     public static function provideMoreData()
     {
-        yield self::provideData();
+        yield [1];
     }
-}"#,
+}
+
+?>
+",
         );
     }
 
-    #[test]
-    fn makes_an_abstract_provider_static() {
-        let source = r#"<?php
+    const ANOTHER_ABSTRACT_CLASS: &str = r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Source;
+
 use PHPUnit\Framework\TestCase;
-abstract class SomeTestCase extends TestCase
+
+abstract class AnotherAbstractClass extends TestCase
+{
+    /**
+     * @dataProvider dataProvider
+     */
+    public function testWithDataProvider($value1, $value2): void
+    {
+
+    }
+
+    abstract public function dataProvider(): array;
+}
+";
+
+    #[test]
+    fn respect_parent_abstract_class() {
+        let source = r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Source\AnotherAbstractClass;
+
+final class RespectParentAbstractClass extends AnotherAbstractClass
+{
+    public function dataProvider(): array
+    {
+        return [
+            [1, 2],
+        ];
+    }
+}
+
+?>
+";
+        let expected = source.replace("public function dataProvider", "public static function dataProvider");
+        assert_rule(&with_sources(&[ANOTHER_ABSTRACT_CLASS, source]), source, &expected);
+    }
+
+    const ABSTRACT_CLASS_WITH_DATA_PROVIDER: &str = r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Source;
+
+use PHPUnit\Framework\TestCase;
+
+abstract class AbstractClassWithDataProvider extends TestCase
 {
     /**
      * @dataProvider provideData
      */
-    public function test()
+    public function test(): void
     {
-    }
-    public abstract function provideData();
-}"#;
 
+    }
+
+    abstract public function provideData(): array;
+}
+";
+
+    #[test]
+    fn respect_parent_data_provider() {
+        let source = r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Source\AbstractClassWithDataProvider;
+
+final class RespectParentDataProvider extends AbstractClassWithDataProvider
+{
+    public function provideData(): array
+    {
+        return [[1, 2]];
+    }
+}
+
+?>
+";
+        let expected = source.replace("public function provideData", "public static function provideData");
         assert_rule(
-            &StaticDataProviderClassMethod,
+            &with_sources(&[ABSTRACT_CLASS_WITH_DATA_PROVIDER, source]),
             source,
-            r#"<?php
-use PHPUnit\Framework\TestCase;
-abstract class SomeTestCase extends TestCase
-{
-    /**
-     * @dataProvider provideData
-     */
-    public function test()
-    {
-    }
-    abstract public static function provideData();
-}"#,
+            &expected,
         );
     }
 
     #[test]
-    fn leaves_a_provider_reaching_the_instance_untouched() {
-        let source = r#"<?php
+    fn makes_the_abstract_parent_providers_static() {
+        let expected = ABSTRACT_CLASS_WITH_DATA_PROVIDER.replace(
+            "abstract public function provideData",
+            "abstract public static function provideData",
+        );
+        check(ABSTRACT_CLASS_WITH_DATA_PROVIDER, &expected);
+    }
+
+    #[test]
+    fn skip_already_static() {
+        let source = r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use PHPUnit\Framework\TestCase;
+
+final class SkipAlreadyStatic extends TestCase
+{
+    /**
+     * @dataProvider provideData()
+     */
+    public function test()
+    {
+    }
+
+    public static function provideData()
+    {
+        yield [1];
+    }
+}
+";
+        check(source, source);
+    }
+
+    #[test]
+    fn skip_containing_this() {
+        let source = r"<?php
+
+namespace Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Fixture;
+
+use PHPUnit\Framework\TestCase;
+use Rector\PHPUnit\Tests\PHPUnit100\Rector\Class_\StaticDataProviderClassMethodRector\Source\SomeClassToMock;
+
+final class SkipContainingThis extends TestCase
+{
+    /**
+     * @dataProvider provideData()
+     */
+    public function test()
+    {
+    }
+
+    public function provideData()
+    {
+        $mock = $this->createMock(SomeClassToMock::class);
+
+        yield 'thing generated' => [$mock];
+    }
+}
+";
+        check(source, source);
+    }
+
+    #[test]
+    fn makes_providers_of_a_test_case_declared_in_another_file_static() {
+        let base = r"<?php
+namespace App\Tests;
+abstract class WallabagTestCase extends \Symfony\Bundle\FrameworkBundle\Test\WebTestCase
+{
+}
+";
+        let grand_base = r"<?php
+namespace App\Tests;
+abstract class ApiTestBase extends WallabagTestCase
+{
+}
+";
+        let source = r"<?php
+namespace App\Tests\Api;
+use App\Tests\ApiTestBase;
+class EntryControllerTest extends ApiTestBase
+{
+    #[\PHPUnit\Framework\Attributes\DataProvider('provideUrls')]
+    public function testUrl(string $url)
+    {
+    }
+    public function provideUrls(): array
+    {
+        return [['a'], [fn () => self::fail('never')]];
+    }
+}
+";
+        let expected = source.replace("public function provideUrls", "public static function provideUrls");
+        assert_rule(&with_sources(&[base, grand_base, source]), source, &expected);
+        assert_rule(&with_sources(&[source]), source, source);
+    }
+
+    #[test]
+    fn makes_a_provider_calling_self_or_parent_static() {
+        let source = r"<?php
+use PHPUnit\Framework\TestCase;
+class JavaScriptOnlyLinkTest extends TestCase implements \Countable
+{
+    /**
+     * @dataProvider anchors
+     */
+    public function testAnchor($anchor)
+    {
+    }
+    public function anchors(): iterable
+    {
+        self::fail('not yet');
+        yield parent::class => [self::helper()];
+    }
+    public function helper()
+    {
+    }
+}
+class ChildTest extends JavaScriptOnlyLinkTest
+{
+}
+";
+        let expected = source.replace("public function anchors", "public static function anchors");
+        check(source, &expected);
+    }
+
+    #[test]
+    fn skips_this_in_a_nested_closure_and_non_tests() {
+        let source = r"<?php
 use PHPUnit\Framework\TestCase;
 final class SomeTest extends TestCase
 {
     /**
      * @dataProvider provideData
-     * @dataProvider provideMoreData
-     * @dataProvider provideOtherData
      */
     public function test()
     {
     }
     public function provideData()
     {
-        yield [$this->createMock(Foo::class)];
+        yield [function () { return $this->value; }];
     }
-    public function provideMoreData()
-    {
-        yield self::helper();
-    }
-    public function provideOtherData()
-    {
-        yield parent::provide();
-    }
-    private function helper()
-    {
-        return [1];
-    }
-}"#;
-
-        assert_rule(&StaticDataProviderClassMethod, source, source);
-    }
-
-    #[test]
-    fn leaves_a_provider_a_subclass_redeclares_untouched() {
-        let source = r#"<?php
-use PHPUnit\Framework\TestCase;
-abstract class SomeTestCase extends TestCase
+}
+final class NotATest
 {
     /**
      * @dataProvider provideData
@@ -304,47 +604,7 @@ abstract class SomeTestCase extends TestCase
         yield [1];
     }
 }
-final class ChildTest extends SomeTestCase
-{
-    public function provideData()
-    {
-        yield [2];
-    }
-}"#;
-
-        assert_rule(&StaticDataProviderClassMethod, source, source);
-    }
-
-    #[test]
-    fn leaves_a_class_with_a_project_parent_or_an_interface_untouched() {
-        let source = r#"<?php
-final class SomeTest extends AbstractTestCase
-{
-    /**
-     * @dataProvider provideData
-     */
-    public function test()
-    {
-    }
-    public function provideData()
-    {
-        yield [1];
-    }
-}
-final class OtherTest extends \PHPUnit\Framework\TestCase implements Provider
-{
-    /**
-     * @dataProvider provideData
-     */
-    public function test()
-    {
-    }
-    public function provideData()
-    {
-        yield [1];
-    }
-}"#;
-
-        assert_rule(&StaticDataProviderClassMethod, source, source);
+";
+        check(source, source);
     }
 }
