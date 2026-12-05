@@ -17,7 +17,7 @@ use crate::classsignature::Collector;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name};
 use crate::rule::internal::nodewalk::{clone, indentation, inspect, inspect_mut, set_leading_trivia, token_text};
-use crate::rule::internal::phpunit::{assign_count, extends_test_case, variable_name};
+use crate::rule::internal::phpunit::{AddedAsserts, assign_count, extends_test_case, variable_name};
 use crate::rule::internal::tokens;
 
 /// Types that are no class, so a nullable one has nothing to assert.
@@ -185,8 +185,12 @@ fn add_asserts<'a>(arena: &'a Arena, statements: Vec<'a, Node<'a>>, seeds: &Seed
 
     let mut pending = Classes::new();
     let mut asserted = Classes::new();
+    let mut added = AddedAsserts::default();
     let mut result = Vec::with_capacity_in(statements.len(), arena);
     for statement in statements {
+        if added.is_redundant(&statement) {
+            continue;
+        }
         let Node::StmtExpression(expression) = &statement else {
             result.push(statement);
             continue;
@@ -206,12 +210,14 @@ fn add_asserts<'a>(arena: &'a Arena, statements: Vec<'a, Node<'a>>, seeds: &Seed
             };
             if let Some(assert) = assert_instance_of(arena, &class_name, &name, &statement) {
                 result.push(assert);
+                added.add(&name, &class_name);
                 asserted.insert(name, class_name);
             }
         }
 
         // the variable holds the nullable value from the next statement on
         let seed = nullable_seed(expr, seeds, &asserted);
+        added.forget_assigned(&statement);
         result.push(statement);
         if let Some((name, class_name)) = seed
             && assign_count(seeds.body, &name) == Some(1)
@@ -724,5 +730,110 @@ final class SkipConditionalTest extends TestCase
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn removes_the_same_assert_written_later() {
+        check(
+            r#"<?php
+final class RemoveLaterDuplicatedAssert extends TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->getSomeObject();
+        $value = $someObject->getSomeMethod();
+        $this->assertInstanceOf(SomeClass::class, $someObject);
+        $this->assertInstanceOf(OtherClass::class, $someObject);
+        $this->assertSame(123, $someObject->getSomeMethod());
+    }
+
+    private function getSomeObject(): ?SomeClass
+    {
+        return null;
+    }
+}"#,
+            r#"<?php
+final class RemoveLaterDuplicatedAssert extends TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->getSomeObject();
+        $this->assertInstanceOf(\SomeClass::class, $someObject);
+        $value = $someObject->getSomeMethod();
+        $this->assertInstanceOf(OtherClass::class, $someObject);
+        $this->assertSame(123, $someObject->getSomeMethod());
+    }
+
+    private function getSomeObject(): ?SomeClass
+    {
+        return null;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn asserts_once_before_several_calls() {
+        check(
+            r#"<?php
+final class DateTimeTypeTest extends TestCase
+{
+    public function testMarshal(): void
+    {
+        $expected = new DateTime($value);
+        $result = $this->marshal($value);
+        $this->assertEquals('UTC', $result->getTimezone()->getName());
+        $this->assertEquals($expected, $result->addHours(2));
+    }
+
+    private function marshal($value): ?DateTimeInterface
+    {
+        return null;
+    }
+}"#,
+            r#"<?php
+final class DateTimeTypeTest extends TestCase
+{
+    public function testMarshal(): void
+    {
+        $expected = new DateTime($value);
+        $result = $this->marshal($value);
+        $this->assertInstanceOf(\DateTimeInterface::class, $result);
+        $this->assertEquals('UTC', $result->getTimezone()->getName());
+        $this->assertEquals($expected, $result->addHours(2));
+    }
+
+    private function marshal($value): ?DateTimeInterface
+    {
+        return null;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_call_on_a_property() {
+        let source = r#"<?php
+final class DateType
+{
+    public function marshal($value): ?\DateTimeInterface
+    {
+        return null;
+    }
+}
+
+final class DateTimeTypeTest extends TestCase
+{
+    private DateType $type;
+
+    public function testMarshal(): void
+    {
+        $expected = new DateTime($value);
+        $result = $this->type->marshal($value);
+        $this->assertEquals('UTC', $result->getTimezone()->getName());
+        $this->assertEquals($expected, $result->addHours(2));
+    }
+}"#;
+        check(source, source);
     }
 }

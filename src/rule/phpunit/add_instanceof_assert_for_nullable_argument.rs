@@ -23,7 +23,7 @@ use crate::rule::internal::callarg::is_first_class_callable;
 use crate::rule::internal::classmember::may_be_overridden;
 use crate::rule::internal::nodeutil::{fully_qualified_name, has_modifier, identifier, identifier_name};
 use crate::rule::internal::nodewalk::{indentation, inspect, inspect_mut};
-use crate::rule::internal::phpunit::extends_test_case;
+use crate::rule::internal::phpunit::{AddedAsserts, extends_test_case};
 use crate::rule::internal::tokens;
 use crate::rule::internal::variablescope::has_hidden_access;
 
@@ -159,8 +159,12 @@ fn refactor_statements<'a>(
     }
 
     let mut nullable: HashMap<String, String> = HashMap::new();
+    let mut added = AddedAsserts::default();
     let mut result = Vec::with_capacity_in(statements.len(), arena);
     for statement in std::mem::replace(statements, Vec::new_in(arena)) {
+        if added.is_redundant(&statement) {
+            continue;
+        }
         let Node::StmtExpression(expression) = &statement else {
             continue;
         };
@@ -183,7 +187,9 @@ fn refactor_statements<'a>(
             && let Some(class_name) = nullable.remove(&name)
         {
             result.push(assert_instance_of(arena, &class_name, &name, &indentation(&statement)));
+            added.add(&name, &class_name);
         }
+        added.forget_assigned(&statement);
         result.push(statement);
     }
     *statements = result;
@@ -695,5 +701,118 @@ final class ForeachTest extends TestCase
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn removes_the_same_assert_written_later() {
+        assert_rule(
+            &AddInstanceofAssertForNullableArgument,
+            r#"<?php
+
+namespace App;
+
+use PHPUnit\Framework\TestCase;
+
+final class RemoveLaterDuplicatedAssert extends TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->getSomeObject();
+        $this->process($someObject);
+        self::assertInstanceOf(SomeClass::class, $someObject);
+    }
+
+    private function getSomeObject(): ?SomeClass
+    {
+        return null;
+    }
+
+    private function process(SomeClass $someObject): void
+    {
+    }
+}"#,
+            r#"<?php
+
+namespace App;
+
+use PHPUnit\Framework\TestCase;
+
+final class RemoveLaterDuplicatedAssert extends TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->getSomeObject();
+        $this->assertInstanceOf(\App\SomeClass::class, $someObject);
+        $this->process($someObject);
+    }
+
+    private function getSomeObject(): ?SomeClass
+    {
+        return null;
+    }
+
+    private function process(SomeClass $someObject): void
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn asserts_once_with_the_instance_rule() {
+        use crate::rector::Rector;
+        use crate::rule::phpunit::add_instanceof_assert_for_nullable_instance::AddInstanceofAssertForNullableInstance;
+        use crate::testing::{print, with_root};
+
+        let source = r#"<?php
+
+final class CallThenPass extends TestCase
+{
+    public function test(): void
+    {
+        $entity = $this->findEntity();
+        $this->assertSame('title', $entity->get('title'));
+        $this->patchEntity($entity);
+    }
+
+    private function findEntity(): ?SomeEntity
+    {
+        return null;
+    }
+
+    private function patchEntity(SomeEntity $someEntity): void
+    {
+    }
+}"#;
+        let expected = r#"<?php
+
+final class CallThenPass extends TestCase
+{
+    public function test(): void
+    {
+        $entity = $this->findEntity();
+        $this->assertSame('title', $entity->get('title'));
+        $this->assertInstanceOf(\SomeEntity::class, $entity);
+        $this->patchEntity($entity);
+    }
+
+    private function findEntity(): ?SomeEntity
+    {
+        return null;
+    }
+
+    private function patchEntity(SomeEntity $someEntity): void
+    {
+    }
+}"#;
+        let rector = Rector::new(vec![
+            Box::new(AddInstanceofAssertForNullableInstance::new()),
+            Box::new(AddInstanceofAssertForNullableArgument),
+        ]);
+        let actual = with_root(source, |arena, root| {
+            rector.process(arena, root);
+            print(root)
+        });
+        assert_eq!(actual, expected);
     }
 }

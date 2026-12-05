@@ -19,6 +19,7 @@ mod expects;
 mod mock_object;
 mod mock_usage;
 mod mocked_method;
+mod redundant_assert;
 mod rename;
 mod test_case_call;
 mod test_classes;
@@ -48,6 +49,7 @@ pub use expects::{
 pub use mock_object::is_mock_object;
 pub use mock_usage::{MockUsage, class_has_expects_call, create_mock_call, find_property, type_requires_mock};
 pub use mocked_method::mocked_method;
+pub use redundant_assert::AddedAsserts;
 pub use rename::TestMethodRenamer;
 pub use test_case_call::{
     CallSet, each_test_case, each_test_case_mut, inspect_body, inspect_body_mut, inspect_scoped, inspect_test_classes,
