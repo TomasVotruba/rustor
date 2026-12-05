@@ -771,4 +771,69 @@ final class RemoveLaterDuplicatedAssert extends TestCase
 }"#,
         );
     }
+
+    #[test]
+    fn asserts_once_before_several_calls() {
+        check(
+            r#"<?php
+final class DateTimeTypeTest extends TestCase
+{
+    public function testMarshal(): void
+    {
+        $expected = new DateTime($value);
+        $result = $this->marshal($value);
+        $this->assertEquals('UTC', $result->getTimezone()->getName());
+        $this->assertEquals($expected, $result->addHours(2));
+    }
+
+    private function marshal($value): ?DateTimeInterface
+    {
+        return null;
+    }
+}"#,
+            r#"<?php
+final class DateTimeTypeTest extends TestCase
+{
+    public function testMarshal(): void
+    {
+        $expected = new DateTime($value);
+        $result = $this->marshal($value);
+        $this->assertInstanceOf(\DateTimeInterface::class, $result);
+        $this->assertEquals('UTC', $result->getTimezone()->getName());
+        $this->assertEquals($expected, $result->addHours(2));
+    }
+
+    private function marshal($value): ?DateTimeInterface
+    {
+        return null;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_call_on_a_property() {
+        let source = r#"<?php
+final class DateType
+{
+    public function marshal($value): ?\DateTimeInterface
+    {
+        return null;
+    }
+}
+
+final class DateTimeTypeTest extends TestCase
+{
+    private DateType $type;
+
+    public function testMarshal(): void
+    {
+        $expected = new DateTime($value);
+        $result = $this->type->marshal($value);
+        $this->assertEquals('UTC', $result->getTimezone()->getName());
+        $this->assertEquals($expected, $result->addHours(2));
+    }
+}"#;
+        check(source, source);
+    }
 }
