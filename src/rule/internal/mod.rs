@@ -1,5 +1,6 @@
 //! Checks and edits shared by the rules.
 
+pub mod alwaysbool;
 pub mod arraydoc;
 pub mod arrayvariable;
 pub mod blankline;
@@ -17,6 +18,7 @@ pub mod doctrineannotation;
 pub mod enumcollector;
 pub mod funccall;
 pub mod funcname;
+pub mod ifunwrap;
 pub mod inferparam;
 pub mod jmspropertytype;
 pub mod literalvalue;
