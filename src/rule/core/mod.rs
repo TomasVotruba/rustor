@@ -134,6 +134,7 @@ pub mod remove_call_time_pass_by_reference;
 pub mod remove_class_over_scalar_tags;
 pub mod remove_concat_autocast;
 pub mod remove_dead_continue;
+pub mod remove_dead_statement;
 pub mod remove_dead_try_catch;
 pub mod remove_double_self_assign;
 pub mod remove_duplicated_case_in_switch;
