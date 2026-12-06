@@ -6,6 +6,7 @@ pub mod add_method_get_repository_return_type;
 pub mod add_method_mock_object_return_type;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;
+pub mod add_method_symfony_serializer_return_type;
 pub mod add_missing_property_var_tag;
 pub mod add_override_attribute_to_overridden_properties;
 pub mod add_private_method_array_literal_return_type;
