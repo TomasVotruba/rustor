@@ -144,6 +144,7 @@ pub mod remove_redundant_tags;
 pub mod remove_unreachable_statement;
 pub mod remove_unused_variable_in_catch;
 pub mod remove_useless_alias_in_use_statement;
+pub mod remove_useless_assign_from_property_promotion;
 pub mod rename_cast;
 pub mod rename_constant;
 pub mod rename_function;
