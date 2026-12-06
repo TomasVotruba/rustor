@@ -62,3 +62,32 @@ fn is_keyword(modifier: &Node<'_>, keywords: &[&str]) -> bool {
     let value = text(identifier.value);
     keywords.iter().any(|keyword| value.eq_ignore_ascii_case(keyword))
 }
+
+/// Replaces the visibility keyword of the modifiers, or adds one in its PSR-12 place when they declare none.
+pub fn set<'a>(
+    arena: &'a Arena,
+    modifiers: &mut Option<Vec<'a, Node<'a>>>,
+    leading_token: Option<&mut Option<&'a Token<'a>>>,
+    keyword: &str,
+) {
+    if !has(modifiers.as_deref()) {
+        insert(arena, modifiers, leading_token);
+    }
+    for modifier in modifiers.iter_mut().flatten() {
+        let Node::Identifier(identifier) = modifier else {
+            continue;
+        };
+        let current = text(identifier.value);
+        if !["public", "protected", "private"]
+            .iter()
+            .any(|each| current.eq_ignore_ascii_case(each))
+        {
+            continue;
+        }
+        let value: &'a str = arena.alloc_str(keyword);
+        identifier.value = Some(value.as_bytes());
+        if let Some(token) = identifier.identifier_tkn {
+            identifier.identifier_tkn = Some(tokens::with_value(arena, token, keyword));
+        }
+    }
+}
