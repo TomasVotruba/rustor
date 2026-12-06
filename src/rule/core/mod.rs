@@ -132,6 +132,8 @@ pub mod new_method_call_without_parentheses;
 pub mod new_static_to_new_self;
 pub mod new_without_parens;
 pub mod no_leading_import_slash;
+pub mod null_coalesce_to_coalesce_assign;
+pub mod null_debug_info_return;
 pub mod number_compare_to_max;
 pub mod parenthesize_nested_ternary;
 pub mod reduce_multiple_default_switch;
