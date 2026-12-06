@@ -241,6 +241,7 @@ pub mod remove_final_from_const;
 pub mod remove_finfo_buffer_context_arg;
 pub mod remove_interfaces;
 pub mod remove_magic_method_void_return_tag;
+pub mod remove_mismatching_tags;
 pub mod remove_mixed_tags_over_native_type;
 pub mod remove_next_same_value_condition;
 pub mod remove_non_existing_var_tag;
