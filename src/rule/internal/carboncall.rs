@@ -65,6 +65,31 @@ fn argument_list<'a>(arena: &'a Arena, expressions: std::vec::Vec<Node<'a>>) -> 
     (Some(arguments), (!separators.is_empty()).then_some(separators))
 }
 
+/// The Carbon class the migration rules write.
+pub const CARBON: &str = "Carbon\\Carbon";
+
+/// Builds `\Class::method(arguments)`, its class name carrying the trivia.
+pub fn static_call<'a>(
+    arena: &'a Arena,
+    class_name: &str,
+    method: &str,
+    trivia: tokens::Trivia<'a>,
+    arguments: std::vec::Vec<Node<'a>>,
+) -> Node<'a> {
+    let (args, separators) = argument_list(arena, arguments);
+    php_parser::ast::ExprStaticCall {
+        class: Some(nodeutil::fully_qualified_name(arena, class_name, trivia)),
+        double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+        call: Some(nodeutil::identifier(arena, TokenId::T_STRING, method)),
+        open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+        args,
+        separator_tkns: separators,
+        close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
 #[cfg(test)]
 mod tests {
     use super::method_call;
