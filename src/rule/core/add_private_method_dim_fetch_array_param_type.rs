@@ -1,0 +1,1002 @@
+//! Ports Rector's StrictArrayParamDimFetchRector: adds an `array` type to an
+//! untyped parameter of a method, function or closure whose body reads it
+//! through an offset, unless the body also uses it as something else, its type
+//! at an offset read is a string, a union or an ArrayAccess object, or a
+//! private method's caller passes an ArrayAccess object. Requires PHP 5.1+.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use php_parser::ast::{ExprArrayDimFetch, ExprAssign, ExprFunctionCall, Node, StmtClassMethod};
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::classresolver::Registry;
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::docblock;
+use crate::rule::internal::methodparam::add_type;
+use crate::rule::internal::methodreturn::file_registry;
+use crate::rule::internal::nodeutil::{has_modifier, identifier_name, name_text};
+use crate::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
+use crate::rule::internal::parentmethod::{self, method_address};
+
+/// The native classes implementing ArrayAccess, lowercased.
+const ARRAY_ACCESS_CLASSES: &[&str] = &[
+    "arrayaccess",
+    "arrayobject",
+    "arrayiterator",
+    "splfixedarray",
+    "splobjectstorage",
+    "spldoublylinkedlist",
+    "splqueue",
+    "splstack",
+    "weakmap",
+];
+
+/// Types parameters read through an offset `array`.
+#[derive(Default)]
+pub struct AddPrivateMethodDimFetchArrayParamType {
+    php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddPrivateMethodDimFetchArrayParamType {
+    pub fn new(php_version: Option<Version>) -> Self {
+        AddPrivateMethodDimFetchArrayParamType {
+            php_version,
+            class_registry: None,
+        }
+    }
+
+    /// Reads parent classes from the project-wide registry.
+    pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
+        AddPrivateMethodDimFetchArrayParamType {
+            php_version,
+            class_registry: Some(class_registry),
+        }
+    }
+}
+
+impl Rule for AddPrivateMethodDimFetchArrayParamType {
+    fn name(&self) -> &'static str {
+        "add-private-method-dim-fetch-array-param-type"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(5, 1)))
+        {
+            return;
+        }
+        let file_wide;
+        let class_registry = match self.class_registry.as_deref() {
+            Some(class_registry) => class_registry,
+            None => {
+                file_wide = file_registry(root);
+                &file_wide
+            }
+        };
+
+        let mut typed = HashSet::new();
+        {
+            let analysis = Analysis {
+                class_registry,
+                owners: parentmethod::owners(root),
+            };
+            inspect(root, &mut |node| {
+                match node {
+                    Node::StmtClassMethod(method) => {
+                        if let Some(Node::StmtStmtList(body)) = &method.stmt {
+                            analysis.refactor(node, Some(method), &method.params, &body.stmts, &mut typed);
+                        }
+                    }
+                    Node::StmtFunction(function) => {
+                        analysis.refactor(node, None, &function.params, &function.stmts, &mut typed);
+                    }
+                    Node::ExprClosure(closure) => {
+                        analysis.refactor(node, None, &closure.params, &closure.stmts, &mut typed);
+                    }
+                    _ => {}
+                }
+                true
+            });
+        }
+        if typed.is_empty() {
+            return;
+        }
+        inspect_mut(root, &mut |node| {
+            let address = std::ptr::from_ref::<Node<'a>>(node) as usize;
+            if typed.contains(&address)
+                && let Node::Parameter(parameter) = node
+            {
+                add_type(context.arena, parameter, "array");
+            }
+            true
+        });
+    }
+}
+
+type Nodes<'a> = Option<php_parser::ast::Vec<'a, Node<'a>>>;
+
+struct Analysis<'t, 'a, 'r> {
+    class_registry: &'r Registry,
+    owners: HashMap<usize, &'t Node<'a>>,
+}
+
+impl<'t, 'a> Analysis<'t, 'a, '_> {
+    /// Collects, by node address, the parameters of a function-like to type.
+    fn refactor(
+        &self,
+        function_like: &'t Node<'a>,
+        method: Option<&'t StmtClassMethod<'a>>,
+        parameters: &'t Nodes<'a>,
+        statements: &'t Nodes<'a>,
+        typed: &mut HashSet<usize>,
+    ) {
+        let parameters = parameters.as_deref().unwrap_or_default();
+        let statements = statements.as_deref().unwrap_or_default();
+        let candidates: Vec<&'t Node<'a>> = parameters
+            .iter()
+            .filter(|node| {
+                matches!(node, Node::Parameter(parameter) if parameter.r#type.is_none() && parameter.variadic_tkn.is_none())
+            })
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        if let Some(method) = method
+            && parentmethod::has_parent_class_method(
+                method,
+                self.owners.get(&method_address(method)).copied(),
+                self.class_registry,
+            )
+        {
+            return;
+        }
+
+        let mut doc_types: HashMap<String, String> = HashMap::new();
+        if let Some((_, comment)) = docblock::doc_comment(leading_token(function_like)) {
+            for line in comment.split('\n') {
+                if let Some(tag) = docblock::parse_tag_line(line)
+                    && tag.name == "@param"
+                    && !tag.variable.is_empty()
+                {
+                    doc_types.insert(tag.variable_name().to_string(), tag.r#type.clone());
+                }
+            }
+        }
+
+        for (index, node) in parameters.iter().enumerate() {
+            if !candidates.iter().any(|candidate| std::ptr::eq(*candidate, node)) {
+                continue;
+            }
+            let Node::Parameter(parameter) = node else {
+                continue;
+            };
+            if parameter.ampersand_tkn.is_some() {
+                continue;
+            }
+            if parameter
+                .default_value
+                .as_ref()
+                .is_some_and(|default| !matches!(default, Node::ExprArray(_)))
+            {
+                continue;
+            }
+            let Some(Node::ExprVariable(variable)) = &parameter.var else {
+                continue;
+            };
+            let Some(Node::Identifier(identifier)) = &variable.name else {
+                continue;
+            };
+            if identifier.identifier_tkn.is_none() {
+                continue;
+            }
+            let name = identifier_name(variable.name.as_ref()).unwrap_or_default();
+            let doc_type = doc_types.get(name).map(String::as_str).unwrap_or_default();
+            if !self.is_accessed_as_array(statements, name, doc_type) {
+                continue;
+            }
+            if let Some(method) = method
+                && has_modifier(method, "private")
+                && self.is_called_with_array_access(method, index)
+            {
+                continue;
+            }
+            typed.insert(std::ptr::from_ref(node) as usize);
+        }
+    }
+
+    /// Whether a call in the method's class passes an ArrayAccess object at
+    /// the parameter's position.
+    fn is_called_with_array_access(&self, method: &StmtClassMethod<'a>, position: usize) -> bool {
+        let Some(class_node @ Node::StmtClass(_)) = self.owners.get(&method_address(method)).copied() else {
+            return false;
+        };
+        let Some(method_name) = identifier_name(method.name.as_ref()) else {
+            return false;
+        };
+
+        let mut found = false;
+        inspect(class_node, &mut |node| {
+            let (name_node, arguments) = match node {
+                Node::ExprMethodCall(call) => (call.method.as_ref(), call.args.as_deref()),
+                Node::ExprStaticCall(call) => (call.call.as_ref(), call.args.as_deref()),
+                _ => return !found,
+            };
+            let arguments = arguments.unwrap_or_default();
+            if !identifier_name(name_node).is_some_and(|name| name.eq_ignore_ascii_case(method_name))
+                || position >= arguments.len()
+            {
+                return !found;
+            }
+            let Node::Argument(argument) = &arguments[position] else {
+                return !found;
+            };
+            let Some(expr) = &argument.expr else {
+                return !found;
+            };
+            if self
+                .object_class(class_node, expr)
+                .is_some_and(|class_name| self.is_array_access(class_name))
+            {
+                found = true;
+            }
+            !found
+        });
+        found
+    }
+
+    /// The class of an argument: a `new` expression, or a variable naming a
+    /// class-typed parameter of the function-like around it.
+    fn object_class(&self, class_node: &'t Node<'a>, expr: &Node<'a>) -> Option<&'a str> {
+        match expr {
+            Node::ExprNew(new) => resolved_name(new.class.as_ref()?),
+            Node::ExprVariable(_) => {
+                let name = variable_name(Some(expr))?;
+                let at = expr.position();
+                let mut type_node: Option<&'t Node<'a>> = None;
+                inspect(class_node, &mut |node| {
+                    let parameters = match node {
+                        Node::StmtClassMethod(method) => method.params.as_deref(),
+                        Node::ExprClosure(closure) => closure.params.as_deref(),
+                        Node::ExprArrowFunction(arrow) => arrow.params.as_deref(),
+                        _ => return true,
+                    };
+                    let (Some(at), Some(around)) = (at, node.position()) else {
+                        return false;
+                    };
+                    if around.start_pos > at.start_pos || around.end_pos < at.end_pos {
+                        return false;
+                    }
+                    for parameter in parameters.unwrap_or_default() {
+                        if let Node::Parameter(parameter) = parameter
+                            && variable_name(parameter.var.as_ref()) == Some(name)
+                        {
+                            type_node = parameter.r#type.as_ref();
+                        }
+                    }
+                    true
+                });
+                resolved_name(type_node?)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_array_access(&self, class_name: &str) -> bool {
+        let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+        ARRAY_ACCESS_CLASSES.contains(&class_name.to_lowercase().as_str())
+            || self.class_registry.is_subtype_of(class_name, "ArrayAccess")
+    }
+
+    /// Mirrors Rector's isParamAccessedArrayDimFetch: the body reads the
+    /// parameter through an offset and never uses it any way that stops the
+    /// typing.
+    fn is_accessed_as_array(&self, statements: &[Node<'_>], name: &str, doc_type: &str) -> bool {
+        let mut accessed = false;
+        let mut stopped = false;
+        let reassignments = top_level_reassignments(statements, name);
+
+        let mut visit = |node: &Node<'_>| {
+            if stopped {
+                return false;
+            }
+            if matches!(
+                node,
+                Node::StmtClass(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_)
+            ) {
+                return false;
+            }
+            if should_stop(node, name) {
+                stopped = true;
+                return false;
+            }
+            let Node::ExprArrayDimFetch(fetch) = node else {
+                return true;
+            };
+            let Some(dim) = &fetch.dim else {
+                return true;
+            };
+            if !is_variable(fetch.var.as_ref(), name) {
+                return true;
+            }
+            let variable_type = type_at(fetch, doc_type, &reassignments);
+            if variable_type == "string" {
+                stopped = true;
+                return false;
+            }
+            // a string accepts an integer offset too
+            if (variable_type == "mixed" || variable_type == "union-string") && is_integer_expression(dim, statements) {
+                return true;
+            }
+            if variable_type.starts_with("union")
+                || (variable_type != "mixed"
+                    && variable_type != "array"
+                    && variable_type != "scalar"
+                    && self.is_array_access(&variable_type))
+            {
+                stopped = true;
+                return false;
+            }
+            accessed = true;
+            true
+        };
+        for statement in statements {
+            inspect(statement, &mut visit);
+        }
+        accessed && !stopped
+    }
+}
+
+/// A plain assignment to the parameter made directly in the body, so it holds
+/// for every statement after it.
+struct Reassignment {
+    end: i32,
+    value_type: &'static str,
+}
+
+fn top_level_reassignments(statements: &[Node<'_>], name: &str) -> Vec<Reassignment> {
+    let mut reassignments = Vec::new();
+    for statement in statements {
+        let Node::StmtExpression(expression) = statement else {
+            continue;
+        };
+        let Some(position) = expression.position else {
+            continue;
+        };
+        match &expression.expr {
+            Some(Node::ExprAssign(assign)) if is_variable(assign.var.as_ref(), name) => {
+                reassignments.push(Reassignment {
+                    end: position.end_pos,
+                    value_type: value_type(assign.expr.as_ref()),
+                });
+            }
+            Some(Node::ExprAssignConcat(assign)) if is_variable(assign.var.as_ref(), name) => {
+                reassignments.push(Reassignment {
+                    end: position.end_pos,
+                    value_type: "string",
+                });
+            }
+            _ => {}
+        }
+    }
+    reassignments
+}
+
+/// The parameter's type at an offset read: the type of the last assignment
+/// made before it, else its @param type, else mixed.
+fn type_at(fetch: &ExprArrayDimFetch<'_>, doc_type: &str, reassignments: &[Reassignment]) -> String {
+    if let Some(at) = fetch.position
+        && let Some(reassignment) = reassignments
+            .iter()
+            .rev()
+            .find(|reassignment| reassignment.end <= at.start_pos)
+    {
+        return reassignment.value_type.to_string();
+    }
+    docblock_type(doc_type)
+}
+
+/// Classifies a @param type the way the offset check reads it.
+fn docblock_type(doc_type: &str) -> String {
+    if doc_type.is_empty() || doc_type.eq_ignore_ascii_case("mixed") {
+        return "mixed".to_string();
+    }
+    if let Some(nullable) = doc_type.strip_prefix('?') {
+        return union_of(&["null", nullable]).to_string();
+    }
+    let members = top_level_members(doc_type);
+    if members.len() > 1 {
+        return union_of(&members).to_string();
+    }
+    let lower = doc_type.to_lowercase();
+    if lower.ends_with("[]")
+        || lower == "array"
+        || lower.starts_with("array<")
+        || lower.starts_with("array{")
+        || lower == "list"
+        || lower.starts_with("list<")
+        || lower.starts_with("non-empty-array")
+        || lower.starts_with("non-empty-list")
+    {
+        return "array".to_string();
+    }
+    if lower == "string" || lower.ends_with("-string") || lower.starts_with("class-string") {
+        return "string".to_string();
+    }
+    if [
+        "int", "integer", "float", "bool", "boolean", "null", "object", "callable", "iterable", "resource", "true",
+        "false",
+    ]
+    .contains(&lower.as_str())
+    {
+        return "scalar".to_string();
+    }
+    doc_type.strip_prefix('\\').unwrap_or(doc_type).to_string()
+}
+
+/// `union-string` when a member may be a string, else `union`.
+fn union_of(members: &[&str]) -> &'static str {
+    if members.iter().any(|member| {
+        let kind = docblock_type(member);
+        kind == "string" || kind == "mixed"
+    }) {
+        "union-string"
+    } else {
+        "union"
+    }
+}
+
+/// Splits a type on the `|` outside generics and shapes.
+fn top_level_members(type_text: &str) -> Vec<&str> {
+    let mut members = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for (index, character) in type_text.char_indices() {
+        match character {
+            '<' | '{' | '(' => depth += 1,
+            '>' | '}' | ')' => depth -= 1,
+            '|' if depth == 0 => {
+                members.push(&type_text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    members.push(&type_text[start..]);
+    members
+}
+
+/// Classifies an assigned value: `string`, `array`, `union` for a ternary of
+/// two kinds, `scalar` for another known scalar, else `mixed`.
+fn value_type(expr: Option<&Node<'_>>) -> &'static str {
+    match expr {
+        Some(
+            Node::ScalarString(_)
+            | Node::ScalarEncapsed(_)
+            | Node::ScalarHeredoc(_)
+            | Node::ExprBinaryConcat(_)
+            | Node::ExprCastString(_),
+        ) => "string",
+        Some(Node::ExprArray(_) | Node::ExprCastArray(_)) => "array",
+        Some(
+            Node::ScalarLnumber(_)
+            | Node::ScalarDnumber(_)
+            | Node::ExprCastInt(_)
+            | Node::ExprCastDouble(_)
+            | Node::ExprCastBool(_),
+        ) => "scalar",
+        Some(Node::ExprTernary(ternary)) => {
+            let if_true = ternary.if_true.as_ref().or(ternary.cond.as_ref());
+            let (left, right) = (value_type(if_true), value_type(ternary.if_false.as_ref()));
+            if left == right {
+                left
+            } else if left == "mixed" || right == "mixed" {
+                "mixed"
+            } else if left == "string" || right == "string" {
+                "union-string"
+            } else {
+                "union"
+            }
+        }
+        _ => "mixed",
+    }
+}
+
+/// Whether an offset is an integer: an integer literal or cast, a count, or a
+/// variable every assignment of which is one.
+fn is_integer_expression(expr: &Node<'_>, statements: &[Node<'_>]) -> bool {
+    let both = |left: &Option<Node<'_>>, right: &Option<Node<'_>>| {
+        left.as_ref()
+            .is_some_and(|left| is_integer_expression(left, statements))
+            && right
+                .as_ref()
+                .is_some_and(|right| is_integer_expression(right, statements))
+    };
+    match expr {
+        Node::ScalarLnumber(_) | Node::ExprCastInt(_) => true,
+        Node::ExprUnaryMinus(minus) => minus
+            .expr
+            .as_ref()
+            .is_some_and(|inner| is_integer_expression(inner, statements)),
+        Node::ExprBinaryMinus(binary) => both(&binary.left, &binary.right),
+        Node::ExprBinaryPlus(binary) => both(&binary.left, &binary.right),
+        Node::ExprFunctionCall(call) => function_name(call).is_some_and(|name| {
+            ["count", "strlen", "mb_strlen", "sizeof"]
+                .iter()
+                .any(|counting| name.eq_ignore_ascii_case(counting))
+        }),
+        Node::ExprVariable(_) => {
+            let Some(name) = variable_name(Some(expr)) else {
+                return false;
+            };
+            let mut assigned = false;
+            let mut integer = true;
+            for statement in statements {
+                inspect(statement, &mut |node| {
+                    match node {
+                        Node::ExprAssign(write) if is_variable(write.var.as_ref(), name) => {
+                            assigned = true;
+                            if !write
+                                .expr
+                                .as_ref()
+                                .is_some_and(|value| is_integer_expression(value, &[]))
+                            {
+                                integer = false;
+                            }
+                        }
+                        // left to the integer flag of a plain assignment only
+                        Node::StmtForeach(foreach)
+                            if is_variable(foreach.key.as_ref(), name) || is_variable(foreach.var.as_ref(), name) =>
+                        {
+                            integer = false;
+                        }
+                        _ => {}
+                    }
+                    integer
+                });
+            }
+            assigned && integer
+        }
+        _ => false,
+    }
+}
+
+/// Mirrors Rector's StrictArrayParamDimFetchRector::shouldStop.
+fn should_stop(node: &Node<'_>, name: &str) -> bool {
+    let node_to_check = match node {
+        Node::ExprFunctionCall(call) => function_name(call)
+            .filter(|function| {
+                ["is_array", "is_string", "is_int", "is_bool", "is_float"]
+                    .iter()
+                    .any(|check| function.eq_ignore_ascii_case(check))
+            })
+            .and_then(|_| first_argument(call.args.as_deref().unwrap_or_default())),
+        Node::StmtExpression(expression) => expression.expr.as_ref(),
+        Node::ExprBinaryCoalesce(coalesce) => coalesce.left.as_ref(),
+        Node::ExprAssignCoalesce(coalesce) => coalesce.var.as_ref(),
+        _ => None,
+    };
+    if let Some(Node::ExprMethodCall(call)) = node_to_check
+        && is_variable(call.var.as_ref(), name)
+    {
+        return true;
+    }
+    if is_variable(node_to_check, name) {
+        return true;
+    }
+
+    match node {
+        Node::ExprEmpty(empty) => is_variable(empty.expr.as_ref(), name),
+        Node::StmtEcho(echo) => echo.exprs.iter().flatten().any(|expr| is_variable(Some(expr), name)),
+        Node::ExprCastArray(cast) => is_variable(cast.expr.as_ref(), name),
+        Node::ExprPropertyFetch(fetch) => is_fetch_on(fetch.var.as_ref(), name),
+        Node::ExprStaticPropertyFetch(fetch) => is_fetch_on(fetch.class.as_ref(), name),
+        Node::ExprInstanceOf(instance_of) => is_variable(instance_of.expr.as_ref(), name),
+        Node::ExprAssign(assign) => is_reassign_and_use_as_arg(assign, name),
+        _ => false,
+    }
+}
+
+fn is_fetch_on(fetched_on: Option<&Node<'_>>, name: &str) -> bool {
+    matches!(fetched_on, Some(Node::ExprArrayDimFetch(fetch)) if is_variable(fetch.var.as_ref(), name))
+}
+
+fn is_reassign_and_use_as_arg(assign: &ExprAssign<'_>, name: &str) -> bool {
+    if !is_variable(assign.var.as_ref(), name) {
+        return false;
+    }
+    let arguments = match &assign.expr {
+        Some(Node::ExprFunctionCall(call)) => call.args.as_deref(),
+        Some(Node::ExprMethodCall(call)) => call.args.as_deref(),
+        Some(Node::ExprNullsafeMethodCall(call)) => call.args.as_deref(),
+        Some(Node::ExprStaticCall(call)) => call.args.as_deref(),
+        Some(Node::ExprNew(call)) => call.args.as_deref(),
+        _ => return false,
+    };
+    let arguments = arguments.unwrap_or_default();
+    if is_first_class_callable(arguments) {
+        return false;
+    }
+    arguments
+        .iter()
+        .any(|argument| matches!(argument, Node::Argument(argument) if is_variable(argument.expr.as_ref(), name)))
+}
+
+fn is_first_class_callable(arguments: &[Node<'_>]) -> bool {
+    matches!(arguments, [Node::Argument(argument)] if argument.expr.is_none())
+}
+
+fn first_argument<'t, 'a>(arguments: &'t [Node<'a>]) -> Option<&'t Node<'a>> {
+    if is_first_class_callable(arguments) {
+        return None;
+    }
+    for (index, argument) in arguments.iter().enumerate() {
+        let Node::Argument(argument) = argument else {
+            continue;
+        };
+        if argument.name.is_some() {
+            if identifier_name(argument.name.as_ref()) == Some("value") {
+                return argument.expr.as_ref();
+            }
+            continue;
+        }
+        if index == 0 {
+            return argument.expr.as_ref();
+        }
+    }
+    None
+}
+
+fn function_name(call: &ExprFunctionCall<'_>) -> Option<String> {
+    match &call.function {
+        Some(name @ (Node::Name(_) | Node::NameFullyQualified(_))) => Some(name_text(name)),
+        _ => None,
+    }
+}
+
+fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
+    match node {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+        _ => None,
+    }
+}
+
+fn is_variable(node: Option<&Node<'_>>, name: &str) -> bool {
+    variable_name(node) == Some(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(
+            &AddPrivateMethodDimFetchArrayParamType::new(Some(Version::new(8, 0))),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn types_a_parameter_read_by_a_string_offset() {
+        check(
+            r"<?php
+class SomeClass
+{
+    private function resolve($item)
+    {
+        return $item['name'];
+    }
+}",
+            r"<?php
+class SomeClass
+{
+    private function resolve(array $item)
+    {
+        return $item['name'];
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn types_a_parameter_read_under_isset_and_coalesce_with_an_array_default() {
+        check(
+            r"<?php
+final class WithDefaultArrayType
+{
+    public function run()
+    {
+        $this->resolve(['bar' => 1]);
+    }
+
+    private function resolve($param = [])
+    {
+        if (isset($param['bar'])) {
+            echo $param['bar'];
+        }
+
+        return $param['list'] ?? 'default';
+    }
+}",
+            r"<?php
+final class WithDefaultArrayType
+{
+    public function run()
+    {
+        $this->resolve(['bar' => 1]);
+    }
+
+    private function resolve(array $param = [])
+    {
+        if (isset($param['bar'])) {
+            echo $param['bar'];
+        }
+
+        return $param['list'] ?? 'default';
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn types_a_parameter_read_by_both_integer_and_string_offsets() {
+        check(
+            r"<?php
+class BothIntegerAndStringIndex
+{
+    private function resolve($item)
+    {
+        if (rand(0, 1)) {
+            return $item[0];
+        }
+
+        return $item['test'];
+    }
+}",
+            r"<?php
+class BothIntegerAndStringIndex
+{
+    private function resolve(array $item)
+    {
+        if (rand(0, 1)) {
+            return $item[0];
+        }
+
+        return $item['test'];
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn types_a_public_method_a_function_and_a_closure() {
+        check(
+            r"<?php
+class SomeClass
+{
+    public function resolve($item)
+    {
+        return $item['name'];
+    }
+}
+
+function resolve($item)
+{
+    return $item['name'];
+}
+
+$closure = function ($item) {
+    return $item['name'];
+};",
+            r"<?php
+class SomeClass
+{
+    public function resolve(array $item)
+    {
+        return $item['name'];
+    }
+}
+
+function resolve(array $item)
+{
+    return $item['name'];
+}
+
+$closure = function (array $item) {
+    return $item['name'];
+};",
+        );
+    }
+
+    #[test]
+    fn skips_a_method_its_interface_declares() {
+        let source = r"<?php
+interface SomeInterface
+{
+    public function go($item);
+}
+
+class SomeClass implements SomeInterface
+{
+    public function go($item)
+    {
+        return $item['name'];
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_method_of_a_class_with_an_unknown_parent() {
+        let source = r"<?php
+class SomeClass extends UnknownParent
+{
+    public function go($item)
+    {
+        return $item['name'];
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_parameter_documented_as_arrayaccess_or_reassigned_a_string() {
+        let source = r#"<?php
+class SomeClass
+{
+    /**
+     * @param \ArrayAccess $item
+     */
+    public function resolve($item)
+    {
+        return $item['name'];
+    }
+
+    public function run($options)
+    {
+        $options = "hello";
+        return $options['list'];
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_integer_offsets_only_which_a_string_accepts() {
+        let source = r"<?php
+class SkipIntegerOffset
+{
+    private function resolve($item)
+    {
+        return $item[0];
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_parameter_checked_with_is_string() {
+        let source = r"<?php
+final class SkipIsString
+{
+    private function get_labels_for_ids($ids)
+    {
+        if (is_string($ids)) {
+            $ids = explode(',', $ids);
+        }
+
+        return $ids['value'];
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_call_passing_an_arrayaccess_object() {
+        let source = r"<?php
+class SkipPrivateMethodCalledWithArrayAccessArg
+{
+    public function run(\ArrayAccess $arrayAccess, array $data): void
+    {
+        $this->is_true($arrayAccess);
+        $this->is_true($data);
+    }
+
+    private function is_true($value): bool
+    {
+        return $value['asdf'] === true;
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn types_a_parameter_written_through_its_offset() {
+        check(
+            r"<?php
+final class OffsetWrite
+{
+    private function run($productOptions)
+    {
+        $productOptions['list'] = $productOptions['list'] ?? 'list';
+    }
+}",
+            r"<?php
+final class OffsetWrite
+{
+    private function run(array $productOptions)
+    {
+        $productOptions['list'] = $productOptions['list'] ?? 'list';
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_a_parameter_with_a_property_fetched_on_its_offset() {
+        let source = r"<?php
+class SkipPropertyFetchOnDimFetch
+{
+    private function get_data_for_object($object)
+    {
+        foreach ($object as $key => $value) {
+            $object[0]->$key = $value;
+        }
+
+        return $object[0];
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_non_array_default() {
+        let source = r"<?php
+final class SkipDefaultNotArrayType
+{
+    private function run($param = 'foo')
+    {
+        return $param['bar'];
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_before_php51() {
+        let source = r"<?php
+class SomeClass
+{
+    private function resolve($item)
+    {
+        return $item['name'];
+    }
+}";
+        assert_rule(
+            &AddPrivateMethodDimFetchArrayParamType::new(Some(Version::new(5, 0))),
+            source,
+            source,
+        );
+    }
+
+    #[test]
+    fn skips_documented_union() {
+        let source = r"<?php
+class SkipArrayAccess
+{
+    /**
+     * @param \ArrayAccess|array<string, string> $item
+     */
+    public function resolve($item)
+    {
+        return $item['name'];
+    }
+}";
+        check(source, source);
+    }
+}
