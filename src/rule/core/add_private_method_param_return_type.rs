@@ -109,7 +109,8 @@ fn method_types<'a>(
         if let Node::StmtClassMethod(method) = node
             && method.return_type.is_none()
             && accept(method)
-            && let Some(type_name) = method_type(method, owners.get(&std::ptr::from_ref(&**method)).copied(), skip_unions)
+            && let Some(type_name) =
+                method_type(method, owners.get(&std::ptr::from_ref(&**method)).copied(), skip_unions)
         {
             types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
         }
@@ -355,7 +356,11 @@ mod tests {
         assert_rule(
             &AddPrivateMethodParamReturnType::new(),
             &resolve("string $name", "", "if ($name === '') { return $name; } return $name;"),
-            &resolve("string $name", ": string", "if ($name === '') { return $name; } return $name;"),
+            &resolve(
+                "string $name",
+                ": string",
+                "if ($name === '') { return $name; } return $name;",
+            ),
         );
     }
 
@@ -363,8 +368,18 @@ mod tests {
     fn types_a_parameter_passed_by_value_to_a_method_of_the_class() {
         assert_rule(
             &AddPrivateMethodParamReturnType::new(),
-            &resolve_beside("string $name", "", "$this->log($name); self::log($name); return $name;", "private function log(string $message) {}"),
-            &resolve_beside("string $name", ": string", "$this->log($name); self::log($name); return $name;", "private function log(string $message) {}"),
+            &resolve_beside(
+                "string $name",
+                "",
+                "$this->log($name); self::log($name); return $name;",
+                "private function log(string $message) {}",
+            ),
+            &resolve_beside(
+                "string $name",
+                ": string",
+                "$this->log($name); self::log($name); return $name;",
+                "private function log(string $message) {}",
+            ),
         );
     }
 
@@ -372,8 +387,18 @@ mod tests {
     fn leaves_a_parameter_passed_by_reference_to_a_method_of_the_class_untouched() {
         assert_rule(
             &AddPrivateMethodParamReturnType::new(),
-            &resolve_beside("string $name", "", "$this->clear($name); return $name;", "private function clear(&$value) {}"),
-            &resolve_beside("string $name", "", "$this->clear($name); return $name;", "private function clear(&$value) {}"),
+            &resolve_beside(
+                "string $name",
+                "",
+                "$this->clear($name); return $name;",
+                "private function clear(&$value) {}",
+            ),
+            &resolve_beside(
+                "string $name",
+                "",
+                "$this->clear($name); return $name;",
+                "private function clear(&$value) {}",
+            ),
         );
     }
 
@@ -381,8 +406,18 @@ mod tests {
     fn leaves_a_parameter_passed_to_a_variadic_by_reference_method_untouched() {
         assert_rule(
             &AddPrivateMethodParamReturnType::new(),
-            &resolve_beside("string $name", "", "$this->clear(1, $name); return $name;", "private function clear($first, &...$values) {}"),
-            &resolve_beside("string $name", "", "$this->clear(1, $name); return $name;", "private function clear($first, &...$values) {}"),
+            &resolve_beside(
+                "string $name",
+                "",
+                "$this->clear(1, $name); return $name;",
+                "private function clear($first, &...$values) {}",
+            ),
+            &resolve_beside(
+                "string $name",
+                "",
+                "$this->clear(1, $name); return $name;",
+                "private function clear($first, &...$values) {}",
+            ),
         );
     }
 
@@ -417,8 +452,16 @@ mod tests {
     fn leaves_untouched_when_returns_yield_different_parameters() {
         assert_rule(
             &AddPrivateMethodParamReturnType::new(),
-            &resolve("string $first, string $last", "", "if ($x) { return $first; } return $last;"),
-            &resolve("string $first, string $last", "", "if ($x) { return $first; } return $last;"),
+            &resolve(
+                "string $first, string $last",
+                "",
+                "if ($x) { return $first; } return $last;",
+            ),
+            &resolve(
+                "string $first, string $last",
+                "",
+                "if ($x) { return $first; } return $last;",
+            ),
         );
     }
 
@@ -471,8 +514,16 @@ mod tests {
     fn leaves_a_parameter_written_by_a_closure_untouched() {
         assert_rule(
             &AddPrivateMethodParamReturnType::new(),
-            &resolve("int $item", "", "$set = function () use (&$item) { $item = 'x'; }; return $item;"),
-            &resolve("int $item", "", "$set = function () use (&$item) { $item = 'x'; }; return $item;"),
+            &resolve(
+                "int $item",
+                "",
+                "$set = function () use (&$item) { $item = 'x'; }; return $item;",
+            ),
+            &resolve(
+                "int $item",
+                "",
+                "$set = function () use (&$item) { $item = 'x'; }; return $item;",
+            ),
         );
     }
 
@@ -567,7 +618,11 @@ class SomeClass
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
             &public_resolve("class SomeClass", "public function resolve(ParamType $item)", ""),
-            &public_resolve("class SomeClass", "public function resolve(ParamType $item): ParamType", ""),
+            &public_resolve(
+                "class SomeClass",
+                "public function resolve(ParamType $item): ParamType",
+                "",
+            ),
         );
     }
 
@@ -584,8 +639,16 @@ class SomeClass
     fn public_protected_types_a_method_of_a_class_whose_scanned_parent_does_not_declare_it() {
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
-            &public_resolve("class SomeClass extends Base", "public function resolve(int $item)", "class Base {}"),
-            &public_resolve("class SomeClass extends Base", "public function resolve(int $item): int", "class Base {}"),
+            &public_resolve(
+                "class SomeClass extends Base",
+                "public function resolve(int $item)",
+                "class Base {}",
+            ),
+            &public_resolve(
+                "class SomeClass extends Base",
+                "public function resolve(int $item): int",
+                "class Base {}",
+            ),
         );
     }
 
@@ -611,8 +674,16 @@ class SomeClass
     fn public_protected_leaves_a_method_a_subclass_overrides_untouched() {
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
-            &public_resolve("class SomeClass", "public function resolve(int $item)", "class Child extends SomeClass { public function resolve(int $item) { return 1; } }"),
-            &public_resolve("class SomeClass", "public function resolve(int $item)", "class Child extends SomeClass { public function resolve(int $item) { return 1; } }"),
+            &public_resolve(
+                "class SomeClass",
+                "public function resolve(int $item)",
+                "class Child extends SomeClass { public function resolve(int $item) { return 1; } }",
+            ),
+            &public_resolve(
+                "class SomeClass",
+                "public function resolve(int $item)",
+                "class Child extends SomeClass { public function resolve(int $item) { return 1; } }",
+            ),
         );
     }
 
@@ -620,8 +691,16 @@ class SomeClass
     fn public_protected_leaves_a_method_of_a_class_with_an_unknown_parent_untouched() {
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
-            &public_resolve("class SomeClass extends \\ArrayObject", "public function resolve(int $item)", ""),
-            &public_resolve("class SomeClass extends \\ArrayObject", "public function resolve(int $item)", ""),
+            &public_resolve(
+                "class SomeClass extends \\ArrayObject",
+                "public function resolve(int $item)",
+                "",
+            ),
+            &public_resolve(
+                "class SomeClass extends \\ArrayObject",
+                "public function resolve(int $item)",
+                "",
+            ),
         );
     }
 
@@ -629,8 +708,16 @@ class SomeClass
     fn public_protected_leaves_a_method_of_a_class_with_an_unknown_interface_untouched() {
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
-            &public_resolve("class SomeClass implements \\Countable", "public function resolve(int $item)", ""),
-            &public_resolve("class SomeClass implements \\Countable", "public function resolve(int $item)", ""),
+            &public_resolve(
+                "class SomeClass implements \\Countable",
+                "public function resolve(int $item)",
+                "",
+            ),
+            &public_resolve(
+                "class SomeClass implements \\Countable",
+                "public function resolve(int $item)",
+                "",
+            ),
         );
     }
 
@@ -638,8 +725,16 @@ class SomeClass
     fn public_protected_leaves_a_method_of_an_anonymous_class_with_a_parent_untouched() {
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
-            &public_resolve("$object = new class extends \\ArrayObject", "public function resolve(int $item)", ""),
-            &public_resolve("$object = new class extends \\ArrayObject", "public function resolve(int $item)", ""),
+            &public_resolve(
+                "$object = new class extends \\ArrayObject",
+                "public function resolve(int $item)",
+                "",
+            ),
+            &public_resolve(
+                "$object = new class extends \\ArrayObject",
+                "public function resolve(int $item)",
+                "",
+            ),
         );
     }
 

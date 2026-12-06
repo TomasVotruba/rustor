@@ -14,6 +14,7 @@ pub mod add_private_method_int_float_return_type;
 pub mod add_private_method_object_param_type;
 pub mod add_private_method_object_return_type;
 pub mod add_private_method_param_return_type;
+pub mod add_private_method_property_return_type;
 pub mod add_private_method_string_param_type;
 pub mod add_private_method_string_return_type;
 pub mod add_var_param_tag_variable_name;

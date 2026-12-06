@@ -121,7 +121,8 @@ fn collect_constants<'a>(root: &Node<'a>) -> (HashMap<*const Node<'a>, ConstantT
                     if let Node::StmtConstant(constant) = constant
                         && let Some(name) = attributes_resolved_name(&constant.attributes)
                     {
-                        global_constant_types.insert(name.to_string(), literal_type(constant.expr.as_ref()).to_string());
+                        global_constant_types
+                            .insert(name.to_string(), literal_type(constant.expr.as_ref()).to_string());
                     }
                 }
             }
@@ -155,7 +156,10 @@ fn own_constant_types(class: &StmtClass<'_>) -> ConstantTypes {
             let Some(name) = identifier_name(constant.name.as_ref()) else {
                 continue;
             };
-            constant_types.insert(name.to_string(), constant_type(list.r#type.as_ref(), constant.expr.as_ref()));
+            constant_types.insert(
+                name.to_string(),
+                constant_type(list.r#type.as_ref(), constant.expr.as_ref()),
+            );
         }
     }
     constant_types
@@ -175,7 +179,10 @@ fn constant_fetch_type(expr: Option<&Node<'_>>, constant_types: &ConstantTypes) 
     if !is_self(fetch.class.as_ref()) {
         return None;
     }
-    constant_types.get(name).filter(|type_name| !type_name.is_empty()).cloned()
+    constant_types
+        .get(name)
+        .filter(|type_name| !type_name.is_empty())
+        .cloned()
 }
 
 /// The type of a `NAME` fetch of a constant the file declares with `const`. A
@@ -331,8 +338,16 @@ mod tests {
     fn types_when_every_return_reads_a_constant_of_the_same_type() {
         assert_rule(
             &AddPrivateMethodConstantReturnType::new(),
-            &run("const FIRST = 'a'; const LAST = 'b';", "", "if ($x) { return self::FIRST; } return self::LAST;"),
-            &run("const FIRST = 'a'; const LAST = 'b';", ": string", "if ($x) { return self::FIRST; } return self::LAST;"),
+            &run(
+                "const FIRST = 'a'; const LAST = 'b';",
+                "",
+                "if ($x) { return self::FIRST; } return self::LAST;",
+            ),
+            &run(
+                "const FIRST = 'a'; const LAST = 'b';",
+                ": string",
+                "if ($x) { return self::FIRST; } return self::LAST;",
+            ),
         );
     }
 
@@ -340,8 +355,16 @@ mod tests {
     fn leaves_untouched_when_constant_types_differ() {
         assert_rule(
             &AddPrivateMethodConstantReturnType::new(),
-            &run("const FIRST = 'a'; const LAST = 1;", "", "if ($x) { return self::FIRST; } return self::LAST;"),
-            &run("const FIRST = 'a'; const LAST = 1;", "", "if ($x) { return self::FIRST; } return self::LAST;"),
+            &run(
+                "const FIRST = 'a'; const LAST = 1;",
+                "",
+                "if ($x) { return self::FIRST; } return self::LAST;",
+            ),
+            &run(
+                "const FIRST = 'a'; const LAST = 1;",
+                "",
+                "if ($x) { return self::FIRST; } return self::LAST;",
+            ),
         );
     }
 
