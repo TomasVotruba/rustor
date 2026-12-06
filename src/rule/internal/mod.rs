@@ -14,6 +14,7 @@ pub mod docblock;
 pub mod docclass;
 pub mod doctrine;
 pub mod doctrineannotation;
+pub mod enumcollector;
 pub mod funccall;
 pub mod inferparam;
 pub mod jmspropertytype;

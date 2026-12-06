@@ -34,7 +34,10 @@ impl Rule for RemoveZeroBreakContinue {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(5, 4))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(5, 4)))
+        {
             return;
         }
         let arena = context.arena;
@@ -152,12 +155,18 @@ fn opens_scope(node: &Node<'_>) -> bool {
     )
 }
 
-fn add_level_variable(level_variables: &mut HashMap<String, Vec<*const ExprVariable<'static>>>, level: Option<&Node<'_>>) {
+fn add_level_variable(
+    level_variables: &mut HashMap<String, Vec<*const ExprVariable<'static>>>,
+    level: Option<&Node<'_>>,
+) {
     let Some(Node::ExprVariable(variable)) = level else {
         return;
     };
     if let Some(name) = identifier_name(variable.name.as_ref()) {
-        level_variables.entry(name.to_string()).or_default().push(address(variable));
+        level_variables
+            .entry(name.to_string())
+            .or_default()
+            .push(address(variable));
     }
 }
 
@@ -243,7 +252,10 @@ mod tests {
     fn applies() {
         let cases = [
             // removes a zero break level in a while loop
-            ("<?php\nwhile ($ok) {\n    break 0;\n}", "<?php\nwhile ($ok) {\n    break;\n}"),
+            (
+                "<?php\nwhile ($ok) {\n    break 0;\n}",
+                "<?php\nwhile ($ok) {\n    break;\n}",
+            ),
             // removes a zero continue level in a foreach loop
             (
                 "<?php\nforeach ($items as $item) {\n    continue 0;\n}",
@@ -265,7 +277,10 @@ mod tests {
                 "<?php\nwhile ($ok) {\n    switch ($value) {\n        case 1:\n            continue;\n    }\n}",
             ),
             // removes a zero break level written in the alternative syntax
-            ("<?php\nwhile ($ok):\n    break 0;\nendwhile;", "<?php\nwhile ($ok):\n    break;\nendwhile;"),
+            (
+                "<?php\nwhile ($ok):\n    break 0;\nendwhile;",
+                "<?php\nwhile ($ok):\n    break;\nendwhile;",
+            ),
             // removes a zero level inside a method
             (
                 "<?php\nclass SomeClass\n{\n    public function run($items)\n    {\n        foreach ($items as $item) {\n            continue 0;\n        }\n    }\n}",
@@ -278,9 +293,15 @@ mod tests {
             // removes a zero level written with a leading zero
             ("<?php while ($ok) { break 00; }", "<?php while ($ok) { break; }"),
             // leaves a level-less break untouched
-            ("<?php\nwhile ($ok) {\n    break;\n}", "<?php\nwhile ($ok) {\n    break;\n}"),
+            (
+                "<?php\nwhile ($ok) {\n    break;\n}",
+                "<?php\nwhile ($ok) {\n    break;\n}",
+            ),
             // leaves a level of one untouched
-            ("<?php\nwhile ($ok) {\n    break 1;\n}", "<?php\nwhile ($ok) {\n    break 1;\n}"),
+            (
+                "<?php\nwhile ($ok) {\n    break 1;\n}",
+                "<?php\nwhile ($ok) {\n    break 1;\n}",
+            ),
             // leaves a level of two untouched
             (
                 "<?php\nforeach ($rows as $row) {\n    foreach ($row as $cell) {\n        break 2;\n    }\n}",
@@ -292,7 +313,10 @@ mod tests {
                 "<?php\nforeach ($rows as $row) {\n    foreach ($row as $cell) {\n        continue 2;\n    }\n}",
             ),
             // drops an unresolved variable level
-            ("<?php\nwhile ($ok) {\n    break $level;\n}", "<?php\nwhile ($ok) {\n    break;\n}"),
+            (
+                "<?php\nwhile ($ok) {\n    break $level;\n}",
+                "<?php\nwhile ($ok) {\n    break;\n}",
+            ),
             // replaces a variable continue level with the literal it is assigned
             (
                 "<?php\nwhile ($ok) {\n    $level = 5;\n    continue $level;\n}",
@@ -324,13 +348,25 @@ mod tests {
                 "<?php\nwhile ($ok) {\n    break /* outer */ $level;\n}",
             ),
             // leaves a negative level untouched
-            ("<?php\nwhile ($ok) {\n    break -1;\n}", "<?php\nwhile ($ok) {\n    break -1;\n}"),
+            (
+                "<?php\nwhile ($ok) {\n    break -1;\n}",
+                "<?php\nwhile ($ok) {\n    break -1;\n}",
+            ),
             // leaves a computed level untouched
-            ("<?php\nwhile ($ok) {\n    break 1 - 1;\n}", "<?php\nwhile ($ok) {\n    break 1 - 1;\n}"),
+            (
+                "<?php\nwhile ($ok) {\n    break 1 - 1;\n}",
+                "<?php\nwhile ($ok) {\n    break 1 - 1;\n}",
+            ),
             // leaves a parenthesised level untouched
-            ("<?php\nwhile ($ok) {\n    break (0);\n}", "<?php\nwhile ($ok) {\n    break (0);\n}"),
+            (
+                "<?php\nwhile ($ok) {\n    break (0);\n}",
+                "<?php\nwhile ($ok) {\n    break (0);\n}",
+            ),
             // leaves a constant level untouched
-            ("<?php\nwhile ($ok) {\n    break LEVEL;\n}", "<?php\nwhile ($ok) {\n    break LEVEL;\n}"),
+            (
+                "<?php\nwhile ($ok) {\n    break LEVEL;\n}",
+                "<?php\nwhile ($ok) {\n    break LEVEL;\n}",
+            ),
             // leaves a commented level untouched
             (
                 "<?php\nwhile ($ok) {\n    break /* outer */ 0;\n}",

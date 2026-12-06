@@ -84,7 +84,9 @@ fn string_field<'v>(item: &'v Value, name: &str) -> Result<&'v str, String> {
     match object.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)) {
         None | Some((_, Value::Null)) => Ok(""),
         Some((_, Value::String(value))) => Ok(value),
-        Some(_) => Err(format!("expected a list of RenameAttribute objects: {name} is not a string")),
+        Some(_) => Err(format!(
+            "expected a list of RenameAttribute objects: {name} is not a string"
+        )),
     }
 }
 
@@ -94,7 +96,11 @@ impl Rule for RenameAttribute {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.new_by_old.is_empty() || self.php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
+        if self.new_by_old.is_empty()
+            || self
+                .php_version
+                .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
             return;
         }
         let arena = context.arena;

@@ -1,0 +1,95 @@
+//! Records every enum declared across the project, by fully qualified name,
+//! with the scalar type its case values share.
+
+use std::collections::HashMap;
+
+use php_parser::ast::{Node, StmtEnum};
+use php_parser::visitor::nsresolver::resolved_name;
+
+use super::nodeutil::text;
+use super::nodewalk::inspect;
+
+#[derive(Clone, Default)]
+struct EnumDeclaration {
+    scalar_type: String,
+    ambiguous: bool,
+}
+
+/// The enums of the scanned files, keyed by lowercased fully qualified name.
+#[derive(Default)]
+pub struct EnumCollector {
+    enums: HashMap<String, EnumDeclaration>,
+}
+
+impl EnumCollector {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records the enums one file declares; names must be resolved.
+    pub fn collect(&mut self, root: &Node<'_>) {
+        inspect(root, &mut |node| {
+            let Node::StmtEnum(declaration) = node else {
+                return true;
+            };
+            let name = resolved_name(node).unwrap_or_default();
+            let name = name.strip_prefix('\\').unwrap_or(name).to_lowercase();
+            if name.is_empty() {
+                return false;
+            }
+            if self.enums.contains_key(&name) {
+                self.enums.insert(
+                    name,
+                    EnumDeclaration {
+                        ambiguous: true,
+                        ..Default::default()
+                    },
+                );
+                return false;
+            }
+            self.enums.insert(
+                name,
+                EnumDeclaration {
+                    scalar_type: enum_scalar_type(declaration),
+                    ambiguous: false,
+                },
+            );
+            false
+        });
+    }
+
+    /// The scalar type a known enum's cases share: "string", "int", or "" when
+    /// it has no case or its cases differ or are not plain literals. None for a
+    /// class that is no known enum.
+    pub fn scalar_type(&self, class_name: &str) -> Option<&str> {
+        let declared = self
+            .enums
+            .get(&class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase())?;
+        (!declared.ambiguous).then_some(declared.scalar_type.as_str())
+    }
+}
+
+/// The scalar type an enum's cases share: its backing type, else the type of
+/// every case value, a case without one counting as a string.
+fn enum_scalar_type(declaration: &StmtEnum<'_>) -> String {
+    if let Some(Node::Identifier(backing)) = declaration.r#type.as_ref() {
+        return text(backing.value).to_lowercase();
+    }
+    let mut scalar_type = "";
+    for statement in declaration.stmts.iter().flatten() {
+        let Node::StmtEnumCase(enum_case) = statement else {
+            continue;
+        };
+        let case_type = match enum_case.expr.as_ref() {
+            None | Some(Node::ScalarString(_)) => "string",
+            Some(Node::ScalarLnumber(_)) => "int",
+            Some(Node::ScalarDnumber(_)) => "float",
+            Some(_) => return String::new(),
+        };
+        if !scalar_type.is_empty() && scalar_type != case_type {
+            return String::new();
+        }
+        scalar_type = case_type;
+    }
+    scalar_type.to_string()
+}

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, ExprClassConstFetch, Identifier, IntoNode, Node, NamePart, NameFullyQualified, Vec};
+use php_parser::ast::{Arena, ExprClassConstFetch, Identifier, IntoNode, NameFullyQualified, NamePart, Node, Vec};
 use php_parser::token::TokenId;
 use serde_json::Value;
 
@@ -123,7 +123,11 @@ impl Rule for RenameClassConstFetch {
                 let Some(name) = identifier_name(fetch.r#const.as_ref()) else {
                     return;
                 };
-                let Some(types) = fetch.class.as_ref().and_then(|class| resolver.class_types(class, scope)) else {
+                let Some(types) = fetch
+                    .class
+                    .as_ref()
+                    .and_then(|class| resolver.class_types(class, scope))
+                else {
                     return;
                 };
                 // Rector matches the name case-insensitively
@@ -154,7 +158,9 @@ impl Rule for RenameClassConstFetch {
             let Node::ExprClassConstFetch(fetch) = node else {
                 return None;
             };
-            let rename = matched.get(&address(fetch)).filter(|rename| !rename.new_class.is_empty())?;
+            let rename = matched
+                .get(&address(fetch))
+                .filter(|rename| !rename.new_class.is_empty())?;
             let trivia = leading_token(node).and_then(|token| token.free_floating);
             Some(class_and_const_fetch(arena, rename, trivia))
         });
