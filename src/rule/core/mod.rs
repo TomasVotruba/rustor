@@ -98,6 +98,7 @@ pub mod correct_param_tag_name;
 pub mod curly_offset_to_square_bracket;
 pub mod date_time_instance_to_carbon;
 pub mod date_time_method_call_to_carbon;
+pub mod direct_return;
 pub mod dirname_dir_concat_to_direct_path;
 pub mod dirname_file_constant_to_dir_constant;
 pub mod dollar_curly_to_curly_dollar;
