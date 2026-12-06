@@ -156,6 +156,7 @@ pub mod remove_unused_private_method;
 pub mod remove_unused_private_method_param;
 pub mod remove_unused_private_property;
 pub mod remove_unused_promoted_property;
+pub mod remove_unused_public_method_param;
 pub mod remove_useless_alias_in_use_statement;
 pub mod rename_cast;
 pub mod rename_constant;
