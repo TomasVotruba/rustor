@@ -1,6 +1,7 @@
 //! Ports of the Rector core rules.
 
 pub mod add_foreach_var_tag_variable_name;
+pub mod add_method_property_param_type;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;
 pub mod add_missing_property_var_tag;

@@ -884,7 +884,7 @@ class SkipIntegerOffset
         let source = r"<?php
 final class SkipIsString
 {
-    private function get_labels_for_ids($ids)
+    private function getLabelsForIds($ids)
     {
         if (is_string($ids)) {
             $ids = explode(',', $ids);
@@ -903,11 +903,11 @@ class SkipPrivateMethodCalledWithArrayAccessArg
 {
     public function run(\ArrayAccess $arrayAccess, array $data): void
     {
-        $this->is_true($arrayAccess);
-        $this->is_true($data);
+        $this->isTrue($arrayAccess);
+        $this->isTrue($data);
     }
 
-    private function is_true($value): bool
+    private function isTrue($value): bool
     {
         return $value['asdf'] === true;
     }
@@ -942,7 +942,7 @@ final class OffsetWrite
         let source = r"<?php
 class SkipPropertyFetchOnDimFetch
 {
-    private function get_data_for_object($object)
+    private function getDataForObject($object)
     {
         foreach ($object as $key => $value) {
             $object[0]->$key = $value;

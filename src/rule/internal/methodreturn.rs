@@ -839,6 +839,50 @@ fn ancestors_known_in_file(
     found || resolvable
 }
 
+/// Joins the types of every return of a method. Equal types are kept as
+/// written; different ones need PHP 8.0 union types and are flattened into one
+/// union in order of appearance. Only members PHP accepts side by side are
+/// joined: no mixed, void, never, iterable, object, callable or true, no bool
+/// next to false, and at most one class-like member.
+pub fn merge_types(type_names: &[String], php_version: Option<php_parser::version::Version>) -> Option<String> {
+    let first = type_names.first()?;
+    if type_names.iter().all(|type_name| type_name == first) {
+        return Some(first.clone());
+    }
+    if php_version.is_some_and(|version| version.less(&php_parser::version::Version::new(8, 0))) {
+        return None;
+    }
+    let mut members: Vec<&str> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut class_like_count = 0;
+    for type_name in type_names {
+        if type_name.contains(['&', '(']) {
+            return None;
+        }
+        let parts: Vec<&str> = match type_name.strip_prefix('?') {
+            Some(inner) => vec![inner, "null"],
+            None => type_name.split('|').collect(),
+        };
+        for part in parts {
+            let lowered = part.to_lowercase();
+            if seen.contains(&lowered) {
+                continue;
+            }
+            match lowered.as_str() {
+                "mixed" | "void" | "never" | "iterable" | "object" | "callable" | "true" => return None,
+                "int" | "float" | "string" | "bool" | "false" | "array" | "null" => {}
+                _ => class_like_count += 1,
+            }
+            seen.insert(lowered);
+            members.push(part);
+        }
+    }
+    if class_like_count > 1 || (seen.contains("bool") && seen.contains("false")) {
+        return None;
+    }
+    Some(members.join("|"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
