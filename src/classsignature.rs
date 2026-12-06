@@ -750,6 +750,27 @@ impl Collector {
         found.filter(|found| !found.source.is_empty())
     }
 
+    /// Whether a class or interface above the class declares the method. None
+    /// when any of them is unknown, declared twice or uses a trait, which may
+    /// bring the method in.
+    pub fn ancestor_declares_method(&self, class_fqn: &str, method_name: &str) -> Option<bool> {
+        let ancestry = self.ancestry(class_fqn)?;
+        let own = normalize(class_fqn);
+        let method_key = method_name.to_lowercase();
+        let mut declared = false;
+        for name in ancestry {
+            if name == own {
+                continue;
+            }
+            let declaration = self.classes.get(&name)?;
+            if declaration.uses_traits {
+                return None;
+            }
+            declared |= declaration.methods.contains_key(&method_key);
+        }
+        Some(declared)
+    }
+
     /// The lowercased fully qualified names of the class or interface itself
     /// and every class and interface above it. None when any of them is
     /// unknown or declared twice.
