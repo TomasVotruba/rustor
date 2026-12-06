@@ -211,6 +211,7 @@ pub mod prepared_value_to_early_return;
 pub mod privatize_final_class_protected_constants;
 pub mod privatize_final_class_protected_methods;
 pub mod privatize_final_class_protected_properties;
+pub mod readonly_anonymous_class;
 pub mod readonly_class;
 pub mod reduce_multiple_default_switch;
 pub mod reflection_export_to_string_cast;
