@@ -116,6 +116,8 @@ struct Class {
     /// Declared type of each property without hooks, keyed by name without
     /// `$`, a static one prefixed with `::`.
     properties: HashMap<String, Type>,
+    /// The properties set from the start: by a default value or by constructor promotion
+    initialized: HashSet<String>,
     /// The names of the constants declared final here
     final_constants: HashSet<String>,
 }
@@ -952,6 +954,30 @@ impl Collector {
         None
     }
 
+    /// Whether a non-static property of a class or its parents is set from the
+    /// start, by a default value or by constructor promotion. False when a class
+    /// on the way is unknown, declared twice, an interface or uses a trait.
+    pub fn property_initialized(&self, class_fqn: &str, property_name: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let Some(current) = self.classes.get(&name) else {
+                return false;
+            };
+            if current.ambiguous || current.is_interface {
+                return false;
+            }
+            if current.properties.contains_key(property_name) {
+                return current.initialized.contains(property_name);
+            }
+            if current.uses_traits {
+                return false;
+            }
+            name = current.parent.clone();
+        }
+        false
+    }
+
     /// The native return type the interfaces above the class give the method,
     /// when every one of them declaring it agrees on one. None when any class
     /// or interface above is unknown or declared twice.
@@ -1103,6 +1129,9 @@ fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyL
             declared
                 .properties
                 .insert(format!("{prefix}{name}"), type_of(list.r#type.as_ref()));
+            if property.expr.is_some() {
+                declared.initialized.insert(format!("{prefix}{name}"));
+            }
         }
     }
 }
@@ -1126,6 +1155,7 @@ fn record_promoted_properties(declared: &mut Class, params: &[Node<'_>]) {
             declared
                 .properties
                 .insert(name.to_string(), type_of(parameter.r#type.as_ref()));
+            declared.initialized.insert(name.to_string());
         }
     }
 }
