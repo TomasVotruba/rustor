@@ -6,14 +6,15 @@ use php_parser::ast::{
     ExprMethodCall, ExprStaticCall, ExprVariable, IntoNode, Node, StmtExpression, StmtReturn, Vec,
 };
 use php_parser::token::TokenId;
-use php_parser::visitor::printer::Printer;
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::classscope::keyword;
 use crate::rule::internal::funccall;
 use crate::rule::internal::localcallee::is_this;
 use crate::rule::internal::nodeutil::{identifier, name_part, text};
-use crate::rule::internal::nodewalk::{comment_text, indentation, inspect, set_leading_trivia};
+use crate::rule::internal::nodewalk::{
+    comment_text, indentation, inspect, leading_token, line_indentations, set_leading_trivia,
+};
 use crate::rule::internal::phpunit::{call_arguments, call_of, inspect_test_classes};
 use crate::rule::internal::tokens::{self, Trivia};
 
@@ -33,12 +34,15 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
         let arena = context.arena;
-        // the untouched source, to read the indentation of the line a node starts on
-        let mut printer = Printer::new(std::vec::Vec::new());
-        if printer.print(root).is_err() {
-            return;
-        }
-        let source = printer.into_inner();
+        // the indentation of the line each arrow function starts on, read before any change
+        let mut starts = std::collections::HashSet::new();
+        inspect(root, &mut |node| {
+            if let (Node::ExprArrowFunction(_), Some(leading)) = (node, leading_token(node)) {
+                starts.insert(std::ptr::from_ref(leading));
+            }
+            true
+        });
+        let indentations = line_indentations(root, &starts);
 
         inspect_test_classes(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) || call_arguments(node, &["with"]).is_none() {
@@ -61,7 +65,10 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
                     refactor_closure(arena, function);
                     continue;
                 }
-                let line_indentation = line_indentation(&source, function);
+                let line_indentation = leading_token(function)
+                    .and_then(|leading| indentations.get(&std::ptr::from_ref(leading)))
+                    .cloned()
+                    .unwrap_or_default();
                 if let Some(closure) = arrow_to_closure(arena, function, &line_indentation) {
                     *function = closure;
                 }
@@ -356,8 +363,12 @@ fn assert_for<'a>(arena: &'a Arena, mut check: Node<'a>) -> Option<(&'static str
     Some((method, arguments))
 }
 
+/// The expected value goes first: the right side, or a yoda-style left side.
 fn compare_arguments<'a>(method: &str, left: Node<'a>, right: Node<'a>) -> Option<std::vec::Vec<Node<'a>>> {
     if method != "assertCount" {
+        if is_expected_like(&left) && !is_expected_like(&right) {
+            return Some(vec![left, right]);
+        }
         return Some(vec![right, left]);
     }
     let Node::ExprFunctionCall(call) = left else {
@@ -365,6 +376,33 @@ fn compare_arguments<'a>(method: &str, left: Node<'a>, right: Node<'a>) -> Optio
     };
     let counted = take_plain_argument(call.args.take()?.into_iter().next()?)?;
     Some(vec![right, counted])
+}
+
+/// A literal, a constant or an array of them, as an expected value is written.
+fn is_expected_like(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprConstFetch(_) => true,
+        Node::ExprClassConstFetch(fetch) => {
+            matches!(fetch.r#const, Some(Node::Identifier(_)))
+                && match fetch.class.as_ref() {
+                    Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)) => true,
+                    Some(Node::Identifier(identifier)) => !text(identifier.value).eq_ignore_ascii_case("static"),
+                    _ => false,
+                }
+        }
+        Node::ExprUnaryMinus(unary) => unary.expr.as_ref().is_some_and(is_expected_like),
+        Node::ExprUnaryPlus(unary) => unary.expr.as_ref().is_some_and(is_expected_like),
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| match item {
+            Node::ExprArrayItem(item) => {
+                item.ellipsis_tkn.is_none()
+                    && item.ampersand_tkn.is_none()
+                    && matches!(item.key, None | Some(Node::ScalarString(_) | Node::ScalarLnumber(_)))
+                    && item.val.as_ref().is_some_and(is_expected_like)
+            }
+            _ => false,
+        }),
+        _ => false,
+    }
 }
 
 /// Builds `$this->method(arguments);`, or `self::method(...)` in a static
@@ -541,26 +579,6 @@ fn variable_name<'a>(node: &Node<'a>) -> Option<&'a str> {
     }
 }
 
-/// The leading whitespace of the source line a node starts on.
-fn line_indentation(source: &[u8], node: &Node<'_>) -> String {
-    let Some(position) = node.position() else {
-        return String::new();
-    };
-    let Ok(start) = usize::try_from(position.start_pos) else {
-        return String::new();
-    };
-    if start > source.len() {
-        return String::new();
-    }
-    let line_start = source[..start]
-        .iter()
-        .rposition(|&byte| byte == b'\n')
-        .map_or(0, |index| index + 1);
-    let line = &source[line_start..start];
-    let width = line.iter().take_while(|&&byte| byte == b' ' || byte == b'\t').count();
-    String::from_utf8_lossy(&line[..width]).into_owned()
-}
-
 fn indent_unit(indent: &str) -> &'static str {
     if indent.starts_with('\t') { "\t" } else { "    " }
 }
@@ -575,8 +593,12 @@ fn newline<'a>(arena: &'a Arena, indent: &str) -> Trivia<'a> {
 
 #[cfg(test)]
 mod tests {
+    use php_parser::visitor::printer::Printer;
+
     use super::WithCallbackIdenticalToStandaloneAsserts;
-    use crate::testing::assert_rule;
+    use crate::rector::{FileContext, Rule};
+    use crate::rule::phpunit::bare_create_mock_assign_to_direct_use::BareCreateMockAssignToDirectUse;
+    use crate::testing::{assert_rule, with_root};
 
     #[test]
     fn splits_a_closure_return_into_asserts() {
@@ -618,5 +640,35 @@ mod tests {
         let source = "<?php\nfinal class IssetArrayKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count( $args) ===5 && isset($args[0]) && $args[0] === 'some_value';\n        }));\n    }\n}";
         let expected = "<?php\nfinal class IssetArrayKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count( $args) ===5 && isset($args[0]) && $args[0] === 'some_value';\n        }));\n    }\n}";
         assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_yoda_expected_value_first() {
+        let source = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            return 'example.com' === $c->getHost() && 'x' === $c->getName();\n        }), $this->callback(fn ($item): bool => self::URL === $item->getUrl()), $this->callback(fn ($m): bool => ['a' => 1] === json_decode($m, true)));\n    }\n}";
+        let expected = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            $this->assertSame('example.com', $c->getHost());\n            $this->assertSame('x', $c->getName());\n            return true;\n        }), $this->callback(function ($item): bool {\n            $this->assertSame(self::URL, $item->getUrl());\n            return true;\n        }), $this->callback(function ($m): bool {\n            $this->assertSame(['a' => 1], json_decode($m, true));\n            return true;\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn keeps_the_right_side_first_when_neither_side_is_a_literal() {
+        let source = "<?php\nfinal class BothDynamic extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($a): bool {\n            return $a === $b && static::URL === $a->getUrl();\n        }));\n    }\n}";
+        let expected = "<?php\nfinal class BothDynamic extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($a): bool {\n            $this->assertSame($b, $a);\n            $this->assertSame($a->getUrl(), static::URL);\n            return true;\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn indents_the_closure_after_an_earlier_rule_removed_lines() {
+        // inlining the mocks removes lines, so parse positions no longer match the printed tree
+        let source = "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test()\n    {\n        $repository = $this->createMock(Repository::class);\n        $versions = $this->createMock(VersionService::class);\n        $logger = $this->createMock(LoggerInterface::class);\n\n        $service = new Service($repository, $versions, $logger);\n        $someMock->with(\n            $this->callback(fn ($data): bool => $data['url'] === 'http://example.com')\n        );\n    }\n}";
+        let expected = "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test()\n    {\n        $service = new Service($this->createMock(Repository::class), $this->createMock(VersionService::class), $this->createMock(LoggerInterface::class));\n        $someMock->with(\n            $this->callback(function ($data): bool {\n                $this->assertSame('http://example.com', $data['url']);\n                return true;\n            })\n        );\n    }\n}";
+        let actual = with_root(source, |arena, root| {
+            let context = FileContext { arena };
+            BareCreateMockAssignToDirectUse.apply(root, &context);
+            WithCallbackIdenticalToStandaloneAsserts.apply(root, &context);
+            let mut printer = Printer::new(std::vec::Vec::new());
+            printer.print(root).expect("print");
+            String::from_utf8(printer.into_inner()).expect("utf-8")
+        });
+        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 }
