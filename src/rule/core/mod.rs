@@ -145,6 +145,7 @@ pub mod remove_duplicated_case_in_switch;
 pub mod remove_filter_var_on_exact_type;
 pub mod remove_final_from_const;
 pub mod remove_finfo_buffer_context_arg;
+pub mod remove_interfaces;
 pub mod remove_null_property_initialization;
 pub mod remove_param_description_duplicate_name;
 pub mod remove_redundant_tags;
