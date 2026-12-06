@@ -649,6 +649,146 @@ fn indentation(node: &Node<'_>) -> String {
     indent.to_string()
 }
 
+/// One rendered attribute argument.
+#[derive(Debug, Clone)]
+pub struct Argument {
+    /// The named-argument name, empty for a positional one.
+    pub name: String,
+    pub value: Value,
+}
+
+/// Turns the annotation items into arguments: a string key names the argument.
+pub fn arguments(items: &[Item]) -> std::vec::Vec<Argument> {
+    items
+        .iter()
+        .map(|item| Argument {
+            name: item.key_name().unwrap_or_default().to_string(),
+            value: item.value.clone(),
+        })
+        .collect()
+}
+
+/// Prints annotation values as PHP expressions.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Renderer {
+    /// Allows `new Foo(...)` for a nested annotation (PHP 8.1+).
+    pub nested_attributes: bool,
+}
+
+impl Renderer {
+    /// Prints a value; at the top level a numeric string becomes a number, as
+    /// Rector does.
+    pub fn expression(&self, value: &Value, top_level: bool) -> Option<String> {
+        match value.kind {
+            Kind::String => {
+                if top_level && let Some(number) = numeric_string(&value.text) {
+                    return Some(number);
+                }
+                Some(string_literal(&value.text, top_level))
+            }
+            Kind::Integer => value.text.parse::<i64>().ok().map(|number| number.to_string()),
+            // Rector reads a bare float as a string
+            Kind::Float => self.expression(&Value::new(Kind::String, &value.text), top_level),
+            Kind::Bool => Some(value.text.clone()),
+            Kind::Null => Some("null".to_string()),
+            Kind::Identifier => match class_constant(&value.text) {
+                Some(expression) => Some(expression),
+                None => self.expression(&Value::new(Kind::String, &value.text), top_level),
+            },
+            Kind::Array => {
+                let mut parts = std::vec::Vec::with_capacity(value.items.len());
+                for item in &value.items {
+                    let mut printed = self.expression(&item.value, false)?;
+                    if let Some(key) = &item.key {
+                        printed = format!("{} => {printed}", self.key(key)?);
+                    }
+                    parts.push(printed);
+                }
+                Some(format!("[{}]", parts.join(", ")))
+            }
+            Kind::Nested => {
+                if !self.nested_attributes {
+                    return None;
+                }
+                let annotation = value.annotation.as_ref()?;
+                let printed = self.arguments(&arguments(&annotation.items), false)?;
+                Some(format!("new {}({printed})", annotation.name))
+            }
+        }
+    }
+
+    fn key(&self, key: &Value) -> Option<String> {
+        match key.kind {
+            Kind::String => Some(single_quoted(&key.text)),
+            Kind::Identifier => Some(class_constant(&key.text).unwrap_or_else(|| single_quoted(&key.text))),
+            Kind::Integer => self.expression(key, false),
+            _ => None,
+        }
+    }
+
+    /// Prints `Name` or `Name(arguments)`.
+    pub fn attribute(&self, name: &str, arguments: &[Argument]) -> Option<String> {
+        if arguments.is_empty() {
+            return Some(name.to_string());
+        }
+        Some(format!("{name}({})", self.arguments(arguments, true)?))
+    }
+
+    fn arguments(&self, arguments: &[Argument], top_level: bool) -> Option<String> {
+        let mut parts = std::vec::Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            let printed = self.expression(&argument.value, top_level)?;
+            if argument.name.is_empty() {
+                parts.push(printed);
+            } else {
+                parts.push(format!("{}: {printed}", argument.name));
+            }
+        }
+        Some(parts.join(", "))
+    }
+}
+
+/// Prints `Foo::BAR` from a bare word naming a class constant.
+fn class_constant(word: &str) -> Option<String> {
+    let (class, constant) = word.split_once("::")?;
+    let segments = class.strip_prefix('\\').unwrap_or(class);
+    if class.is_empty() || !segments.split('\\').all(is_plain_name) || !is_plain_name(constant) {
+        return None;
+    }
+    Some(word.to_string())
+}
+
+/// Whether a word matches `[A-Za-z_][A-Za-z0-9_]*`.
+fn is_plain_name(word: &str) -> bool {
+    let mut bytes = word.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+/// Prints a numeric string as the int or float PHP casts it to.
+fn numeric_string(text: &str) -> Option<String> {
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let valid = match fraction {
+        None => !whole.is_empty() && digits(whole),
+        Some(fraction) => digits(whole) && digits(fraction) && (!whole.is_empty() || !fraction.is_empty()),
+    };
+    if !valid {
+        return None;
+    }
+    let number: f64 = text.parse().ok()?;
+    if number == (number as i64) as f64 {
+        return Some((number as i64).to_string());
+    }
+    Some(number.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

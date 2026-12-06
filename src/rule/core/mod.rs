@@ -135,6 +135,7 @@ pub mod narrow_bool_return_tag;
 pub mod narrow_nullable_return_type;
 pub mod narrow_object_return_type;
 pub mod native_bool_arg_to_bool;
+pub mod nested_annotation_to_attribute;
 pub mod new_array_item_concat_assign_to_assign;
 pub mod new_method_call_without_parentheses;
 pub mod new_static_to_new_self;
