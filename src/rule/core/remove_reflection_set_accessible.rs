@@ -1,0 +1,506 @@
+//! Drops `$reflection->setAccessible(...)` statements, a no-op since PHP 8.1
+//! on ReflectionProperty and ReflectionMethod. The receiver must be a local
+//! variable provably holding one of the two: a parameter typed with it, or a
+//! variable whose every assignment in the function is
+//! `new ReflectionProperty(...)` or `new ReflectionMethod(...)`.
+
+use std::collections::HashSet;
+
+use php_parser::ast::Node;
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodewalk::{comment_text, inspect, remove_statements, rewrite_statements};
+use crate::rule::internal::sideeffect;
+use crate::rule::internal::variablescope::{count_variable, has_hidden_access};
+
+/// The classes whose setAccessible() does nothing on 8.1+.
+const REFLECTION_CLASSES: &[&str] = &["reflectionproperty", "reflectionmethod"];
+
+/// Removes setAccessible() calls on ReflectionProperty and ReflectionMethod.
+#[derive(Default)]
+pub struct RemoveReflectionSetAccessible {
+    php_version: Option<Version>,
+}
+
+impl RemoveReflectionSetAccessible {
+    pub fn new(php_version: Option<Version>) -> Self {
+        RemoveReflectionSetAccessible { php_version }
+    }
+}
+
+impl Rule for RemoveReflectionSetAccessible {
+    fn name(&self) -> &'static str {
+        "remove-reflection-set-accessible"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 1)))
+        {
+            return;
+        }
+
+        let mut removed = HashSet::new();
+        inspect(root, &mut |node| {
+            match node {
+                Node::StmtFunction(function) => collect(slice(&function.params), slice(&function.stmts), &mut removed),
+                Node::StmtClassMethod(method) => {
+                    if let Some(Node::StmtStmtList(body)) = &method.stmt {
+                        collect(slice(&method.params), slice(&body.stmts), &mut removed);
+                    }
+                }
+                Node::ExprClosure(closure) => collect(slice(&closure.params), slice(&closure.stmts), &mut removed),
+                _ => {}
+            }
+            true
+        });
+        if removed.is_empty() {
+            return;
+        }
+
+        let arena = context.arena;
+        rewrite_statements(root, &mut |statements| {
+            remove_statements(arena, statements, &mut |statement| {
+                removed.contains(&address(statement))
+            });
+        });
+    }
+}
+
+/// Marks the removable setAccessible() statements of one function body.
+fn collect(params: &[Node<'_>], statements: &[Node<'_>], removed: &mut HashSet<usize>) {
+    if statements.iter().any(has_hidden_access) {
+        return;
+    }
+    for statement in own_statements(statements) {
+        let Some(name) = set_accessible_call(statement) else {
+            continue;
+        };
+        if typed_parameter(params, name)
+            || (!is_parameter(params, name) && only_holds_reflection(statements, name, statement))
+        {
+            removed.insert(address(statement));
+        }
+    }
+}
+
+/// The expression statements of a body, leaving out those of nested
+/// functions, closures and classes, which form their own scopes.
+fn own_statements<'t, 'a>(statements: &'t [Node<'a>]) -> Vec<&'t Node<'a>> {
+    let mut found = Vec::new();
+    for statement in statements {
+        inspect(statement, &mut |node| match node {
+            Node::StmtFunction(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => false,
+            Node::StmtExpression(_) => {
+                found.push(node);
+                false
+            }
+            _ => true,
+        });
+    }
+    found
+}
+
+/// Matches `$name->setAccessible(<pure argument>);` carrying no comment, and
+/// returns the variable name, `$` included.
+fn set_accessible_call<'a>(statement: &Node<'a>) -> Option<&'a str> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let Some(Node::ExprMethodCall(call)) = &expression.expr else {
+        return None;
+    };
+    let [Node::Argument(argument)] = call.args.as_deref().unwrap_or_default() else {
+        return None;
+    };
+    let Some(Node::Identifier(method)) = &call.method else {
+        return None;
+    };
+    if !text(method.value).eq_ignore_ascii_case("setAccessible") {
+        return None;
+    }
+    if argument.variadic_tkn.is_some() || !sideeffect::pure(argument.expr.as_ref()) {
+        return None;
+    }
+    let name = plain_variable_name(call.var.as_ref())?;
+    if name == "$this" || !comment_text(statement).is_empty() {
+        return None;
+    }
+    Some(name)
+}
+
+/// Whether the variable is a parameter declared with a plain
+/// ReflectionProperty or ReflectionMethod type.
+fn typed_parameter(params: &[Node<'_>], name: &str) -> bool {
+    for parameter in params {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if plain_variable_name(parameter.var.as_ref()) != Some(name) {
+            continue;
+        }
+        if parameter.default_value.is_some() || parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+            return false;
+        }
+        return is_reflection_class(parameter.r#type.as_ref());
+    }
+    false
+}
+
+/// Whether every mention of the variable in the body is an assignment of
+/// `new ReflectionProperty|ReflectionMethod(...)` or a member access on it,
+/// and one such assignment is a top-level statement written before the call.
+fn only_holds_reflection(statements: &[Node<'_>], name: &str, call: &Node<'_>) -> bool {
+    let mut assigned_before = false;
+    for statement in statements {
+        if contains(statement, call) {
+            break;
+        }
+        if let Node::StmtExpression(expression) = statement
+            && let Some(Node::ExprAssign(assign)) = &expression.expr
+            && variable_named(assign.var.as_ref(), name)
+            && is_reflection_new(assign.expr.as_ref())
+        {
+            assigned_before = true;
+            break;
+        }
+    }
+    if !assigned_before {
+        return false;
+    }
+
+    let mut safe_mentions = 0;
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            match node {
+                Node::StmtFunction(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => {
+                    return false;
+                }
+                Node::ExprAssign(assign) => {
+                    if variable_named(assign.var.as_ref(), name) && is_reflection_new(assign.expr.as_ref()) {
+                        safe_mentions += 1;
+                    }
+                }
+                Node::ExprMethodCall(typed) if variable_named(typed.var.as_ref(), name) => safe_mentions += 1,
+                Node::ExprNullsafeMethodCall(typed) if variable_named(typed.var.as_ref(), name) => safe_mentions += 1,
+                Node::ExprPropertyFetch(typed) if variable_named(typed.var.as_ref(), name) => safe_mentions += 1,
+                Node::ExprNullsafePropertyFetch(typed) if variable_named(typed.var.as_ref(), name) => {
+                    safe_mentions += 1
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+    let mentions: usize = statements.iter().map(|statement| count_variable(statement, name)).sum();
+    safe_mentions == mentions
+}
+
+/// Whether a statement is or encloses the given node.
+fn contains(statement: &Node<'_>, target: &Node<'_>) -> bool {
+    let target = address(target);
+    let mut found = false;
+    inspect(statement, &mut |node| {
+        if address(node) == target {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+/// Whether the function declares a parameter of that name.
+fn is_parameter(params: &[Node<'_>], name: &str) -> bool {
+    params.iter().any(
+        |parameter| matches!(parameter, Node::Parameter(parameter) if variable_named(parameter.var.as_ref(), name)),
+    )
+}
+
+fn is_reflection_new(expr: Option<&Node<'_>>) -> bool {
+    matches!(expr, Some(Node::ExprNew(new)) if is_reflection_class(new.class.as_ref()))
+}
+
+/// Whether a name node resolves to ReflectionProperty or ReflectionMethod in
+/// the global namespace.
+fn is_reflection_class(name: Option<&Node<'_>>) -> bool {
+    let Some(name @ (Node::Name(_) | Node::NameFullyQualified(_))) = name else {
+        return false;
+    };
+    let Some(resolved) = resolved_name(name) else {
+        return false;
+    };
+    REFLECTION_CLASSES.contains(&resolved.strip_prefix('\\').unwrap_or(resolved).to_lowercase().as_str())
+}
+
+fn variable_named(node: Option<&Node<'_>>, name: &str) -> bool {
+    plain_variable_name(node) == Some(name)
+}
+
+/// The name of a plain variable, `$` included.
+fn plain_variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
+    let Some(Node::ExprVariable(variable)) = node else {
+        return None;
+    };
+    identifier_name(variable.name.as_ref())
+}
+
+fn slice<'t, 'a>(nodes: &'t Option<php_parser::ast::Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
+    nodes.as_deref().unwrap_or_default()
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::version::Version;
+
+    use super::RemoveReflectionSetAccessible;
+    use crate::testing::assert_rule;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&RemoveReflectionSetAccessible::new(None), source, expected);
+    }
+
+    #[test]
+    fn removes_calls_on_imported_reflection_objects() {
+        check(
+            "<?php
+namespace App;
+
+use ReflectionMethod;
+use ReflectionProperty;
+
+final class Fixture
+{
+    public function run(): void
+    {
+        $reflectionProperty = new ReflectionProperty($this, 'privateProperty');
+        $reflectionProperty->setAccessible(true);
+        $value = $reflectionProperty->getValue($this);
+
+        $reflectionMethod = new ReflectionMethod($this, 'privateMethod');
+        $reflectionMethod->setAccessible(false);
+        $reflectionMethod->invoke($this);
+    }
+}",
+            "<?php
+namespace App;
+
+use ReflectionMethod;
+use ReflectionProperty;
+
+final class Fixture
+{
+    public function run(): void
+    {
+        $reflectionProperty = new ReflectionProperty($this, 'privateProperty');
+        $value = $reflectionProperty->getValue($this);
+
+        $reflectionMethod = new ReflectionMethod($this, 'privateMethod');
+        $reflectionMethod->invoke($this);
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn removes_a_call_on_a_fully_qualified_reflection_object() {
+        check(
+            "<?php
+namespace App;
+function run($object) {
+    $property = new \\ReflectionProperty($object, 'name');
+    $property->setAccessible(true);
+    return $property->getValue($object);
+}",
+            "<?php
+namespace App;
+function run($object) {
+    $property = new \\ReflectionProperty($object, 'name');
+    return $property->getValue($object);
+}",
+        );
+    }
+
+    #[test]
+    fn removes_a_call_nested_after_the_assignment() {
+        check(
+            "<?php
+function run($object, $open) {
+    $property = new ReflectionProperty($object, 'name');
+    if ($open) {
+        $property->setAccessible(true);
+    }
+}",
+            "<?php
+function run($object, $open) {
+    $property = new ReflectionProperty($object, 'name');
+    if ($open) {
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn removes_a_call_on_a_typed_parameter() {
+        check(
+            "<?php
+function read(ReflectionProperty $property, $object) {
+    $property->setAccessible(true);
+    return $property->getValue($object);
+}",
+            "<?php
+function read(ReflectionProperty $property, $object) {
+    return $property->getValue($object);
+}",
+        );
+    }
+
+    #[test]
+    fn removes_a_call_inside_a_closure() {
+        check(
+            "<?php
+$read = function ($object) {
+    $property = new ReflectionProperty($object, 'name');
+    $property->setAccessible(true);
+    return $property->getValue($object);
+};",
+            "<?php
+$read = function ($object) {
+    $property = new ReflectionProperty($object, 'name');
+    return $property->getValue($object);
+};",
+        );
+    }
+
+    #[test]
+    fn leaves_an_unresolved_namespaced_class_untouched() {
+        let source = "<?php
+namespace App;
+function run($object) {
+    $property = new ReflectionProperty($object, 'name');
+    $property->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_an_object_of_unknown_type_untouched() {
+        let source = "<?php
+function run($class) {
+    $property = $class->getProperty('name');
+    $property->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_reassigned_variable_untouched() {
+        let source = "<?php
+function run($object, $other) {
+    $property = new ReflectionProperty($object, 'name');
+    $property = $other;
+    $property->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_call_before_the_assignment_untouched() {
+        let source = "<?php
+function run($object) {
+    $property->setAccessible(true);
+    $property = new ReflectionProperty($object, 'name');
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_an_untyped_parameter_untouched() {
+        let source = "<?php
+function run($property, $object) {
+    if ($object) {
+        $property = new ReflectionProperty($object, 'name');
+    }
+    $property->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_nullable_parameter_untouched() {
+        let source = "<?php
+function run(?ReflectionProperty $property) {
+    $property->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_variable_passed_elsewhere_untouched() {
+        let source = "<?php
+function run($object) {
+    $property = new ReflectionProperty($object, 'name');
+    $property->setAccessible(true);
+    change($property);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_call_with_an_impure_argument_untouched() {
+        let source = "<?php
+function run($object) {
+    $property = new ReflectionProperty($object, 'name');
+    $property->setAccessible(decide());
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_commented_call_untouched() {
+        let source = "<?php
+function run($object) {
+    $property = new ReflectionProperty($object, 'name');
+    // needed before 8.1
+    $property->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_call_on_a_new_expression_untouched() {
+        let source = "<?php
+function run($object) {
+    (new ReflectionMethod($object, 'name'))->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_variable_variable_scope_untouched() {
+        let source = "<?php
+function run($object, $name) {
+    $property = new ReflectionProperty($object, 'name');
+    $$name = 1;
+    $property->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_old_version() {
+        let source = "<?php\nfunction read(ReflectionProperty $property) {\n    $property->setAccessible(true);\n}";
+        assert_rule(
+            &RemoveReflectionSetAccessible::new(Some(Version::new(8, 0))),
+            source,
+            source,
+        );
+    }
+}
