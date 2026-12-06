@@ -1,7 +1,7 @@
 //! Named groups of rules, mirroring reco's sets. Rules run in the order listed.
 
 use crate::rector::Rule;
-use crate::registry::{ProjectData, phpunit_rules, return_type_rules};
+use crate::registry::{ProjectData, dead_code_rules, phpunit_rules, return_type_rules};
 
 /// Stricter assertions, attributes over annotations.
 const PHPUNIT: &[&str] = &[
@@ -140,11 +140,76 @@ const RETURN_TYPE: &[&str] = &[
     "add-method-strict-numeric-return-type",
 ];
 
+/// Unused code, dead branches and no-op statements.
+const DEAD_CODE: &[&str] = &[
+    "remove-unused-method-call-args",
+    "remove-unused-imports",
+    "inline-property-fetch-variable",
+    "remove-dead-initial-assign",
+    "remove-unused-foreach-key",
+    "remove-self-assign",
+    "remove-unused-private-method",
+    "remove-unused-private-class-constant",
+    "remove-unused-private-property",
+    "remove-empty-class-method",
+    "remove-construct-return-value",
+    "remove-dead-loop",
+    "remove-dead-if-block",
+    "remove-unused-private-method-param",
+    "remove-tests-overridden-private-method-param",
+    "remove-unused-public-method-param",
+    "remove-unused-promoted-property",
+    "remove-unused-variable-assign",
+    "remove-unused-closure-use",
+    "remove-duplicated-array-key",
+    "simplify-if-else-with-same-content",
+    "remove-null-property-initialization",
+    "remove-dead-statement",
+    "remove-dead-try-catch",
+    "remove-and-true",
+    "direct-return",
+    "remove-unreachable-statement",
+    "remove-dead-continue",
+    "remove-duplicated-case-in-switch",
+    "remove-double-assign",
+    "remove-null-arg-on-null-default-param",
+    "remove-parent-call-without-parent",
+    "remove-unused-constructor-param",
+    "remove-unused-non-empty-array-before-foreach",
+    "remove-dead-condition-above-return",
+    "remove-next-same-value-condition",
+    "remove-overridden-assign-before-if-else",
+    "remove-concat-autocast",
+    "remove-useless-ternary",
+    "ternary-to-boolean-and",
+    "remove-dead-zero-and-one-operation",
+    "replace-block-to-its-stmts",
+    "remove-php-version-check",
+    "remove-condition-exact-return",
+    "remove-recasting",
+    "reduce-always-false-if-or",
+    "remove-always-true-if-condition",
+    "remove-double-self-assign",
+    "remove-dead-instance-of",
+    "remove-typed-property-dead-instance-of",
+    "remove-default-value-from-assigned-property",
+    "remove-useless-assign-from-property-promotion",
+    "remove-argument-from-default-parent-call",
+    "remove-parent-delegating-class-method",
+    "remove-dead-catch",
+    "remove-null-named-arg-on-null-default-param",
+    "remove-redundant-type-check",
+    "remove-filter-var-on-exact-type",
+    "remove-dead-instance-of-assert",
+    "remove-refactor-duplicated-node-instance-check",
+];
+
 pub const SETS: &[(&str, &[&str])] = &[
     ("phpunit", PHPUNIT),
     ("phpunit-upgrade", PHPUNIT_UPGRADE),
     ("phpunit-style", PHPUNIT_STYLE),
     ("return-type", RETURN_TYPE),
+    ("dead-code", DEAD_CODE),
 ];
 
 /// The rules of the named sets in set order, then the single rules in the given order, each rule once.
@@ -152,6 +217,7 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
     let mut available: Vec<Option<Box<dyn Rule>>> = phpunit_rules(data)
         .into_iter()
         .chain(return_type_rules(data))
+        .chain(dead_code_rules(data))
         .map(Some)
         .collect();
     let mut rules = Vec::new();
@@ -193,6 +259,7 @@ mod tests {
         let all: Vec<_> = phpunit_rules(&data)
             .into_iter()
             .chain(return_type_rules(&data))
+            .chain(dead_code_rules(&data))
             .collect();
         let registered: Vec<&str> = all.iter().map(|rule| rule.name()).collect();
         for (set_name, rule_names) in SETS {
