@@ -111,8 +111,40 @@ fn collect_writes(
     array_methods: Option<&ArrayMethods>,
     array_call: ArrayCall<'_>,
 ) -> WriteFacts {
+    collect_writes_with(statements, array_methods, array_call, false)
+}
+
+/// Built-ins that read an argument but never write it.
+const BY_VALUE_FUNCTIONS: [&str; 7] = [
+    "count",
+    "sizeof",
+    "in_array",
+    "is_array",
+    "implode",
+    "array_key_exists",
+    "key_exists",
+];
+
+/// [`collect_writes`], where reading_by_value makes passing a variable to a
+/// built-in that only reads it, like count(), no write.
+fn collect_writes_with(
+    statements: &[Node<'_>],
+    array_methods: Option<&ArrayMethods>,
+    array_call: ArrayCall<'_>,
+    reading_by_value: bool,
+) -> WriteFacts {
     let mut facts = WriteFacts::default();
+    let mut read_arguments = HashSet::new();
     let mut visit = |node: &Node<'_>| match node {
+        Node::ExprFunctionCall(call) if reading_by_value => {
+            if super::funccall::single_name_part(call.function.as_ref())
+                .is_some_and(|part| BY_VALUE_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str()))
+            {
+                for argument in call.args.iter().flatten() {
+                    read_arguments.insert(std::ptr::from_ref(argument.attributes()) as usize);
+                }
+            }
+        }
         Node::ExprAssign(node) => {
             let Some(Node::ExprVariable(variable)) = &node.var else {
                 facts.mark_destructured(node.var.as_ref());
@@ -135,7 +167,13 @@ fn collect_writes(
                 facts.other_write.insert(name.to_string());
             }
         }
-        Node::Argument(node) => facts.mark_written(node.expr.as_ref()),
+        Node::Argument(argument) => {
+            if !read_arguments.contains(&(std::ptr::from_ref(&argument.attributes) as usize))
+                || argument.variadic_tkn.is_some()
+            {
+                facts.mark_written(argument.expr.as_ref());
+            }
+        }
         Node::ExprAssignReference(node) => {
             facts.mark_written(node.var.as_ref());
             facts.mark_written(node.expr.as_ref());
@@ -666,4 +704,78 @@ fn address(assign: &ExprAssign<'_>) -> usize {
 pub fn writes(body: &Node<'_>, name: &str) -> (bool, bool) {
     let facts = collect_writes(std::slice::from_ref(body), None, None);
     (facts.array_assigned.contains(name), facts.other_write.contains(name))
+}
+
+/// The variable reads where the variable surely holds an array, by address:
+/// first assigned an array literal by a top-level statement of its function
+/// body, never written any other way, and read by a later top-level statement.
+/// Superglobals are never counted.
+pub fn defined_reads(root: &Node<'_>) -> HashSet<usize> {
+    let mut reads = HashSet::new();
+    super::nodewalk::inspect(root, &mut |node| {
+        match node {
+            Node::StmtFunction(function) => collect_defined_reads(function.stmts.as_deref(), &mut reads),
+            Node::StmtClassMethod(method) => {
+                if let Some(Node::StmtStmtList(body)) = &method.stmt {
+                    collect_defined_reads(body.stmts.as_deref(), &mut reads);
+                }
+            }
+            Node::ExprClosure(closure) => collect_defined_reads(closure.stmts.as_deref(), &mut reads),
+            _ => {}
+        }
+        true
+    });
+    reads
+}
+
+fn collect_defined_reads(statements: Option<&[Node<'_>]>, reads: &mut HashSet<usize>) {
+    let statements = statements.unwrap_or_default();
+    if statements.iter().any(super::variablescope::has_hidden_access) {
+        return;
+    }
+    let writes = collect_writes_with(statements, None, None, true);
+    let mut defined = HashSet::new();
+    let mut mentioned = HashSet::new();
+    for statement in statements {
+        let name = array_literal_assignment(statement).filter(|name| {
+            !mentioned.contains(*name) && writes.array_assigned.contains(*name) && !writes.other_write.contains(*name)
+        });
+        super::nodewalk::inspect(statement, &mut |node| match node {
+            Node::StmtFunction(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => false,
+            Node::ExprVariable(variable) => {
+                if let Some(read_name) = identifier_name(variable.name.as_ref()) {
+                    if defined.contains(read_name) {
+                        reads.insert(std::ptr::from_ref(node.attributes()) as usize);
+                    }
+                    mentioned.insert(read_name.to_string());
+                }
+                true
+            }
+            _ => true,
+        });
+        // a literal naming the variable itself reads it before it is defined
+        if let Some(name) = name
+            && super::variablescope::count_variable(statement, name) == 1
+        {
+            defined.insert(name.to_string());
+        }
+    }
+}
+
+/// The variable of a `$name = [...];` statement.
+fn array_literal_assignment<'a>(statement: &Node<'a>) -> Option<&'a str> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(assign)) = &expression.expr else {
+        return None;
+    };
+    if !matches!(assign.expr, Some(Node::ExprArray(_))) {
+        return None;
+    }
+    let Some(Node::ExprVariable(variable)) = &assign.var else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    (!name.is_empty() && !name.starts_with("$_") && name != "$GLOBALS" && name != "$this").then_some(name)
 }
