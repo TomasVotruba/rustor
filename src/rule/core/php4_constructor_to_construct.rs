@@ -108,10 +108,9 @@ fn rename_constructor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, class_reg
     let Some(statements) = class.stmts.as_mut() else {
         return;
     };
-    let Some(index) = statements
-        .iter()
-        .position(|statement| matches!(statement, Node::StmtClassMethod(method) if is_php4_constructor(method, class_name)))
-    else {
+    let Some(index) = statements.iter().position(
+        |statement| matches!(statement, Node::StmtClassMethod(method) if is_php4_constructor(method, class_name)),
+    ) else {
         return;
     };
 
@@ -149,7 +148,9 @@ fn rename_constructor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, class_reg
     }
     if removed {
         let removed_address = address(&statements[index]);
-        remove_statements(arena, statements, &mut |statement| address(statement) == removed_address);
+        remove_statements(arena, statements, &mut |statement| {
+            address(statement) == removed_address
+        });
     }
 }
 
@@ -434,7 +435,11 @@ mod tests {
     #[test]
     fn skips_below_php70() {
         let source = "<?php class Registry { public function Registry() {} }";
-        assert_rule(&Php4ConstructorToConstruct::new(Some(Version::new(5, 6))), source, source);
+        assert_rule(
+            &Php4ConstructorToConstruct::new(Some(Version::new(5, 6))),
+            source,
+            source,
+        );
     }
 
     #[test]

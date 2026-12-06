@@ -39,7 +39,10 @@ impl Rule for RemoveUnusedVariableInCatch {
             return;
         }
         inspect_mut(root, &mut |node| {
-            if matches!(node, Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_)) {
+            if matches!(
+                node,
+                Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_)
+            ) {
                 process_scope(node);
             }
             true
@@ -95,12 +98,10 @@ fn removable_catches(scope: &Node<'_>) -> HashSet<usize> {
                     catches.push((&**catch as *const StmtCatch<'_> as usize, name, variable));
                 }
             }
-            Node::ExprVariable(variable) => {
-                if !caught_vars.contains(&(node as *const Node<'_> as usize)) {
-                    match identifier_name(variable.name.as_ref()) {
-                        Some(name) => *read_count.entry(name).or_default() += 1,
-                        None => dynamic_access = true,
-                    }
+            Node::ExprVariable(variable) if !caught_vars.contains(&(node as *const Node<'_> as usize)) => {
+                match identifier_name(variable.name.as_ref()) {
+                    Some(name) => *read_count.entry(name).or_default() += 1,
+                    None => dynamic_access = true,
                 }
             }
             _ => {}
@@ -210,6 +211,10 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = "<?php function run() { try { work(); } catch (E $exception) {} }";
-        assert_rule(&RemoveUnusedVariableInCatch::new(Some(Version::new(7, 4))), source, source);
+        assert_rule(
+            &RemoveUnusedVariableInCatch::new(Some(Version::new(7, 4))),
+            source,
+            source,
+        );
     }
 }

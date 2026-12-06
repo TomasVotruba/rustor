@@ -57,10 +57,7 @@ fn is_useless(ternary: &ExprTernary<'_>, resolver: &Resolver<'_, '_>) -> bool {
         return false;
     }
     let kind = resolver.kind(condition);
-    if kind == Kind::Bool
-        && ternary.if_true.as_ref().is_some_and(boolexpr::is_true)
-        && boolexpr::is_false(if_false)
-    {
+    if kind == Kind::Bool && ternary.if_true.as_ref().is_some_and(boolexpr::is_true) && boolexpr::is_false(if_false) {
         return true;
     }
     if let Some(if_true) = ternary.if_true.as_ref() {
@@ -83,8 +80,14 @@ fn is_useless(ternary: &ExprTernary<'_>, resolver: &Resolver<'_, '_>) -> bool {
 fn has_comment(ternary: &ExprTernary<'_>) -> bool {
     !token_comments(ternary.question_tkn).is_empty()
         || !token_comments(ternary.colon_tkn).is_empty()
-        || ternary.if_true.as_ref().is_some_and(|if_true| !comment_text(if_true).is_empty())
-        || ternary.if_false.as_ref().is_some_and(|if_false| !comment_text(if_false).is_empty())
+        || ternary
+            .if_true
+            .as_ref()
+            .is_some_and(|if_true| !comment_text(if_true).is_empty())
+        || ternary
+            .if_false
+            .as_ref()
+            .is_some_and(|if_false| !comment_text(if_false).is_empty())
 }
 
 #[cfg(test)]

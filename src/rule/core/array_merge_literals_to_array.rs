@@ -165,7 +165,11 @@ mod tests {
 
     #[test]
     fn merges_list_literals() {
-        assert_rule(&rule(), "<?php\nreturn array_merge([$value], [$value2]);", "<?php\nreturn [$value, $value2];");
+        assert_rule(
+            &rule(),
+            "<?php\nreturn array_merge([$value], [$value2]);",
+            "<?php\nreturn [$value, $value2];",
+        );
     }
 
     #[test]
@@ -188,7 +192,11 @@ mod tests {
 
     #[test]
     fn merges_long_array_syntax() {
-        assert_rule(&rule(), "<?php\n$values = \\array_merge(array(1), array(2));", "<?php\n$values = [1, 2];");
+        assert_rule(
+            &rule(),
+            "<?php\n$values = \\array_merge(array(1), array(2));",
+            "<?php\n$values = [1, 2];",
+        );
     }
 
     #[test]

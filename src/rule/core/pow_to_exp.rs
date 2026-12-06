@@ -91,7 +91,11 @@ fn as_pow<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
 fn is_convertible(call: &ExprFunctionCall<'_>) -> bool {
     if has_comment(call.open_parenthesis_tkn)
         || has_comment(call.close_parenthesis_tkn)
-        || call.separator_tkns.iter().flatten().any(|separator| has_comment(Some(separator)))
+        || call
+            .separator_tkns
+            .iter()
+            .flatten()
+            .any(|separator| has_comment(Some(separator)))
     {
         return false;
     }
@@ -112,10 +116,15 @@ fn is_convertible(call: &ExprFunctionCall<'_>) -> bool {
 /// Builds `base ** exponent` from a convertible `pow()` call, converting a
 /// `pow()` passed straight as an argument first.
 fn build_pow<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) -> Node<'a> {
-    let mut operands = call.args.take().into_iter().flatten().filter_map(|argument| match argument {
-        Node::Argument(argument) => argument.expr.take(),
-        _ => None,
-    });
+    let mut operands = call
+        .args
+        .take()
+        .into_iter()
+        .flatten()
+        .filter_map(|argument| match argument {
+            Node::Argument(argument) => argument.expr.take(),
+            _ => None,
+        });
     let base = operands.next().map(|expr| operand(arena, expr));
     let exponent = operands.next().map(|expr| operand(arena, expr));
     let base = base.map(|base| {
@@ -266,7 +275,10 @@ mod tests {
 
     #[test]
     fn wraps_an_assignment_and_a_ternary() {
-        check("<?php echo pow($a = 4, $b ? 3 : 4);", "<?php echo ($a = 4) ** ($b ? 3 : 4);");
+        check(
+            "<?php echo pow($a = 4, $b ? 3 : 4);",
+            "<?php echo ($a = 4) ** ($b ? 3 : 4);",
+        );
     }
 
     #[test]
