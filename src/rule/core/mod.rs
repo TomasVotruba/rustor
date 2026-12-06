@@ -102,6 +102,7 @@ pub mod colon_after_switch_case;
 pub mod combine_host_port_ldap_uri;
 pub mod combined_assign;
 pub mod common_not_equal;
+pub mod compact_to_variables;
 pub mod complete_missing_if_else_bracket;
 pub mod consistent_implode;
 pub mod constant_to_dynamic_class_const_fetch;
