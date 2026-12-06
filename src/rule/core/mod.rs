@@ -110,6 +110,7 @@ pub mod filesystem_iterator_skip_dots;
 pub mod filter_var_to_add_slashes;
 pub mod final_private_to_private;
 pub mod finalize_test_case_class;
+pub mod fix_class_case_sensitivity_var_docblock;
 pub mod flip_negated_ternary_instanceof;
 pub mod get_called_class_to_self_class;
 pub mod get_called_class_to_static_class;
