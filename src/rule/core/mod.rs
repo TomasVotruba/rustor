@@ -175,6 +175,7 @@ pub mod if_isset_to_coalescing;
 pub mod if_to_null_coalescing_assign;
 pub mod inline_array_return_assign;
 pub mod inline_constructor_default_to_property;
+pub mod inline_is_a_instance_of;
 pub mod inline_property_fetch_variable;
 pub mod json_validate;
 pub mod list_each_to_key_current;
