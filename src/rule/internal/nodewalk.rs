@@ -127,6 +127,40 @@ pub fn indentation(node: &Node<'_>) -> String {
     String::from_utf8_lossy(indent).into_owned()
 }
 
+/// The indentation of the line each of the starts tokens opens on, keyed by token address. It reads
+/// the tokens of root in print order, so it holds after earlier rules moved or removed lines, unlike
+/// positions from the parse.
+pub fn line_indentations<'a>(
+    root: &Node<'a>,
+    starts: &std::collections::HashSet<*const Token<'a>>,
+) -> std::collections::HashMap<*const Token<'a>, String> {
+    let mut indentations = std::collections::HashMap::new();
+    let mut line = std::vec::Vec::new();
+    for_each_token(root, &mut |carrier| {
+        for trivia in carrier.free_floating.unwrap_or_default() {
+            line_tail(&mut line, trivia.bytes());
+        }
+        let address: *const Token<'a> = carrier;
+        if starts.contains(&address) {
+            let width = line.iter().take_while(|&&byte| byte == b' ' || byte == b'\t').count();
+            indentations.insert(address, String::from_utf8_lossy(&line[..width]).into_owned());
+        }
+        line_tail(&mut line, carrier.bytes());
+    });
+    indentations
+}
+
+/// Appends text to the current line, starting over after a line break.
+fn line_tail(line: &mut std::vec::Vec<u8>, text: &[u8]) {
+    match text.iter().rposition(|&byte| byte == b'\n') {
+        Some(newline) => {
+            line.clear();
+            line.extend_from_slice(&text[newline + 1..]);
+        }
+        None => line.extend_from_slice(text),
+    }
+}
+
 /// Moves every line of a subtree that starts with from_indent to start with
 /// to_indent instead. Only the trivia between tokens is touched, not the text
 /// of a multi-line string.
