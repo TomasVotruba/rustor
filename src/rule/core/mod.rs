@@ -91,6 +91,7 @@ pub mod array_merge_literals_to_array;
 pub mod array_long_to_short;
 pub mod backticks_to_shell_exec;
 pub mod break_not_in_loop_or_switch_to_return;
+pub mod call_user_method_to_call_user_func;
 pub mod change_array_push_to_array_assign;
 pub mod class_string_to_class_constant;
 pub mod colon_after_switch_case;
