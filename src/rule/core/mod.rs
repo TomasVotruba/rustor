@@ -140,6 +140,7 @@ pub mod remove_dead_zero_and_one_operation;
 pub mod remove_default_value_from_assigned_property;
 pub mod remove_double_assign;
 pub mod remove_double_self_assign;
+pub mod remove_duplicated_array_key;
 pub mod remove_duplicated_case_in_switch;
 pub mod remove_final_from_const;
 pub mod remove_null_property_initialization;
