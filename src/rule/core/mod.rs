@@ -166,6 +166,8 @@ pub mod if_to_null_coalescing_assign;
 pub mod inline_array_return_assign;
 pub mod inline_constructor_default_to_property;
 pub mod inline_property_fetch_variable;
+pub mod is_countable;
+pub mod is_iterable;
 pub mod json_validate;
 pub mod list_each_to_key_current;
 pub mod list_long_to_short;
