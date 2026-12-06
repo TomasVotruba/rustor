@@ -32,6 +32,7 @@ pub mod methodvoid;
 pub mod mock;
 pub mod mockpropertyvar;
 pub mod narrowreturn;
+pub mod nativeclass;
 pub mod nativefunction;
 pub mod nativetype;
 pub mod nodeutil;
