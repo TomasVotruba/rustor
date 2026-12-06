@@ -1,5 +1,6 @@
 //! Ports of the Rector core rules.
 
+pub mod add_data_provider_iterator_return_type;
 pub mod add_doctrine_repository_return_type;
 pub mod add_foreach_var_tag_variable_name;
 pub mod add_method_fluent_return_type;
