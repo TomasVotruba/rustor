@@ -108,6 +108,7 @@ pub mod compact_to_variables;
 pub mod complete_missing_if_else_bracket;
 pub mod consistent_implode;
 pub mod constant_to_dynamic_class_const_fetch;
+pub mod constructor_property_promotion;
 pub mod constructor_readonly_assign_to_default;
 pub mod continue_to_break_in_switch;
 pub mod convert_static_to_self;
