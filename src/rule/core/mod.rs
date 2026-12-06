@@ -79,6 +79,7 @@ pub mod add_public_method_void_return_type;
 pub mod add_public_protected_method_array_literal_return_type;
 pub mod add_public_protected_method_array_variable_return_type;
 pub mod add_public_protected_method_cast_return_type;
+pub mod add_readonly_private_property;
 pub mod add_rector_refactor_param_tag;
 pub mod add_return_array_tag_for_common_object;
 pub mod add_return_array_tag_for_json_decode;
