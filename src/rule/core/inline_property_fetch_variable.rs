@@ -315,14 +315,13 @@ impl ScopeAnalysis<'_> {
         if self.unsafe_use {
             return;
         }
-        if let Some((target, value, is_reference)) = assign_parts(node) {
-            if (address(node) != self.candidate && contains_variable(target, self.variable))
+        if let Some((target, value, is_reference)) = assign_parts(node)
+            && ((address(node) != self.candidate && contains_variable(target, self.variable))
                 || (is_reference && contains_variable(value, self.variable))
-                || contains_this_property_write(target, self.property)
-            {
-                self.unsafe_use = true;
-                return;
-            }
+                || contains_this_property_write(target, self.property))
+        {
+            self.unsafe_use = true;
+            return;
         }
         for_each_child(node, &mut |child| self.scan(child));
     }

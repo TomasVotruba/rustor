@@ -178,10 +178,10 @@ fn as_clamp<'a>(arena: &'a Arena, node: &mut Node<'a>, known: &HashMap<usize, Bo
     };
     let mut outer_arguments = funccall::take_argument_expressions(outer);
     let outer_bound = outer_arguments.remove(1 - inner_index);
-    let Some(Node::ExprFunctionCall(mut inner)) = outer_arguments.pop() else {
+    let Some(Node::ExprFunctionCall(inner)) = outer_arguments.pop() else {
         return;
     };
-    let mut inner_arguments = funccall::take_argument_expressions(&mut inner);
+    let mut inner_arguments = funccall::take_argument_expressions(inner);
     let inner_bound = inner_arguments.remove(1 - value_index);
     let Some(mut value) = inner_arguments.pop() else {
         return;
