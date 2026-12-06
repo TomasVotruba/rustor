@@ -180,6 +180,7 @@ pub mod lowercase_constants;
 pub mod lowercase_logical_operator;
 pub mod lowercase_type_keyword;
 pub mod magic_class_constant_to_self_class;
+pub mod make_inherited_method_access_same_as_parent;
 pub mod mb_strrpos_encoding_argument_position;
 pub mod merge_identical_catch_blocks;
 pub mod merge_phpstan_doc_tag_into_native;
