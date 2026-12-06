@@ -316,6 +316,7 @@ pub mod singular_switch_to_if;
 pub mod sleep_to_serialize;
 pub mod sort_call_like_named_args;
 pub mod sort_use_imports;
+pub mod spatie_enum_method_call_to_enum_const;
 pub mod split_double_assign;
 pub mod static_call_to_func_call;
 pub mod static_to_self_on_final_class;
