@@ -131,15 +131,13 @@ fn returns_mock(expr: &Node<'_>, method_body: &Node<'_>) -> bool {
     let (mut assigned_mock, mut passed_as_argument) = (false, false);
     inspect(method_body, &mut |node| {
         match node {
-            Node::ExprAssign(assign) => {
-                if is_variable_named(assign.var.as_ref(), name) && is_this_create_mock(assign.expr.as_ref()) {
-                    assigned_mock = true;
-                }
+            Node::ExprAssign(assign)
+                if is_variable_named(assign.var.as_ref(), name) && is_this_create_mock(assign.expr.as_ref()) =>
+            {
+                assigned_mock = true;
             }
-            Node::Argument(argument) => {
-                if is_variable_named(argument.expr.as_ref(), name) {
-                    passed_as_argument = true;
-                }
+            Node::Argument(argument) if is_variable_named(argument.expr.as_ref(), name) => {
+                passed_as_argument = true;
             }
             _ => {}
         }
