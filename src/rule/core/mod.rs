@@ -109,6 +109,7 @@ pub mod getter_call_to_property_fetch;
 pub mod http_vars_to_superglobals;
 pub mod inline_array_return_assign;
 pub mod inline_constructor_default_to_property;
+pub mod json_validate;
 pub mod list_each_to_key_current;
 pub mod list_long_to_short;
 pub mod list_split_string;
