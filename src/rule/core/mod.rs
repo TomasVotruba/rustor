@@ -282,6 +282,7 @@ pub mod remove_unused_variable_assign;
 pub mod remove_unused_variable_in_catch;
 pub mod remove_useless_alias_in_use_statement;
 pub mod remove_useless_assign_from_property_promotion;
+pub mod remove_useless_comments;
 pub mod remove_useless_readonly_tag;
 pub mod remove_useless_ternary;
 pub mod remove_useless_union_return_tag;
