@@ -133,6 +133,8 @@ pub mod php4_constructor_to_construct;
 pub mod pow_to_exp;
 pub mod prepared_value_to_early_return;
 pub mod privatize_final_class_protected_constants;
+pub mod privatize_final_class_protected_methods;
+pub mod privatize_final_class_protected_properties;
 pub mod reduce_multiple_default_switch;
 pub mod regex_dash_escape;
 pub mod remove_call_time_pass_by_reference;
