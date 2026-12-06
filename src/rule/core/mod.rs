@@ -3,6 +3,7 @@
 pub mod add_foreach_var_tag_variable_name;
 pub mod add_method_fluent_return_type;
 pub mod add_method_get_repository_return_type;
+pub mod add_method_mock_object_return_type;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;
 pub mod add_missing_property_var_tag;
