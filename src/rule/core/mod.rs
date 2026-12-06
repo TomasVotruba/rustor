@@ -150,6 +150,7 @@ pub mod remove_useless_ternary;
 pub mod remove_useless_union_return_tag;
 pub mod remove_useless_var_tag;
 pub mod remove_zero_break_continue;
+pub mod rename_attribute;
 pub mod rename_cast;
 pub mod rename_constant;
 pub mod rename_function;
