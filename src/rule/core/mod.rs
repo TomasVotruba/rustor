@@ -1,6 +1,9 @@
 //! Ports of the Rector core rules.
 
+pub mod add_behat_context_static_property_type;
 pub mod add_foreach_var_tag_variable_name;
+pub mod add_jms_object_property_type;
+pub mod add_jms_scalar_property_type;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;
 pub mod add_missing_property_var_tag;
@@ -90,4 +93,5 @@ pub mod this_class_to_static_class;
 pub mod unset_cast_to_null;
 pub mod use_class_keyword_for_class_name_resolution;
 pub mod var_tag_above_method_to_param_return;
+pub mod widen_datetime_property_type;
 pub mod wrap_variable_variable_name_in_curly_braces;

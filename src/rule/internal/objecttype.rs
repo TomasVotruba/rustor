@@ -832,6 +832,18 @@ fn writes(node: &Node<'_>, parent: Option<&Node<'_>>) -> bool {
     }
 }
 
+impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
+    /// Like [`Resolver::new`], the project-wide class registry answering for
+    /// the rest of the project.
+    pub fn with_project_registry(root: &'t Node<'a>, registry: Option<&'r crate::classresolver::Registry>) -> Self {
+        let mut resolver = Self::new(root, None);
+        resolver.registry = registry.map(|registry| {
+            Box::new(move |name: &str, target: &str| registry.is_subtype_of(name, target)) as SubtypeCheck<'r>
+        });
+        resolver
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use php_parser::ast::Node;
