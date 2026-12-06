@@ -16,6 +16,7 @@ use crate::rule::internal::classscope::{self, Kind};
 use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::phpunit::{TestClasses, array_items, array_items_mut, rename_call, reprint_arguments};
+use crate::rule::internal::tokens;
 
 /// Narrows identical consecutive expectations to a single one.
 pub struct NarrowIdenticalWithConsecutive;
@@ -41,6 +42,11 @@ impl Rule for NarrowIdenticalWithConsecutive {
                 _ => return true,
             };
             if !is_narrowable(call, with_consecutive) {
+                return true;
+            }
+            // a single value stays as it is, comments and line breaks included, as in Rector
+            if !with_consecutive && call.args.as_ref().is_some_and(|arguments| arguments.len() == 1) {
+                rename_call(arena, node, "willReturn");
                 return true;
             }
             let Some(mut arguments) = call.args.take() else {
@@ -78,6 +84,10 @@ impl Rule for NarrowIdenticalWithConsecutive {
                 &mut call.close_parenthesis_tkn,
             ));
             call.args = Some(new_arguments);
+            // Rector drops a comment after the last argument; kept, a line comment would swallow the closing parenthesis
+            if let Some(close) = call.close_parenthesis_tkn {
+                call.close_parenthesis_tkn = Some(tokens::with_trivia(arena, close, None));
+            }
             rename_call(arena, node, if with_consecutive { "with" } else { "willReturn" });
             true
         });
@@ -171,6 +181,24 @@ mod tests {
         check(
             TEMPLATE,
             "$mock->method('prepare')\n            ->willReturnOnConsecutiveCalls([4, 5], [4, 5]);",
+            "$mock->method('prepare')\n            ->willReturn([4, 5]);",
+        );
+    }
+
+    #[test]
+    fn renames_a_single_value_in_place_keeping_its_comment() {
+        check(
+            TEMPLATE,
+            "$mock->method('prepare')\n            ->willReturnOnConsecutiveCalls(\n                ['value' => '']  // no key yet\n            );",
+            "$mock->method('prepare')\n            ->willReturn(\n                ['value' => '']  // no key yet\n            );",
+        );
+    }
+
+    #[test]
+    fn drops_a_comment_after_the_last_repeated_value() {
+        check(
+            TEMPLATE,
+            "$mock->method('prepare')\n            ->willReturnOnConsecutiveCalls(\n                [4, 5],\n                [4, 5]  // same again\n            );",
             "$mock->method('prepare')\n            ->willReturn([4, 5]);",
         );
     }
