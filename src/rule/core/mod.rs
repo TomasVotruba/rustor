@@ -228,6 +228,7 @@ pub mod remove_dead_condition_above_return;
 pub mod remove_dead_continue;
 pub mod remove_dead_if_block;
 pub mod remove_dead_initial_assign;
+pub mod remove_dead_instance_of;
 pub mod remove_dead_instance_of_assert;
 pub mod remove_dead_loop;
 pub mod remove_dead_statement;
