@@ -15,6 +15,7 @@ pub mod docblock;
 pub mod docclass;
 pub mod doctrine;
 pub mod doctrineannotation;
+pub mod enumclass;
 pub mod enumcollector;
 pub mod funccall;
 pub mod inferparam;
