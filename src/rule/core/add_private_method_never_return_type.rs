@@ -1,0 +1,1032 @@
+//! Adds a `never` return type to a private method whose every path throws or
+//! exits and whose body holds no `return`. Requires PHP 8.1+.
+//!
+//! The public-protected mode types public and protected methods instead, held
+//! back when a scanned override does not declare `never`, when subclasses
+//! cannot be proven, and in an abstract class or a trait. The function mode
+//! types functions, which cannot be overridden.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use php_parser::ast::{Node, StmtClass, StmtClassMethod};
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::attributes_resolved_name;
+
+use crate::classresolver::Registry;
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::methodnever::{type_functions, type_methods};
+use crate::rule::internal::methodreturn::file_registry;
+use crate::rule::internal::methodvoid::is_private;
+use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodewalk::inspect;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    Private,
+    PublicProtected,
+    Function,
+}
+
+/// Types methods or functions that always throw `never`.
+#[derive(Default)]
+pub struct AddPrivateMethodNeverReturnType {
+    php_version: Option<Version>,
+    mode: Mode,
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddPrivateMethodNeverReturnType {
+    pub fn new(php_version: Option<Version>) -> Self {
+        AddPrivateMethodNeverReturnType {
+            php_version,
+            ..Self::default()
+        }
+    }
+
+    /// Types public and protected methods; only same-file subclasses are
+    /// visible.
+    pub fn public_protected(php_version: Option<Version>) -> Self {
+        AddPrivateMethodNeverReturnType {
+            php_version,
+            mode: Mode::PublicProtected,
+            class_registry: None,
+        }
+    }
+
+    /// Like [`Self::public_protected`], resolving subclasses against
+    /// project-wide data, so an override declared in another file is checked.
+    pub fn public_protected_with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
+        AddPrivateMethodNeverReturnType {
+            php_version,
+            mode: Mode::PublicProtected,
+            class_registry: Some(class_registry),
+        }
+    }
+
+    /// Types functions instead of methods.
+    pub fn function(php_version: Option<Version>) -> Self {
+        AddPrivateMethodNeverReturnType {
+            php_version,
+            mode: Mode::Function,
+            class_registry: None,
+        }
+    }
+}
+
+impl Rule for AddPrivateMethodNeverReturnType {
+    fn name(&self) -> &'static str {
+        match self.mode {
+            Mode::Private => "add-private-method-never-return-type",
+            Mode::PublicProtected => "add-public-protected-method-never-return-type",
+            Mode::Function => "add-function-never-return-type",
+        }
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 1)))
+        {
+            return;
+        }
+        match self.mode {
+            Mode::Function => type_functions(context.arena, root),
+            Mode::Private => type_methods(context.arena, root, &|method| is_private(method)),
+            Mode::PublicProtected => {
+                let file_wide;
+                let class_registry = match self.class_registry.as_deref() {
+                    Some(class_registry) => class_registry,
+                    None => {
+                        file_wide = file_registry(root);
+                        &file_wide
+                    }
+                };
+                let owners = method_owners(root);
+                type_methods(context.arena, root, &|method| {
+                    public_protected_gate(method, &owners, class_registry)
+                });
+            }
+        }
+    }
+}
+
+/// What the gate needs of a method's class.
+struct Owner {
+    is_abstract: bool,
+    is_anonymous: bool,
+    class_fqn: Option<String>,
+}
+
+fn method_owners<'a>(root: &Node<'a>) -> HashMap<*const StmtClassMethod<'a>, Owner> {
+    let mut owners = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node {
+            for statement in class.stmts.iter().flatten() {
+                if let Node::StmtClassMethod(method) = statement {
+                    let owner = Owner {
+                        is_abstract: is_abstract(class),
+                        is_anonymous: class.name.is_none(),
+                        class_fqn: attributes_resolved_name(&class.attributes).map(str::to_string),
+                    };
+                    owners.insert(std::ptr::from_ref(&**method), owner);
+                }
+            }
+        }
+        true
+    });
+    owners
+}
+
+/// Accepts a public or protected, non-magic method of a concrete class whose
+/// every scanned override already declares `never`.
+fn public_protected_gate<'a>(
+    method: &StmtClassMethod<'a>,
+    owners: &HashMap<*const StmtClassMethod<'a>, Owner>,
+    class_registry: &Registry,
+) -> bool {
+    if is_private(method) {
+        return false;
+    }
+    // PHP fixes the return types of magic methods
+    let Some(method_name) = identifier_name(method.name.as_ref()).filter(|name| !name.starts_with("__")) else {
+        return false;
+    };
+    // a trait or enum method is no class member and stays out
+    let Some(owner) = owners
+        .get(&std::ptr::from_ref(method))
+        .filter(|owner| !owner.is_abstract)
+    else {
+        return false;
+    };
+    // an anonymous class cannot be extended
+    if owner.is_anonymous {
+        return true;
+    }
+    let Some(class_fqn) = &owner.class_fqn else {
+        return false;
+    };
+    class_registry
+        .descendant_overrides(class_fqn, method_name)
+        .is_some_and(|overrides| {
+            overrides
+                .iter()
+                .all(|r#override| r#override.method.return_type.text == "never")
+        })
+}
+
+fn is_abstract(class: &StmtClass<'_>) -> bool {
+    class.modifiers.iter().flatten().any(|modifier| {
+        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::version::Version;
+
+    use super::AddPrivateMethodNeverReturnType;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn applies() {
+        let cases = [
+            // types a private method that always throws
+            (
+                r#"<?php
+class Importer
+{
+    private function fail($message)
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail($message): never
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+            ),
+            // types a method that throws through every branch
+            (
+                r#"<?php
+class Importer
+{
+    private function fail($message)
+    {
+        if ($message === null) {
+            throw new InvalidArgumentException();
+        } else {
+            throw new RuntimeException($message);
+        }
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail($message): never
+    {
+        if ($message === null) {
+            throw new InvalidArgumentException();
+        } else {
+            throw new RuntimeException($message);
+        }
+    }
+}"#,
+            ),
+            // types a method whose last statement throws
+            (
+                r#"<?php
+class Importer
+{
+    private function fail($message)
+    {
+        $this->logger->error($message);
+        throw new RuntimeException($message);
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail($message): never
+    {
+        $this->logger->error($message);
+        throw new RuntimeException($message);
+    }
+}"#,
+            ),
+            // types a private method that always exits
+            (
+                r#"<?php
+class Importer
+{
+    private function stop()
+    {
+        echo 'done';
+        exit;
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function stop(): never
+    {
+        echo 'done';
+        exit;
+    }
+}"#,
+            ),
+            // narrows void to never in a final class
+            (
+                r#"<?php
+final class Importer
+{
+    private function fail(): void
+    {
+        throw new RuntimeException();
+    }
+}"#,
+                r#"<?php
+final class Importer
+{
+    private function fail(): never
+    {
+        throw new RuntimeException();
+    }
+}"#,
+            ),
+            // keeps void in a class that is not final
+            (
+                r#"<?php
+class Importer
+{
+    private function fail(): void
+    {
+        throw new RuntimeException();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail(): void
+    {
+        throw new RuntimeException();
+    }
+}"#,
+            ),
+            // types a method whose nested class yields and returns
+            (
+                r#"<?php
+class Importer
+{
+    private function fail()
+    {
+        new class {
+            public function items()
+            {
+                yield 1;
+                return;
+            }
+        };
+        throw new RuntimeException();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail(): never
+    {
+        new class {
+            public function items()
+            {
+                yield 1;
+                return;
+            }
+        };
+        throw new RuntimeException();
+    }
+}"#,
+            ),
+            // leaves a generator untouched
+            (
+                r#"<?php
+class Importer
+{
+    private function fail()
+    {
+        yield 1;
+        throw new RuntimeException();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail()
+    {
+        yield 1;
+        throw new RuntimeException();
+    }
+}"#,
+            ),
+            // leaves a branch that can fall through untouched
+            (
+                r#"<?php
+class Importer
+{
+    private function fail($message)
+    {
+        if ($message === null) {
+            throw new RuntimeException($message);
+        }
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail($message)
+    {
+        if ($message === null) {
+            throw new RuntimeException($message);
+        }
+    }
+}"#,
+            ),
+            // leaves a method holding a return untouched
+            (
+                r#"<?php
+class Importer
+{
+    private function fail($message)
+    {
+        if ($message === null) {
+            return;
+        }
+        throw new RuntimeException($message);
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail($message)
+    {
+        if ($message === null) {
+            return;
+        }
+        throw new RuntimeException($message);
+    }
+}"#,
+            ),
+            // leaves a throw inside a loop untouched
+            (
+                r#"<?php
+class Importer
+{
+    private function fail($messages)
+    {
+        foreach ($messages as $message) {
+            throw new RuntimeException($message);
+        }
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail($messages)
+    {
+        foreach ($messages as $message) {
+            throw new RuntimeException($message);
+        }
+    }
+}"#,
+            ),
+            // leaves a protected method untouched
+            (
+                r#"<?php
+class Importer
+{
+    protected function fail($message)
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    protected function fail($message)
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+            ),
+            // leaves a public method untouched
+            (
+                r#"<?php
+class Importer
+{
+    public function fail($message)
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    public function fail($message)
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+            ),
+            // leaves an already-typed method untouched
+            (
+                r#"<?php
+class Importer
+{
+    private function fail($message): void
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function fail($message): void
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+            ),
+            // leaves a method with an @return docblock untouched
+            (
+                r#"<?php
+class Importer
+{
+    /** @return void */
+    private function fail($message)
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    /** @return void */
+    private function fail($message)
+    {
+        throw new RuntimeException($message);
+    }
+}"#,
+            ),
+            // leaves the constructor untouched
+            (
+                r#"<?php
+class Importer
+{
+    private function __construct()
+    {
+        throw new RuntimeException('no');
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    private function __construct()
+    {
+        throw new RuntimeException('no');
+    }
+}"#,
+            ),
+            // leaves an abstract method untouched
+            (
+                r#"<?php
+abstract class Importer
+{
+    abstract private function fail($message);
+}"#,
+                r#"<?php
+abstract class Importer
+{
+    abstract private function fail($message);
+}"#,
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_rule(&AddPrivateMethodNeverReturnType::new(None), source, expected);
+        }
+    }
+
+    #[test]
+    fn applies_public_protected() {
+        let cases = [
+            // types a public method of a final class that always throws
+            (
+                r#"<?php
+final class Importer
+{
+    public function run()
+    {
+        throw new InvalidException();
+    }
+}"#,
+                r#"<?php
+final class Importer
+{
+    public function run(): never
+    {
+        throw new InvalidException();
+    }
+}"#,
+            ),
+            // types a protected method that always exits
+            (
+                r#"<?php
+final class Importer
+{
+    protected function stop()
+    {
+        die;
+    }
+}"#,
+                r#"<?php
+final class Importer
+{
+    protected function stop(): never
+    {
+        die;
+    }
+}"#,
+            ),
+            // types a method of an anonymous class implementing an unscanned interface
+            (
+                r#"<?php
+new class implements Runnable {
+    public function run()
+    {
+        throw new Exception();
+    }
+};"#,
+                r#"<?php
+new class implements Runnable {
+    public function run(): never
+    {
+        throw new Exception();
+    }
+};"#,
+            ),
+            // types a method of a class no subclass extends
+            (
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    public function run(): never
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // types a method every override of which declares never
+            (
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}
+
+class CsvImporter extends Importer
+{
+    public function run(): never
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    public function run(): never
+    {
+        throw new Exception();
+    }
+}
+
+class CsvImporter extends Importer
+{
+    public function run(): never
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // narrows void to never in a final class
+            (
+                r#"<?php
+final class Importer
+{
+    public function run(): void
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+final class Importer
+{
+    public function run(): never
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // leaves a method an override returns a value from untouched
+            (
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}
+
+class CsvImporter extends Importer
+{
+    public function run()
+    {
+        return 1;
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}
+
+class CsvImporter extends Importer
+{
+    public function run()
+    {
+        return 1;
+    }
+}"#,
+            ),
+            // holds back a parent whose override is still untyped
+            (
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}
+
+class CsvImporter extends Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}
+
+class CsvImporter extends Importer
+{
+    public function run(): never
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // leaves a method whose class an anonymous class extends untouched
+            (
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}
+
+$importer = new class extends Importer {
+};"#,
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}
+
+$importer = new class extends Importer {
+};"#,
+            ),
+            // leaves a method of an abstract class untouched
+            (
+                r#"<?php
+abstract class Importer
+{
+    public function run()
+    {
+        throw new Exception('implement in child');
+    }
+}"#,
+                r#"<?php
+abstract class Importer
+{
+    public function run()
+    {
+        throw new Exception('implement in child');
+    }
+}"#,
+            ),
+            // leaves a trait method untouched
+            (
+                r#"<?php
+trait Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+trait Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // leaves a magic method untouched
+            (
+                r#"<?php
+final class Importer
+{
+    public function __toString()
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+final class Importer
+{
+    public function __toString()
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // leaves a private method to its sibling
+            (
+                r#"<?php
+final class Importer
+{
+    private function run()
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+final class Importer
+{
+    private function run()
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // keeps void in a class that is not final
+            (
+                r#"<?php
+class Importer
+{
+    public function run(): void
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    public function run(): void
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // keeps void on a test method
+            (
+                r#"<?php
+final class ImporterTest extends TestCase
+{
+    public function testRun(): void
+    {
+        $this->expectException(Exception::class);
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+final class ImporterTest extends TestCase
+{
+    public function testRun(): void
+    {
+        $this->expectException(Exception::class);
+        throw new Exception();
+    }
+}"#,
+            ),
+            // leaves a conditional throw untouched
+            (
+                r#"<?php
+final class Importer
+{
+    public function run($value)
+    {
+        if ($value) {
+            throw new Exception();
+        }
+    }
+}"#,
+                r#"<?php
+final class Importer
+{
+    public function run($value)
+    {
+        if ($value) {
+            throw new Exception();
+        }
+    }
+}"#,
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_rule(
+                &AddPrivateMethodNeverReturnType::public_protected(None),
+                source,
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn applies_function() {
+        let cases = [
+            // types a function that always throws
+            (
+                r#"<?php
+function fail()
+{
+    throw new Exception('no');
+}"#,
+                r#"<?php
+function fail(): never
+{
+    throw new Exception('no');
+}"#,
+            ),
+            // types a function declared inside a method
+            (
+                r#"<?php
+final class Runner
+{
+    public function run()
+    {
+        function fail()
+        {
+            exit(1);
+        }
+    }
+}"#,
+                r#"<?php
+final class Runner
+{
+    public function run()
+    {
+        function fail(): never
+        {
+            exit(1);
+        }
+    }
+}"#,
+            ),
+            // leaves a function that may return untouched
+            (
+                r#"<?php
+function check($flag)
+{
+    if ($flag) {
+        throw new Exception('no');
+    }
+}"#,
+                r#"<?php
+function check($flag)
+{
+    if ($flag) {
+        throw new Exception('no');
+    }
+}"#,
+            ),
+            // leaves a function with a return tag untouched
+            (
+                r#"<?php
+/** @return void */
+function fail()
+{
+    throw new Exception('no');
+}"#,
+                r#"<?php
+/** @return void */
+function fail()
+{
+    throw new Exception('no');
+}"#,
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_rule(&AddPrivateMethodNeverReturnType::function(None), source, expected);
+        }
+    }
+
+    #[test]
+    fn skips_older_php() {
+        let source = r#"<?php
+class Importer
+{
+    private function fail($message)
+    {
+        throw new RuntimeException($message);
+    }
+}"#;
+        assert_rule(
+            &AddPrivateMethodNeverReturnType::new(Some(Version::new(8, 0))),
+            source,
+            source,
+        );
+    }
+}

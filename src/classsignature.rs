@@ -88,15 +88,24 @@ pub struct Method {
     pub by_reference_return: bool,
     pub return_type: Type,
     pub params: Vec<Parameter>,
+    /// The method's doc comment, kept only when it documents a `callable(` or
+    /// `Closure(` signature.
+    pub callable_doc: String,
+    /// Set for a return type of `self` alone.
+    pub returns_self: bool,
 }
 
 #[derive(Debug, Default)]
 struct Class {
     parent: String,
+    interfaces: Vec<String>,
     is_interface: bool,
     uses_traits: bool,
     ambiguous: bool,
     methods: HashMap<String, Method>,
+    /// Declared type of each property without hooks, keyed by name without
+    /// `$`, a static one prefixed with `::`.
+    properties: HashMap<String, Type>,
 }
 
 /// The declarations of every collected file.
@@ -105,6 +114,8 @@ pub struct Collector {
     classes: HashMap<String, Class>,
     /// trait name -> declaration count
     traits: HashMap<String, usize>,
+    /// trait name -> the properties it declares or writes, None when unknown
+    trait_properties: HashMap<String, Option<HashSet<String>>>,
 }
 
 impl Collector {
@@ -122,6 +133,8 @@ impl Collector {
                 Node::StmtTrait(declaration) => {
                     if let Some(name) = attributes_resolved_name(&declaration.attributes) {
                         *self.traits.entry(normalize(name)).or_default() += 1;
+                        self.trait_properties
+                            .insert(normalize(name), trait_touched_properties(declaration));
                     }
                 }
                 _ => {}
@@ -208,6 +221,34 @@ impl Collector {
         self.traits.get(&key) == Some(&1) && !self.classes.contains_key(&key)
     }
 
+    /// Whether the class is the ancestor, extends it or implements it, through
+    /// the collected declarations and PHP's own throwables.
+    pub fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
+        let target = normalize(ancestor_fqn);
+        let mut seen = HashSet::new();
+        let mut pending = vec![normalize(class_fqn)];
+        while let Some(name) = pending.pop() {
+            if name == target {
+                return true;
+            }
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            if let Some(declaration) = self.classes.get(&name) {
+                if declaration.ambiguous {
+                    continue;
+                }
+                if !declaration.parent.is_empty() {
+                    pending.push(declaration.parent.clone());
+                }
+                pending.extend(declaration.interfaces.iter().cloned());
+                continue;
+            }
+            pending.extend(builtin_throwable_parent(&name).map(str::to_string));
+        }
+        false
+    }
+
     fn collect_class(&mut self, node: &StmtClass<'_>) {
         // an anonymous class has no name to look up
         let Some(name) = attributes_resolved_name(&node.attributes) else {
@@ -221,12 +262,19 @@ impl Collector {
                 None => declared.ambiguous = true,
             }
         }
+        declared.interfaces = resolved_list(node.implements.as_deref());
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
+                Node::StmtPropertyList(member) => record_properties(&mut declared, member),
                 Node::StmtClassMethod(member) => {
                     if let Some(method) = method(member) {
                         declared.methods.insert(method.name.to_lowercase(), method);
+                    }
+                    if identifier_name(member.name.as_ref())
+                        .is_some_and(|name| name.eq_ignore_ascii_case("__construct"))
+                    {
+                        record_promoted_properties(&mut declared, member.params.as_deref().unwrap_or_default());
                     }
                 }
                 _ => {}
@@ -241,6 +289,7 @@ impl Collector {
         };
         let mut declared = Class {
             is_interface: true,
+            interfaces: resolved_list(node.extends.as_deref()),
             ..Class::default()
         };
         for statement in node.stmts.iter().flatten() {
@@ -342,6 +391,44 @@ fn builtin_method(class_name: &str, method_key: &str) -> Option<&'static Method>
     Some(&THROWABLE_CONSTRUCTOR)
 }
 
+/// The parent of a builtin throwable class or interface, lowercased.
+fn builtin_throwable_parent(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "throwable" => "stringable",
+        "exception" | "error" => "throwable",
+        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => "exception",
+        "badfunctioncallexception"
+        | "domainexception"
+        | "invalidargumentexception"
+        | "lengthexception"
+        | "outofrangeexception" => "logicexception",
+        "badmethodcallexception" => "badfunctioncallexception",
+        "outofboundsexception"
+        | "overflowexception"
+        | "rangeexception"
+        | "underflowexception"
+        | "unexpectedvalueexception" => "runtimeexception",
+        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
+            "error"
+        }
+        "argumentcounterror" => "typeerror",
+        "divisionbyzeroerror" => "arithmeticerror",
+        "parseerror" => "compileerror",
+        _ => return None,
+    })
+}
+
+/// The doc comment ahead of the method when it mentions a `callable(` or
+/// `Closure(` signature, else empty.
+fn callable_doc(node: &StmtClassMethod<'_>) -> String {
+    let doc = crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
+        .map_or("", |(_, comment)| comment);
+    if doc.contains("callable(") || doc.contains("Closure(") {
+        return doc.to_string();
+    }
+    String::new()
+}
+
 fn normalize(name: &str) -> String {
     name.strip_prefix('\\').unwrap_or(name).to_lowercase()
 }
@@ -368,6 +455,10 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
         }
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
+    method.callable_doc = callable_doc(node);
+    if let Some(return_type @ Node::Name(_)) = &node.return_type {
+        method.returns_self = resolved_name(return_type).is_some_and(|name| normalize(name) == "self");
+    }
     Some(method)
 }
 
@@ -684,6 +775,336 @@ fn unescape_single_quoted(content: &str) -> String {
         result.push(character);
     }
     result
+}
+
+impl Collector {
+    /// The native return type of the nearest ancestor class declaring the
+    /// method with one. None when a class on the way is unknown, declared
+    /// twice, an interface or uses a trait, or declares the method private.
+    pub fn inherited_return_type(&self, class_fqn: &str, method_name: &str) -> Option<&Type> {
+        let current = self.classes.get(&normalize(class_fqn))?;
+        if current.ambiguous || current.is_interface {
+            return None;
+        }
+        let method_key = method_name.to_lowercase();
+        let mut seen = HashSet::new();
+        let mut name = current.parent.as_str();
+        while !name.is_empty() {
+            if !seen.insert(name) {
+                return None;
+            }
+            let declaration = self.classes.get(name)?;
+            if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
+                return None;
+            }
+            if let Some(method) = declaration.methods.get(&method_key) {
+                if method.visibility == "private" {
+                    return None;
+                }
+                if !method.return_type.text.is_empty() {
+                    return Some(&method.return_type);
+                }
+            }
+            name = &declaration.parent;
+        }
+        None
+    }
+
+    /// The declared type of a property of a class or its parents, static ones
+    /// apart. None when a class on the way is unknown, declared twice, an
+    /// interface or uses a trait, or when no class declares it.
+    pub fn property_type(&self, class_fqn: &str, property_name: &str, is_static: bool) -> Option<&Type> {
+        let key = if is_static {
+            format!("::{property_name}")
+        } else {
+            property_name.to_string()
+        };
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let current = self.classes.get(&name)?;
+            if current.ambiguous || current.is_interface {
+                return None;
+            }
+            if let Some(declared_type) = current.properties.get(&key) {
+                return Some(declared_type);
+            }
+            if current.uses_traits {
+                return None;
+            }
+            name = current.parent.clone();
+        }
+        None
+    }
+
+    /// The native return type the interfaces above the class give the method,
+    /// when every one of them declaring it agrees on one. None when any class
+    /// or interface above is unknown or declared twice.
+    pub fn interface_return_type(&self, class_fqn: &str, method_name: &str) -> Option<&Type> {
+        let ancestry = self.ancestry(class_fqn)?;
+        let method_key = method_name.to_lowercase();
+        let mut found: Option<&Type> = None;
+        for name in &ancestry {
+            let Some(declaration) = self.classes.get(name) else {
+                continue;
+            };
+            if !declaration.is_interface {
+                continue;
+            }
+            let Some(method) = declaration.methods.get(&method_key) else {
+                continue;
+            };
+            if method.return_type.text.is_empty() {
+                continue;
+            }
+            if found.is_some_and(|found| !found.source.is_empty() && found.source != method.return_type.source) {
+                return None;
+            }
+            found = Some(&method.return_type);
+        }
+        found.filter(|found| !found.source.is_empty())
+    }
+
+    /// Whether a class or interface above the class declares the method. None
+    /// when any of them is unknown, declared twice or uses a trait, which may
+    /// bring the method in.
+    pub fn ancestor_declares_method(&self, class_fqn: &str, method_name: &str) -> Option<bool> {
+        let ancestry = self.ancestry(class_fqn)?;
+        let own = normalize(class_fqn);
+        let method_key = method_name.to_lowercase();
+        let mut declared = false;
+        for name in ancestry {
+            if name == own {
+                continue;
+            }
+            let declaration = self.classes.get(&name)?;
+            if declaration.uses_traits {
+                return None;
+            }
+            declared |= declaration.methods.contains_key(&method_key);
+        }
+        Some(declared)
+    }
+
+    /// The lowercased fully qualified names of the class or interface itself
+    /// and every class and interface above it. None when any of them is
+    /// unknown or declared twice.
+    pub fn ancestry(&self, class_fqn: &str) -> Option<HashSet<String>> {
+        let mut ancestry = HashSet::new();
+        let mut pending = vec![normalize(class_fqn)];
+        while let Some(name) = pending.pop() {
+            if ancestry.contains(&name) {
+                continue;
+            }
+            if let Some(declaration) = self.classes.get(&name) {
+                if declaration.ambiguous {
+                    return None;
+                }
+                if !declaration.parent.is_empty() {
+                    pending.push(declaration.parent.clone());
+                }
+                pending.extend(declaration.interfaces.iter().cloned());
+            } else {
+                pending.extend(
+                    builtin_throwable_parents(&name)?
+                        .iter()
+                        .map(|parent| parent.to_string()),
+                );
+            }
+            ancestry.insert(name);
+        }
+        Some(ancestry)
+    }
+}
+
+/// The lowercased fully qualified names of a list of class names; one the
+/// resolver did not resolve becomes a placeholder no lookup finds.
+fn resolved_list(names: Option<&[Node<'_>]>) -> Vec<String> {
+    names
+        .unwrap_or_default()
+        .iter()
+        .map(|name| normalize(resolved_name(name).unwrap_or("\0unresolved")))
+        .collect()
+}
+
+/// The classes and interfaces a PHP throwable directly extends or implements.
+fn builtin_throwable_parents(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "stringable" => &[],
+        "throwable" => &["stringable"],
+        "exception" | "error" => &["throwable"],
+        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => &["exception"],
+        "badfunctioncallexception"
+        | "domainexception"
+        | "invalidargumentexception"
+        | "lengthexception"
+        | "outofrangeexception" => &["logicexception"],
+        "badmethodcallexception" => &["badfunctioncallexception"],
+        "outofboundsexception"
+        | "overflowexception"
+        | "rangeexception"
+        | "underflowexception"
+        | "unexpectedvalueexception" => &["runtimeexception"],
+        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
+            &["error"]
+        }
+        "argumentcounterror" => &["typeerror"],
+        "divisionbyzeroerror" => &["arithmeticerror"],
+        "parseerror" => &["compileerror"],
+        _ => return None,
+    })
+}
+
+impl Collector {
+    /// `(touches, known)`: whether a trait declares or writes the property
+    /// (without `$`); unknown for a trait not collected once, one using
+    /// another trait or writing a computed property name.
+    pub fn trait_touches_property(&self, trait_fqn: &str, property_name: &str) -> (bool, bool) {
+        if !self.is_trait(trait_fqn) {
+            return (false, false);
+        }
+        match self.trait_properties.get(&normalize(trait_fqn)) {
+            Some(Some(properties)) => (properties.contains(property_name), true),
+            _ => (false, false),
+        }
+    }
+}
+
+/// Records the declared type of each property of a list without hooks.
+fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyList<'_>) {
+    if list.hooks.is_some() {
+        return;
+    }
+    let is_static = list
+        .modifiers
+        .iter()
+        .flatten()
+        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
+    let prefix = if is_static { "::" } else { "" };
+    for property in list.props.iter().flatten() {
+        if let Node::StmtProperty(property) = property
+            && let Some(name) = property_name(property.var.as_ref())
+        {
+            declared
+                .properties
+                .insert(format!("{prefix}{name}"), type_of(list.r#type.as_ref()));
+        }
+    }
+}
+
+/// Records the constructor parameters promoted to properties, those with a
+/// modifier and no hooks.
+fn record_promoted_properties(declared: &mut Class, params: &[Node<'_>]) {
+    for parameter in params {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if parameter
+            .modifiers
+            .as_ref()
+            .is_none_or(|modifiers| modifiers.is_empty())
+            || parameter.hooks.is_some()
+        {
+            continue;
+        }
+        if let Some(name) = property_name(parameter.var.as_ref()) {
+            declared
+                .properties
+                .insert(name.to_string(), type_of(parameter.r#type.as_ref()));
+        }
+    }
+}
+
+fn property_name<'a>(variable: Option<&Node<'a>>) -> Option<&'a str> {
+    let Some(Node::ExprVariable(variable)) = variable else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    Some(name.strip_prefix('$').unwrap_or(name))
+}
+
+/// The properties a trait declares and those it writes through `$this`; None
+/// when the trait uses another trait or writes a computed name.
+fn trait_touched_properties(node: &php_parser::ast::StmtTrait<'_>) -> Option<HashSet<String>> {
+    let mut properties = HashSet::new();
+    for statement in node.stmts.iter().flatten() {
+        match statement {
+            Node::StmtTraitUse(_) => return None,
+            Node::StmtPropertyList(member) => {
+                for property in member.props.iter().flatten() {
+                    if let Node::StmtProperty(property) = property
+                        && let Some(Node::ExprVariable(variable)) = &property.var
+                        && let Some(Node::Identifier(identifier)) = &variable.name
+                    {
+                        let name = text(identifier.value);
+                        properties.insert(name.strip_prefix('$').unwrap_or(name).to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut computed = false;
+    let mut record = |target: Option<&Node<'_>>| {
+        let mut target = target;
+        while let Some(Node::ExprArrayDimFetch(dimension)) = target {
+            target = dimension.var.as_ref();
+        }
+        let Some(Node::ExprPropertyFetch(fetch)) = target else {
+            return;
+        };
+        let is_this = matches!(&fetch.var, Some(Node::ExprVariable(variable))
+            if matches!(&variable.name, Some(Node::Identifier(identifier)) if text(identifier.value) == "$this"));
+        if !is_this {
+            return;
+        }
+        match &fetch.prop {
+            Some(Node::Identifier(identifier)) => {
+                properties.insert(text(identifier.value).to_string());
+            }
+            _ => computed = true,
+        }
+    };
+    for statement in node.stmts.iter().flatten() {
+        inspect(statement, &mut |child| {
+            match child {
+                Node::ExprAssign(n) => record(n.var.as_ref()),
+                Node::ExprAssignReference(n) => {
+                    record(n.var.as_ref());
+                    record(n.expr.as_ref());
+                }
+                Node::ExprAssignCoalesce(n) => record(n.var.as_ref()),
+                Node::ExprAssignConcat(n) => record(n.var.as_ref()),
+                Node::ExprAssignPlus(n) => record(n.var.as_ref()),
+                Node::ExprAssignMinus(n) => record(n.var.as_ref()),
+                Node::ExprAssignMul(n) => record(n.var.as_ref()),
+                Node::ExprAssignDiv(n) => record(n.var.as_ref()),
+                Node::ExprAssignMod(n) => record(n.var.as_ref()),
+                Node::ExprAssignPow(n) => record(n.var.as_ref()),
+                Node::ExprAssignBitwiseAnd(n) => record(n.var.as_ref()),
+                Node::ExprAssignBitwiseOr(n) => record(n.var.as_ref()),
+                Node::ExprAssignBitwiseXor(n) => record(n.var.as_ref()),
+                Node::ExprAssignShiftLeft(n) => record(n.var.as_ref()),
+                Node::ExprAssignShiftRight(n) => record(n.var.as_ref()),
+                Node::ExprPreInc(n) => record(n.var.as_ref()),
+                Node::ExprPreDec(n) => record(n.var.as_ref()),
+                Node::ExprPostInc(n) => record(n.var.as_ref()),
+                Node::ExprPostDec(n) => record(n.var.as_ref()),
+                Node::StmtUnset(n) => {
+                    for variable in n.vars.iter().flatten() {
+                        record(Some(variable));
+                    }
+                }
+                Node::StmtForeach(n) => {
+                    record(n.key.as_ref());
+                    record(n.var.as_ref());
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+    (!computed).then_some(properties)
 }
 
 #[cfg(test)]

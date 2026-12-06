@@ -155,7 +155,7 @@ impl Imports {
 }
 
 /// Whether the text is `\\?[A-Za-z_][A-Za-z0-9_]*(\\[A-Za-z_][A-Za-z0-9_]*)*`.
-fn is_class_name(name: &str) -> bool {
+pub fn is_class_name(name: &str) -> bool {
     let name = name.strip_prefix('\\').unwrap_or(name);
     name.split('\\').all(|segment| {
         let mut characters = segment.chars();
@@ -184,6 +184,134 @@ fn join_parts<'t, 'a: 't>(parts: impl IntoIterator<Item = &'t Node<'a>>) -> Stri
         })
         .collect::<Vec<_>>()
         .join("\\")
+}
+
+/// The type keywords a type declaration spells without a class, lowercased.
+const NON_CLASS_TYPES: &[&str] = &[
+    "int", "float", "string", "bool", "array", "object", "iterable", "callable", "void", "null", "false", "true",
+    "mixed", "never", "self", "static", "parent",
+];
+
+impl Imports {
+    /// Rewrites every class name in a type declaration text to its fully
+    /// qualified `\Vendor\Name` form, the way Rector prints a type it adds.
+    /// Keywords stay as they are; when a name cannot be resolved the text is
+    /// returned unchanged.
+    pub fn qualify_type(&self, type_text: &str) -> String {
+        let mut qualified = String::new();
+        let mut start = None;
+        let flush = |qualified: &mut String, start: &mut Option<usize>, end: usize| -> bool {
+            let Some(from) = start.take() else {
+                return true;
+            };
+            let name = &type_text[from..end];
+            if NON_CLASS_TYPES.contains(&name.to_lowercase().as_str()) {
+                qualified.push_str(name);
+                return true;
+            }
+            match self.resolve(name) {
+                Some(fully_qualified) => {
+                    qualified.push('\\');
+                    qualified.push_str(&fully_qualified);
+                    true
+                }
+                None => false,
+            }
+        };
+        for (index, character) in type_text.char_indices() {
+            if matches!(character, '?' | '|' | '&' | '(' | ')' | ' ') {
+                if !flush(&mut qualified, &mut start, index) {
+                    return type_text.to_string();
+                }
+                qualified.push(character);
+            } else if start.is_none() {
+                start = Some(index);
+            }
+        }
+        if !flush(&mut qualified, &mut start, type_text.len()) {
+            return type_text.to_string();
+        }
+        qualified
+    }
+
+    /// Rewrites every class name in a docblock type - a member, a generic
+    /// argument - to its fully qualified `\\Vendor\\Name` form, the way Rector
+    /// reprints a tag it changes. Keywords (`int`, `class-string`) stay. A type
+    /// with a shape, a constant or a name that cannot be resolved is returned
+    /// unchanged.
+    pub fn qualify_doc_type(&self, type_text: &str) -> String {
+        if type_text.contains(['{', ':', '$', '\'', '"']) {
+            return type_text.to_string();
+        }
+        let bytes = type_text.as_bytes();
+        let mut qualified = String::new();
+        let mut index = 0;
+        while index < bytes.len() {
+            let Some(end) = doc_name_end(bytes, index) else {
+                let next = index + type_text[index..].chars().next().map_or(1, char::len_utf8);
+                qualified.push_str(&type_text[index..next]);
+                index = next;
+                continue;
+            };
+            let name = &type_text[index..end];
+            let lowered = name.to_lowercase();
+            if name.contains('-')
+                || NON_CLASS_TYPES.contains(&lowered.as_str())
+                || DOC_KEYWORDS.contains(&lowered.as_str())
+            {
+                qualified.push_str(name);
+            } else {
+                let Some(fully_qualified) = self.resolve(name) else {
+                    return type_text.to_string();
+                };
+                qualified.push('\\');
+                qualified.push_str(&fully_qualified);
+            }
+            index = end;
+        }
+        qualified
+    }
+}
+
+impl Imports {
+    /// Like [`Imports::known`], against the project-wide class hierarchy.
+    pub fn known_in(&self, fully_qualified: &str, class_registry: Option<&crate::classresolver::Registry>) -> bool {
+        self.known(fully_qualified, None) || class_registry.is_some_and(|registry| registry.is_unique(fully_qualified))
+    }
+}
+
+/// The docblock-only type keywords, lowercased.
+const DOC_KEYWORDS: &[&str] = &[
+    "integer", "boolean", "double", "resource", "scalar", "numeric", "list", "number",
+];
+
+/// The end of `\\?[A-Za-z_][A-Za-z0-9_]*(\\[A-Za-z_][A-Za-z0-9_]*)*[A-Za-z0-9_-]*`
+/// matched at start, none when nothing matches there.
+fn doc_name_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let is_start = |byte: u8| byte.is_ascii_alphabetic() || byte == b'_';
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut index = start;
+    if bytes.get(index) == Some(&b'\\') {
+        index += 1;
+    }
+    if !bytes.get(index).is_some_and(|byte| is_start(*byte)) {
+        return None;
+    }
+    index += 1;
+    loop {
+        while bytes.get(index).is_some_and(|byte| is_word(*byte)) {
+            index += 1;
+        }
+        if bytes.get(index) == Some(&b'\\') && bytes.get(index + 1).is_some_and(|byte| is_start(*byte)) {
+            index += 2;
+            continue;
+        }
+        break;
+    }
+    while bytes.get(index).is_some_and(|byte| is_word(*byte) || *byte == b'-') {
+        index += 1;
+    }
+    Some(index)
 }
 
 #[cfg(test)]

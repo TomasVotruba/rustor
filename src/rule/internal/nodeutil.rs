@@ -154,3 +154,38 @@ pub fn is_boolean_constant(node: &ExprConstFetch<'_>) -> bool {
         _ => false,
     }
 }
+
+/// Whether a method's docblock carries an `@return` tag in any form.
+pub fn has_return_docblock(method: &StmtClassMethod<'_>) -> bool {
+    has_return_annotation(super::docblock::method_leading_token(method))
+}
+
+/// Whether the token's comments carry an `@return` tag, analyser-specific
+/// variants such as `@phpstan-return` included.
+pub fn has_return_annotation(carrier: Option<&php_parser::token::Token<'_>>) -> bool {
+    carrier
+        .and_then(|carrier| carrier.free_floating)
+        .unwrap_or_default()
+        .iter()
+        .any(|comment| contains_return_tag(comment.value.unwrap_or_default()))
+}
+
+/// Matches `@(?:[A-Za-z0-9_-]+-)?return\b` by hand.
+fn contains_return_tag(comment: &[u8]) -> bool {
+    let is_tag_byte = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'-';
+    comment.iter().enumerate().any(|(at, byte)| {
+        if *byte != b'@' {
+            return false;
+        }
+        let run = &comment[at + 1..];
+        let run_length = run.iter().take_while(|byte| is_tag_byte(byte)).count();
+        (6..=run_length).any(|end| {
+            let prefix = &run[..end];
+            let tagged = prefix == b"return" || (prefix.len() > 7 && prefix.ends_with(b"-return"));
+            let boundary = run
+                .get(end)
+                .is_none_or(|next| !(next.is_ascii_alphanumeric() || *next == b'_'));
+            tagged && boundary
+        })
+    })
+}

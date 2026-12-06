@@ -209,6 +209,12 @@ pub fn contains_yield(method_body: &Node<'_>) -> bool {
 /// body: any assignment, increment, destructuring, foreach or catch target,
 /// reference binding, unset, global or static. Closures count too.
 pub fn is_written(body: &Node<'_>, name: &str) -> bool {
+    write_count_in(body, name) > 0
+}
+
+/// Counts the writes [`is_written`] looks for; a variable-variable write
+/// counts as one, since it may write any variable.
+pub fn write_count_in(body: &Node<'_>, name: &str) -> usize {
     let mut count = 0;
     inspect(body, &mut |node| {
         let mut mark = |target: Option<&Node<'_>>| count += write_count(target, name);
@@ -249,7 +255,7 @@ pub fn is_written(body: &Node<'_>, name: &str) -> bool {
         }
         true
     });
-    count > 0
+    count
 }
 
 /// Writes of the named variable a write target holds; a variable-variable
@@ -837,6 +843,181 @@ fn ancestors_known_in_file(
     // a known ancestor declaring the method is the one the new type is checked against
     let (found, resolvable) = class_registry.inherits_visible_method(parent_fqn, method_name);
     found || resolvable
+}
+
+/// Joins the types of every return of a method. Equal types are kept as
+/// written; different ones need PHP 8.0 union types and are flattened into one
+/// union in order of appearance. Only members PHP accepts side by side are
+/// joined: no mixed, void, never, iterable, object, callable or true, no bool
+/// next to false, and at most one class-like member.
+pub fn merge_types(type_names: &[String], php_version: Option<&php_parser::version::Version>) -> Option<String> {
+    let first = type_names.first()?;
+    if type_names.iter().all(|type_name| type_name == first) {
+        return Some(first.clone());
+    }
+    if php_version.is_some_and(|version| version.less(&php_parser::version::Version::new(8, 0))) {
+        return None;
+    }
+
+    let mut members: Vec<&str> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut class_like_count = 0;
+    for type_name in type_names {
+        if type_name.contains(['&', '(']) {
+            return None;
+        }
+        let parts: Vec<&str> = match type_name.strip_prefix('?') {
+            Some(rest) => vec![rest, "null"],
+            None => type_name.split('|').collect(),
+        };
+        for part in parts {
+            let lowered = part.to_lowercase();
+            if seen.contains(&lowered) {
+                continue;
+            }
+            match lowered.as_str() {
+                "mixed" | "void" | "never" | "iterable" | "object" | "callable" | "true" => return None,
+                "int" | "float" | "string" | "bool" | "false" | "array" | "null" => {}
+                _ => class_like_count += 1,
+            }
+            seen.insert(lowered);
+            members.push(part);
+        }
+    }
+    if class_like_count > 1 || (seen.contains("bool") && seen.contains("false")) {
+        return None;
+    }
+    Some(members.join("|"))
+}
+
+/// The writes [`is_written`] looks for, counted; a variable-variable write counts as one.
+pub fn body_write_count(body: &Node<'_>, name: &str) -> usize {
+    let mut count = 0;
+    inspect(body, &mut |node| {
+        let mut mark = |target: Option<&Node<'_>>| count += write_count(target, name);
+        match node {
+            Node::ExprAssign(node) => mark(node.var.as_ref()),
+            Node::ExprAssignReference(node) => {
+                mark(node.var.as_ref());
+                mark(node.expr.as_ref());
+            }
+            Node::ExprArrayItem(node) if node.ampersand_tkn.is_some() => mark(node.val.as_ref()),
+            Node::ExprClosureUse(node) if node.ampersand_tkn.is_some() => mark(node.var.as_ref()),
+            Node::StmtForeach(node) => {
+                mark(node.key.as_ref());
+                mark(node.var.as_ref());
+            }
+            Node::StmtCatch(node) => mark(node.var.as_ref()),
+            Node::StmtGlobal(node) => node.vars.iter().flatten().for_each(|variable| mark(Some(variable))),
+            Node::StmtStaticVar(node) => mark(node.var.as_ref()),
+            Node::StmtUnset(node) => node.vars.iter().flatten().for_each(|variable| mark(Some(variable))),
+            Node::ExprPreInc(node) => mark(node.var.as_ref()),
+            Node::ExprPreDec(node) => mark(node.var.as_ref()),
+            Node::ExprPostInc(node) => mark(node.var.as_ref()),
+            Node::ExprPostDec(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseAnd(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseOr(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseXor(node) => mark(node.var.as_ref()),
+            Node::ExprAssignCoalesce(node) => mark(node.var.as_ref()),
+            Node::ExprAssignConcat(node) => mark(node.var.as_ref()),
+            Node::ExprAssignDiv(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMinus(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMod(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMul(node) => mark(node.var.as_ref()),
+            Node::ExprAssignPlus(node) => mark(node.var.as_ref()),
+            Node::ExprAssignPow(node) => mark(node.var.as_ref()),
+            Node::ExprAssignShiftLeft(node) => mark(node.var.as_ref()),
+            Node::ExprAssignShiftRight(node) => mark(node.var.as_ref()),
+            _ => {}
+        }
+        true
+    });
+    count
+}
+
+/// The one class a method declares the variable's parameter as - by value,
+/// not variadic, without a default and not self, static or parent - when
+/// nothing in the method may rebind it.
+pub fn parameter_class<'a>(method: &StmtClassMethod<'a>, expr: &Node<'_>) -> Option<&'a str> {
+    let Node::ExprVariable(variable) = expr else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref()).filter(|name| *name != "$this")?;
+    for parameter in method.params.iter().flatten() {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        let Some(Node::ExprVariable(own)) = &parameter.var else {
+            continue;
+        };
+        if identifier_name(own.name.as_ref()) != Some(name) {
+            continue;
+        }
+        if parameter.ampersand_tkn.is_some()
+            || parameter.variadic_tkn.is_some()
+            || parameter.default_value.is_some()
+            || method.stmt.as_ref().is_some_and(|body| is_written(body, name))
+        {
+            return None;
+        }
+        let parameter_type = parameter.r#type.as_ref()?;
+        if let Node::Name(type_name) = parameter_type
+            && let Some([Node::NamePart(part)]) = type_name.parts.as_deref()
+            && ["self", "static", "parent"]
+                .iter()
+                .any(|keyword| text(part.value).eq_ignore_ascii_case(keyword))
+        {
+            return None;
+        }
+        if !matches!(
+            parameter_type,
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+        ) {
+            return None;
+        }
+        return php_parser::visitor::nsresolver::resolved_name(parameter_type);
+    }
+    None
+}
+
+/// Like [`always_returns`], with `exit` and `die` ending a path too.
+pub fn always_terminates(stmt: &Node<'_>) -> bool {
+    match stmt {
+        Node::StmtExpression(node) => matches!(node.expr, Some(Node::ExprExit(_))),
+        Node::StmtStmtList(node) => last_always_terminates(node.stmts.as_deref()),
+        Node::StmtIf(node) => {
+            let (Some(body), Some(otherwise)) = (&node.stmt, &node.r#else) else {
+                return false;
+            };
+            always_terminates(body)
+                && always_terminates(otherwise)
+                && node.else_if.iter().flatten().all(always_terminates)
+        }
+        Node::StmtElseIf(node) => node.stmt.as_ref().is_some_and(always_terminates),
+        Node::StmtElse(node) => node.stmt.as_ref().is_some_and(always_terminates),
+        Node::StmtTry(node) => {
+            last_always_terminates(node.stmts.as_deref()) && node.catches.iter().flatten().all(always_terminates)
+        }
+        Node::StmtCatch(node) => last_always_terminates(node.stmts.as_deref()),
+        Node::StmtSwitch(node) => {
+            let cases = node.cases.as_deref().unwrap_or_default();
+            if !cases.iter().any(|case| matches!(case, Node::StmtDefault(_))) || contains_jump(stmt) {
+                return false;
+            }
+            match cases.last() {
+                Some(Node::StmtCase(case)) => last_always_terminates(case.stmts.as_deref()),
+                Some(Node::StmtDefault(case)) => last_always_terminates(case.stmts.as_deref()),
+                _ => false,
+            }
+        }
+        _ => always_returns(stmt),
+    }
+}
+
+/// Whether the last statement of a list always terminates, as
+/// [`always_terminates`] judges it.
+pub fn last_always_terminates(statements: Option<&[Node<'_>]>) -> bool {
+    statements.and_then(<[Node<'_>]>::last).is_some_and(always_terminates)
 }
 
 #[cfg(test)]

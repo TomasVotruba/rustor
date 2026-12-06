@@ -1,0 +1,1187 @@
+//! Adds a return type to a closure whose every return yields a value of one
+//! type its syntax fixes: a literal, a cast, `+`, `-` or `*` over numbers, a
+//! bool expression or native bool call, a concatenation, `new` of a plainly
+//! named class, `new self`/`new parent` (and `new static` on PHP 8.0+) inside a
+//! class-like, a scalar typed parameter the body never writes, a `$this->name`
+//! read of a natively typed property in a closure bound to the class, an array
+//! variable, a call to a static method of a named class the project declares
+//! with a scalar, class or `self` return type, or on PHP 8.0+ a method of a
+//! known native class called on a local assigned a `new` of it. Inside a
+//! PHPUnit test case, a variable `assertInstanceOf(Foo::class, $value)` checks
+//! before every return is typed `Foo`. Every path must return. Requires PHP
+//! 7.0+; the `object` type needs 7.2+.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use php_parser::ast::{ExprClosure, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall, Node, StmtReturn};
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::classsignature::Collector;
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::arrayvariable;
+use crate::rule::internal::boolexpr;
+use crate::rule::internal::methodreturn;
+use crate::rule::internal::nativefunction;
+use crate::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
+use crate::rule::internal::nodewalk::{inspect, inspect_mut};
+use crate::rule::internal::variablescope::has_hidden_access;
+
+/// Types closures returning one syntax-fixed type.
+#[derive(Default)]
+pub struct AddClosureReturnType {
+    php_version: Option<Version>,
+    collector: Option<Arc<Collector>>,
+}
+
+impl AddClosureReturnType {
+    /// Also reads the return types of static methods declared in other files.
+    pub fn with_collector(php_version: Option<Version>, collector: Option<Arc<Collector>>) -> Self {
+        AddClosureReturnType { php_version, collector }
+    }
+
+    fn allows(&self, major: u64, minor: u64) -> bool {
+        self.php_version
+            .is_none_or(|version| !version.less(&Version::new(major, minor)))
+    }
+}
+
+/// The declared type of each property a closure bound to the class may read
+/// through `$this`, qualified; None for a type no closure may declare.
+type PropertyTypes = HashMap<String, Option<String>>;
+
+/// What the closures of a file know of their surroundings, by address.
+#[derive(Default)]
+struct ClosureScopes {
+    in_class_like: HashSet<usize>,
+    this_properties: HashMap<usize, Rc<PropertyTypes>>,
+    in_test_case: HashSet<usize>,
+}
+
+fn closure_address(closure: &ExprClosure<'_>) -> usize {
+    std::ptr::from_ref(closure) as usize
+}
+
+impl Rule for AddClosureReturnType {
+    fn name(&self) -> &'static str {
+        "add-closure-return-type"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if !self.allows(7, 0) {
+            return;
+        }
+        let object_allowed = self.allows(7, 2);
+        let static_allowed = self.allows(8, 0);
+        let scopes = closure_scopes(root);
+        let no_properties = PropertyTypes::new();
+
+        inspect_mut(root, &mut |node| {
+            let Node::ExprClosure(closure) = node else {
+                return true;
+            };
+            if closure.return_type.is_some() || closure.ampersand_tkn.is_some() {
+                return true;
+            }
+            if has_return_annotation(closure.static_tkn) || has_return_annotation(closure.function_tkn) {
+                return true;
+            }
+            let address = closure_address(closure);
+            let statements = closure.stmts.as_deref().unwrap_or_default();
+            if statements.iter().any(methodreturn::contains_yield) {
+                return true;
+            }
+            let returns: Vec<_> = statements.iter().flat_map(methodreturn::collect_returns).collect();
+            if returns.is_empty() || !statements.last().is_some_and(methodreturn::always_returns) {
+                return true;
+            }
+            let classifier = ReturnClassifier {
+                parameter_types: methodreturn::scalar_parameter_types(closure.params.as_deref()),
+                statements,
+                relative_allowed: scopes.in_class_like.contains(&address),
+                this_properties: scopes
+                    .this_properties
+                    .get(&address)
+                    .map_or(&no_properties, |properties| &**properties),
+                static_allowed,
+                collector: self.collector.as_deref(),
+                native_methods: static_allowed,
+            };
+            let type_name = classifier
+                .resolve_returns(&returns)
+                .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
+                .or_else(|| {
+                    scopes
+                        .in_test_case
+                        .contains(&address)
+                        .then(|| asserted_instance_type(closure, &returns))
+                        .flatten()
+                });
+            let Some(type_name) = type_name else {
+                return true;
+            };
+            if type_name == "object" && !object_allowed {
+                return true;
+            }
+            closure.return_type = Some(methodreturn::type_identifier(context.arena, &type_name));
+            true
+        });
+    }
+}
+
+/// Types a closure's returned expressions, knowing its scalar parameters and
+/// whether it sits in a class-like, where `self`, `parent` and `static` name a
+/// class.
+struct ReturnClassifier<'t, 'a> {
+    parameter_types: HashMap<String, String>,
+    statements: &'t [Node<'a>],
+    relative_allowed: bool,
+    this_properties: &'t PropertyTypes,
+    static_allowed: bool,
+    collector: Option<&'t Collector>,
+    /// Allows native class methods, whose PHP 8.0+ signatures are known.
+    native_methods: bool,
+}
+
+impl ReturnClassifier<'_, '_> {
+    /// The one type every return yields.
+    fn resolve_returns(&self, returns: &[&StmtReturn<'_>]) -> Option<String> {
+        let mut type_name: Option<String> = None;
+        for return_node in returns {
+            let return_type = self.classify(return_node.expr.as_ref()?)?;
+            if type_name.as_ref().is_some_and(|type_name| *type_name != return_type) {
+                return None;
+            }
+            type_name = Some(return_type);
+        }
+        type_name
+    }
+
+    fn classify(&self, expr: &Node<'_>) -> Option<String> {
+        if let Some(type_name) = methodreturn::expression_type(expr) {
+            return Some(type_name.to_string());
+        }
+        match expr {
+            Node::ExprNew(node) => return fully_qualified_class(node).or_else(|| self.class_relative_new(node)),
+            Node::ExprVariable(variable) => {
+                let name = identifier_name(variable.name.as_ref())?;
+                let type_name = self.parameter_types.get(name)?;
+                return (!self.is_written(name)).then(|| type_name.clone());
+            }
+            _ => {}
+        }
+        if boolexpr::is_bool(expr) {
+            return Some("bool".to_string());
+        }
+        match expr {
+            Node::ExprPropertyFetch(fetch) => self.this_property_type(fetch),
+            Node::ExprStaticCall(call) => self.static_call_type(call),
+            Node::ExprMethodCall(call) if self.native_methods => self.native_method_call_type(call),
+            Node::ExprMethodCall(_) => None,
+            Node::ExprBrackets(node) => self.classify(node.expr.as_ref()?),
+            Node::ExprBinaryPlus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryMinus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryMul(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
+            _ => None,
+        }
+    }
+
+    fn is_written(&self, name: &str) -> bool {
+        self.statements
+            .iter()
+            .any(|statement| methodreturn::is_written(statement, name))
+    }
+
+    /// Types a `$this->name` read of a property the class declares with a
+    /// native type.
+    fn this_property_type(&self, fetch: &ExprPropertyFetch<'_>) -> Option<String> {
+        if variable_name(fetch.var.as_ref()) != Some("this") {
+            return None;
+        }
+        let name = identifier_name(fetch.prop.as_ref())?;
+        self.this_properties.get(name)?.clone()
+    }
+
+    /// Types `+`, `-` or `*` over two numbers: float when either side is one.
+    fn arithmetic_type(&self, left: &Node<'_>, right: &Node<'_>) -> Option<String> {
+        let left_type = self.classify(left);
+        let right_type = self.classify(right);
+        let is_number = |type_name: &Option<String>| matches!(type_name.as_deref(), Some("int" | "float"));
+        if !is_number(&left_type) || !is_number(&right_type) {
+            return None;
+        }
+        if left_type.as_deref() == Some("float") || right_type.as_deref() == Some("float") {
+            return Some("float".to_string());
+        }
+        Some("int".to_string())
+    }
+
+    /// Types a call to a method of a known native class on a local the body
+    /// assigns a `new` of that class once, at its top level, and otherwise only
+    /// calls methods on.
+    fn native_method_call_type(&self, call: &ExprMethodCall<'_>) -> Option<String> {
+        let Some(Node::ExprVariable(variable)) = &call.var else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref())?;
+        let method_name = identifier_name(call.method.as_ref())?;
+        let writes: usize = self
+            .statements
+            .iter()
+            .map(|statement| methodreturn::body_write_count(statement, name))
+            .sum();
+        if writes != 1 || self.parameter_types.contains_key(name) {
+            return None;
+        }
+
+        let mut created: Option<&ExprNew<'_>> = None;
+        let mut assignment: Option<usize> = None;
+        for statement in self.statements {
+            let Node::StmtExpression(expression) = statement else {
+                continue;
+            };
+            let Some(Node::ExprAssign(assign)) = &expression.expr else {
+                continue;
+            };
+            if !is_variable_named(assign.var.as_ref(), name) {
+                continue;
+            }
+            created = match &assign.expr {
+                Some(Node::ExprNew(new_expr)) => Some(new_expr),
+                _ => None,
+            };
+            assignment = Some(std::ptr::from_ref(&**assign) as usize);
+        }
+        let created = created?;
+        let (created_position, call_position) = (created.position?, call.position?);
+        if created_position.end_pos > call_position.start_pos {
+            return None;
+        }
+
+        // anything but a method call on the variable could rebind it by reference
+        let mut only_called = true;
+        let mentions = |node: &Node<'_>, only_called: &mut bool| {
+            inspect(node, &mut |inner| {
+                *only_called = *only_called && !is_variable_named(Some(inner), name);
+                *only_called
+            });
+        };
+        for statement in self.statements {
+            inspect(statement, &mut |node| {
+                match node {
+                    Node::ExprAssign(assign) if Some(std::ptr::from_ref(&**assign) as usize) == assignment => {
+                        if let Some(expr) = &assign.expr {
+                            mentions(expr, &mut only_called);
+                        }
+                        return false;
+                    }
+                    Node::ExprMethodCall(method_call) if is_variable_named(method_call.var.as_ref(), name) => {
+                        for argument in method_call.args.iter().flatten() {
+                            mentions(argument, &mut only_called);
+                        }
+                        return false;
+                    }
+                    Node::ExprVariable(_) => only_called = only_called && !is_variable_named(Some(node), name),
+                    _ => {}
+                }
+                only_called
+            });
+        }
+        if !only_called {
+            return None;
+        }
+
+        let class = created.class.as_ref()?;
+        if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+            return None;
+        }
+        nativefunction::method_return_type(resolved_name(class)?, method_name).map(str::to_string)
+    }
+
+    /// Reads the return type a project static method declares, for a call
+    /// naming its class outright: a scalar or array, a single class, or `self`
+    /// and `static`, which name the called class when it declares the method.
+    fn static_call_type(&self, call: &ExprStaticCall<'_>) -> Option<String> {
+        let collector = self.collector?;
+        let class = call.class.as_ref()?;
+        if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+            return None;
+        }
+        let class_name = format!("\\{}", resolved_name(class)?.trim_start_matches('\\'));
+        let method_name = identifier_name(call.call.as_ref())?;
+        if ["\\self", "\\static", "\\parent"].contains(&class_name.to_lowercase().as_str()) {
+            return None;
+        }
+        let method = collector.declared_method(&class_name, method_name)?;
+        if !method.is_static {
+            return None;
+        }
+        let return_type = &method.return_type;
+        if method.returns_self || return_type.text.eq_ignore_ascii_case("static") {
+            if collector
+                .parent_method(&class_name, method_name)
+                .is_some_and(|inherited| std::ptr::eq(inherited, method))
+            {
+                return None;
+            }
+            return Some(class_name);
+        }
+        let lowered = return_type.source.to_lowercase();
+        if ["int", "float", "string", "bool", "array"].contains(&lowered.as_str()) {
+            return Some(lowered);
+        }
+        if return_type.source.starts_with('\\') && !return_type.source.contains(['|', '&', '?', '(', ')']) {
+            return Some(return_type.source.clone());
+        }
+        None
+    }
+
+    /// Resolves `new self`/`new parent`, and `new static` where the version
+    /// allows the type, to that keyword. Outside a class-like the keywords
+    /// name no class.
+    fn class_relative_new(&self, node: &ExprNew<'_>) -> Option<String> {
+        if !self.relative_allowed {
+            return None;
+        }
+        match node.class.as_ref()? {
+            // `new static` parses as an identifier
+            Node::Identifier(class) => {
+                (self.static_allowed && text(class.value).eq_ignore_ascii_case("static")).then(|| "static".to_string())
+            }
+            class @ Node::Name(_) => {
+                let lowered = methodreturn::type_text(class)?.to_lowercase();
+                ["self", "parent"].contains(&lowered.as_str()).then_some(lowered)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Resolves `new \Foo\Bar()` to `\Foo\Bar`, which reads the same in a return
+/// type.
+fn fully_qualified_class(node: &ExprNew<'_>) -> Option<String> {
+    match node.class.as_ref()? {
+        class @ Node::NameFullyQualified(_) => methodreturn::type_text(class),
+        _ => None,
+    }
+}
+
+/// A variable's name without its `$`.
+fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
+    let Some(Node::ExprVariable(variable)) = node else {
+        return None;
+    };
+    identifier_name(variable.name.as_ref())?.strip_prefix('$')
+}
+
+fn is_variable_named(node: Option<&Node<'_>>, name: &str) -> bool {
+    matches!(node, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some(name))
+}
+
+/// Collects the closures declared in a class-like, the property types those
+/// bound to a class instance read, and the closures of PHPUnit test cases.
+fn closure_scopes(root: &Node<'_>) -> ClosureScopes {
+    let mut scopes = ClosureScopes::default();
+    inspect(root, &mut |node| {
+        let statements = match node {
+            Node::StmtClass(class) => class.stmts.as_deref(),
+            Node::StmtTrait(declaration) => declaration.stmts.as_deref(),
+            Node::StmtEnum(declaration) => declaration.stmts.as_deref(),
+            _ => return true,
+        };
+        for statement in statements.unwrap_or_default() {
+            inspect(statement, &mut |inner| {
+                if let Node::ExprClosure(closure) = inner {
+                    scopes.in_class_like.insert(closure_address(closure));
+                }
+                true
+            });
+        }
+        if let Node::StmtClass(class) = node {
+            collect_this_properties(class, &mut scopes.this_properties);
+            if extends_test_case(class) {
+                inspect(node, &mut |inner| {
+                    if let Node::ExprClosure(closure) = inner {
+                        scopes.in_test_case.insert(closure_address(closure));
+                    }
+                    true
+                });
+            }
+        }
+        true
+    });
+    scopes
+}
+
+/// Maps each closure bound to an instance of the class, one declared
+/// non-static in a non-static method, to the class's property types.
+fn collect_this_properties(
+    class: &php_parser::ast::StmtClass<'_>,
+    this_properties: &mut HashMap<usize, Rc<PropertyTypes>>,
+) {
+    let property_types = declared_property_types(class);
+    if property_types.is_empty() {
+        return;
+    }
+    let property_types = Rc::new(property_types);
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtClassMethod(method) = statement else {
+            continue;
+        };
+        let Some(body) = &method.stmt else {
+            continue;
+        };
+        if has_modifier(method, "static") {
+            continue;
+        }
+        inspect(body, &mut |inner| match inner {
+            Node::StmtClass(_) | Node::StmtFunction(_) => false,
+            Node::ExprClosure(closure) => {
+                if closure.static_tkn.is_some() {
+                    return false;
+                }
+                this_properties.insert(closure_address(closure), Rc::clone(&property_types));
+                true
+            }
+            _ => true,
+        });
+    }
+}
+
+/// Each property of the class declared with a native type, promoted ones
+/// included, to that type rendered qualified.
+fn declared_property_types(class: &php_parser::ast::StmtClass<'_>) -> PropertyTypes {
+    let mut types = PropertyTypes::new();
+    for statement in class.stmts.iter().flatten() {
+        match statement {
+            Node::StmtPropertyList(declaration) => {
+                let Some(type_node) = &declaration.r#type else {
+                    continue;
+                };
+                for property in declaration.props.iter().flatten() {
+                    if let Node::StmtProperty(property) = property
+                        && let Some(name) = variable_name(property.var.as_ref())
+                    {
+                        types.insert(name.to_string(), qualified_type_text(type_node));
+                    }
+                }
+            }
+            Node::StmtClassMethod(declaration) => {
+                if !identifier_name(declaration.name.as_ref())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("__construct"))
+                {
+                    continue;
+                }
+                for parameter in declaration.params.iter().flatten() {
+                    let Node::Parameter(parameter) = parameter else {
+                        continue;
+                    };
+                    let Some(type_node) = &parameter.r#type else {
+                        continue;
+                    };
+                    if parameter
+                        .modifiers
+                        .as_ref()
+                        .is_none_or(|modifiers| modifiers.is_empty())
+                    {
+                        continue;
+                    }
+                    if let Some(name) = variable_name(parameter.var.as_ref()) {
+                        types.insert(name.to_string(), qualified_type_text(type_node));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    types
+}
+
+/// Renders a declared type with every class name fully qualified, as Rector
+/// prints it; `self`, `static` and `parent` give nothing.
+fn qualified_type_text(type_node: &Node<'_>) -> Option<String> {
+    match type_node {
+        Node::Identifier(node) => {
+            let lowered = text(node.value).to_lowercase();
+            (!["self", "static", "parent"].contains(&lowered.as_str())).then_some(lowered)
+        }
+        Node::Name(_) | Node::NameFullyQualified(_) => {
+            let lowered = methodreturn::type_text(type_node)?.to_lowercase();
+            if ["self", "static", "parent"].contains(&lowered.as_str()) {
+                return None;
+            }
+            if [
+                "int", "float", "string", "bool", "false", "true", "array", "null", "callable", "iterable", "object",
+                "mixed",
+            ]
+            .contains(&lowered.as_str())
+            {
+                return Some(lowered);
+            }
+            Some(format!("\\{}", resolved_name(type_node)?.trim_start_matches('\\')))
+        }
+        Node::Nullable(node) => Some(format!("?{}", qualified_type_text(node.expr.as_ref()?)?)),
+        Node::Union(node) => join_qualified_types(node.types.as_deref(), "|", "", ""),
+        Node::Intersection(node) if node.open_parenthesis_tkn.is_some() => {
+            join_qualified_types(node.types.as_deref(), "&", "(", ")")
+        }
+        Node::Intersection(node) => join_qualified_types(node.types.as_deref(), "&", "", ""),
+        _ => None,
+    }
+}
+
+fn join_qualified_types(types: Option<&[Node<'_>]>, separator: &str, prefix: &str, suffix: &str) -> Option<String> {
+    let parts = types
+        .unwrap_or_default()
+        .iter()
+        .map(qualified_type_text)
+        .collect::<Option<Vec<_>>>()?;
+    (!parts.is_empty()).then(|| format!("{prefix}{}{suffix}", parts.join(separator)))
+}
+
+/// The class a closure returns when every return yields one variable that a
+/// top-level `assertInstanceOf(Foo::class, $value)` checks first, and nothing
+/// rebinds the variable afterwards.
+fn asserted_instance_type(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> Option<String> {
+    let mut name: Option<&str> = None;
+    for return_node in returns {
+        let Some(Node::ExprVariable(variable)) = &return_node.expr else {
+            return None;
+        };
+        let variable_name = identifier_name(variable.name.as_ref())?;
+        if name.is_some_and(|name| name != variable_name) {
+            return None;
+        }
+        name = Some(variable_name);
+    }
+    let name = name.filter(|name| *name != "$this")?;
+    let statements = closure.stmts.as_deref().unwrap_or_default();
+    if statements
+        .iter()
+        .any(|statement| methodreturn::is_written(statement, name) || has_hidden_access(statement))
+        || uses_by_reference(closure, name)
+    {
+        return None;
+    }
+    for statement in statements {
+        if let Some(class_name) = asserted_class(statement, name) {
+            return Some(class_name);
+        }
+        // a return ahead of the assertion would skip it
+        if !methodreturn::collect_returns(statement).is_empty() {
+            return None;
+        }
+    }
+    None
+}
+
+/// The class of a `$this->assertInstanceOf(Foo::class, $name)` statement, or
+/// its `self::`/`static::` form.
+fn asserted_class(statement: &Node<'_>, name: &str) -> Option<String> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let (method_name, arguments) = match expression.expr.as_ref()? {
+        Node::ExprMethodCall(call) if is_variable_named(call.var.as_ref(), "$this") => {
+            (call.method.as_ref(), call.args.as_deref())
+        }
+        Node::ExprStaticCall(call) if is_self_or_static(call.class.as_ref()) => {
+            (call.call.as_ref(), call.args.as_deref())
+        }
+        _ => return None,
+    };
+    let arguments = arguments.unwrap_or_default();
+    if !identifier_name(method_name).is_some_and(|method| method.eq_ignore_ascii_case("assertInstanceOf"))
+        || arguments.len() < 2
+    {
+        return None;
+    }
+    let class_argument = positional_argument(&arguments[0])?;
+    let value_argument = positional_argument(&arguments[1]).flatten();
+    if !is_variable_named(value_argument, name) {
+        return None;
+    }
+    let Some(Node::ExprClassConstFetch(class_fetch)) = class_argument else {
+        return None;
+    };
+    if !identifier_name(class_fetch.r#const.as_ref()).is_some_and(|constant| constant.eq_ignore_ascii_case("class")) {
+        return None;
+    }
+    match class_fetch.class.as_ref()? {
+        class @ Node::Name(_) => {
+            if is_self_or_static(Some(class)) || is_named(class, "parent") {
+                return None;
+            }
+            methodreturn::type_text(class)
+        }
+        class @ Node::NameFullyQualified(_) => methodreturn::type_text(class),
+        _ => None,
+    }
+}
+
+fn positional_argument<'t, 'a>(argument: &'t Node<'a>) -> Option<Option<&'t Node<'a>>> {
+    match argument {
+        Node::Argument(argument) if argument.name.is_none() && argument.variadic_tkn.is_none() => {
+            Some(argument.expr.as_ref())
+        }
+        _ => None,
+    }
+}
+
+fn uses_by_reference(closure: &ExprClosure<'_>, name: &str) -> bool {
+    closure.uses.iter().flatten().any(|closure_use| {
+        matches!(closure_use, Node::ExprClosureUse(closure_use)
+            if closure_use.ampersand_tkn.is_some() && is_variable_named(closure_use.var.as_ref(), name))
+    })
+}
+
+fn is_self_or_static(node: Option<&Node<'_>>) -> bool {
+    node.is_some_and(|node| is_named(node, "self") || is_named(node, "static"))
+}
+
+fn is_named(node: &Node<'_>, expected: &str) -> bool {
+    let Node::Name(name) = node else {
+        return false;
+    };
+    matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case(expected))
+}
+
+/// Whether the class extends a PHPUnit test case, judged by the parent's
+/// short name ending in `TestCase`.
+fn extends_test_case(class: &php_parser::ast::StmtClass<'_>) -> bool {
+    let parts = match &class.extends {
+        Some(Node::Name(name)) => name.parts.as_deref(),
+        Some(Node::NameFullyQualified(name)) => name.parts.as_deref(),
+        _ => return false,
+    };
+    matches!(parts.unwrap_or_default().last(), Some(Node::NamePart(part)) if text(part.value).ends_with("TestCase"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{assert_rule, with_root};
+
+    const FACTORY: &str = r#"<?php
+class Factory
+{
+    public static function create(): self { return new self(); }
+    public static function count(): int { return 1; }
+    public function instance(): self { return $this; }
+}
+class Child extends Factory {}
+"#;
+
+    fn closure(return_type: &str, body: &str) -> String {
+        format!("<?php\n$callback = function ($item){return_type} {{\n    {body}\n}};")
+    }
+
+    fn test_closure(parent: &str, return_type: &str, body: &str) -> String {
+        format!(
+            "<?php\nfinal class SomeTest extends {parent}\n{{\n    public function test()\n    {{\n        $callback = function (object $object){return_type} {{\n            {body}\n        }};\n    }}\n}}"
+        )
+    }
+
+    fn check_on(php_version: Option<Version>, source: &str, expected: &str) {
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddClosureReturnType::with_collector(php_version, Some(Arc::new(collector))),
+            source,
+            expected,
+        );
+    }
+
+    fn check(source: &str, expected: &str) {
+        check_on(None, source, expected);
+    }
+
+    #[test]
+    fn types_a_static_call_by_the_declared_return_type() {
+        check(
+            &format!(
+                "{FACTORY}{}",
+                "$a = function () { return Factory::create(); };\n$b = function () { return Factory::count(); };"
+            ),
+            &format!(
+                "{FACTORY}{}",
+                "$a = function (): \\Factory { return Factory::create(); };\n$b = function (): int { return Factory::count(); };"
+            ),
+        );
+    }
+
+    #[test]
+    fn keeps_an_inherited_self_return_and_an_instance_method() {
+        check(
+            &format!(
+                "{FACTORY}{}",
+                "$a = function () { return Child::create(); };\n$b = function () { return Factory::instance(); };"
+            ),
+            &format!(
+                "{FACTORY}{}",
+                "$a = function () { return Child::create(); };\n$b = function () { return Factory::instance(); };"
+            ),
+        );
+    }
+
+    #[test]
+    fn types_bool_from_a_native_bool_call() {
+        check(
+            &closure("", "return is_string($item);"),
+            &closure(": bool", "return is_string($item);"),
+        );
+    }
+
+    #[test]
+    fn types_string_from_a_cast() {
+        check(
+            &closure("", "return (string) $item;"),
+            &closure(": string", "return (string) $item;"),
+        );
+    }
+
+    #[test]
+    fn types_array_from_an_array_literal() {
+        check(
+            &closure("", "return [1, 2, 3];"),
+            &closure(": array", "return [1, 2, 3];"),
+        );
+    }
+
+    #[test]
+    fn types_a_plainly_named_class_from_new() {
+        check(
+            &closure("", "return new DateTime();"),
+            &closure(": DateTime", "return new DateTime();"),
+        );
+    }
+
+    #[test]
+    fn types_int_when_every_branch_returns_an_int() {
+        check(
+            &closure("", "if ($item) {\n        return 1;\n    }\n    return $item <=> 2;"),
+            &closure(
+                ": int",
+                "if ($item) {\n        return 1;\n    }\n    return $item <=> 2;",
+            ),
+        );
+    }
+
+    #[test]
+    fn types_a_fully_qualified_class_from_new() {
+        check(
+            &closure("", "return new \\DateTime();"),
+            &closure(": \\DateTime", "return new \\DateTime();"),
+        );
+    }
+
+    #[test]
+    fn types_array_from_a_variable_holding_an_array_literal() {
+        check(
+            &closure("", "$items = [4, 5, 6];\n    return $items;"),
+            &closure(": array", "$items = [4, 5, 6];\n    return $items;"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_closure_that_can_fall_through_untouched() {
+        check(
+            &closure("", "if ($item) {\n        return 1;\n    }"),
+            &closure("", "if ($item) {\n        return 1;\n    }"),
+        );
+    }
+
+    #[test]
+    fn leaves_mixed_types_untouched() {
+        check(
+            &closure("", "if ($item) {\n        return 1;\n    }\n    return 'one';"),
+            &closure("", "if ($item) {\n        return 1;\n    }\n    return 'one';"),
+        );
+    }
+
+    #[test]
+    fn leaves_an_unknown_value_untouched() {
+        check(&closure("", "return $item;"), &closure("", "return $item;"));
+    }
+
+    #[test]
+    fn leaves_a_closure_without_return_to_the_void_rule() {
+        check(&closure("", "echo $item;"), &closure("", "echo $item;"));
+    }
+
+    #[test]
+    fn leaves_a_generator_untouched() {
+        check(
+            &closure("", "yield 1;\n    return 1;"),
+            &closure("", "yield 1;\n    return 1;"),
+        );
+    }
+
+    #[test]
+    fn only_reads_the_closure_s_own_returns() {
+        check(
+            &closure("", "$inner = function () {\n        return 'x';\n    };\n    return 1;"),
+            &closure(
+                ": int",
+                "$inner = function (): string {\n        return 'x';\n    };\n    return 1;",
+            ),
+        );
+    }
+
+    #[test]
+    fn types_a_returned_scalar_parameter() {
+        check(
+            r#"<?php
+$callback = function (int $number) {
+    return $number;
+};"#,
+            r#"<?php
+$callback = function (int $number): int {
+    return $number;
+};"#,
+        );
+    }
+
+    #[test]
+    fn types_arithmetic_over_int_parameters() {
+        check(
+            r#"<?php
+$callback = function (int $first, int $second) {
+    return $first - $second;
+};"#,
+            r#"<?php
+$callback = function (int $first, int $second): int {
+    return $first - $second;
+};"#,
+        );
+    }
+
+    #[test]
+    fn types_arithmetic_with_a_float_operand_as_float() {
+        check(
+            r#"<?php
+$callback = function (int $first) {
+    return $first * 1.5;
+};"#,
+            r#"<?php
+$callback = function (int $first): float {
+    return $first * 1.5;
+};"#,
+        );
+    }
+
+    #[test]
+    fn types_a_native_method_of_a_local_new_object() {
+        check(
+            r#"<?php
+$callback = function () {
+    $date = new \DateTime('now');
+    return $date->format('Y');
+};"#,
+            r#"<?php
+$callback = function (): string {
+    $date = new \DateTime('now');
+    return $date->format('Y');
+};"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_native_method_of_an_object_passed_on_untouched() {
+        check(
+            r#"<?php
+$callback = function () {
+    $date = new \DateTime('now');
+    change($date);
+    return $date->format('Y');
+};"#,
+            r#"<?php
+$callback = function () {
+    $date = new \DateTime('now');
+    change($date);
+    return $date->format('Y');
+};"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_written_parameter_untouched() {
+        check(
+            r#"<?php
+$callback = function (int $number) {
+    $number = 'one';
+    return $number;
+};"#,
+            r#"<?php
+$callback = function (int $number) {
+    $number = 'one';
+    return $number;
+};"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_nullable_parameter_untouched() {
+        check(
+            r#"<?php
+$callback = function (?int $number) {
+    return $number;
+};"#,
+            r#"<?php
+$callback = function (?int $number) {
+    return $number;
+};"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_implicitly_nullable_parameter_untouched() {
+        check(
+            r#"<?php
+$callback = function (int $number = null) {
+    return $number;
+};"#,
+            r#"<?php
+$callback = function (int $number = null) {
+    return $number;
+};"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_by_reference_parameter_untouched() {
+        check(
+            r#"<?php
+$callback = function (int &$number) {
+    return $number;
+};"#,
+            r#"<?php
+$callback = function (int &$number) {
+    return $number;
+};"#,
+        );
+    }
+
+    #[test]
+    fn types_new_parent_in_a_trait() {
+        check(
+            r#"<?php
+trait Lazy { function make() { return static function () { return new parent(); }; } }"#,
+            r#"<?php
+trait Lazy { function make() { return static function (): parent { return new parent(); }; } }"#,
+        );
+    }
+
+    #[test]
+    fn types_new_self_in_a_class() {
+        check(
+            r#"<?php
+class Item { function make() { return function () { return new self(); }; } }"#,
+            r#"<?php
+class Item { function make() { return function (): self { return new self(); }; } }"#,
+        );
+    }
+
+    #[test]
+    fn types_new_static_in_a_class() {
+        check(
+            r#"<?php
+class Item { function make() { return function () { return new static(); }; } }"#,
+            r#"<?php
+class Item { function make() { return function (): static { return new static(); }; } }"#,
+        );
+    }
+
+    #[test]
+    fn leaves_new_self_outside_a_class_untouched() {
+        check(
+            r#"<?php
+$callback = function () { return new self(); };"#,
+            r#"<?php
+$callback = function () { return new self(); };"#,
+        );
+    }
+
+    #[test]
+    fn leaves_new_static_outside_a_class_untouched() {
+        check(
+            r#"<?php
+$callback = function () { return new static(); };"#,
+            r#"<?php
+$callback = function () { return new static(); };"#,
+        );
+    }
+
+    #[test]
+    fn types_the_class_a_test_asserts_before_returning() {
+        check(
+            &test_closure(
+                "TestCase",
+                "",
+                "$this->assertInstanceOf(\\DateTime::class, $object);\n            return $object;",
+            ),
+            &test_closure(
+                "TestCase",
+                ": \\DateTime",
+                "$this->assertInstanceOf(\\DateTime::class, $object);\n            return $object;",
+            ),
+        );
+    }
+
+    #[test]
+    fn types_the_class_a_static_assertion_checks() {
+        check(
+            &test_closure(
+                "TestCase",
+                "",
+                "self::assertInstanceOf(DateTime::class, $object, 'message');\n            return $object;",
+            ),
+            &test_closure(
+                "TestCase",
+                ": DateTime",
+                "self::assertInstanceOf(DateTime::class, $object, 'message');\n            return $object;",
+            ),
+        );
+    }
+
+    #[test]
+    fn leaves_a_closure_outside_a_test_case_untouched() {
+        check(
+            &test_closure(
+                "Base",
+                "",
+                "$this->assertInstanceOf(DateTime::class, $object);\n            return $object;",
+            ),
+            &test_closure(
+                "Base",
+                "",
+                "$this->assertInstanceOf(DateTime::class, $object);\n            return $object;",
+            ),
+        );
+    }
+
+    #[test]
+    fn leaves_a_variable_rebound_after_the_assertion_untouched() {
+        check(
+            &test_closure(
+                "TestCase",
+                "",
+                "$this->assertInstanceOf(DateTime::class, $object);\n            $object = null;\n            return $object;",
+            ),
+            &test_closure(
+                "TestCase",
+                "",
+                "$this->assertInstanceOf(DateTime::class, $object);\n            $object = null;\n            return $object;",
+            ),
+        );
+    }
+
+    #[test]
+    fn leaves_a_return_ahead_of_the_assertion_untouched() {
+        check(
+            &test_closure(
+                "TestCase",
+                "",
+                "if ($object === null) {\n                return $object;\n            }\n            $this->assertInstanceOf(DateTime::class, $object);\n            return $object;",
+            ),
+            &test_closure(
+                "TestCase",
+                "",
+                "if ($object === null) {\n                return $object;\n            }\n            $this->assertInstanceOf(DateTime::class, $object);\n            return $object;",
+            ),
+        );
+    }
+
+    #[test]
+    fn leaves_an_assertion_on_another_variable_untouched() {
+        check(
+            &test_closure(
+                "TestCase",
+                "",
+                "$this->assertInstanceOf(DateTime::class, $other);\n            return $object;",
+            ),
+            &test_closure(
+                "TestCase",
+                "",
+                "$this->assertInstanceOf(DateTime::class, $other);\n            return $object;",
+            ),
+        );
+    }
+
+    #[test]
+    fn leaves_a_string_class_name_untouched() {
+        check(
+            &test_closure(
+                "TestCase",
+                "",
+                "$this->assertInstanceOf('DateTime', $object);\n            return $object;",
+            ),
+            &test_closure(
+                "TestCase",
+                "",
+                "$this->assertInstanceOf('DateTime', $object);\n            return $object;",
+            ),
+        );
+    }
+
+    #[test]
+    fn skips_static_below_php80() {
+        let source = "<?php\nclass Item { function make() { return function () { return new static(); }; } }";
+        check_on(Some(Version::new(7, 4)), source, source);
+    }
+
+    #[test]
+    fn skips_object_below_php72() {
+        let source = closure("", "return (object) $item;");
+        check_on(Some(Version::new(7, 1)), &source, &source);
+    }
+
+    #[test]
+    fn types_this_property() {
+        let source = r#"<?php
+namespace App;
+
+class Holder
+{
+    private ?Item $item = null;
+
+    public function callback(): \Closure
+    {
+        return function () {
+            return $this->item;
+        };
+    }
+
+    public static function staticCallback(): \Closure
+    {
+        return function () {
+            return $this->item;
+        };
+    }
+}"#;
+        let expected = r#"<?php
+namespace App;
+
+class Holder
+{
+    private ?Item $item = null;
+
+    public function callback(): \Closure
+    {
+        return function (): ?\App\Item {
+            return $this->item;
+        };
+    }
+
+    public static function staticCallback(): \Closure
+    {
+        return function () {
+            return $this->item;
+        };
+    }
+}"#;
+        check(source, expected);
+    }
+}
