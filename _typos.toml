@@ -7,3 +7,5 @@ writeable = "writeable"
 Som = "Som"
 invokable = "invokable"
 Invokable = "Invokable"
+# reco rule name `negated-ands-to-positive-ors`
+ands = "ands"
