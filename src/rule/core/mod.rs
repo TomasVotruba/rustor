@@ -165,6 +165,7 @@ pub mod split_double_assign;
 pub mod static_call_to_func_call;
 pub mod static_to_self_on_final_class;
 pub mod strict_array_search;
+pub mod string_callable_to_first_class_callable;
 pub mod stringify_define;
 pub mod strings_assert_naked;
 pub mod strpos_to_str_starts_with;
