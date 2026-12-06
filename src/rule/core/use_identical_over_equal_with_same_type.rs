@@ -1,0 +1,299 @@
+//! Turns `==`/`!=` into `===`/`!==` when both operands provably share one
+//! scalar type: bool, int or float. Strings count only when one side is a
+//! non-numeric literal or a `::class`, since two numeric strings compare as
+//! numbers under `==`.
+
+use std::collections::HashSet;
+
+use php_parser::ast::{ExprBinaryIdentical, ExprBinaryNotIdentical, ExprClassConstFetch, IntoNode, Node};
+use php_parser::token::{Token, TokenId};
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::nativetype::{Kind, Resolver};
+use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::{nodewalk, phpstring, tokens};
+
+/// Replaces a loose comparison of same-typed scalars with a strict one.
+pub struct UseIdenticalOverEqualWithSameType;
+
+impl Rule for UseIdenticalOverEqualWithSameType {
+    fn name(&self) -> &'static str {
+        "use-identical-over-equal-with-same-type"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        let same_typed = same_typed_comparisons(root);
+        if same_typed.is_empty() {
+            return;
+        }
+        let arena = context.arena;
+        let operator = |original: Option<&Token<'a>>, id: TokenId, value: &str| {
+            Some(tokens::with_trivia(
+                arena,
+                tokens::token(arena, id, value),
+                original.and_then(|token| token.free_floating),
+            ))
+        };
+        nodewalk::replace(root, &mut |node| {
+            if !same_typed.contains(&address(node)) {
+                return None;
+            }
+            match node {
+                Node::ExprBinaryEqual(comparison) => Some(
+                    ExprBinaryIdentical {
+                        left: comparison.left.take(),
+                        op_tkn: operator(comparison.op_tkn, TokenId::T_IS_IDENTICAL, "==="),
+                        right: comparison.right.take(),
+                        ..Default::default()
+                    }
+                    .node(arena),
+                ),
+                Node::ExprBinaryNotEqual(comparison) => Some(
+                    ExprBinaryNotIdentical {
+                        left: comparison.left.take(),
+                        op_tkn: operator(comparison.op_tkn, TokenId::T_IS_NOT_IDENTICAL, "!=="),
+                        right: comparison.right.take(),
+                        ..Default::default()
+                    }
+                    .node(arena),
+                ),
+                _ => None,
+            }
+        });
+    }
+}
+
+/// The loose comparisons, by address, whose operands share one scalar type.
+fn same_typed_comparisons(root: &Node<'_>) -> HashSet<usize> {
+    let resolver = Resolver::new(root);
+    let mut found = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        let operands = match node {
+            Node::ExprBinaryEqual(comparison) => (comparison.left.as_ref(), comparison.right.as_ref()),
+            Node::ExprBinaryNotEqual(comparison) => (comparison.left.as_ref(), comparison.right.as_ref()),
+            _ => return true,
+        };
+        if let (Some(left), Some(right)) = operands
+            && have_same_type(left, right, &resolver)
+        {
+            found.insert(address(node));
+        }
+        true
+    });
+    found
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+fn have_same_type(left: &Node<'_>, right: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
+    let left_kind = kind(Some(left), resolver);
+    if left_kind != kind(Some(right), resolver) {
+        return false;
+    }
+    match left_kind {
+        Kind::Bool | Kind::Int | Kind::Float => true,
+        Kind::String => is_non_numeric_string(left) || is_non_numeric_string(right),
+        _ => false,
+    }
+}
+
+/// Extends the native type resolver with a ternary whose branches agree and a
+/// `::class` fetch.
+fn kind(expr: Option<&Node<'_>>, resolver: &Resolver<'_, '_>) -> Kind {
+    let Some(expr) = expr else {
+        return Kind::Unknown;
+    };
+    match expr {
+        Node::ExprBrackets(brackets) => return kind(brackets.expr.as_ref(), resolver),
+        Node::ExprTernary(ternary) => {
+            if ternary.if_true.is_none() {
+                return Kind::Unknown;
+            }
+            let branch_kind = kind(ternary.if_true.as_ref(), resolver);
+            if branch_kind != kind(ternary.if_false.as_ref(), resolver) {
+                return Kind::Unknown;
+            }
+            return branch_kind;
+        }
+        Node::ExprClassConstFetch(fetch) if is_class_name_fetch(fetch) => return Kind::String,
+        _ => {}
+    }
+    resolver.kind(expr)
+}
+
+fn is_class_name_fetch(fetch: &ExprClassConstFetch<'_>) -> bool {
+    identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
+}
+
+/// Whether an expression is a string PHP never reads as a number: a literal
+/// that does not parse as one, or a class name.
+fn is_non_numeric_string(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(is_non_numeric_string),
+        Node::ExprClassConstFetch(fetch) => is_class_name_fetch(fetch),
+        Node::ScalarString(literal) => {
+            let Some((value, _)) = phpstring::decode(literal.value.unwrap_or_default()) else {
+                return false;
+            };
+            !parses_as_float(&String::from_utf8_lossy(&value))
+        }
+        _ => false,
+    }
+}
+
+/// Whether text parses like Go's `strconv.ParseFloat` after trimming spaces: a
+/// decimal or hexadecimal float, an infinity or NaN, in range.
+fn parses_as_float(text: &str) -> bool {
+    let trimmed = text.trim();
+    let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    let lower = unsigned.to_ascii_lowercase();
+    if lower == "inf" || lower == "infinity" || lower == "nan" {
+        return true;
+    }
+    if let Some(hex) = lower.strip_prefix("0x") {
+        return parses_as_hex_float(hex);
+    }
+    if !unsigned.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-')) {
+        return false;
+    }
+    trimmed.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+/// Whether text after `0x` is a hexadecimal float, which requires a `p` exponent.
+fn parses_as_hex_float(hex: &str) -> bool {
+    let hex = hex.replace('_', "");
+    let Some((mantissa, exponent)) = hex.split_once('p') else {
+        return false;
+    };
+    let digits = mantissa.replacen('.', "", 1);
+    let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !exponent.is_empty()
+        && exponent.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UseIdenticalOverEqualWithSameType;
+    use crate::testing::assert_rule;
+
+    fn assert(source: &str, expected: &str) {
+        assert_rule(&UseIdenticalOverEqualWithSameType, source, expected);
+    }
+
+    #[test]
+    fn rewrites_int_params() {
+        assert(
+            "<?php\nfunction run(int $first, int $second) {\n    $isSame = $first == $second;\n    $isDifferent = $first != $second;\n}",
+            "<?php\nfunction run(int $first, int $second) {\n    $isSame = $first === $second;\n    $isDifferent = $first !== $second;\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_bool_method_against_true() {
+        assert(
+            "<?php\nclass Foo {\n    public function run() {\n        return $this->value() == true;\n    }\n    private function value(): bool { return true; }\n}",
+            "<?php\nclass Foo {\n    public function run() {\n        return $this->value() === true;\n    }\n    private function value(): bool { return true; }\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_float_method_against_a_float_literal() {
+        assert(
+            "<?php\nclass Foo {\n    public function run() {\n        return $this->value() == 1.0;\n    }\n    private function value(): float { return 1.0; }\n}",
+            "<?php\nclass Foo {\n    public function run() {\n        return $this->value() === 1.0;\n    }\n    private function value(): float { return 1.0; }\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_bracketed_int_ternaries() {
+        assert(
+            "<?php\nif ((true ? 1 : 0) != (true ? 1 : 0)) {\n}",
+            "<?php\nif ((true ? 1 : 0) !== (true ? 1 : 0)) {\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_string_against_a_non_numeric_literal() {
+        assert(
+            "<?php\nclass Foo {\n    public function run() {\n        return $this->value() == 'hi';\n    }\n    private function value(): string { return 'hello'; }\n}",
+            "<?php\nclass Foo {\n    public function run() {\n        return $this->value() === 'hi';\n    }\n    private function value(): string { return 'hello'; }\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_class_name_fetch_against_a_literal() {
+        assert(
+            "<?php\nabstract class Foo {\n    public function run() {\n        return 'SomeClass' == $this::class;\n    }\n}",
+            "<?php\nabstract class Foo {\n    public function run() {\n        return 'SomeClass' === $this::class;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_two_string_params_numeric_strings_compare_as_numbers() {
+        assert(
+            "<?php\nfunction run(string $first, string $second) {\n    return $first == $second;\n}",
+            "<?php\nfunction run(string $first, string $second) {\n    return $first == $second;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_string_against_a_numeric_literal() {
+        assert(
+            "<?php\nfunction run(string $first) {\n    return $first == '1e3';\n}",
+            "<?php\nfunction run(string $first) {\n    return $first == '1e3';\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_bool_against_a_nullable_local() {
+        assert(
+            "<?php\nfunction run() {\n    $value = rand(0, 1) ? 1.0 : null;\n    var_dump(true == $value);\n}",
+            "<?php\nfunction run() {\n    $value = rand(0, 1) ? 1.0 : null;\n    var_dump(true == $value);\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_objects() {
+        assert(
+            "<?php\nfunction run(\\stdClass $first, \\stdClass $second) {\n    return $first == $second;\n}",
+            "<?php\nfunction run(\\stdClass $first, \\stdClass $second) {\n    return $first == $second;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_arrays_that_may_hold_objects() {
+        assert(
+            "<?php\nfunction run(\\stdClass $first, \\stdClass $second) {\n    return [$first] == [$second];\n}",
+            "<?php\nfunction run(\\stdClass $first, \\stdClass $second) {\n    return [$first] == [$second];\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_params_typed_only_in_a_docblock() {
+        assert(
+            "<?php\n/** @param int $first */\nfunction run($first, int $second) {\n    return $first == $second;\n}",
+            "<?php\n/** @param int $first */\nfunction run($first, int $second) {\n    return $first == $second;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_union_params() {
+        assert(
+            "<?php\nfunction run(int|string $first, int|string $second) {\n    return $first == $second;\n}",
+            "<?php\nfunction run(int|string $first, int|string $second) {\n    return $first == $second;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_int_against_a_float() {
+        assert(
+            "<?php\nfunction run(int $first, float $second) {\n    return $first == $second;\n}",
+            "<?php\nfunction run(int $first, float $second) {\n    return $first == $second;\n}",
+        );
+    }
+
+}
