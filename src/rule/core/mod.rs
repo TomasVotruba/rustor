@@ -147,6 +147,7 @@ pub mod remove_final_from_const;
 pub mod remove_finfo_buffer_context_arg;
 pub mod remove_interfaces;
 pub mod remove_magic_method_void_return_tag;
+pub mod remove_mixed_tags_over_native_type;
 pub mod remove_null_property_initialization;
 pub mod remove_param_description_duplicate_name;
 pub mod remove_redundant_tags;
