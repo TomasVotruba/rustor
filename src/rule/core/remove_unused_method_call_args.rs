@@ -1,0 +1,1356 @@
+//! Drops surplus arguments from a `$this->method()` or `self::method()` call
+//! when the call passes more than the resolved method declares, and from a
+//! `Foo::method()` or `(new Foo())->method()` call, which reach Foo's own
+//! method. Variadic methods, named arguments and first-class callables are
+//! skipped. An unqualified call to a function declared at the top level of the
+//! same file is trimmed the same way, and so is a call to a native function.
+
+mod native;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use php_parser::ast::{Node, Vec as ArenaVec};
+use php_parser::token::Token;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+
+use crate::classresolver::Registry;
+use crate::classsignature::Collector;
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::methodreturn::file_registry;
+use crate::rule::internal::{funccall, nodeutil, nodewalk, samefile};
+
+/// Functions that read the arguments a function was called with, past its
+/// declared parameters.
+const ARGUMENT_READERS: &[&str] = &["func_get_args", "func_get_arg", "func_num_args"];
+
+/// Drops surplus method call arguments beyond the resolved parameter count.
+#[derive(Default)]
+pub struct RemoveUnusedMethodCallArgs {
+    class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
+}
+
+impl RemoveUnusedMethodCallArgs {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Resolves method signatures against project-wide data, reaching methods
+    /// inherited from parent classes in other files.
+    pub fn with_registry(class_registry: Arc<Registry>, signatures: Arc<Collector>) -> Self {
+        RemoveUnusedMethodCallArgs {
+            class_registry: Some(class_registry),
+            signatures: Some(signatures),
+        }
+    }
+}
+
+impl Rule for RemoveUnusedMethodCallArgs {
+    fn name(&self) -> &'static str {
+        "remove-unused-method-call-args"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+        let file_wide_registry;
+        let class_registry = match self.class_registry.as_deref() {
+            Some(class_registry) => class_registry,
+            None => {
+                file_wide_registry = file_registry(root);
+                &file_wide_registry
+            }
+        };
+        let file_wide_signatures;
+        let signatures = match self.signatures.as_deref() {
+            Some(signatures) => signatures,
+            None => {
+                let mut collector = Collector::new();
+                collector.collect(root);
+                file_wide_signatures = collector;
+                &file_wide_signatures
+            }
+        };
+        let trimmer = Trimmer {
+            class_registry,
+            signatures,
+        };
+        nodewalk::inspect_mut(root, &mut |node| {
+            if matches!(node, Node::StmtClass(_)) {
+                trimmer.trim_class(node);
+            }
+            true
+        });
+
+        let functions = samefile::collect(root).map(|declarations| {
+            declarations
+                .functions
+                .iter()
+                .filter_map(|(name, function)| Some((name.clone(), function_parameter_names(function)?)))
+                .collect::<HashMap<_, _>>()
+        });
+        if let Some(functions) = functions
+            && !functions.is_empty()
+        {
+            trim_function_calls(root, &functions);
+        }
+        trim_native_calls(root);
+    }
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+struct Trimmer<'r> {
+    class_registry: &'r Registry,
+    signatures: &'r Collector,
+}
+
+impl Trimmer<'_> {
+    /// Trims the calls of one class, keyed by its fully qualified name so
+    /// lookups reach inherited signatures.
+    fn trim_class(&self, class_node: &mut Node<'_>) {
+        let plans = self.plan_class(class_node);
+        if plans.is_empty() {
+            return;
+        }
+        nodewalk::inspect_mut(class_node, &mut |node| {
+            if let Some(parameter_names) = plans.get(&address(node))
+                && let Some((arguments, separators)) = call_arguments_mut(node)
+            {
+                trim_arguments(arguments, separators, parameter_names);
+            }
+            true
+        });
+    }
+
+    fn plan_class(&self, class_node: &Node<'_>) -> HashMap<usize, Vec<String>> {
+        let mut plans = HashMap::new();
+        let Node::StmtClass(class) = class_node else {
+            return plans;
+        };
+        let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
+            return plans;
+        };
+
+        let method_calls = collect_method_calls(class_node);
+        for &node in &method_calls {
+            let Node::ExprMethodCall(call) = node else {
+                continue;
+            };
+            if !call.var.as_ref().is_some_and(is_this_variable) {
+                continue;
+            }
+            let Some(method_name) = nodeutil::identifier_name(call.method.as_ref()) else {
+                continue;
+            };
+            let Some(parameter_names) = self
+                .class_registry
+                .lookup_method_parameter_names(class_fqn, method_name)
+            else {
+                continue;
+            };
+            // an abstract method's implementation, in a subclass, may take more
+            if self
+                .signatures
+                .method(class_fqn, method_name)
+                .is_some_and(|method| method.is_abstract)
+            {
+                continue;
+            }
+            let arguments = call.args.as_deref().unwrap_or_default();
+            if has_named_argument(arguments) || is_first_class_callable(arguments) {
+                continue;
+            }
+            if arguments.len() <= parameter_names.len() {
+                continue;
+            }
+            plans.insert(address(node), parameter_names.to_vec());
+        }
+
+        for node in collect_self_calls(class) {
+            let Node::ExprStaticCall(call) = node else {
+                continue;
+            };
+            let Some(method_name) = nodeutil::identifier_name(call.call.as_ref()) else {
+                continue;
+            };
+            let arguments = call.args.as_deref().unwrap_or_default();
+            let Some(parameter_names) = self
+                .class_registry
+                .lookup_method_parameter_names(class_fqn, method_name)
+            else {
+                continue;
+            };
+            if has_named_argument(arguments) || is_first_class_callable(arguments) {
+                continue;
+            }
+            if arguments.len() <= parameter_names.len() {
+                continue;
+            }
+            plans.insert(address(node), parameter_names.to_vec());
+        }
+
+        for node in collect_named_class_calls(class) {
+            let Node::ExprStaticCall(call) = node else {
+                continue;
+            };
+            let arguments = call.args.as_deref().unwrap_or_default();
+            if let Some(parameter_names) = self.named_class_call(call.class.as_ref(), call.call.as_ref(), arguments) {
+                plans.entry(address(node)).or_insert(parameter_names);
+            }
+        }
+        for &node in &method_calls {
+            let Node::ExprMethodCall(call) = node else {
+                continue;
+            };
+            if let Some(Node::ExprNew(new)) = call.var.as_ref().map(unwrap_brackets) {
+                let arguments = call.args.as_deref().unwrap_or_default();
+                if let Some(parameter_names) =
+                    self.named_class_call(new.class.as_ref(), call.method.as_ref(), arguments)
+                {
+                    plans.entry(address(node)).or_insert(parameter_names);
+                }
+            }
+        }
+        plans
+    }
+
+    /// The parameter names to trim a call against whose method resolves on the
+    /// named class itself: `Foo::method()` binds without late static binding
+    /// and `new Foo()` is exactly a Foo.
+    fn named_class_call(
+        &self,
+        class: Option<&Node<'_>>,
+        method: Option<&Node<'_>>,
+        arguments: &[Node<'_>],
+    ) -> Option<Vec<String>> {
+        let class = class?;
+        match class {
+            Node::Name(name) => {
+                if is_reserved_class_name(name.parts.as_deref().unwrap_or_default()) {
+                    return None;
+                }
+            }
+            Node::NameFullyQualified(_) | Node::NameRelative(_) => {}
+            _ => return None,
+        }
+        let class_fqn = resolved_name(class)?;
+        let method_name = nodeutil::identifier_name(method)?;
+        let parameter_names = self
+            .class_registry
+            .lookup_method_parameter_names(class_fqn, method_name)?;
+        if has_named_argument(arguments)
+            || is_first_class_callable(arguments)
+            || arguments.len() <= parameter_names.len()
+        {
+            return None;
+        }
+        if self
+            .signatures
+            .method(class_fqn, method_name)
+            .is_some_and(|signature| signature.is_abstract)
+        {
+            return None;
+        }
+        Some(parameter_names.to_vec())
+    }
+}
+
+/// The arguments and separators of a function, method or static call.
+fn call_arguments_mut<'t, 'a>(
+    node: &'t mut Node<'a>,
+) -> Option<(
+    &'t mut Option<ArenaVec<'a, Node<'a>>>,
+    &'t mut Option<ArenaVec<'a, &'a Token<'a>>>,
+)> {
+    match node {
+        Node::ExprMethodCall(call) => Some((&mut call.args, &mut call.separator_tkns)),
+        Node::ExprStaticCall(call) => Some((&mut call.args, &mut call.separator_tkns)),
+        Node::ExprFunctionCall(call) => Some((&mut call.args, &mut call.separator_tkns)),
+        _ => None,
+    }
+}
+
+/// Trims calls to a native function past its parameter count. An unqualified
+/// call whose name the file also declares as a function may resolve to that
+/// one instead.
+fn trim_native_calls(root: &mut Node<'_>) {
+    let mut declared = std::collections::HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtFunction(function) = node
+            && let Some(name) = nodeutil::identifier_name(function.name.as_ref())
+        {
+            declared.insert(name.to_lowercase());
+        }
+        true
+    });
+
+    nodewalk::inspect_mut(root, &mut |node| {
+        let Node::ExprFunctionCall(call) = node else {
+            return true;
+        };
+        let arguments = call.args.as_deref().unwrap_or_default();
+        if arguments.is_empty() || has_named_argument(arguments) || is_first_class_callable(arguments) {
+            return true;
+        }
+        let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
+            return true;
+        };
+        let name = nodeutil::text(part.value).to_lowercase();
+        if matches!(call.function, Some(Node::Name(_))) && declared.contains(&name) {
+            return true;
+        }
+        let Some(parameter_count) = native::parameter_count(&name) else {
+            return true;
+        };
+        if arguments.len() <= parameter_count {
+            return true;
+        }
+        trim_arguments(
+            &mut call.args,
+            &mut call.separator_tkns,
+            &vec![String::new(); parameter_count],
+        );
+        true
+    });
+}
+
+/// Trims unqualified calls to the functions the file declares.
+fn trim_function_calls(root: &mut Node<'_>, functions: &HashMap<String, Vec<String>>) {
+    nodewalk::inspect_mut(root, &mut |node| {
+        let Node::ExprFunctionCall(call) = node else {
+            return true;
+        };
+        let Some(name) = samefile::unqualified_name(call.function.as_ref()) else {
+            return true;
+        };
+        let Some(parameter_names) = functions.get(&name.to_lowercase()) else {
+            return true;
+        };
+        let arguments = call.args.as_deref().unwrap_or_default();
+        if has_named_argument(arguments)
+            || is_first_class_callable(arguments)
+            || arguments.len() <= parameter_names.len()
+        {
+            return true;
+        }
+        trim_arguments(&mut call.args, &mut call.separator_tkns, parameter_names);
+        true
+    });
+}
+
+/// A function's parameter names (each with its leading $), none for a
+/// variadic function or one whose body reads its arguments through
+/// func_get_args() and friends.
+fn function_parameter_names(function: &php_parser::ast::StmtFunction<'_>) -> Option<Vec<String>> {
+    let mut parameter_names = Vec::new();
+    for parameter in function.params.iter().flatten() {
+        let Node::Parameter(parameter) = parameter else {
+            return None;
+        };
+        if parameter.variadic_tkn.is_some() {
+            return None;
+        }
+        let Some(Node::ExprVariable(variable)) = parameter.var.as_ref() else {
+            return None;
+        };
+        parameter_names.push(nodeutil::identifier_name(variable.name.as_ref())?.to_string());
+    }
+
+    let mut reads_arguments = false;
+    for statement in function.stmts.iter().flatten() {
+        nodewalk::inspect(statement, &mut |node| {
+            if let Node::ExprFunctionCall(call) = node
+                && let Some(name) = samefile::unqualified_name(call.function.as_ref())
+                && ARGUMENT_READERS.contains(&name.to_lowercase().as_str())
+            {
+                reads_arguments = true;
+            }
+            !reads_arguments
+        });
+    }
+    (!reads_arguments).then_some(parameter_names)
+}
+
+/// Every static call in a class's methods.
+fn collect_named_class_calls<'t, 'a>(class: &'t php_parser::ast::StmtClass<'a>) -> Vec<&'t Node<'a>> {
+    let mut calls = Vec::new();
+    for statement in class.stmts.iter().flatten() {
+        nodewalk::inspect(statement, &mut |node| {
+            if matches!(node, Node::ExprStaticCall(_)) {
+                calls.push(node);
+            }
+            true
+        });
+    }
+    calls
+}
+
+fn is_reserved_class_name(parts: &[Node<'_>]) -> bool {
+    let [part] = parts else {
+        return false;
+    };
+    let Node::NamePart(part) = part else {
+        return true;
+    };
+    let name = nodeutil::text(part.value);
+    ["self", "static", "parent"]
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+}
+
+fn unwrap_brackets<'t, 'a>(node: &'t Node<'a>) -> &'t Node<'a> {
+    let mut node = node;
+    while let Node::ExprBrackets(brackets) = node {
+        let Some(inner) = brackets.expr.as_ref() else {
+            return node;
+        };
+        node = inner;
+    }
+    node
+}
+
+/// The `self::method()` calls of a class's own methods, leaving out nested
+/// classes, where `self` is another class.
+fn collect_self_calls<'t, 'a>(class: &'t php_parser::ast::StmtClass<'a>) -> Vec<&'t Node<'a>> {
+    let mut calls = Vec::new();
+    for statement in class.stmts.iter().flatten() {
+        nodewalk::inspect(statement, &mut |node| match node {
+            Node::StmtClass(_) | Node::StmtFunction(_) => false,
+            Node::ExprStaticCall(call) => {
+                if is_self_name(call.class.as_ref()) {
+                    calls.push(node);
+                }
+                true
+            }
+            _ => true,
+        });
+    }
+    calls
+}
+
+fn is_self_name(node: Option<&Node<'_>>) -> bool {
+    let Some(Node::Name(name)) = node else {
+        return false;
+    };
+    matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if nodeutil::text(part.value).eq_ignore_ascii_case("self"))
+}
+
+/// Drops surplus arguments, keeping those that best line up with the declared
+/// parameters by name (aligning from the right). With no names it trims
+/// trailing arguments.
+fn trim_arguments<'a>(
+    arguments: &mut Option<ArenaVec<'a, Node<'a>>>,
+    separators: &mut Option<ArenaVec<'a, &'a Token<'a>>>,
+    parameter_names: &[String],
+) {
+    let Some(arguments) = arguments.as_mut() else {
+        return;
+    };
+    let keep = kept_argument_indexes(arguments, parameter_names);
+    let mut index = 0;
+    arguments.retain(|_| {
+        index += 1;
+        keep[index - 1]
+    });
+    let separator_count = arguments.len().saturating_sub(1);
+    if let Some(separators) = separators.as_mut()
+        && separators.len() > separator_count
+    {
+        separators.truncate(separator_count);
+    }
+}
+
+/// A keep-mask over arguments. Walking from the right, it pairs each parameter
+/// with an argument; while surplus remains, an argument that does not match
+/// the current parameter by name is dropped rather than paired.
+fn kept_argument_indexes(arguments: &[Node<'_>], parameter_names: &[String]) -> Vec<bool> {
+    let mut keep = vec![false; arguments.len()];
+    let mut drop_budget = arguments.len().saturating_sub(parameter_names.len());
+    let mut parameter_index = parameter_names.len();
+    for argument_index in (0..arguments.len()).rev() {
+        let matches_parameter = parameter_index > 0
+            && argument_matches_parameter(&arguments[argument_index], &parameter_names[parameter_index - 1]);
+        if parameter_index > 0 && (drop_budget == 0 || matches_parameter) {
+            keep[argument_index] = true;
+            parameter_index -= 1;
+            continue;
+        }
+        drop_budget = drop_budget.saturating_sub(1);
+    }
+    keep
+}
+
+/// Whether the argument is a plain variable named like the parameter.
+fn argument_matches_parameter(argument: &Node<'_>, parameter_name: &str) -> bool {
+    if parameter_name.is_empty() {
+        return false;
+    }
+    let Node::Argument(argument) = argument else {
+        return false;
+    };
+    let Some(Node::ExprVariable(variable)) = argument.expr.as_ref() else {
+        return false;
+    };
+    nodeutil::identifier_name(variable.name.as_ref()) == Some(parameter_name)
+}
+
+/// Every method call under a node, in source order.
+fn collect_method_calls<'t, 'a>(node: &'t Node<'a>) -> Vec<&'t Node<'a>> {
+    let mut calls = Vec::new();
+    nodewalk::inspect(node, &mut |node| {
+        if matches!(node, Node::ExprMethodCall(_)) {
+            calls.push(node);
+        }
+        true
+    });
+    calls
+}
+
+fn is_this_variable(node: &Node<'_>) -> bool {
+    let Node::ExprVariable(variable) = node else {
+        return false;
+    };
+    nodeutil::identifier_name(variable.name.as_ref()) == Some("$this")
+}
+
+/// Whether the call is the first-class callable form `$this->method(...)`, a
+/// lone argument holding no expression.
+fn is_first_class_callable(arguments: &[Node<'_>]) -> bool {
+    matches!(arguments, [Node::Argument(argument)] if argument.expr.is_none())
+}
+
+fn has_named_argument(arguments: &[Node<'_>]) -> bool {
+    arguments
+        .iter()
+        .any(|argument| matches!(argument, Node::Argument(argument) if argument.name.is_some()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RemoveUnusedMethodCallArgs;
+    use crate::testing::assert_rule;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&RemoveUnusedMethodCallArgs::new(), source, expected);
+    }
+
+    #[test]
+    fn trims_surplus_args_on_private_method_call() {
+        check(
+            r#"<?php
+class Calculator
+{
+    private function sum($first, $second)
+    {
+        return $first + $second;
+    }
+
+    public function run()
+    {
+        return $this->sum(1, 2, 3);
+    }
+}"#,
+            r#"<?php
+class Calculator
+{
+    private function sum($first, $second)
+    {
+        return $first + $second;
+    }
+
+    public function run()
+    {
+        return $this->sum(1, 2);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_args_to_an_abstract_method_whose_implementation_may_take_more() {
+        check(
+            r#"<?php
+abstract class Base
+{
+    abstract protected function handle();
+}
+
+abstract class Worker extends Base
+{
+    public function run($value)
+    {
+        $this->handle($value);
+    }
+}"#,
+            r#"<?php
+abstract class Base
+{
+    abstract protected function handle();
+}
+
+abstract class Worker extends Base
+{
+    public function run($value)
+    {
+        $this->handle($value);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn trims_surplus_args_on_inherited_method_call() {
+        check(
+            r#"<?php
+class BaseBookingController
+{
+    protected function addChange($reservation)
+    {
+        return $reservation;
+    }
+}
+
+class RoomController extends BaseBookingController
+{
+    public function run($reservation, $scopingService)
+    {
+        return $this->addChange($reservation, $scopingService);
+    }
+}"#,
+            r#"<?php
+class BaseBookingController
+{
+    protected function addChange($reservation)
+    {
+        return $reservation;
+    }
+}
+
+class RoomController extends BaseBookingController
+{
+    public function run($reservation, $scopingService)
+    {
+        return $this->addChange($reservation);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_call_untouched_when_class_name_is_ambiguous() {
+        check(
+            r#"<?php
+class Ledger
+{
+    private function record($entity, $data)
+    {
+        return $entity;
+    }
+
+    public function run($x, $y)
+    {
+        return $this->record($x, $y);
+    }
+}
+
+class Ledger
+{
+    private function record($row)
+    {
+        return $row;
+    }
+}"#,
+            r#"<?php
+class Ledger
+{
+    private function record($entity, $data)
+    {
+        return $entity;
+    }
+
+    public function run($x, $y)
+    {
+        return $this->record($x, $y);
+    }
+}
+
+class Ledger
+{
+    private function record($row)
+    {
+        return $row;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_every_arg_when_method_takes_none() {
+        check(
+            r#"<?php
+class Runner
+{
+    private function tick()
+    {
+        return 1;
+    }
+
+    public function run()
+    {
+        return $this->tick(1, 2);
+    }
+}"#,
+            r#"<?php
+class Runner
+{
+    private function tick()
+    {
+        return 1;
+    }
+
+    public function run()
+    {
+        return $this->tick();
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_matching_arg_count_untouched() {
+        check(
+            r#"<?php
+class Calculator
+{
+    private function sum($first, $second)
+    {
+        return $first + $second;
+    }
+
+    public function run()
+    {
+        return $this->sum(1, 2);
+    }
+}"#,
+            r#"<?php
+class Calculator
+{
+    private function sum($first, $second)
+    {
+        return $first + $second;
+    }
+
+    public function run()
+    {
+        return $this->sum(1, 2);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn trims_surplus_args_on_public_method_call() {
+        check(
+            r#"<?php
+class Calculator
+{
+    public function sum($first, $second)
+    {
+        return $first + $second;
+    }
+
+    public function run()
+    {
+        return $this->sum(1, 2, 3);
+    }
+}"#,
+            r#"<?php
+class Calculator
+{
+    public function sum($first, $second)
+    {
+        return $first + $second;
+    }
+
+    public function run()
+    {
+        return $this->sum(1, 2);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn trims_surplus_args_on_protected_method_call() {
+        check(
+            r#"<?php
+class Calculator
+{
+    protected function sum($first, $second)
+    {
+        return $first + $second;
+    }
+
+    public function run()
+    {
+        return $this->sum(1, 2, 3);
+    }
+}"#,
+            r#"<?php
+class Calculator
+{
+    protected function sum($first, $second)
+    {
+        return $first + $second;
+    }
+
+    public function run()
+    {
+        return $this->sum(1, 2);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_the_non_matching_arg_keeps_the_name_matching_trailing_one() {
+        check(
+            r#"<?php
+class SomeClass
+{
+    public function process($first = null, $second = null, $third = null)
+    {
+        return $third;
+    }
+
+    public function run($first, $second, $third)
+    {
+        return $this->process($first, $second, [], $third);
+    }
+}"#,
+            r#"<?php
+class SomeClass
+{
+    public function process($first = null, $second = null, $third = null)
+    {
+        return $third;
+    }
+
+    public function run($first, $second, $third)
+    {
+        return $this->process($first, $second, $third);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_variadic_method_call_untouched() {
+        check(
+            r#"<?php
+class Logger
+{
+    private function log($level, ...$parts)
+    {
+        return $level;
+    }
+
+    public function run()
+    {
+        return $this->log(1, 2, 3);
+    }
+}"#,
+            r#"<?php
+class Logger
+{
+    private function log($level, ...$parts)
+    {
+        return $level;
+    }
+
+    public function run()
+    {
+        return $this->log(1, 2, 3);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_call_untouched_when_the_method_reads_func_get_args() {
+        check(
+            r#"<?php
+class Logger
+{
+    private function log($message)
+    {
+        return implode(',', func_get_args());
+    }
+
+    public function run()
+    {
+        return $this->log('a', 'b');
+    }
+}"#,
+            r#"<?php
+class Logger
+{
+    private function log($message)
+    {
+        return implode(',', func_get_args());
+    }
+
+    public function run()
+    {
+        return $this->log('a', 'b');
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_call_untouched_when_the_method_reads_func_get_arg_and_func_num_args() {
+        check(
+            r#"<?php
+class Logger
+{
+    private function log($message)
+    {
+        return func_num_args() . func_get_arg(1);
+    }
+
+    public function run()
+    {
+        return $this->log('a', 'b');
+    }
+}"#,
+            r#"<?php
+class Logger
+{
+    private function log($message)
+    {
+        return func_num_args() . func_get_arg(1);
+    }
+
+    public function run()
+    {
+        return $this->log('a', 'b');
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_call_untouched_when_the_inherited_method_reads_func_get_args() {
+        check(
+            r#"<?php
+class BaseLogger
+{
+    protected function log($message)
+    {
+        return implode(',', func_get_args());
+    }
+}
+
+class Logger extends BaseLogger
+{
+    public function run()
+    {
+        return $this->log('a', 'b');
+    }
+}"#,
+            r#"<?php
+class BaseLogger
+{
+    protected function log($message)
+    {
+        return implode(',', func_get_args());
+    }
+}
+
+class Logger extends BaseLogger
+{
+    public function run()
+    {
+        return $this->log('a', 'b');
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_first_class_callable_which_passes_no_arguments_at_all() {
+        check(
+            r#"<?php
+class Mocker
+{
+    private function build()
+    {
+        $this->mock->willReturnCallback($this->resultStatement(...));
+        $this->resultStatement(...);
+    }
+
+    private function resultStatement()
+    {
+    }
+}"#,
+            r#"<?php
+class Mocker
+{
+    private function build()
+    {
+        $this->mock->willReturnCallback($this->resultStatement(...));
+        $this->resultStatement(...);
+    }
+
+    private function resultStatement()
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn trims_surplus_args_on_a_self_static_call() {
+        check(
+            r#"<?php
+class Runner
+{
+    public static function run()
+    {
+        self::perform(1, 2);
+        SELF::perform(1, 2, 3);
+    }
+
+    private static function perform($value)
+    {
+    }
+}"#,
+            r#"<?php
+class Runner
+{
+    public static function run()
+    {
+        self::perform(1);
+        SELF::perform(1);
+    }
+
+    private static function perform($value)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_static_call_that_late_static_binding_may_route_to_an_override() {
+        check(
+            r#"<?php
+class Runner
+{
+    public static function run()
+    {
+        static::perform(1, 2);
+    }
+
+    public static function perform($value)
+    {
+    }
+}"#,
+            r#"<?php
+class Runner
+{
+    public static function run()
+    {
+        static::perform(1, 2);
+    }
+
+    public static function perform($value)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_self_call_inside_a_nested_anonymous_class() {
+        check(
+            r#"<?php
+class Runner
+{
+    public function run()
+    {
+        return new class {
+            public function go()
+            {
+                self::perform(1, 2);
+            }
+
+            public static function perform(...$values)
+            {
+            }
+        };
+    }
+
+    private static function perform($value)
+    {
+    }
+}"#,
+            r#"<?php
+class Runner
+{
+    public function run()
+    {
+        return new class {
+            public function go()
+            {
+                self::perform(1, 2);
+            }
+
+            public static function perform(...$values)
+            {
+            }
+        };
+    }
+
+    private static function perform($value)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_self_call_with_a_named_argument() {
+        check(
+            r#"<?php
+class Runner
+{
+    public static function run()
+    {
+        self::perform(1, value: 2);
+    }
+
+    private static function perform($value)
+    {
+    }
+}"#,
+            r#"<?php
+class Runner
+{
+    public static function run()
+    {
+        self::perform(1, value: 2);
+    }
+
+    private static function perform($value)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn trims_surplus_args_on_a_call_to_a_same_file_function() {
+        check(
+            r#"<?php
+namespace App;
+
+function run()
+{
+    return format('a', 'b');
+}
+
+function format($value)
+{
+    return $value;
+}"#,
+            r#"<?php
+namespace App;
+
+function run()
+{
+    return format('a');
+}
+
+function format($value)
+{
+    return $value;
+}"#,
+        );
+    }
+
+    #[test]
+    fn trims_a_fully_qualified_call_against_the_native_function_not_the_namespaced_one() {
+        check(
+            r#"<?php
+namespace App;
+
+\strlen('a', 'b');
+
+function strlen()
+{
+}"#,
+            r#"<?php
+namespace App;
+
+\strlen('a');
+
+function strlen()
+{
+}"#,
+        );
+    }
+
+    #[test]
+    fn trims_a_native_function_call_past_its_parameter_count() {
+        check(
+            r#"<?php if (function_exists($name, 'abc')) { strlen('a', 1); }"#,
+            r#"<?php if (function_exists($name)) { strlen('a'); }"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_native_call_within_its_parameter_count() {
+        check(
+            r#"<?php version_compare('1', '2', '<');"#,
+            r#"<?php version_compare('1', '2', '<');"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_to_a_same_file_function_reading_its_arguments() {
+        check(
+            r#"<?php
+function run()
+{
+    return format('a', 'b');
+}
+
+function format($value)
+{
+    return func_num_args();
+}"#,
+            r#"<?php
+function run()
+{
+    return format('a', 'b');
+}
+
+function format($value)
+{
+    return func_num_args();
+}"#,
+        );
+    }
+
+    #[test]
+    fn trims_a_call_to_a_named_class_s_static_method_or_a_fresh_instance_s_method() {
+        check(
+            r#"<?php
+final class Other
+{
+    public function hide($value)
+    {
+    }
+
+    public static function seek($value)
+    {
+    }
+}
+
+class Runner
+{
+    public function run()
+    {
+        (new Other())->hide(1, 2);
+        Other::seek(1, 2);
+        static::seek(1, 2);
+    }
+}"#,
+            r#"<?php
+final class Other
+{
+    public function hide($value)
+    {
+    }
+
+    public static function seek($value)
+    {
+    }
+}
+
+class Runner
+{
+    public function run()
+    {
+        (new Other())->hide(1);
+        Other::seek(1);
+        static::seek(1, 2);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_named_class_call_whose_method_reads_its_arguments() {
+        check(
+            r#"<?php
+final class Other
+{
+    public static function seek($value)
+    {
+        return func_get_args();
+    }
+}
+
+class Runner
+{
+    public function run()
+    {
+        Other::seek(1, 2);
+    }
+}"#,
+            r#"<?php
+final class Other
+{
+    public static function seek($value)
+    {
+        return func_get_args();
+    }
+}
+
+class Runner
+{
+    public function run()
+    {
+        Other::seek(1, 2);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_to_a_conditionally_declared_function() {
+        check(
+            r#"<?php
+format('a', 'b');
+
+if (!function_exists('format')) {
+    function format($value)
+    {
+    }
+}"#,
+            r#"<?php
+format('a', 'b');
+
+if (!function_exists('format')) {
+    function format($value)
+    {
+    }
+}"#,
+        );
+    }
+}
