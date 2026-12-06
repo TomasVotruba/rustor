@@ -106,6 +106,9 @@ struct Class {
     /// Declared type of each property without hooks, keyed by name without
     /// `$`, a static one prefixed with `::`.
     properties: HashMap<String, Type>,
+    is_final: bool,
+    /// The names of the constants declared final here
+    final_constants: HashSet<String>,
 }
 
 /// The declarations of every collected file.
@@ -204,6 +207,20 @@ impl Collector {
         self.parent_method(class_fqn, method_name)
     }
 
+    /// Whether the class is declared once, as final.
+    pub fn is_final_class(&self, class_fqn: &str) -> bool {
+        self.classes
+            .get(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous && declaration.is_final)
+    }
+
+    /// Whether the class, declared once, declares the constant itself as final.
+    pub fn is_final_constant(&self, class_fqn: &str, constant_name: &str) -> bool {
+        self.classes
+            .get(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous && declaration.final_constants.contains(constant_name))
+    }
+
     /// Whether the name is known to be a class, not an interface: declared once
     /// in a collected file, or one of PHP's own throwable classes.
     pub fn is_class(&self, class_fqn: &str) -> bool {
@@ -263,9 +280,11 @@ impl Collector {
             }
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
+        declared.is_final = has_final(node.modifiers.as_deref());
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
+                Node::StmtClassConstList(member) => record_final_constants(&mut declared, member),
                 Node::StmtPropertyList(member) => record_properties(&mut declared, member),
                 Node::StmtClassMethod(member) => {
                     if let Some(method) = method(member) {
@@ -1105,6 +1124,25 @@ fn trait_touched_properties(node: &php_parser::ast::StmtTrait<'_>) -> Option<Has
         });
     }
     (!computed).then_some(properties)
+}
+
+fn has_final(modifiers: Option<&[Node<'_>]>) -> bool {
+    modifiers.unwrap_or_default().iter().any(|modifier| {
+        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
+    })
+}
+
+fn record_final_constants(declared: &mut Class, constant_list: &php_parser::ast::StmtClassConstList<'_>) {
+    if !has_final(constant_list.modifiers.as_deref()) {
+        return;
+    }
+    for constant in constant_list.consts.iter().flatten() {
+        if let Node::StmtConstant(constant) = constant
+            && let Some(name) = identifier_name(constant.name.as_ref())
+        {
+            declared.final_constants.insert(name.to_string());
+        }
+    }
 }
 
 #[cfg(test)]
