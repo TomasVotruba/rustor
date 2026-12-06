@@ -323,6 +323,7 @@ pub mod static_to_self_on_final_class;
 pub mod strict_array_search;
 pub mod strict_in_array;
 pub mod string_callable_to_first_class_callable;
+pub mod stringable_for_to_string;
 pub mod stringify_define;
 pub mod strings_assert_naked;
 pub mod strpos_to_str_starts_with;
