@@ -98,12 +98,10 @@ fn removable_catches(scope: &Node<'_>) -> HashSet<usize> {
                     catches.push((&**catch as *const StmtCatch<'_> as usize, name, variable));
                 }
             }
-            Node::ExprVariable(variable) => {
-                if !caught_vars.contains(&(node as *const Node<'_> as usize)) {
-                    match identifier_name(variable.name.as_ref()) {
-                        Some(name) => *read_count.entry(name).or_default() += 1,
-                        None => dynamic_access = true,
-                    }
+            Node::ExprVariable(variable) if !caught_vars.contains(&(node as *const Node<'_> as usize)) => {
+                match identifier_name(variable.name.as_ref()) {
+                    Some(name) => *read_count.entry(name).or_default() += 1,
+                    None => dynamic_access = true,
                 }
             }
             _ => {}

@@ -2,6 +2,7 @@
 //! with the scalar type its case values share.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use php_parser::ast::{Node, StmtEnum};
 use php_parser::visitor::nsresolver::resolved_name;
@@ -37,23 +38,20 @@ impl EnumCollector {
             if name.is_empty() {
                 return false;
             }
-            if self.enums.contains_key(&name) {
-                self.enums.insert(
-                    name,
-                    EnumDeclaration {
+            let declared = match self.enums.entry(name) {
+                Entry::Occupied(mut declared) => {
+                    declared.insert(EnumDeclaration {
                         ambiguous: true,
                         ..Default::default()
-                    },
-                );
-                return false;
-            }
-            self.enums.insert(
-                name,
-                EnumDeclaration {
-                    scalar_type: enum_scalar_type(declaration),
-                    ambiguous: false,
-                },
-            );
+                    });
+                    return false;
+                }
+                Entry::Vacant(slot) => slot,
+            };
+            declared.insert(EnumDeclaration {
+                scalar_type: enum_scalar_type(declaration),
+                ambiguous: false,
+            });
             false
         });
     }

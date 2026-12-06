@@ -201,14 +201,13 @@ impl RenameMethod {
                 .renames
                 .iter()
                 .find(|rename| name.eq_ignore_ascii_case(&rename.old_method))
+                && self.declaration_matches(resolver, scope, rename)
+                && !declares_method(statements, &rename.new_method)
             {
-                if self.declaration_matches(resolver, scope, rename) && !declares_method(statements, &rename.new_method)
-                {
-                    renamed.insert(
-                        std::ptr::from_ref(&**identifier) as *const () as usize,
-                        rename.new_method.clone(),
-                    );
-                }
+                renamed.insert(
+                    std::ptr::from_ref(&**identifier) as *const () as usize,
+                    rename.new_method.clone(),
+                );
             }
         }
     }

@@ -171,6 +171,7 @@ pub mod set_cookie_options;
 pub mod set_state_to_static;
 pub mod short_scalar_cast;
 pub mod simplify_array_search;
+pub mod simplify_bool_identical_true;
 pub mod simplify_quote_escape;
 pub mod single_space_use_import;
 pub mod sort_use_imports;

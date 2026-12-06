@@ -155,11 +155,13 @@ impl Collector {
         let Some(name) = attributes_resolved_name(&node.attributes) else {
             return;
         };
-        let key = normalize(name);
-        if self.functions.contains_key(&key) {
-            self.functions.insert(key, None);
-            return;
-        }
+        let slot = match self.functions.entry(normalize(name)) {
+            Entry::Occupied(mut declared) => {
+                declared.insert(None);
+                return;
+            }
+            Entry::Vacant(slot) => slot,
+        };
         let function = identifier_name(node.name.as_ref()).and_then(|function_name| {
             Some(Method {
                 name: function_name.to_string(),
@@ -170,7 +172,7 @@ impl Collector {
                 ..Method::default()
             })
         });
-        self.functions.insert(key, function);
+        slot.insert(function);
     }
 
     /// The method a `parent::name()` call inside the class reaches: the first
