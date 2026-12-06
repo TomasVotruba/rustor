@@ -125,6 +125,7 @@ pub mod merge_identical_catch_blocks;
 pub mod merge_phpstan_doc_tag_into_native;
 pub mod min_max_to_clamp;
 pub mod mktime_without_args_to_time;
+pub mod money_format_to_number_format;
 pub mod move_param_tag_variable_before_description;
 pub mod multi_dirname;
 pub mod narrow_array_collection_union_return_tag;
