@@ -38,6 +38,7 @@ pub mod add_override_attribute_to_overridden_properties;
 pub mod add_param_array_doc_from_local_calls;
 pub mod add_param_array_tag_from_dim_fetch;
 pub mod add_param_array_tag_from_reference_assign;
+pub mod add_param_from_parent_method;
 pub mod add_param_type_declaration;
 pub mod add_param_type_spl_fixed_array;
 pub mod add_private_method_array_literal_return_type;

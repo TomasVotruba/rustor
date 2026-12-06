@@ -1340,6 +1340,31 @@ impl Collector {
             })
         })
     }
+
+    /// The method the interfaces of a parentless class declare. None when the
+    /// class has a parent, an interface above it is unknown or declared twice,
+    /// or not exactly one interface declares the method.
+    pub fn interface_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
+        let current = self.classes.get(&normalize(class_fqn))?;
+        if current.ambiguous || current.is_interface || !current.parent.is_empty() {
+            return None;
+        }
+        let ancestry = self.ancestry(class_fqn)?;
+        let method_key = method_name.to_lowercase();
+        let mut found = None;
+        for name in &ancestry {
+            let Some(declaration) = self.classes.get(name).filter(|declaration| declaration.is_interface) else {
+                continue;
+            };
+            if let Some(method) = declaration.methods.get(&method_key) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(method);
+            }
+        }
+        found
+    }
 }
 
 #[cfg(test)]
