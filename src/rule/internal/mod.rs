@@ -24,6 +24,7 @@ pub mod methodnever;
 pub mod methodparam;
 pub mod methodreturn;
 pub mod methodvoid;
+pub mod mock;
 pub mod mockpropertyvar;
 pub mod narrowreturn;
 pub mod nativefunction;
