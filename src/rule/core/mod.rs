@@ -151,6 +151,7 @@ pub mod final_private_to_private;
 pub mod finalize_classes_without_children;
 pub mod finalize_test_case_class;
 pub mod fix_class_case_sensitivity_var_docblock;
+pub mod fix_docblock_tags;
 pub mod flip_negated_ternary_instanceof;
 pub mod foreach_to_in_array;
 pub mod func_get_args_to_variadic_param;

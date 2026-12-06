@@ -18,6 +18,11 @@ pub enum Edit {
 /// Offers every `//`, `/* */` and `/** */` comment under root to the editor.
 /// Comments that are not valid UTF-8 are left alone.
 pub fn edit<'a>(arena: &'a Arena, root: &mut Node<'a>, editor: &mut dyn FnMut(&str) -> Edit) {
+    edit_with_id(arena, root, &mut |_, comment| editor(comment));
+}
+
+/// Like [`edit`], telling the editor whether a comment is a doc comment.
+pub fn edit_with_id<'a>(arena: &'a Arena, root: &mut Node<'a>, editor: &mut dyn FnMut(TokenId, &str) -> Edit) {
     nodewalk::for_each_token_mut(root, &mut |slot| {
         let Some(trivia) = slot.free_floating else {
             return;
@@ -35,7 +40,7 @@ pub fn edit<'a>(arena: &'a Arena, root: &mut Node<'a>, editor: &mut dyn FnMut(&s
 fn edit_comments<'a>(
     arena: &'a Arena,
     trivia: &'a [Token<'a>],
-    editor: &mut dyn FnMut(&str) -> Edit,
+    editor: &mut dyn FnMut(TokenId, &str) -> Edit,
 ) -> Option<&'a [Token<'a>]> {
     let mut edited: std::vec::Vec<Token<'a>> = trivia.to_vec();
     let mut changed = false;
@@ -47,7 +52,7 @@ fn edit_comments<'a>(
         let Ok(text) = std::str::from_utf8(floating.value.unwrap_or_default()) else {
             continue;
         };
-        match editor(text) {
+        match editor(floating.id, text) {
             Edit::Keep => {}
             Edit::Rewrite(value) => {
                 let value: &'a str = arena.alloc_str(&value);
