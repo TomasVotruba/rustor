@@ -185,6 +185,7 @@ pub mod money_format_to_number_format;
 pub mod move_param_tag_variable_before_description;
 pub mod multi_dirname;
 pub mod myclabs_constructor_call_to_enum_from;
+pub mod myclabs_method_call_to_enum_const;
 pub mod narrow_array_collection_union_return_tag;
 pub mod narrow_bool_return_tag;
 pub mod narrow_nullable_return_type;
