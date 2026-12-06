@@ -129,6 +129,7 @@ pub mod constructor_readonly_assign_to_default;
 pub mod continue_to_break_in_switch;
 pub mod convert_static_to_self;
 pub mod correct_param_tag_name;
+pub mod create_function_to_anonymous_function;
 pub mod curly_offset_to_square_bracket;
 pub mod date_time_instance_to_carbon;
 pub mod date_time_method_call_to_carbon;
