@@ -108,6 +108,7 @@ pub mod flip_negated_ternary_instanceof;
 pub mod getter_call_to_property_fetch;
 pub mod http_vars_to_superglobals;
 pub mod if_isset_to_coalescing;
+pub mod if_to_null_coalescing_assign;
 pub mod inline_array_return_assign;
 pub mod inline_constructor_default_to_property;
 pub mod json_validate;
