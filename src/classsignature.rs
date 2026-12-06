@@ -93,6 +93,9 @@ pub struct Method {
     pub callable_doc: String,
     /// Set for a return type of `self` alone.
     pub returns_self: bool,
+    /// Set when the body can see how many arguments it got, through
+    /// func_get_args() and friends.
+    pub reads_arguments: bool,
 }
 
 #[derive(Debug, Default)]
@@ -102,6 +105,7 @@ struct Class {
     is_interface: bool,
     uses_traits: bool,
     ambiguous: bool,
+    is_final: bool,
     methods: HashMap<String, Method>,
     /// Declared type of each property without hooks, keyed by name without
     /// `$`, a static one prefixed with `::`.
@@ -214,6 +218,13 @@ impl Collector {
         BUILTIN_THROWABLES.contains(&name.as_str()) && name != "throwable" && name != "stringable"
     }
 
+    /// Whether the class is declared once, as final.
+    pub fn is_final_class(&self, class_fqn: &str) -> bool {
+        self.classes
+            .get(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous && declaration.is_final)
+    }
+
     /// Whether the name is declared once in a collected file, as a trait, and
     /// as no class or interface.
     pub fn is_trait(&self, name: &str) -> bool {
@@ -263,6 +274,10 @@ impl Collector {
             }
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
+        declared.is_final =
+            node.modifiers.iter().flatten().any(|modifier| {
+                identifier_name(Some(modifier)).is_some_and(|value| value.eq_ignore_ascii_case("final"))
+            });
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
@@ -453,6 +468,9 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
             "final" => method.is_final = true,
             _ => {}
         }
+    }
+    if let Some(body) = &node.stmt {
+        method.reads_arguments = reads_arguments(body);
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
     method.callable_doc = callable_doc(node);
@@ -1105,6 +1123,36 @@ fn trait_touched_properties(node: &php_parser::ast::StmtTrait<'_>) -> Option<Has
         });
     }
     (!computed).then_some(properties)
+}
+
+/// Whether a body can tell how many arguments it got: a call to
+/// func_get_args() and friends or to a dynamic function, an eval or an
+/// include.
+fn reads_arguments(body: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(body, &mut |node| {
+        match node {
+            Node::ExprFunctionCall(call) => {
+                let name = call.function.as_ref().and_then(last_name_part);
+                if name.is_none_or(|name| {
+                    matches!(
+                        name.to_lowercase().as_str(),
+                        "func_get_args" | "func_get_arg" | "func_num_args" | "get_defined_vars" | "debug_backtrace"
+                    )
+                }) {
+                    found = true;
+                }
+            }
+            Node::ExprEval(_)
+            | Node::ExprInclude(_)
+            | Node::ExprIncludeOnce(_)
+            | Node::ExprRequire(_)
+            | Node::ExprRequireOnce(_) => found = true,
+            _ => {}
+        }
+        !found
+    });
+    found
 }
 
 #[cfg(test)]
