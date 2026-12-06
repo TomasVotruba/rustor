@@ -161,6 +161,7 @@ pub mod replace_block_to_its_stmts;
 pub mod replace_constant_boolean_not;
 pub mod replace_multiple_boolean_not;
 pub mod restore_default_null_to_nullable_property;
+pub mod restore_include_path_to_ini_restore;
 pub mod sensitive_here_now_doc;
 pub mod short_scalar_cast;
 pub mod simplify_quote_escape;
