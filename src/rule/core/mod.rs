@@ -95,6 +95,7 @@ pub mod call_user_method_to_call_user_func;
 pub mod change_array_push_to_array_assign;
 pub mod class_string_to_class_constant;
 pub mod colon_after_switch_case;
+pub mod combined_assign;
 pub mod common_not_equal;
 pub mod complete_missing_if_else_bracket;
 pub mod consistent_implode;
