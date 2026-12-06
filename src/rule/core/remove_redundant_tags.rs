@@ -572,12 +572,23 @@ impl FileImports {
     /// Whether a native and a documented type sharing a canonical spelling
     /// resolve to different classes. Only lone class names are judged.
     fn types_conflict(&self, native_spelling: &str, docblock_spelling: &str) -> bool {
-        let native_class = class_member_spelling(native_spelling);
-        let docblock_class = class_member_spelling(docblock_spelling);
-        if native_class.is_empty() || docblock_class.is_empty() {
+        let (Some(native_classes), Some(docblock_classes)) = (
+            class_member_spellings(native_spelling),
+            class_member_spellings(docblock_spelling),
+        ) else {
+            return false;
+        };
+        if native_classes.is_empty() || docblock_classes.is_empty() {
             return false;
         }
-        self.resolve(&native_class) != self.resolve(&docblock_class)
+        self.resolve_all(&native_classes) != self.resolve_all(&docblock_classes)
+    }
+
+    /// The fully qualified names, lowercased and sorted.
+    fn resolve_all(&self, names: &[&str]) -> Vec<String> {
+        let mut resolved: Vec<String> = names.iter().map(|name| self.resolve(name).to_lowercase()).collect();
+        resolved.sort_unstable();
+        resolved
     }
 
     /// Whether a docblock union of class names names the native class and
@@ -624,29 +635,22 @@ fn is_plain_class_name(spelling: &str) -> bool {
     well_formed && !is_reserved_type_name(spelling)
 }
 
-/// The lone class-name member of a type spelling, or "" for a scalar, a union
-/// of several types or an array or generic shape. A leading `?` and a `null`
-/// member are ignored.
-fn class_member_spelling(type_text: &str) -> String {
-    let joined: String = type_text.split_whitespace().collect();
-    let stripped = joined.strip_prefix('?').unwrap_or(&joined);
-    let mut class_member = "";
-    for member in stripped.split('|') {
-        if member.is_empty() || member.eq_ignore_ascii_case("null") {
+/// The class members of a type, `null` and reserved names left out; `None`
+/// for a member with generics, a shape or an intersection.
+fn class_member_spellings(type_text: &str) -> Option<Vec<&str>> {
+    let stripped = type_text.trim();
+    let stripped = stripped.strip_prefix('?').unwrap_or(stripped);
+    let mut class_members = Vec::new();
+    for member in stripped.split('|').map(str::trim) {
+        if member.is_empty() || member.eq_ignore_ascii_case("null") || is_reserved_type_name(member) {
             continue;
         }
-        if !class_member.is_empty() {
-            return String::new();
+        if member.contains(['[', ']', '<', '>', '(', ')', '{', '}', '&', ',', ' ']) {
+            return None;
         }
-        class_member = member;
+        class_members.push(member);
     }
-    if class_member.is_empty() || is_reserved_type_name(class_member) {
-        return String::new();
-    }
-    if class_member.contains(['[', ']', '<', '>', '(', ')', '{', '}', '&', ',']) {
-        return String::new();
-    }
-    class_member.to_string()
+    Some(class_members)
 }
 
 fn name_parts<'t, 'a>(name: &'t Node<'a>) -> &'t [Node<'a>] {
@@ -675,6 +679,57 @@ fn concat_parts(part_lists: &[&[Node<'_>]]) -> String {
 mod tests {
     use super::RemoveRedundantTags;
     use crate::testing::assert_rule;
+
+    #[test]
+    fn keeps_a_union_tag_naming_another_class_with_the_same_short_name() {
+        assert_rule(
+            &RemoveRedundantTags::new(),
+            r#"<?php
+namespace App;
+
+use Illuminate\Contracts\View\Factory;
+use Illuminate\View\View;
+
+final class SomeController
+{
+    /**
+     * @param Factory|View $view
+     * @return Factory|View
+     */
+    public function create(Factory|\Illuminate\Contracts\View\View $view): Factory|\Illuminate\Contracts\View\View
+    {
+    }
+
+    /**
+     * @param Factory|\Illuminate\Contracts\View\View $view
+     * @return Factory|\Illuminate\Contracts\View\View
+     */
+    public function show(Factory|\Illuminate\Contracts\View\View $view): Factory|\Illuminate\Contracts\View\View
+    {
+    }
+}"#,
+            r#"<?php
+namespace App;
+
+use Illuminate\Contracts\View\Factory;
+use Illuminate\View\View;
+
+final class SomeController
+{
+    /**
+     * @param Factory|View $view
+     * @return Factory|View
+     */
+    public function create(Factory|\Illuminate\Contracts\View\View $view): Factory|\Illuminate\Contracts\View\View
+    {
+    }
+
+    public function show(Factory|\Illuminate\Contracts\View\View $view): Factory|\Illuminate\Contracts\View\View
+    {
+    }
+}"#,
+        );
+    }
 
     #[test]
     fn param_only_keeps_return_tags() {
