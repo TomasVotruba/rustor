@@ -112,6 +112,7 @@ pub mod final_private_to_private;
 pub mod finalize_test_case_class;
 pub mod fix_class_case_sensitivity_var_docblock;
 pub mod flip_negated_ternary_instanceof;
+pub mod func_get_args_to_variadic_param;
 pub mod get_called_class_to_self_class;
 pub mod get_called_class_to_static_class;
 pub mod get_class_to_class_constant;
