@@ -1,6 +1,9 @@
 //! Ports of the Rector core rules.
 
+pub mod add_closure_never_return_type;
+pub mod add_closure_void_return_type;
 pub mod add_foreach_var_tag_variable_name;
+pub mod add_function_void_return_type;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;
 pub mod add_missing_property_var_tag;
@@ -9,10 +12,14 @@ pub mod add_private_method_array_literal_return_type;
 pub mod add_private_method_array_param_type;
 pub mod add_private_method_cast_return_type;
 pub mod add_private_method_int_float_return_type;
+pub mod add_private_method_never_return_type;
 pub mod add_private_method_object_param_type;
 pub mod add_private_method_object_return_type;
 pub mod add_private_method_string_param_type;
 pub mod add_private_method_string_return_type;
+pub mod add_private_method_void_return_type;
+pub mod add_protected_method_void_return_type;
+pub mod add_public_method_void_return_type;
 pub mod add_var_param_tag_variable_name;
 pub mod alternative_if_to_bracket;
 pub mod array_long_to_short;
