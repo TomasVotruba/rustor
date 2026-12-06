@@ -427,6 +427,8 @@ mod tests {
 
     use super::{AddReadonlyPrivateProperty, ReflectionWriteCollector};
     use crate::classresolver::Registry;
+    use crate::rector::Rule;
+    use crate::rule::core::readonly_class::ReadonlyClass;
     use crate::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
@@ -1959,5 +1961,520 @@ final class Collector
         let rule = AddReadonlyPrivateProperty::new(Some(Version::new(8, 1)))
             .with_by_reference_functions(collector.by_reference_function_names().clone());
         assert_rule(&rule, source, source);
+    }
+
+    /// Parses the source as php_version, applies this rule, then ReadonlyClass with a registry of the result.
+    fn check_with_readonly_class(php_version: Version, source: &str, expected: &str) {
+        let arena = php_parser::ast::Arena::new();
+        let config = php_parser::Config {
+            version: Some(php_version),
+        };
+        let result = php_parser::parse(&arena, source.as_bytes(), config).expect("supported version");
+        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
+        let mut root = result.root.expect("root node");
+        let context = crate::rector::FileContext::new(&arena, &mut root);
+
+        AddReadonlyPrivateProperty::new(Some(php_version)).apply(&mut root, &context);
+        let mut class_registry = Registry::new();
+        class_registry.collect(&root);
+        ReadonlyClass::with_registry(Some(php_version), Arc::new(class_registry), None).apply(&mut root, &context);
+
+        let actual = crate::testing::print(&root);
+        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+    }
+
+    #[test]
+    fn with_readonly_class_collapses_a_final_class_whose_properties_are_all_eligible() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class Money
+{
+    private int $amount;
+
+    private string $currency;
+
+    public function __construct(int $amount, string $currency)
+    {
+        $this->amount = $amount;
+        $this->currency = $currency;
+    }
+}"#,
+            r#"<?php
+final readonly class Money
+{
+    private int $amount;
+
+    private string $currency;
+
+    public function __construct(int $amount, string $currency)
+    {
+        $this->amount = $amount;
+        $this->currency = $currency;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_collapses_a_leaf_class_with_no_subclass() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+class Money
+{
+    private int $amount;
+
+    public function __construct(int $amount)
+    {
+        $this->amount = $amount;
+    }
+}"#,
+            r#"<?php
+readonly class Money
+{
+    private int $amount;
+
+    public function __construct(int $amount)
+    {
+        $this->amount = $amount;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_collapses_a_class_of_only_promoted_parameters() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class Point
+{
+    public function __construct(private int $x, private int $y)
+    {
+    }
+}"#,
+            r#"<?php
+final readonly class Point
+{
+    public function __construct(private int $x, private int $y)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_collapses_a_class_whose_promoted_parameter_is_already_readonly_stripping_it() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class ConstraintMustHaveAttributeRule
+{
+    public function __construct(
+        private readonly ReflectionProvider $reflectionProvider,
+    ) {
+    }
+}"#,
+            r#"<?php
+final readonly class ConstraintMustHaveAttributeRule
+{
+    public function __construct(
+        private ReflectionProvider $reflectionProvider,
+    ) {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_collapses_a_class_whose_property_is_already_readonly_stripping_it() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class Money
+{
+    private readonly int $amount;
+
+    public function __construct(int $amount)
+    {
+        $this->amount = $amount;
+    }
+}"#,
+            r#"<?php
+final readonly class Money
+{
+    private int $amount;
+
+    public function __construct(int $amount)
+    {
+        $this->amount = $amount;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_collapses_a_class_mixing_an_already_readonly_and_a_newly_eligible_member() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class Point
+{
+    public function __construct(private readonly int $x, private int $y)
+    {
+    }
+}"#,
+            r#"<?php
+final readonly class Point
+{
+    public function __construct(private int $x, private int $y)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_an_already_readonly_member_untouched_when_the_class_cannot_collapse() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class Command extends BaseCommand
+{
+    public function __construct(private readonly int $id)
+    {
+    }
+}"#,
+            r#"<?php
+final class Command extends BaseCommand
+{
+    public function __construct(private readonly int $id)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_class_using_a_trait_with_a_property_marking_each_property() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+trait HasCache
+{
+    private array $cache = [];
+}
+final class Service
+{
+    use HasCache;
+
+    public function __construct(private int $id)
+    {
+    }
+}"#,
+            r#"<?php
+trait HasCache
+{
+    private array $cache = [];
+}
+final class Service
+{
+    use HasCache;
+
+    public function __construct(private readonly int $id)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_subclassed_class_marking_each_property() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+class Base
+{
+    private int $id;
+
+    public function __construct(int $id)
+    {
+        $this->id = $id;
+    }
+}
+class Child extends Base
+{
+}"#,
+            r#"<?php
+class Base
+{
+    private readonly int $id;
+
+    public function __construct(int $id)
+    {
+        $this->id = $id;
+    }
+}
+class Child extends Base
+{
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_class_with_a_public_property_marking_each_private_one() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class Mixed
+{
+    private int $safe;
+
+    public int $open;
+
+    public function __construct(int $safe)
+    {
+        $this->safe = $safe;
+    }
+}"#,
+            r#"<?php
+final class Mixed
+{
+    private readonly int $safe;
+
+    public int $open;
+
+    public function __construct(int $safe)
+    {
+        $this->safe = $safe;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_final_class_that_extends_a_parent_marking_each_property() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class Command extends BaseCommand
+{
+    private int $id;
+
+    public function __construct(int $id)
+    {
+        $this->id = $id;
+    }
+}"#,
+            r#"<?php
+final class Command extends BaseCommand
+{
+    private readonly int $id;
+
+    public function __construct(int $id)
+    {
+        $this->id = $id;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_an_abstract_class_marking_each_property() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+abstract class Base
+{
+    private int $id;
+
+    public function __construct(int $id)
+    {
+        $this->id = $id;
+    }
+}"#,
+            r#"<?php
+abstract class Base
+{
+    private readonly int $id;
+
+    public function __construct(int $id)
+    {
+        $this->id = $id;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_marks_each_property_below_php_8_2() {
+        check_with_readonly_class(
+            Version::new(8, 1),
+            r#"<?php
+final class Money
+{
+    private int $amount;
+
+    public function __construct(int $amount)
+    {
+        $this->amount = $amount;
+    }
+}"#,
+            r#"<?php
+final class Money
+{
+    private readonly int $amount;
+
+    public function __construct(int $amount)
+    {
+        $this->amount = $amount;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_doctrine_entity_mapped_by_loadmetadata_untouched() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+final class Lead
+{
+    public function __construct(private int $id)
+    {
+    }
+
+    public static function loadMetadata(ClassMetadata $metadata): void
+    {
+    }
+}"#,
+            r#"<?php
+final class Lead
+{
+    public function __construct(private int $id)
+    {
+    }
+
+    public static function loadMetadata(ClassMetadata $metadata): void
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_doctrine_entity_marked_by_attribute_untouched() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+#[ORM\Entity]
+final class Lead
+{
+    public function __construct(private int $id)
+    {
+    }
+}"#,
+            r#"<?php
+#[ORM\Entity]
+final class Lead
+{
+    public function __construct(private int $id)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_doctrine_entity_marked_by_annotation_untouched() {
+        check_with_readonly_class(
+            Version::new(8, 2),
+            r#"<?php
+/**
+ * @ORM\Entity
+ */
+class Lead
+{
+    public function __construct(private int $id)
+    {
+    }
+}"#,
+            r#"<?php
+/**
+ * @ORM\Entity
+ */
+class Lead
+{
+    public function __construct(private int $id)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_class_with_a_hooked_promoted_parameter_alone_since_php_rejects_a_readonly_hooked_property()
+     {
+        check_with_readonly_class(
+            Version::new(8, 4),
+            r#"<?php
+final class Settings
+{
+    public function __construct(private string $name {
+        get {
+            return $this->name;
+        }
+    })
+    {
+    }
+}"#,
+            r#"<?php
+final class Settings
+{
+    public function __construct(private string $name {
+        get {
+            return $this->name;
+        }
+    })
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn with_readonly_class_leaves_a_hooked_declared_property_alone_since_php_rejects_a_readonly_hooked_property() {
+        check_with_readonly_class(
+            Version::new(8, 4),
+            r#"<?php
+final class Settings
+{
+    private string $name {
+        get {
+            return strtoupper($this->name);
+        }
+    }
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+final class Settings
+{
+    private string $name {
+        get {
+            return strtoupper($this->name);
+        }
+    }
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+        );
     }
 }
