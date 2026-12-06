@@ -1375,6 +1375,88 @@ impl Collector {
             })
         })
     }
+
+    /// The method the interfaces of a parentless class declare. None when the
+    /// class has a parent, an interface above it is unknown or declared twice,
+    /// or not exactly one interface declares the method.
+    pub fn interface_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
+        let current = self.classes.get(&normalize(class_fqn))?;
+        if current.ambiguous || current.is_interface || !current.parent.is_empty() {
+            return None;
+        }
+        let ancestry = self.ancestry(class_fqn)?;
+        let method_key = method_name.to_lowercase();
+        let mut found = None;
+        for name in &ancestry {
+            let Some(declaration) = self.classes.get(name).filter(|declaration| declaration.is_interface) else {
+                continue;
+            };
+            if let Some(method) = declaration.methods.get(&method_key) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(method);
+            }
+        }
+        found
+    }
+
+    /// Like [`Collector::ancestor_declares_method`], with every unknown
+    /// ancestor missing picks taken for a class that does not exist, which
+    /// declares nothing.
+    pub fn ancestor_declares_method_without(
+        &self,
+        class_fqn: &str,
+        method_name: &str,
+        missing: &dyn Fn(&str) -> bool,
+    ) -> Option<bool> {
+        let ancestry = self.ancestry_without(class_fqn, missing)?;
+        let own = normalize(class_fqn);
+        let method_key = method_name.to_lowercase();
+        let mut declared = false;
+        for name in ancestry {
+            if name == own {
+                continue;
+            }
+            let Some(declaration) = self.classes.get(&name) else {
+                if missing(&name) {
+                    continue;
+                }
+                return None;
+            };
+            if declaration.uses_traits {
+                return None;
+            }
+            declared |= declaration.methods.contains_key(&method_key);
+        }
+        Some(declared)
+    }
+
+    /// Like [`Collector::ancestry`], with the unknown names missing picks as leaves.
+    fn ancestry_without(&self, class_fqn: &str, missing: &dyn Fn(&str) -> bool) -> Option<HashSet<String>> {
+        let mut ancestry = HashSet::new();
+        let mut pending = vec![normalize(class_fqn)];
+        while let Some(name) = pending.pop() {
+            if ancestry.contains(&name) {
+                continue;
+            }
+            if let Some(declaration) = self.classes.get(&name) {
+                if declaration.ambiguous {
+                    return None;
+                }
+                if !declaration.parent.is_empty() {
+                    pending.push(declaration.parent.clone());
+                }
+                pending.extend(declaration.interfaces.iter().cloned());
+            } else if let Some(parents) = builtin_throwable_parents(&name) {
+                pending.extend(parents.iter().map(|parent| parent.to_string()));
+            } else if !missing(&name) {
+                return None;
+            }
+            ancestry.insert(name);
+        }
+        Some(ancestry)
+    }
 }
 
 /// Records the names of the constants a class declares.

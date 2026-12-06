@@ -1,0 +1,111 @@
+//! Knows the methods of PHP's non-final native classes as the PhpStorm stubs
+//! declare them for PHP 8.4, the signatures Rector reads through reflection
+//! when a class extends one.
+
+mod classes;
+mod names;
+
+/// A native method signature.
+#[derive(Debug)]
+pub struct Method {
+    pub visibility: &'static str,
+    pub params: &'static [Parameter],
+}
+
+/// A native method parameter, its type and default written to read the same
+/// in any file.
+#[derive(Debug)]
+pub struct Parameter {
+    pub name: &'static str,
+    pub r#type: &'static str,
+    pub default: &'static str,
+    pub by_reference: bool,
+    pub variadic: bool,
+    /// Each attribute the stub declares on the parameter, as its own `#[...]` group.
+    pub attributes: &'static [&'static str],
+}
+
+struct Class {
+    name: &'static str,
+    parent: &'static str,
+    methods: &'static [(&'static str, Method)],
+}
+
+/// Whether a native class is the ancestor or extends it through native parents.
+pub fn is_subclass_of(class_name: &str, ancestor: &str) -> bool {
+    let ancestor_key = normalize(ancestor);
+    let mut name = normalize(class_name);
+    while !name.is_empty() {
+        if name == ancestor_key {
+            return true;
+        }
+        let Some(declaration) = class(&name) else {
+            return false;
+        };
+        name = declaration.parent.to_string();
+    }
+    false
+}
+
+/// The method a native class declares or inherits from a native parent,
+/// matched case-insensitively.
+pub fn lookup_method(class_name: &str, method_name: &str) -> Option<&'static Method> {
+    let method_key = method_name.to_lowercase();
+    let mut name = normalize(class_name);
+    while !name.is_empty() {
+        let declaration = class(&name)?;
+        if let Ok(index) = declaration
+            .methods
+            .binary_search_by(|(key, _)| (*key).cmp(method_key.as_str()))
+        {
+            return Some(&declaration.methods[index].1);
+        }
+        name = declaration.parent.to_string();
+    }
+    None
+}
+
+/// Whether the name is a class, interface, trait or enum the PhpStorm stubs
+/// declare, of any extension.
+pub fn exists(class_name: &str) -> bool {
+    names::NAMES.binary_search(&normalize(class_name).as_str()).is_ok()
+}
+
+fn class(name: &str) -> Option<&'static Class> {
+    let index = classes::CLASSES.binary_search_by(|class| class.name.cmp(name)).ok()?;
+    classes::CLASSES.get(index)
+}
+
+fn normalize(class_name: &str) -> String {
+    class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{exists, is_subclass_of, lookup_method};
+
+    #[test]
+    fn looks_up_methods() {
+        let method = lookup_method("\\mysqli", "QUERY").expect("mysqli::query()");
+        assert_eq!(method.params.len(), 2);
+        assert_eq!(method.params[1].default, "\\MYSQLI_STORE_RESULT");
+        assert!(lookup_method("RuntimeException", "getMessage").is_some());
+        assert!(lookup_method("ArrayIterator", "count").is_some());
+        assert!(lookup_method("Vendor\\Unknown", "run").is_none());
+    }
+
+    #[test]
+    fn checks_subclasses() {
+        assert!(is_subclass_of("PDO", "pdo"));
+        assert!(!is_subclass_of("mysqli", "PDO"));
+        assert!(is_subclass_of("RecursiveArrayIterator", "ArrayIterator"));
+    }
+
+    #[test]
+    fn checks_existence() {
+        for name in ["Countable", "\\Stringable", "Aerospike\\Bytes"] {
+            assert!(exists(name), "{name}");
+        }
+        assert!(!exists("Nette\\Application\\UI\\Presenter"));
+    }
+}
