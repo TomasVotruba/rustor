@@ -2,6 +2,7 @@
 
 pub mod add_foreach_var_tag_variable_name;
 pub mod add_method_native_bool_call_return_type;
+pub mod add_method_native_call_return_type;
 pub mod add_method_nullable_return_type;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;

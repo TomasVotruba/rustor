@@ -1,0 +1,439 @@
+//! Adds the return type a native function or a native class's method declares
+//! to a method whose every return calls one, joining different types into a
+//! union in order of appearance. Returns all calling bool functions are left
+//! to add-method-native-bool-call-return-type. Requires PHP 8.0+.
+//!
+//! A public or protected method is held back when a subclass overrides it or
+//! its hierarchy cannot be proven.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use php_parser::ast::{Node, StmtReturn};
+use php_parser::version::Version;
+
+use crate::classresolver::Registry;
+use crate::rector::{FileContext, Rule};
+use crate::rule::core::add_method_native_bool_call_return_type::is_bool_function_call;
+use crate::rule::internal::callarg::is_first_class_callable;
+use crate::rule::internal::methodreturn;
+use crate::rule::internal::nativefunction;
+use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodewalk::inspect;
+
+/// Types methods returning native calls.
+#[derive(Default)]
+pub struct AddMethodNativeCallReturnType {
+    php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddMethodNativeCallReturnType {
+    pub fn new(php_version: Option<Version>) -> Self {
+        AddMethodNativeCallReturnType {
+            php_version,
+            class_registry: None,
+        }
+    }
+
+    /// Resolves subclasses against project-wide data, so an override declared
+    /// in another file blocks the change.
+    pub fn with_registry(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
+        AddMethodNativeCallReturnType {
+            php_version,
+            class_registry,
+        }
+    }
+}
+
+impl Rule for AddMethodNativeCallReturnType {
+    fn name(&self) -> &'static str {
+        "add-method-native-call-return-type"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
+            return;
+        }
+        let built;
+        let class_registry = match &self.class_registry {
+            Some(class_registry) => class_registry.as_ref(),
+            None => {
+                built = methodreturn::file_registry(root);
+                &built
+            }
+        };
+        let method_call_types = native_method_call_types(root);
+        methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
+            resolve_native_call_return(returns, body, &method_call_types)
+        });
+    }
+}
+
+/// The type each return of a native method call on a typed parameter
+/// declares, by return statement address.
+fn native_method_call_types(root: &Node<'_>) -> HashMap<usize, &'static str> {
+    let mut types = HashMap::new();
+    inspect(root, &mut |node| {
+        let Node::StmtClassMethod(method) = node else {
+            return true;
+        };
+        let Some(body) = &method.stmt else {
+            return true;
+        };
+        for return_node in methodreturn::collect_returns(body) {
+            let Some(Node::ExprMethodCall(call)) = &return_node.expr else {
+                continue;
+            };
+            let Some(method_name @ Node::Identifier(_)) = &call.method else {
+                continue;
+            };
+            let arguments = call.args.as_deref().unwrap_or_default();
+            if arguments.len() == 1 && is_first_class_callable(arguments) {
+                continue;
+            }
+            let type_name = call
+                .var
+                .as_ref()
+                .and_then(|var| methodreturn::parameter_class(method, var))
+                .and_then(|class_name| {
+                    nativefunction::method_return_type(class_name, identifier_name(Some(method_name))?)
+                });
+            if let Some(type_name) = type_name {
+                types.insert(std::ptr::from_ref(return_node) as usize, type_name);
+            }
+        }
+        true
+    });
+    types
+}
+
+fn resolve_native_call_return(
+    returns: &[&StmtReturn<'_>],
+    body: &Node<'_>,
+    method_call_types: &HashMap<usize, &'static str>,
+) -> Option<String> {
+    if methodreturn::contains_yield(body) {
+        return None;
+    }
+    let mut members: Vec<&str> = Vec::new();
+    let mut saw_non_bool = false;
+    for return_node in returns {
+        let type_name = match return_node.expr.as_ref().and_then(native_call_return_type) {
+            Some(type_name) => type_name,
+            None => {
+                saw_non_bool = true;
+                method_call_types
+                    .get(&(std::ptr::from_ref(*return_node) as usize))
+                    .copied()?
+            }
+        };
+        if type_name != "bool" {
+            saw_non_bool = true;
+        }
+        for member in type_name.split('|') {
+            add_member(&mut members, member);
+        }
+    }
+    saw_non_bool.then(|| members.join("|"))
+}
+
+fn native_call_return_type(expr: &Node<'_>) -> Option<&'static str> {
+    nativefunction::return_type(expr)
+        .or_else(|| nativefunction::union_return_type(expr))
+        .or_else(|| is_bool_function_call(expr).then_some("bool"))
+}
+
+/// Adds a union member; `bool` absorbs `false`.
+fn add_member<'t>(members: &mut Vec<&'t str>, member: &'t str) {
+    if members.contains(&member) || (member == "false" && members.contains(&"bool")) {
+        return;
+    }
+    if member == "bool"
+        && let Some(false_index) = members.iter().position(|each| *each == "false")
+    {
+        members[false_index] = "bool";
+        return;
+    }
+    members.push(member);
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::ast::Arena;
+    use php_parser::{Config, parse};
+
+    use super::*;
+    use crate::testing::{assert_rule, print};
+
+    fn method(visibility: &str, return_type: &str, body: &str) -> String {
+        format!(
+            "<?php\nclass Repository\n{{\n    {visibility}function handle($field){return_type}\n    {{\n        {body}\n    }}\n}}"
+        )
+    }
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&AddMethodNativeCallReturnType::default(), source, expected);
+    }
+
+    #[test]
+    fn types_int_from_strlen_on_a_public_method() {
+        check(
+            &method("public ", "", "return strlen($field);"),
+            &method("public ", ": int", "return strlen($field);"),
+        );
+    }
+
+    #[test]
+    fn types_bool_from_a_native_method_of_a_typed_parameter() {
+        check(
+            &r#"<?php
+final class Finder
+{
+    public function run(\SplFileInfo $file)
+    {
+        return $file->isDir();
+    }
+}"#,
+            &r#"<?php
+final class Finder
+{
+    public function run(\SplFileInfo $file): bool
+    {
+        return $file->isDir();
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_native_method_of_a_reassigned_parameter_untouched() {
+        check(
+            &r#"<?php
+final class Finder
+{
+    public function run(\SplFileInfo $file)
+    {
+        $file = $this->other();
+        return $file->isDir();
+    }
+}"#,
+            &r#"<?php
+final class Finder
+{
+    public function run(\SplFileInfo $file)
+    {
+        $file = $this->other();
+        return $file->isDir();
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_float_from_sin_on_a_protected_method() {
+        check(
+            &method("protected ", "", "return sin($field);"),
+            &method("protected ", ": float", "return sin($field);"),
+        );
+    }
+
+    #[test]
+    fn types_string_from_implode_on_a_private_method() {
+        check(
+            &method("private ", "", "return implode(', ', $field);"),
+            &method("private ", ": string", "return implode(', ', $field);"),
+        );
+    }
+
+    #[test]
+    fn types_array_when_every_return_calls_an_array_function() {
+        check(
+            &method(
+                "public ",
+                "",
+                "if ($field) { return array_keys($field); }\n        return array_values($this->items);",
+            ),
+            &method(
+                "public ",
+                ": array",
+                "if ($field) { return array_keys($field); }\n        return array_values($this->items);",
+            ),
+        );
+    }
+
+    #[test]
+    fn matches_a_root_qualified_and_differently_cased_name() {
+        check(
+            &method("public ", "", "return \\StrToLower($field);"),
+            &method("public ", ": string", "return \\StrToLower($field);"),
+        );
+    }
+
+    #[test]
+    fn joins_returns_of_different_types_into_a_union_in_order_of_appearance() {
+        check(
+            &method(
+                "public ",
+                "",
+                "if ($field) { return strlen($field); }\n        return trim($field);",
+            ),
+            &method(
+                "public ",
+                ": int|string",
+                "if ($field) { return strlen($field); }\n        return trim($field);",
+            ),
+        );
+    }
+
+    #[test]
+    fn types_a_function_declaring_a_union() {
+        check(
+            &method("public ", "", "return ob_get_clean();"),
+            &method("public ", ": string|false", "return ob_get_clean();"),
+        );
+    }
+
+    #[test]
+    fn lets_a_bool_function_absorb_an_earlier_false() {
+        check(
+            &method(
+                "public ",
+                "",
+                "if ($field) { return ob_get_clean(); }\n        return in_array($field, [], true);",
+            ),
+            &method(
+                "public ",
+                ": string|bool",
+                "if ($field) { return ob_get_clean(); }\n        return in_array($field, [], true);",
+            ),
+        );
+    }
+
+    #[test]
+    fn lets_a_bool_function_absorb_a_later_false() {
+        check(
+            &method(
+                "public ",
+                "",
+                "if ($field) { return in_array($field, [], true); }\n        return ob_get_clean();",
+            ),
+            &method(
+                "public ",
+                ": bool|string",
+                "if ($field) { return in_array($field, [], true); }\n        return ob_get_clean();",
+            ),
+        );
+    }
+
+    #[test]
+    fn leaves_a_union_with_an_unknown_call_untouched() {
+        check(
+            &method(
+                "public ",
+                "",
+                "if ($field) { return ob_get_clean(); }\n        return custom($field);",
+            ),
+            &method(
+                "public ",
+                "",
+                "if ($field) { return ob_get_clean(); }\n        return custom($field);",
+            ),
+        );
+    }
+
+    #[test]
+    fn leaves_a_bool_function_to_the_bool_rule() {
+        check(
+            &method("public ", "", "return in_array($field, [], true);"),
+            &method("public ", "", "return in_array($field, [], true);"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_custom_function_untouched() {
+        check(
+            &method("public ", "", "return custom_function($field);"),
+            &method("public ", "", "return custom_function($field);"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_namespaced_function_untouched() {
+        check(
+            &method("public ", "", "return Foo\\strlen($field);"),
+            &method("public ", "", "return Foo\\strlen($field);"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_first_class_callable_untouched() {
+        check(
+            &method("public ", "", "return strlen(...);"),
+            &method("public ", "", "return strlen(...);"),
+        );
+    }
+
+    #[test]
+    fn leaves_untyped_when_a_path_falls_through() {
+        check(
+            &method("public ", "", "if ($field) { return strlen($field); }"),
+            &method("public ", "", "if ($field) { return strlen($field); }"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
+        check(
+            &r#"<?php
+class Repository
+{
+    public function handle($field)
+    {
+        return strlen($field);
+    }
+}
+
+class ChildRepository extends Repository
+{
+    public function handle($field)
+    {
+        return 5;
+    }
+}"#,
+            &r#"<?php
+class Repository
+{
+    public function handle($field)
+    {
+        return strlen($field);
+    }
+}
+
+class ChildRepository extends Repository
+{
+    public function handle($field)
+    {
+        return 5;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_below_php80() {
+        let source = method("public ", "", "return strlen($field);");
+        let arena = Arena::new();
+        let config = Config {
+            version: Some(Version::new(7, 4)),
+        };
+        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
+        let mut root = result.root.expect("root node");
+        let context = FileContext::new(&arena, &mut root);
+        AddMethodNativeCallReturnType::new(Some(Version::new(7, 4))).apply(&mut root, &context);
+        assert_eq!(print(&root), source);
+    }
+}

@@ -885,6 +885,51 @@ pub fn count_writes(body: &Node<'_>, name: &str) -> usize {
     count
 }
 
+/// The one class a method declares the variable's parameter as - by value,
+/// not variadic, without a default and not self, static or parent - when
+/// nothing in the method may rebind it.
+pub fn parameter_class<'a>(method: &StmtClassMethod<'a>, expr: &Node<'_>) -> Option<&'a str> {
+    let Node::ExprVariable(variable) = expr else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref()).filter(|name| *name != "$this")?;
+    for parameter in method.params.iter().flatten() {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        let Some(Node::ExprVariable(own)) = &parameter.var else {
+            continue;
+        };
+        if identifier_name(own.name.as_ref()) != Some(name) {
+            continue;
+        }
+        if parameter.ampersand_tkn.is_some()
+            || parameter.variadic_tkn.is_some()
+            || parameter.default_value.is_some()
+            || method.stmt.as_ref().is_some_and(|body| is_written(body, name))
+        {
+            return None;
+        }
+        let parameter_type = parameter.r#type.as_ref()?;
+        if let Node::Name(type_name) = parameter_type
+            && let Some([Node::NamePart(part)]) = type_name.parts.as_deref()
+            && ["self", "static", "parent"]
+                .iter()
+                .any(|keyword| text(part.value).eq_ignore_ascii_case(keyword))
+        {
+            return None;
+        }
+        if !matches!(
+            parameter_type,
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+        ) {
+            return None;
+        }
+        return php_parser::visitor::nsresolver::resolved_name(parameter_type);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

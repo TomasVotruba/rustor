@@ -156,6 +156,56 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
     Some(type_name)
 }
 
+/// The union a known native function's PHP 8.0+ signature declares, members
+/// in the order Rector prints them, by lowercased name.
+fn union_return_type_of(name: &str) -> Option<&'static str> {
+    let type_name = match name {
+        "abs" => "float|int",
+        "file_get_contents" | "json_encode" | "ob_get_clean" | "ob_get_contents" | "realpath" => "string|false",
+        "pathinfo" => "string|array",
+        "strpos" | "strrpos" => "int|false",
+        "time_nanosleep" => "bool|array",
+        _ => return None,
+    };
+    Some(type_name)
+}
+
+/// Like [`return_type`], for the functions declaring a union instead.
+pub fn union_return_type(expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    let part = single_name_part(call.function.as_ref())?;
+    let type_name = union_return_type_of(&text(part.value).to_ascii_lowercase())?;
+    // `strpos(...)` is a first-class callable and `strpos(?)` a partial application
+    let closure = call.args.iter().flatten().any(|argument| {
+        matches!(argument, Node::Argument(argument)
+            if argument.placeholder_tkn.is_some() || (argument.variadic_tkn.is_some() && argument.expr.is_none()))
+    });
+    (!closure).then_some(type_name)
+}
+
+/// The return type a native class's method declares in PHP 8.0+, the class
+/// fully qualified. An override may only narrow it, so it holds for any object
+/// of the class.
+pub fn method_return_type(class_name: &str, method_name: &str) -> Option<&'static str> {
+    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_ascii_lowercase();
+    let method_name = method_name.to_ascii_lowercase();
+    match class_name.as_str() {
+        "datetimeinterface" | "datetime" | "datetimeimmutable" => match method_name.as_str() {
+            "format" => Some("string"),
+            "getoffset" | "gettimestamp" => Some("int"),
+            _ => None,
+        },
+        "splfileinfo" => match method_name.as_str() {
+            "getbasename" | "getextension" | "getfilename" | "getpath" | "getpathname" => Some("string"),
+            "isdir" | "isexecutable" | "isfile" | "islink" | "isreadable" | "iswritable" => Some("bool"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::return_type;
