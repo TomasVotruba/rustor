@@ -156,6 +156,41 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
     Some(type_name)
 }
 
+/// The return types native classes' PHP 8.0+ methods declare, by lowercased
+/// fully qualified class name and lowercased method name. An override may only
+/// narrow its return type, so the declared one holds for any object of the class.
+fn method_return_type_of(class_name: &str, method_name: &str) -> Option<&'static str> {
+    match class_name {
+        "datetimeinterface" | "datetime" | "datetimeimmutable" => match method_name {
+            "format" => Some("string"),
+            "getoffset" | "gettimestamp" => Some("int"),
+            _ => None,
+        },
+        "splfileinfo" => match method_name {
+            "getbasename" | "getextension" | "getfilename" | "getpath" | "getpathname" => Some("string"),
+            "isdir" | "isexecutable" | "isfile" | "islink" | "isreadable" | "iswritable" => Some("bool"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The type a native class's method declares.
+pub fn method_return_type(class_name: &str, method_name: &str) -> Option<&'static str> {
+    method_return_type_of(
+        &class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase(),
+        &method_name.to_lowercase(),
+    )
+}
+
+/// The item class of the array a native class's method returns when it does
+/// not fail; it returns false or null on failure besides the array, as
+/// PHPStan's function map types `SimpleXMLElement::xpath()`.
+pub fn method_array_item_type(class_name: &str, method_name: &str) -> Option<&'static str> {
+    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();
+    (class_name == "simplexmlelement" && method_name.eq_ignore_ascii_case("xpath")).then_some("SimpleXMLElement")
+}
+
 #[cfg(test)]
 mod tests {
     use super::return_type;
