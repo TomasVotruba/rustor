@@ -167,6 +167,7 @@ pub mod safe_declare_strict_types;
 pub mod sensitive_constant_name;
 pub mod sensitive_define;
 pub mod sensitive_here_now_doc;
+pub mod set_cookie_options;
 pub mod short_scalar_cast;
 pub mod simplify_quote_escape;
 pub mod single_space_use_import;
