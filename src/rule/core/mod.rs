@@ -306,6 +306,7 @@ pub mod simplify_func_get_args_count;
 pub mod simplify_if_else_with_same_content;
 pub mod simplify_if_not_null_return;
 pub mod simplify_if_nullable_return;
+pub mod simplify_if_return_bool;
 pub mod simplify_in_array_values;
 pub mod simplify_quote_escape;
 pub mod simplify_tautology_ternary;
