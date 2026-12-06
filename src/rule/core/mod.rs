@@ -158,6 +158,7 @@ pub mod rename_function;
 pub mod rename_method;
 pub mod rename_property;
 pub mod replace_block_to_its_stmts;
+pub mod replace_constant_boolean_not;
 pub mod replace_multiple_boolean_not;
 pub mod sensitive_here_now_doc;
 pub mod short_scalar_cast;
