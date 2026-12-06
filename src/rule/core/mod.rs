@@ -98,6 +98,7 @@ pub mod change_array_push_to_array_assign;
 pub mod change_if_else_value_assign_to_early_return;
 pub mod class_string_to_class_constant;
 pub mod cleanup_unneeded_nullsafe_operator;
+pub mod closure_from_callable_to_first_class_callable;
 pub mod colon_after_switch_case;
 pub mod combine_host_port_ldap_uri;
 pub mod combined_assign;
