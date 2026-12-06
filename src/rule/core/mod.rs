@@ -1,6 +1,8 @@
 //! Ports of the Rector core rules.
 
+pub mod add_array_param_tag_from_callback;
 pub mod add_foreach_var_tag_variable_name;
+pub mod add_getter_array_return_tag_from_property_var;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;
 pub mod add_missing_property_var_tag;
@@ -15,9 +17,11 @@ pub mod add_private_method_object_param_type;
 pub mod add_private_method_object_return_type;
 pub mod add_private_method_string_param_type;
 pub mod add_private_method_string_return_type;
+pub mod add_rector_refactor_param_tag;
 pub mod add_return_array_tag_for_common_object;
 pub mod add_return_array_tag_for_json_decode;
 pub mod add_return_array_tag_from_dim_assigned_object;
+pub mod add_scalar_array_return_tag_from_assigns;
 pub mod add_var_param_tag_variable_name;
 pub mod alternative_if_to_bracket;
 pub mod array_long_to_short;
@@ -53,6 +57,8 @@ pub mod lowercase_type_keyword;
 pub mod merge_identical_catch_blocks;
 pub mod merge_phpstan_doc_tag_into_native;
 pub mod move_param_tag_variable_before_description;
+pub mod narrow_array_collection_union_return_tag;
+pub mod narrow_bool_return_tag;
 pub mod native_bool_arg_to_bool;
 pub mod new_array_item_concat_assign_to_assign;
 pub mod new_method_call_without_parentheses;
