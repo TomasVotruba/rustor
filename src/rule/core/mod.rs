@@ -147,6 +147,7 @@ pub mod remove_concat_autocast;
 pub mod remove_condition_exact_return;
 pub mod remove_construct_return_value;
 pub mod remove_dead_catch;
+pub mod remove_dead_condition_above_return;
 pub mod remove_dead_continue;
 pub mod remove_dead_try_catch;
 pub mod remove_double_self_assign;
