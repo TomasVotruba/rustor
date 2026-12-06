@@ -121,7 +121,7 @@ fn apply_at<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, index: usi
         }
     }
 
-    let Some(Node::StmtElse(mut else_statement)) = if_statement.r#else.take() else {
+    let Some(Node::StmtElse(else_statement)) = if_statement.r#else.take() else {
         return 0;
     };
     let Some(Node::StmtStmtList(else_body)) = &mut else_statement.stmt else {

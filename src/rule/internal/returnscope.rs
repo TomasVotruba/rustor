@@ -92,12 +92,12 @@ fn rewrite_tree<'a>(
 }
 
 fn rewrite_nested<'a>(statement: &mut Node<'a>, unsafe_names: &HashSet<String>, rewrite: &mut ListRewriter<'_, 'a>) {
-    let mut nested = |node: &mut Option<Node<'a>>, rewrite: &mut ListRewriter<'_, 'a>| {
+    let nested = |node: &mut Option<Node<'a>>, rewrite: &mut ListRewriter<'_, 'a>| {
         if let Some(node) = node {
             rewrite_nested(node, unsafe_names, rewrite);
         }
     };
-    let mut tree = |statements: &mut Option<Vec<'a, Node<'a>>>, rewrite: &mut ListRewriter<'_, 'a>| {
+    let tree = |statements: &mut Option<Vec<'a, Node<'a>>>, rewrite: &mut ListRewriter<'_, 'a>| {
         if let Some(statements) = statements {
             rewrite_tree(statements, unsafe_names, rewrite);
         }
