@@ -16,6 +16,7 @@ pub mod add_private_method_object_param_type;
 pub mod add_private_method_object_return_type;
 pub mod add_private_method_string_param_type;
 pub mod add_private_method_string_return_type;
+pub mod add_private_property_constructor_type;
 pub mod add_private_property_container_get_type;
 pub mod add_private_property_docblock_setup_type;
 pub mod add_private_property_get_repository_type;

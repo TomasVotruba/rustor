@@ -199,7 +199,54 @@ impl Imports {
         }
         class_registry.is_some_and(|registry| registry.is_unique(fully_qualified))
     }
+
+    /// Rewrites every class name in a type declaration text - a plain,
+    /// nullable, union or intersection type - to its fully qualified
+    /// `\Vendor\Name` form; keywords stay. When a name cannot be resolved the
+    /// text is returned unchanged.
+    pub fn qualify_type(&self, type_text: &str) -> String {
+        let mut qualified = String::new();
+        let mut start = None;
+        let flush = |qualified: &mut String, start: &mut Option<usize>, end: usize| -> bool {
+            let Some(name_start) = start.take() else {
+                return true;
+            };
+            let name = &type_text[name_start..end];
+            if NON_CLASS_TYPES.contains(&name.to_lowercase().as_str()) {
+                qualified.push_str(name);
+                return true;
+            }
+            match self.resolve(name) {
+                Some(fully_qualified) => {
+                    qualified.push('\\');
+                    qualified.push_str(&fully_qualified);
+                    true
+                }
+                None => false,
+            }
+        };
+        for (index, character) in type_text.char_indices() {
+            if matches!(character, '?' | '|' | '&' | '(' | ')' | ' ') {
+                if !flush(&mut qualified, &mut start, index) {
+                    return type_text.to_string();
+                }
+                qualified.push(character);
+            } else if start.is_none() {
+                start = Some(index);
+            }
+        }
+        if !flush(&mut qualified, &mut start, type_text.len()) {
+            return type_text.to_string();
+        }
+        qualified
+    }
 }
+
+/// Type keywords that name no class, lowercased.
+const NON_CLASS_TYPES: [&str; 17] = [
+    "int", "float", "string", "bool", "array", "object", "iterable", "callable", "void", "null", "false", "true",
+    "mixed", "never", "self", "static", "parent",
+];
 
 #[cfg(test)]
 mod tests {
