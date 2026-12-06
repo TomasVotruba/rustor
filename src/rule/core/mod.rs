@@ -1,5 +1,6 @@
 //! Ports of the Rector core rules.
 
+pub mod absolutize_require_and_include_path;
 pub mod add_array_callback_closure_param_type;
 pub mod add_array_param_tag_from_callback;
 pub mod add_array_return_tag_from_direct_array;
