@@ -146,3 +146,20 @@ pub fn new<'a>(arena: &'a Arena, name: &str, arguments: Vec<Node<'a>>) -> Node<'
     }
     .node(arena)
 }
+
+/// Renames a call to a one-part function, keeping its qualification.
+pub fn rename<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, name: &str) {
+    let parts = match call.function.as_mut() {
+        Some(Node::Name(name)) => name.parts.as_deref_mut(),
+        Some(Node::NameFullyQualified(name)) => name.parts.as_deref_mut(),
+        _ => return,
+    };
+    let Some([Node::NamePart(part)]) = parts else {
+        return;
+    };
+    let value: &'a str = arena.alloc_str(name);
+    part.value = Some(value.as_bytes());
+    if let Some(token) = part.string_tkn {
+        part.string_tkn = Some(tokens::with_value(arena, token, name));
+    }
+}

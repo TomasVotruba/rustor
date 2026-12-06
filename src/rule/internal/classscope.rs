@@ -1,7 +1,7 @@
 //! Walks a tree telling each node which class-like body it sits in, so a rule
 //! can check that `self` or `static` resolves to the class it expects.
 
-use php_parser::ast::{Arena, IntoNode, Name, NamePart, Node, StmtClass, Vec};
+use php_parser::ast::{Arena, ExprClassConstFetch, IntoNode, Name, NamePart, Node, StmtClass, Vec};
 use php_parser::token::TokenId;
 use php_parser::visitor::walk::for_each_child;
 use php_parser::visitor::walk_mut::for_each_child_mut;
@@ -184,6 +184,19 @@ pub fn keyword<'a>(arena: &'a Arena, keyword: &str, trivia: Trivia<'a>) -> Node<
     );
     Name {
         parts: Some(parts),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Builds `self::class` or `static::class`, taking over the leading trivia of
+/// the node it replaces.
+pub fn class_const_fetch<'a>(arena: &'a Arena, keyword_name: &str, replaced: &Node<'a>) -> Node<'a> {
+    let trivia = super::nodewalk::leading_token(replaced).and_then(|leading| leading.free_floating);
+    ExprClassConstFetch {
+        class: Some(keyword(arena, keyword_name, trivia)),
+        double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+        r#const: Some(identifier(arena, TokenId::T_CLASS, "class")),
         ..Default::default()
     }
     .node(arena)
