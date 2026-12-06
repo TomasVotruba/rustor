@@ -46,6 +46,8 @@ pub struct Imports {
     /// Lowercased fully qualified names imported with `use`.
     imported: HashSet<String>,
     ambiguous: bool,
+    /// The aliases spelled with `as`, lowercased.
+    explicit_aliases: HashSet<String>,
 }
 
 /// Reads the namespace and class imports of the file under root. A file
@@ -107,7 +109,10 @@ impl Imports {
             };
             let fully_qualified = join_parts(prefix.iter().chain(parts));
             let alias = match &entry.alias {
-                Some(Node::Identifier(identifier)) => text(identifier.value).to_string(),
+                Some(Node::Identifier(identifier)) => {
+                    self.explicit_aliases.insert(text(identifier.value).to_lowercase());
+                    text(identifier.value).to_string()
+                }
                 _ => join_parts([last]),
             };
             self.imported.insert(fully_qualified.to_lowercase());
@@ -140,6 +145,12 @@ impl Imports {
             return Some(name.to_string());
         }
         Some(format!("{}\\{name}", self.namespace))
+    }
+
+    /// Whether a docblock name starts with an alias the file spells with `as`.
+    pub fn is_explicit_alias(&self, name: &str) -> bool {
+        let first = name.split('\\').next().unwrap_or(name);
+        !name.starts_with('\\') && self.explicit_aliases.contains(&first.to_lowercase())
     }
 
     /// Whether a fully qualified class name is known to exist: a PHP core

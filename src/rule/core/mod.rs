@@ -95,6 +95,7 @@ pub mod add_var_array_doc_from_property_default;
 pub mod add_var_param_tag_variable_name;
 pub mod alternative_if_to_bracket;
 pub mod and_assigns_to_separate_lines;
+pub mod annotation_to_attribute;
 pub mod argument_adder;
 pub mod argument_remover;
 pub mod array_explicit_bool_compare;

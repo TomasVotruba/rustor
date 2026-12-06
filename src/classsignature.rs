@@ -106,6 +106,7 @@ struct Class {
     interfaces: Vec<String>,
     is_interface: bool,
     is_final: bool,
+    is_attribute: bool,
     uses_traits: bool,
     ambiguous: bool,
     methods: HashMap<String, Method>,
@@ -269,6 +270,12 @@ impl Collector {
             }
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
+        declared.is_attribute = node.attr_groups.iter().flatten().any(|group| {
+            matches!(group, Node::AttributeGroup(group) if group.attrs.iter().flatten().any(|attribute| {
+                matches!(attribute, Node::Attribute(attribute)
+                    if attribute.name.as_ref().and_then(resolved_name).is_some_and(|name| normalize(name) == "attribute"))
+            }))
+        });
         declared.is_final = node
             .modifiers
             .iter()
@@ -1170,6 +1177,12 @@ fn is_portable_value(expr: &Node<'_>) -> bool {
 }
 
 impl Collector {
+    /// Whether the class is marked #[Attribute]; none when it is not collected, declared twice or an interface.
+    pub fn is_attribute_class(&self, class_fqn: &str) -> Option<bool> {
+        let declaration = self.classes.get(&normalize(class_fqn))?;
+        (!declaration.ambiguous && !declaration.is_interface).then_some(declaration.is_attribute)
+    }
+
     /// Whether the class is declared once, as final.
     pub fn is_final_class(&self, class_fqn: &str) -> bool {
         self.classes
