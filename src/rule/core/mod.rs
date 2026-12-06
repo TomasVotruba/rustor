@@ -240,6 +240,7 @@ pub mod remove_double_assign;
 pub mod remove_double_self_assign;
 pub mod remove_duplicated_array_key;
 pub mod remove_duplicated_case_in_switch;
+pub mod remove_empty_class_method;
 pub mod remove_filter_var_on_exact_type;
 pub mod remove_final_from_const;
 pub mod remove_finfo_buffer_context_arg;
