@@ -186,6 +186,21 @@ fn join_parts<'t, 'a: 't>(parts: impl IntoIterator<Item = &'t Node<'a>>) -> Stri
         .join("\\")
 }
 
+impl Imports {
+    /// [`Imports::known`] against the project-wide class registry.
+    pub fn known_in_project(
+        &self,
+        fully_qualified: &str,
+        class_registry: Option<&crate::classresolver::Registry>,
+    ) -> bool {
+        let lowered = fully_qualified.to_lowercase();
+        if BUILTIN_CLASSES.contains(&lowered.as_str()) || self.imported.contains(&lowered) {
+            return true;
+        }
+        class_registry.is_some_and(|registry| registry.is_unique(fully_qualified))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
