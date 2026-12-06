@@ -156,6 +156,55 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
     Some(type_name)
 }
 
+/// Like [`return_type`], for the native functions declaring a union instead.
+pub fn union_return_type(expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    // a namespaced name is some other function
+    let part = single_name_part(call.function.as_ref())?;
+    let type_name = match text(part.value).to_ascii_lowercase().as_str() {
+        "abs" => "float|int",
+        "file_get_contents" | "json_encode" | "ob_get_clean" | "ob_get_contents" | "realpath" => "string|false",
+        "pathinfo" => "string|array",
+        "strpos" | "strrpos" => "int|false",
+        "time_nanosleep" => "bool|array",
+        _ => return None,
+    };
+    // `abs(...)` is a first-class callable and `abs(?)` a partial application,
+    // both yielding a Closure rather than a call result
+    let arguments = call.args.as_deref().unwrap_or_default();
+    if is_first_class_callable(arguments)
+        || arguments
+            .iter()
+            .any(|argument| matches!(argument, Node::Argument(argument) if argument.placeholder_tkn.is_some()))
+    {
+        return None;
+    }
+    Some(type_name)
+}
+
+/// The return type a native class's or interface's method declares on PHP
+/// 8.0+. An override may only narrow it, so it holds for any object of the
+/// class.
+pub fn method_return_type(class_name: &str, method_name: &str) -> Option<&'static str> {
+    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();
+    let method_name = method_name.to_lowercase();
+    match class_name.as_str() {
+        "datetimeinterface" | "datetime" | "datetimeimmutable" => match method_name.as_str() {
+            "format" => Some("string"),
+            "getoffset" | "gettimestamp" => Some("int"),
+            _ => None,
+        },
+        "splfileinfo" => match method_name.as_str() {
+            "getbasename" | "getextension" | "getfilename" | "getpath" | "getpathname" => Some("string"),
+            "isdir" | "isexecutable" | "isfile" | "islink" | "isreadable" | "iswritable" => Some("bool"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::return_type;

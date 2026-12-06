@@ -879,6 +879,105 @@ pub fn last_always_terminates(statements: Option<&[Node<'_>]>) -> bool {
     statements.and_then(<[Node<'_>]>::last).is_some_and(always_terminates)
 }
 
+/// Joins the types of several returns: one type when they all agree, else a
+/// union of their members on PHP 8.0+, none when the union would be invalid or
+/// lose meaning - mixed, void, never, iterable, object, callable or true beside
+/// another type, two class names, or bool beside false.
+pub fn merge_types(type_names: &[String], php_version: Option<php_parser::version::Version>) -> Option<String> {
+    let first = type_names.first()?;
+    if type_names.iter().all(|type_name| type_name == first) {
+        return Some(first.clone());
+    }
+    if php_version.is_some_and(|version| version.less(&php_parser::version::Version::new(8, 0))) {
+        return None;
+    }
+
+    let mut members: Vec<&str> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut class_like_count = 0;
+    for type_name in type_names {
+        if type_name.contains(['&', '(']) {
+            return None;
+        }
+        let parts: Vec<&str> = match type_name.strip_prefix('?') {
+            Some(inner) => vec![inner, "null"],
+            None => type_name.split('|').collect(),
+        };
+        for part in parts {
+            let lowered = part.to_lowercase();
+            if seen.contains(&lowered) {
+                continue;
+            }
+            match lowered.as_str() {
+                "mixed" | "void" | "never" | "iterable" | "object" | "callable" | "true" => return None,
+                "int" | "float" | "string" | "bool" | "false" | "array" | "null" => {}
+                _ => class_like_count += 1,
+            }
+            seen.insert(lowered);
+            members.push(part);
+        }
+    }
+
+    if class_like_count > 1 || (seen.contains("bool") && seen.contains("false")) {
+        return None;
+    }
+    Some(members.join("|"))
+}
+
+/// The fully qualified class a variable holds when it is a parameter of the
+/// method typed with one class name, passed by value, without a default and
+/// never written.
+pub fn parameter_class(method: &StmtClassMethod<'_>, expr: &Node<'_>) -> Option<String> {
+    let Node::ExprVariable(variable) = expr else {
+        return None;
+    };
+    let Some(Node::Identifier(name)) = &variable.name else {
+        return None;
+    };
+    if text(name.value) == "$this" {
+        return None;
+    }
+    for parameter in method.params.iter().flatten() {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        let Some(Node::ExprVariable(parameter_variable)) = &parameter.var else {
+            continue;
+        };
+        match &parameter_variable.name {
+            Some(Node::Identifier(parameter_name)) if parameter_name.value == name.value => {}
+            _ => continue,
+        }
+        if parameter.ampersand_tkn.is_some()
+            || parameter.variadic_tkn.is_some()
+            || parameter.default_value.is_some()
+            || method
+                .stmt
+                .as_ref()
+                .is_some_and(|body| is_written(body, text(name.value)))
+        {
+            return None;
+        }
+        if let Some(Node::Name(type_name)) = &parameter.r#type
+            && let [Node::NamePart(part)] = type_name.parts.as_deref().unwrap_or_default()
+            && ["self", "static", "parent"]
+                .iter()
+                .any(|keyword| text(part.value).eq_ignore_ascii_case(keyword))
+        {
+            return None;
+        }
+        let type_node = parameter.r#type.as_ref()?;
+        if !matches!(
+            type_node,
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+        ) {
+            return None;
+        }
+        return php_parser::visitor::nsresolver::resolved_name(type_node).map(str::to_string);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
