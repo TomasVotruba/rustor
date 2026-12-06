@@ -129,6 +129,7 @@ pub mod new_without_parens;
 pub mod no_leading_import_slash;
 pub mod parenthesize_nested_ternary;
 pub mod parse_str_with_result_argument;
+pub mod php4_constructor_to_construct;
 pub mod reduce_multiple_default_switch;
 pub mod regex_dash_escape;
 pub mod remove_call_time_pass_by_reference;
