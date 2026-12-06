@@ -775,7 +775,8 @@ class SomeTest extends \PHPUnit\Framework\TestCase
         $matcher = $this->exactly(2);
 
         $this->manager->expects($matcher)
-            ->method('getFieldDefinitions')->willReturnCallback(function (...$parameters) use ($matcher, $title) {
+            ->method('getFieldDefinitions')
+            ->willReturnCallback(function (...$parameters) use ($matcher, $title) {
             if ($matcher->numberOfInvocations() === 1) {
                 $this->assertSame('first', $parameters[0]);
                 return ['title' => $title];
