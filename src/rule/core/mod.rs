@@ -116,6 +116,7 @@ pub mod call_user_method_to_call_user_func;
 pub mod catch_exception_name_matching_type;
 pub mod change_array_push_to_array_assign;
 pub mod change_if_else_value_assign_to_early_return;
+pub mod chr_arg_modulo;
 pub mod class_string_to_class_constant;
 pub mod cleanup_unneeded_nullsafe_operator;
 pub mod closure_from_callable_to_first_class_callable;
