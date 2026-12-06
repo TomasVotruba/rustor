@@ -6,7 +6,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtInterface};
+use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::rule::internal::nodeutil::{identifier_name, text};
@@ -116,6 +116,8 @@ pub struct Collector {
     traits: HashMap<String, usize>,
     /// trait name -> the properties it declares or writes, None when unknown
     trait_properties: HashMap<String, Option<HashSet<String>>>,
+    /// function name -> its signature, None when declared twice or unreadable
+    functions: HashMap<String, Option<Method>>,
 }
 
 impl Collector {
@@ -130,6 +132,7 @@ impl Collector {
             match node {
                 Node::StmtClass(class) => self.collect_class(class),
                 Node::StmtInterface(interface) => self.collect_interface(interface),
+                Node::StmtFunction(function) => self.collect_function(function),
                 Node::StmtTrait(declaration) => {
                     if let Some(name) = attributes_resolved_name(&declaration.attributes) {
                         *self.traits.entry(normalize(name)).or_default() += 1;
@@ -141,6 +144,33 @@ impl Collector {
             }
             true
         });
+    }
+
+    /// The signature of a function declared once, by fully qualified name.
+    pub fn function(&self, function_fqn: &str) -> Option<&Method> {
+        self.functions.get(&normalize(function_fqn))?.as_ref()
+    }
+
+    fn collect_function(&mut self, node: &StmtFunction<'_>) {
+        let Some(name) = attributes_resolved_name(&node.attributes) else {
+            return;
+        };
+        let key = normalize(name);
+        if self.functions.contains_key(&key) {
+            self.functions.insert(key, None);
+            return;
+        }
+        let function = identifier_name(node.name.as_ref()).and_then(|function_name| {
+            Some(Method {
+                name: function_name.to_string(),
+                visibility: "public".to_string(),
+                by_reference_return: node.ampersand_tkn.is_some(),
+                return_type: type_of(node.return_type.as_ref()),
+                params: parameters(node.params.as_deref().unwrap_or_default())?,
+                ..Method::default()
+            })
+        });
+        self.functions.insert(key, function);
     }
 
     /// The method a `parent::name()` call inside the class reaches: the first
