@@ -136,7 +136,7 @@ mod tests {
         assert_rule(
             &SingleWithConsecutiveToWith,
             "<?php\nfinal class WithAssertInside extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')\n            ->withConsecutive(\n                [\n                    $this->equalTo('first'),\n                    $this->equalTo('second')\n                ]\n            );\n    }\n}",
-            "<?php\nfinal class WithAssertInside extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')->with('first', 'second');\n    }\n}",
+            "<?php\nfinal class WithAssertInside extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')\n            ->with('first', 'second');\n    }\n}",
         );
     }
 

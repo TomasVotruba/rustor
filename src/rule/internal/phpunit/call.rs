@@ -124,7 +124,7 @@ pub fn rewrite_call<'a>(
 /// Renames a method or static call and swaps its arguments the way Rector's
 /// format-preserving printer lays them out: a single argument replacing a
 /// single one takes over its place, trivia and trailing comma; any other count
-/// reprints the call on one line, joined to the expression before.
+/// reprints the arguments on one line; the call keeps its place in the chain.
 pub fn rewrite_call_in_place<'a>(
     arena: &'a Arena,
     node: &mut Node<'a>,
@@ -154,12 +154,11 @@ pub fn rewrite_call_in_place<'a>(
     {
         set_leading_trivia(arena, method, without_whitespace(arena, leading.free_floating));
     }
-    let (operator, open) = match node {
-        Node::ExprMethodCall(call) => (&mut call.object_operator_tkn, &mut call.open_parenthesis_tkn),
-        Node::ExprStaticCall(call) => (&mut call.double_colon_tkn, &mut call.open_parenthesis_tkn),
+    let open = match node {
+        Node::ExprMethodCall(call) => &mut call.open_parenthesis_tkn,
+        Node::ExprStaticCall(call) => &mut call.open_parenthesis_tkn,
         _ => return,
     };
-    strip_whitespace(arena, operator);
     strip_whitespace(arena, open);
 }
 

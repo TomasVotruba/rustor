@@ -8,7 +8,6 @@
 //! would get a fresh instance.
 
 use php_parser::ast::{Argument, ExprMethodCall, IntoNode, Node};
-use php_parser::token::TokenId;
 use php_parser::visitor::printer::{Printer, PrinterState};
 
 use crate::rector::{FileContext, Rule};
@@ -17,7 +16,6 @@ use crate::rule::internal::classscope::{self, Kind};
 use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::phpunit::{TestClasses, array_items, array_items_mut, rename_call, reprint_arguments};
-use crate::rule::internal::tokens;
 
 /// Narrows identical consecutive expectations to a single one.
 pub struct NarrowIdenticalWithConsecutive;
@@ -80,18 +78,6 @@ impl Rule for NarrowIdenticalWithConsecutive {
                 &mut call.close_parenthesis_tkn,
             ));
             call.args = Some(new_arguments);
-            // Rector reprints the whole call, joining it to the line before
-            if let Some(operator) = call.object_operator_tkn {
-                let kept: Vec<_> = operator
-                    .free_floating
-                    .unwrap_or_default()
-                    .iter()
-                    .filter(|trivia| trivia.id != TokenId::T_WHITESPACE)
-                    .copied()
-                    .collect();
-                let trivia = (!kept.is_empty()).then(|| &*arena.alloc_slice_copy(&kept));
-                call.object_operator_tkn = Some(tokens::with_trivia(arena, operator, trivia));
-            }
             rename_call(arena, node, if with_consecutive { "with" } else { "willReturn" });
             true
         });
@@ -176,7 +162,7 @@ mod tests {
         check(
             TEMPLATE,
             "$mock->expects($this->exactly(3))\n            ->method('prepare')\n            ->withConsecutive(\n                [1, 'a'],\n                [1, 'a'],\n                [1, 'a'],\n            );",
-            "$mock->expects($this->exactly(3))\n            ->method('prepare')->with(1, 'a');",
+            "$mock->expects($this->exactly(3))\n            ->method('prepare')\n            ->with(1, 'a');",
         );
     }
 
@@ -185,7 +171,7 @@ mod tests {
         check(
             TEMPLATE,
             "$mock->method('prepare')\n            ->willReturnOnConsecutiveCalls([4, 5], [4, 5]);",
-            "$mock->method('prepare')->willReturn([4, 5]);",
+            "$mock->method('prepare')\n            ->willReturn([4, 5]);",
         );
     }
 
