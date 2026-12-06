@@ -112,6 +112,7 @@ pub mod finalize_test_case_class;
 pub mod flip_negated_ternary_instanceof;
 pub mod get_called_class_to_self_class;
 pub mod get_called_class_to_static_class;
+pub mod get_class_to_class_constant;
 pub mod get_class_without_args_to_self_class;
 pub mod get_debug_type;
 pub mod get_headers_argument_format;
