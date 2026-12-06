@@ -357,6 +357,19 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_next_property_indentation_when_the_removed_one_opens_with_a_comment_at_column_zero() {
+        assert_rule(
+            &RULE,
+            &with_header(
+                "final class CommentAtColumnZero extends TestCase\n{\n//     some comment\n    private SomeType $removed;\n    private SomeType $kept;\n\n    protected function setUp(): void\n    {\n        $this->removed = new SomeType();\n        $this->kept = new SomeType();\n    }\n\n    public function test()\n    {\n        $this->kept->run();\n    }\n}",
+            ),
+            &with_header(
+                "final class CommentAtColumnZero extends TestCase\n{\n    private SomeType $kept;\n\n    protected function setUp(): void\n    {\n        $removed = new SomeType();\n        $this->kept = new SomeType();\n    }\n\n    public function test()\n    {\n        $this->kept->run();\n    }\n}",
+            ),
+        );
+    }
+
+    #[test]
     fn narrows_a_protected_property_of_a_final_class() {
         assert_rule(
             &RULE,
