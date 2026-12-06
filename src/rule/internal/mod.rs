@@ -18,6 +18,7 @@ pub mod doctrineannotation;
 pub mod enumcollector;
 pub mod funccall;
 pub mod inferparam;
+pub mod issetcoalesce;
 pub mod jmspropertytype;
 pub mod literalvalue;
 pub mod localcallee;
