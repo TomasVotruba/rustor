@@ -93,6 +93,7 @@ pub struct Method {
 #[derive(Debug, Default)]
 struct Class {
     parent: String,
+    interfaces: Vec<String>,
     is_interface: bool,
     uses_traits: bool,
     ambiguous: bool,
@@ -221,6 +222,7 @@ impl Collector {
                 None => declared.ambiguous = true,
             }
         }
+        declared.interfaces = resolved_list(node.implements.as_deref());
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
@@ -241,6 +243,7 @@ impl Collector {
         };
         let mut declared = Class {
             is_interface: true,
+            interfaces: resolved_list(node.extends.as_deref()),
             ..Class::default()
         };
         for statement in node.stmts.iter().flatten() {
@@ -684,6 +687,136 @@ fn unescape_single_quoted(content: &str) -> String {
         result.push(character);
     }
     result
+}
+
+impl Collector {
+    /// The native return type of the nearest ancestor class declaring the
+    /// method with one. None when a class on the way is unknown, declared
+    /// twice, an interface or uses a trait, or declares the method private.
+    pub fn inherited_return_type(&self, class_fqn: &str, method_name: &str) -> Option<&Type> {
+        let current = self.classes.get(&normalize(class_fqn))?;
+        if current.ambiguous || current.is_interface {
+            return None;
+        }
+        let method_key = method_name.to_lowercase();
+        let mut seen = HashSet::new();
+        let mut name = current.parent.as_str();
+        while !name.is_empty() {
+            if !seen.insert(name) {
+                return None;
+            }
+            let declaration = self.classes.get(name)?;
+            if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
+                return None;
+            }
+            if let Some(method) = declaration.methods.get(&method_key) {
+                if method.visibility == "private" {
+                    return None;
+                }
+                if !method.return_type.text.is_empty() {
+                    return Some(&method.return_type);
+                }
+            }
+            name = &declaration.parent;
+        }
+        None
+    }
+
+    /// The native return type the interfaces above the class give the method,
+    /// when every one of them declaring it agrees on one. None when any class
+    /// or interface above is unknown or declared twice.
+    pub fn interface_return_type(&self, class_fqn: &str, method_name: &str) -> Option<&Type> {
+        let ancestry = self.ancestry(class_fqn)?;
+        let method_key = method_name.to_lowercase();
+        let mut found: Option<&Type> = None;
+        for name in &ancestry {
+            let Some(declaration) = self.classes.get(name) else {
+                continue;
+            };
+            if !declaration.is_interface {
+                continue;
+            }
+            let Some(method) = declaration.methods.get(&method_key) else {
+                continue;
+            };
+            if method.return_type.text.is_empty() {
+                continue;
+            }
+            if found.is_some_and(|found| !found.source.is_empty() && found.source != method.return_type.source) {
+                return None;
+            }
+            found = Some(&method.return_type);
+        }
+        found.filter(|found| !found.source.is_empty())
+    }
+
+    /// The lowercased fully qualified names of the class or interface itself
+    /// and every class and interface above it. None when any of them is
+    /// unknown or declared twice.
+    pub fn ancestry(&self, class_fqn: &str) -> Option<HashSet<String>> {
+        let mut ancestry = HashSet::new();
+        let mut pending = vec![normalize(class_fqn)];
+        while let Some(name) = pending.pop() {
+            if ancestry.contains(&name) {
+                continue;
+            }
+            if let Some(declaration) = self.classes.get(&name) {
+                if declaration.ambiguous {
+                    return None;
+                }
+                if !declaration.parent.is_empty() {
+                    pending.push(declaration.parent.clone());
+                }
+                pending.extend(declaration.interfaces.iter().cloned());
+            } else {
+                pending.extend(
+                    builtin_throwable_parents(&name)?
+                        .iter()
+                        .map(|parent| parent.to_string()),
+                );
+            }
+            ancestry.insert(name);
+        }
+        Some(ancestry)
+    }
+}
+
+/// The lowercased fully qualified names of a list of class names; one the
+/// resolver did not resolve becomes a placeholder no lookup finds.
+fn resolved_list(names: Option<&[Node<'_>]>) -> Vec<String> {
+    names
+        .unwrap_or_default()
+        .iter()
+        .map(|name| normalize(resolved_name(name).unwrap_or("\0unresolved")))
+        .collect()
+}
+
+/// The classes and interfaces a PHP throwable directly extends or implements.
+fn builtin_throwable_parents(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "stringable" => &[],
+        "throwable" => &["stringable"],
+        "exception" | "error" => &["throwable"],
+        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => &["exception"],
+        "badfunctioncallexception"
+        | "domainexception"
+        | "invalidargumentexception"
+        | "lengthexception"
+        | "outofrangeexception" => &["logicexception"],
+        "badmethodcallexception" => &["badfunctioncallexception"],
+        "outofboundsexception"
+        | "overflowexception"
+        | "rangeexception"
+        | "underflowexception"
+        | "unexpectedvalueexception" => &["runtimeexception"],
+        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
+            &["error"]
+        }
+        "argumentcounterror" => &["typeerror"],
+        "divisionbyzeroerror" => &["arithmeticerror"],
+        "parseerror" => &["compileerror"],
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

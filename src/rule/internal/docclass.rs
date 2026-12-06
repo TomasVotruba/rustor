@@ -186,6 +186,55 @@ fn join_parts<'t, 'a: 't>(parts: impl IntoIterator<Item = &'t Node<'a>>) -> Stri
         .join("\\")
 }
 
+/// The type keywords a type declaration spells without a class, lowercased.
+const NON_CLASS_TYPES: &[&str] = &[
+    "int", "float", "string", "bool", "array", "object", "iterable", "callable", "void", "null", "false", "true",
+    "mixed", "never", "self", "static", "parent",
+];
+
+impl Imports {
+    /// Rewrites every class name in a type declaration text to its fully
+    /// qualified `\Vendor\Name` form, the way Rector prints a type it adds.
+    /// Keywords stay as they are; when a name cannot be resolved the text is
+    /// returned unchanged.
+    pub fn qualify_type(&self, type_text: &str) -> String {
+        let mut qualified = String::new();
+        let mut start = None;
+        let flush = |qualified: &mut String, start: &mut Option<usize>, end: usize| -> bool {
+            let Some(from) = start.take() else {
+                return true;
+            };
+            let name = &type_text[from..end];
+            if NON_CLASS_TYPES.contains(&name.to_lowercase().as_str()) {
+                qualified.push_str(name);
+                return true;
+            }
+            match self.resolve(name) {
+                Some(fully_qualified) => {
+                    qualified.push('\\');
+                    qualified.push_str(&fully_qualified);
+                    true
+                }
+                None => false,
+            }
+        };
+        for (index, character) in type_text.char_indices() {
+            if matches!(character, '?' | '|' | '&' | '(' | ')' | ' ') {
+                if !flush(&mut qualified, &mut start, index) {
+                    return type_text.to_string();
+                }
+                qualified.push(character);
+            } else if start.is_none() {
+                start = Some(index);
+            }
+        }
+        if !flush(&mut qualified, &mut start, type_text.len()) {
+            return type_text.to_string();
+        }
+        qualified
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
