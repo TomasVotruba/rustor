@@ -340,3 +340,20 @@ fn is_relative_class(class: Option<&Node<'_>>) -> bool {
         "self" | "static" | "parent"
     ) && name.parts.as_ref().is_some_and(|parts| parts.len() == 1)
 }
+
+/// The properties the constructor assigns in a plain top-level
+/// `$this->name = expr;` before anything could read them; the walk stops at
+/// the first statement that could reach the object.
+pub fn assigned_first(class: &StmtClass<'_>) -> HashSet<String> {
+    let Some(constructor) = constructor(class) else {
+        return HashSet::new();
+    };
+    let Some(Node::StmtStmtList(body)) = &constructor.stmt else {
+        return HashSet::new();
+    };
+    let walker = AssignWalker {
+        declared: declared_properties(class),
+        follow_branches: false,
+    };
+    walker.walk(body.stmts.as_deref().unwrap_or_default()).0
+}

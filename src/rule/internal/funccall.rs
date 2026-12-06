@@ -166,3 +166,48 @@ pub fn rename<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, name: &str)
         part.string_tkn = Some(tokens::with_value(arena, token, name));
     }
 }
+
+/// Wraps an expression in `!`, handing the operator the expression's leading
+/// trivia.
+pub fn negated<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
+    let trivia = leading_token(&expr).and_then(|leading| leading.free_floating);
+    set_leading_trivia(arena, &mut expr, None);
+    php_parser::ast::ExprBooleanNot {
+        exclamation_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b'!'), trivia)),
+        expr: Some(expr),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Adds `true` as the last argument of a call, keeping a trailing comma after
+/// it when the call had one.
+pub fn append_true<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) {
+    let mut parts = ArenaVec::new_in(arena);
+    parts.push(super::nodeutil::name_part(
+        arena,
+        "true",
+        tokens::whitespace(arena, " "),
+    ));
+    let constant = php_parser::ast::ExprConstFetch {
+        r#const: Some(
+            Name {
+                parts: Some(parts),
+                ..Default::default()
+            }
+            .node(arena),
+        ),
+        ..Default::default()
+    }
+    .node(arena);
+    call.args.get_or_insert_with(|| ArenaVec::new_in(arena)).push(
+        Argument {
+            expr: Some(constant),
+            ..Default::default()
+        }
+        .node(arena),
+    );
+    call.separator_tkns
+        .get_or_insert_with(|| ArenaVec::new_in(arena))
+        .push(tokens::char_token(arena, b','));
+}

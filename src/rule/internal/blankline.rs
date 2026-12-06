@@ -73,3 +73,52 @@ fn collapse_token<'a>(arena: &'a Arena, slot: &mut &'a Token<'a>) {
         *slot = tokens::with_trivia(arena, slot, Some(rewritten));
     }
 }
+
+/// Widens the single line break ahead of a statement into a blank line. A
+/// statement already after a blank line, on the line of the previous one or
+/// led by anything but whitespace and comments is left alone.
+pub fn insert_before<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
+    let Some(slot) = leading_token_mut(statement) else {
+        return;
+    };
+    let trivia = slot.free_floating.unwrap_or_default();
+    let mut break_index = None;
+    let mut line_breaks = 0;
+    for (index, item) in trivia.iter().enumerate() {
+        if item.id == TokenId::T_COMMENT || item.id == TokenId::T_DOC_COMMENT {
+            break;
+        }
+        if item.id != TokenId::T_WHITESPACE {
+            return;
+        }
+        let count = item.bytes().iter().filter(|&&byte| byte == b'\n').count();
+        if count > 0 && break_index.is_none() {
+            break_index = Some(index);
+        }
+        line_breaks += count;
+    }
+    let (1, Some(token_index)) = (line_breaks, break_index) else {
+        return;
+    };
+    let value = trivia[token_index].bytes();
+    let Some(mut at) = value.iter().position(|&byte| byte == b'\n') else {
+        return;
+    };
+    let mut line_break: &[u8] = b"\n";
+    if at > 0 && value[at - 1] == b'\r' {
+        at -= 1;
+        line_break = b"\r\n";
+    }
+    let widened: &'a [u8] = arena.alloc_slice_copy(&[&value[..at], line_break, &value[at..]].concat());
+    let mut rewritten = trivia.to_vec();
+    rewritten[token_index].value = Some(widened);
+    let rewritten: &'a [Token<'a>] = arena.alloc_slice_copy(&rewritten);
+    *slot = tokens::with_trivia(arena, slot, Some(rewritten));
+}
+
+/// Drops the blank lines ahead of one statement.
+pub fn collapse_before<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
+    if let Some(slot) = leading_token_mut(statement) {
+        collapse_token(arena, slot);
+    }
+}

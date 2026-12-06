@@ -649,6 +649,180 @@ fn indentation(node: &Node<'_>) -> String {
     indent.to_string()
 }
 
+/// The lines a tag's trailing text keeps once the tag is gone: the text when it holds a letter.
+pub fn trailing_lines(tag: &Tag) -> std::vec::Vec<String> {
+    if tag.trailing.is_empty() || !tag.trailing.chars().any(char::is_alphabetic) {
+        return std::vec::Vec::new();
+    }
+    vec![tag.trailing.clone()]
+}
+
+/// Whether the items hold a nested annotation, directly or inside an array.
+pub fn has_nested(items: &[Item]) -> bool {
+    items.iter().any(|item| {
+        item.value.kind == Kind::Nested || (item.value.kind == Kind::Array && has_nested(&item.value.items))
+    })
+}
+
+/// One rendered attribute argument.
+#[derive(Debug, Clone)]
+pub struct Argument {
+    /// The named-argument name, empty for a positional one.
+    pub name: String,
+    /// The source value, kept so callers can adjust it before printing.
+    pub value: Value,
+    /// Overrides how value prints, when not empty.
+    pub printed: String,
+}
+
+/// Turns the annotation items into arguments: a string key names the argument.
+pub fn arguments(items: &[Item]) -> std::vec::Vec<Argument> {
+    items
+        .iter()
+        .map(|item| Argument {
+            name: item.key_name().unwrap_or_default().to_string(),
+            value: item.value.clone(),
+            printed: String::new(),
+        })
+        .collect()
+}
+
+/// Prints annotation values as PHP expressions.
+#[derive(Debug, Clone, Copy)]
+pub struct Renderer {
+    /// Allows `new Foo(...)` for a nested annotation (PHP 8.1+).
+    pub nested_attributes: bool,
+}
+
+impl Renderer {
+    /// Prints a value; at the top level a numeric string becomes a number, as Rector does.
+    pub fn expression(&self, value: &Value, top_level: bool) -> Option<String> {
+        match value.kind {
+            Kind::String => {
+                if top_level && let Some(number) = numeric_string(&value.text) {
+                    return Some(number);
+                }
+                Some(string_literal(&value.text, top_level))
+            }
+            Kind::Integer => value.text.parse::<i64>().ok().map(|number| number.to_string()),
+            // Rector reads a bare float as a string
+            Kind::Float => self.expression(&Value::new(Kind::String, &value.text), top_level),
+            Kind::Bool => Some(value.text.clone()),
+            Kind::Null => Some("null".to_string()),
+            Kind::Identifier => {
+                if is_class_constant(&value.text) {
+                    return Some(value.text.clone());
+                }
+                self.expression(&Value::new(Kind::String, &value.text), top_level)
+            }
+            Kind::Array => {
+                let mut parts = std::vec::Vec::with_capacity(value.items.len());
+                for item in &value.items {
+                    let mut printed = self.expression(&item.value, false)?;
+                    if let Some(key) = &item.key {
+                        printed = format!("{} => {printed}", self.key(key)?);
+                    }
+                    parts.push(printed);
+                }
+                Some(format!("[{}]", parts.join(", ")))
+            }
+            Kind::Nested => {
+                if !self.nested_attributes {
+                    return None;
+                }
+                let annotation = value.annotation.as_ref()?;
+                let printed = self.arguments(&arguments(&annotation.items), false)?;
+                Some(format!("new {}({printed})", annotation.name))
+            }
+        }
+    }
+
+    fn key(&self, key: &Value) -> Option<String> {
+        match key.kind {
+            Kind::String => Some(single_quoted(&key.text)),
+            Kind::Identifier => {
+                if is_class_constant(&key.text) {
+                    return Some(key.text.clone());
+                }
+                Some(single_quoted(&key.text))
+            }
+            Kind::Integer => self.expression(key, false),
+            _ => None,
+        }
+    }
+
+    /// Prints `Name` or `Name(arguments)`.
+    pub fn attribute(&self, name: &str, arguments: &[Argument]) -> Option<String> {
+        if arguments.is_empty() {
+            return Some(name.to_string());
+        }
+        Some(format!("{name}({})", self.arguments(arguments, true)?))
+    }
+
+    /// Prints one top-level argument value.
+    pub fn printed(&self, argument: &Argument) -> Option<String> {
+        if !argument.printed.is_empty() {
+            return Some(argument.printed.clone());
+        }
+        self.expression(&argument.value, true)
+    }
+
+    fn arguments(&self, arguments: &[Argument], top_level: bool) -> Option<String> {
+        let mut parts = std::vec::Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            let mut printed = if argument.printed.is_empty() {
+                self.expression(&argument.value, top_level)?
+            } else {
+                argument.printed.clone()
+            };
+            if !argument.name.is_empty() {
+                printed = format!("{}: {printed}", argument.name);
+            }
+            parts.push(printed);
+        }
+        Some(parts.join(", "))
+    }
+}
+
+/// Whether a bare word names a class constant, `Foo::BAR`.
+fn is_class_constant(word: &str) -> bool {
+    let Some((class, constant)) = word.split_once("::") else {
+        return false;
+    };
+    let is_identifier = |text: &str| {
+        text.starts_with(|character: char| character.is_ascii_alphabetic() || character == '_')
+            && text
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    };
+    let class_name = class.strip_prefix('\\').unwrap_or(class);
+    !class.is_empty() && class_name.split('\\').all(is_identifier) && is_identifier(constant)
+}
+
+/// Prints a numeric string, `[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)`, as the int or float PHP casts it to.
+fn numeric_string(text: &str) -> Option<String> {
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let has_point = unsigned.contains('.');
+    let valid = digits(whole)
+        && digits(fraction)
+        && if whole.is_empty() {
+            has_point && !fraction.is_empty()
+        } else {
+            true
+        };
+    if !valid {
+        return None;
+    }
+    let number: f64 = text.parse().ok()?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    if number == (number as i64) as f64 {
+        return Some((number as i64).to_string());
+    }
+    Some(number.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

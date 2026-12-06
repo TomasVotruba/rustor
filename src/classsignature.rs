@@ -6,7 +6,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtInterface};
+use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::rule::internal::nodeutil::{identifier_name, text};
@@ -56,6 +56,9 @@ pub struct Parameter {
     pub variadic: bool,
     pub has_default: bool,
     pub default: Literal,
+    /// The default as written, when it is a literal, a float or an array of such, so it reads the same in any
+    /// file; empty otherwise.
+    pub default_source: String,
 }
 
 /// A declared type as normalised text. A type naming self or parent means a
@@ -86,6 +89,9 @@ pub struct Method {
     pub is_abstract: bool,
     pub is_final: bool,
     pub by_reference_return: bool,
+    /// Set when the body can see how many arguments it got, through
+    /// func_get_args() and friends.
+    pub reads_arguments: bool,
     pub return_type: Type,
     pub params: Vec<Parameter>,
     /// The method's doc comment, kept only when it documents a `callable(` or
@@ -93,6 +99,8 @@ pub struct Method {
     pub callable_doc: String,
     /// Set for a return type of `self` alone.
     pub returns_self: bool,
+    /// Set when the method or its class is tagged `@no-named-arguments`.
+    pub no_named_arguments: bool,
 }
 
 #[derive(Debug, Default)]
@@ -100,12 +108,16 @@ struct Class {
     parent: String,
     interfaces: Vec<String>,
     is_interface: bool,
+    is_final: bool,
+    is_attribute: bool,
     uses_traits: bool,
     ambiguous: bool,
     methods: HashMap<String, Method>,
     /// Declared type of each property without hooks, keyed by name without
     /// `$`, a static one prefixed with `::`.
     properties: HashMap<String, Type>,
+    /// The names of the constants declared final here
+    final_constants: HashSet<String>,
 }
 
 /// The declarations of every collected file.
@@ -116,6 +128,8 @@ pub struct Collector {
     traits: HashMap<String, usize>,
     /// trait name -> the properties it declares or writes, None when unknown
     trait_properties: HashMap<String, Option<HashSet<String>>>,
+    /// function name -> its signature, None when declared twice or unreadable
+    functions: HashMap<String, Option<Method>>,
 }
 
 impl Collector {
@@ -130,6 +144,7 @@ impl Collector {
             match node {
                 Node::StmtClass(class) => self.collect_class(class),
                 Node::StmtInterface(interface) => self.collect_interface(interface),
+                Node::StmtFunction(function) => self.collect_function(function),
                 Node::StmtTrait(declaration) => {
                     if let Some(name) = attributes_resolved_name(&declaration.attributes) {
                         *self.traits.entry(normalize(name)).or_default() += 1;
@@ -141,6 +156,35 @@ impl Collector {
             }
             true
         });
+    }
+
+    /// The signature of a function declared once, by fully qualified name.
+    pub fn function(&self, function_fqn: &str) -> Option<&Method> {
+        self.functions.get(&normalize(function_fqn))?.as_ref()
+    }
+
+    fn collect_function(&mut self, node: &StmtFunction<'_>) {
+        let Some(name) = attributes_resolved_name(&node.attributes) else {
+            return;
+        };
+        let slot = match self.functions.entry(normalize(name)) {
+            Entry::Occupied(mut declared) => {
+                declared.insert(None);
+                return;
+            }
+            Entry::Vacant(slot) => slot,
+        };
+        let function = identifier_name(node.name.as_ref()).and_then(|function_name| {
+            Some(Method {
+                name: function_name.to_string(),
+                visibility: "public".to_string(),
+                by_reference_return: node.ampersand_tkn.is_some(),
+                return_type: type_of(node.return_type.as_ref()),
+                params: parameters(node.params.as_deref().unwrap_or_default())?,
+                ..Method::default()
+            })
+        });
+        slot.insert(function);
     }
 
     /// The method a `parent::name()` call inside the class reaches: the first
@@ -204,6 +248,20 @@ impl Collector {
         self.parent_method(class_fqn, method_name)
     }
 
+    /// Whether the class is declared once, as final.
+    pub fn is_final_class(&self, class_fqn: &str) -> bool {
+        self.classes
+            .get(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous && declaration.is_final)
+    }
+
+    /// Whether the class, declared once, declares the constant itself as final.
+    pub fn is_final_constant(&self, class_fqn: &str, constant_name: &str) -> bool {
+        self.classes
+            .get(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous && declaration.final_constants.contains(constant_name))
+    }
+
     /// Whether the name is known to be a class, not an interface: declared once
     /// in a collected file, or one of PHP's own throwable classes.
     pub fn is_class(&self, class_fqn: &str) -> bool {
@@ -219,6 +277,43 @@ impl Collector {
     pub fn is_trait(&self, name: &str) -> bool {
         let key = normalize(name);
         self.traits.get(&key) == Some(&1) && !self.classes.contains_key(&key)
+    }
+
+    /// `(declared, known)`: whether a collected class extending the class
+    /// declares the method, matched case-insensitively. Not known when such a
+    /// class uses a trait.
+    pub fn descendant_declares_method(&self, class_fqn: &str, method_name: &str) -> (bool, bool) {
+        let ancestor = normalize(class_fqn);
+        let method_key = method_name.to_lowercase();
+        let mut declared = false;
+        for (name, declaration) in &self.classes {
+            if *name == ancestor || declaration.is_interface || !self.extends(name, &ancestor) {
+                continue;
+            }
+            if declaration.uses_traits {
+                return (false, false);
+            }
+            if declaration.methods.contains_key(&method_key) {
+                declared = true;
+            }
+        }
+        (declared, true)
+    }
+
+    /// Whether a class above the named one is the ancestor.
+    fn extends(&self, name: &str, ancestor: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut current = self.classes.get(name);
+        while let Some(declaration) = current {
+            if declaration.parent.is_empty() || !seen.insert(declaration.parent.as_str()) {
+                return false;
+            }
+            if declaration.parent == ancestor {
+                return true;
+            }
+            current = self.classes.get(&declaration.parent);
+        }
+        false
     }
 
     /// Whether the class is the ancestor, extends it or implements it, through
@@ -263,12 +358,24 @@ impl Collector {
             }
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
+        declared.is_final = has_final(node.modifiers.as_deref());
+        declared.is_attribute = node.attr_groups.iter().flatten().any(|group| {
+            matches!(group, Node::AttributeGroup(group) if group.attrs.iter().flatten().any(|attribute| {
+                matches!(attribute, Node::Attribute(attribute)
+                    if attribute.name.as_ref().and_then(resolved_name).is_some_and(|name| normalize(name) == "attribute"))
+            }))
+        });
+        let class_no_named_arguments =
+            crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::class_leading_token(node))
+                .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
+                Node::StmtClassConstList(member) => record_final_constants(&mut declared, member),
                 Node::StmtPropertyList(member) => record_properties(&mut declared, member),
                 Node::StmtClassMethod(member) => {
-                    if let Some(method) = method(member) {
+                    if let Some(mut method) = method(member) {
+                        method.no_named_arguments |= class_no_named_arguments;
                         declared.methods.insert(method.name.to_lowercase(), method);
                     }
                     if identifier_name(member.name.as_ref())
@@ -454,8 +561,14 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
             _ => {}
         }
     }
+    if let Some(body) = &node.stmt {
+        method.reads_arguments = reads_arguments(body);
+    }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
     method.callable_doc = callable_doc(node);
+    method.no_named_arguments =
+        crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
+            .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
     if let Some(return_type @ Node::Name(_)) = &node.return_type {
         method.returns_self = resolved_name(return_type).is_some_and(|name| normalize(name) == "self");
     }
@@ -479,9 +592,11 @@ fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
             variadic: parameter.variadic_tkn.is_some(),
             has_default: parameter.default_value.is_some(),
             default: Literal::default(),
+            default_source: String::new(),
         };
         if let Some(default) = &parameter.default_value {
             declared.default = literal_of(default);
+            declared.default_source = default_source(default);
         }
         declared_params.push(declared);
     }
@@ -1105,6 +1220,126 @@ fn trait_touched_properties(node: &php_parser::ast::StmtTrait<'_>) -> Option<Has
         });
     }
     (!computed).then_some(properties)
+}
+
+/// The functions that let a body see how many arguments it got.
+const ARGUMENT_READERS: [&str; 5] = [
+    "func_get_args",
+    "func_get_arg",
+    "func_num_args",
+    "get_defined_vars",
+    "debug_backtrace",
+];
+
+fn reads_arguments(body: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(body, &mut |node| {
+        match node {
+            Node::ExprFunctionCall(call) => {
+                let name = call.function.as_ref().and_then(last_name_part);
+                if name.is_none_or(|name| ARGUMENT_READERS.contains(&name.to_lowercase().as_str())) {
+                    found = true;
+                }
+            }
+            Node::ExprEval(_)
+            | Node::ExprInclude(_)
+            | Node::ExprIncludeOnce(_)
+            | Node::ExprRequire(_)
+            | Node::ExprRequireOnce(_) => found = true,
+            _ => {}
+        }
+        true
+    });
+    found
+}
+
+fn has_final(modifiers: Option<&[Node<'_>]>) -> bool {
+    modifiers.unwrap_or_default().iter().any(|modifier| {
+        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
+    })
+}
+
+fn record_final_constants(declared: &mut Class, constant_list: &php_parser::ast::StmtClassConstList<'_>) {
+    if !has_final(constant_list.modifiers.as_deref()) {
+        return;
+    }
+    for constant in constant_list.consts.iter().flatten() {
+        if let Node::StmtConstant(constant) = constant
+            && let Some(name) = identifier_name(constant.name.as_ref())
+        {
+            declared.final_constants.insert(name.to_string());
+        }
+    }
+}
+
+/// The default as written when it is portable - a literal, a float or an array of such - and holds no comment;
+/// empty otherwise.
+fn default_source(expr: &Node<'_>) -> String {
+    if !is_portable_value(expr) {
+        return String::new();
+    }
+    let mut printer = php_parser::visitor::printer::Printer::new(Vec::new())
+        .with_state(php_parser::visitor::printer::PrinterState::Php);
+    if printer.print(expr).is_err() {
+        return String::new();
+    }
+    let printed = String::from_utf8_lossy(&printer.into_inner()).trim().to_string();
+    // a comment inside the default would travel along with it
+    if printed.contains("/*") || printed.contains("//") || printed.contains('#') {
+        return String::new();
+    }
+    printed
+}
+
+fn is_portable_value(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarDnumber(_) => true,
+        Node::ExprUnaryMinus(minus) => {
+            matches!(minus.expr, Some(Node::ScalarDnumber(_))) || literal_of(expr).kind != LiteralKind::NotLiteral
+        }
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| {
+            let Node::ExprArrayItem(item) = item else {
+                return false;
+            };
+            if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+                return false;
+            }
+            // the empty item a trailing comma leaves
+            if item.val.is_none() && item.key.is_none() {
+                return true;
+            }
+            item.key.as_ref().is_none_or(is_portable_value) && item.val.as_ref().is_some_and(is_portable_value)
+        }),
+        _ => literal_of(expr).kind != LiteralKind::NotLiteral,
+    }
+}
+
+impl Collector {
+    /// Whether the class is marked #[Attribute]; none when it is not collected, declared twice or an interface.
+    pub fn is_attribute_class(&self, class_fqn: &str) -> Option<bool> {
+        let declaration = self.classes.get(&normalize(class_fqn))?;
+        (!declaration.ambiguous && !declaration.is_interface).then_some(declaration.is_attribute)
+    }
+
+    /// Whether a call to the method on the class fails for want of a declaration: the class and all its ancestors
+    /// are known, use no trait, and none declares the method or `__call`.
+    pub fn proves_method_missing(&self, class_fqn: &str, method_name: &str) -> bool {
+        match self.classes.get(&normalize(class_fqn)) {
+            Some(current) if !current.ambiguous && !current.is_interface => {}
+            _ => return false,
+        }
+        let Some(ancestry) = self.ancestry(class_fqn) else {
+            return false;
+        };
+        let method_key = method_name.to_lowercase();
+        ancestry.iter().all(|name| {
+            self.classes.get(name).is_some_and(|declaration| {
+                !declaration.uses_traits
+                    && !declaration.methods.contains_key(&method_key)
+                    && !declaration.methods.contains_key("__call")
+            })
+        })
+    }
 }
 
 #[cfg(test)]

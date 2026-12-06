@@ -1,0 +1,381 @@
+//! Passes the caught exception on when a catch block throws a new one:
+//! `throw new RuntimeException('ups')` inside `catch (Throwable $e)` becomes
+//! `throw new RuntimeException('ups', $e->getCode(), $e)`. Only the native
+//! exceptions constructed as `($message, $code, $previous)` are touched.
+
+use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprNew, Identifier, IntoNode, Node, Vec as ArenaVec};
+use php_parser::token::TokenId;
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodewalk;
+use crate::rule::internal::tokens::{self, Trivia};
+
+/// The native classes, lowercased, constructed as
+/// `($message = "", $code = 0, $previous = null)`.
+const NATIVE_EXCEPTIONS: [&str; 25] = [
+    "exception",
+    "error",
+    "runtimeexception",
+    "logicexception",
+    "badfunctioncallexception",
+    "badmethodcallexception",
+    "domainexception",
+    "invalidargumentexception",
+    "lengthexception",
+    "outofrangeexception",
+    "outofboundsexception",
+    "overflowexception",
+    "rangeexception",
+    "underflowexception",
+    "unexpectedvalueexception",
+    "typeerror",
+    "valueerror",
+    "arithmeticerror",
+    "divisionbyzeroerror",
+    "argumentcounterror",
+    "assertionerror",
+    "compileerror",
+    "parseerror",
+    "unhandledmatcherror",
+    "jsonexception",
+];
+
+/// Adds the caught exception as the previous one of a rethrown exception.
+pub struct ThrowWithPreviousException;
+
+impl Rule for ThrowWithPreviousException {
+    fn name(&self) -> &'static str {
+        "throw-with-previous-exception"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        let arena = context.arena;
+        nodewalk::inspect_mut(root, &mut |node| {
+            let Node::StmtCatch(catch) = node else {
+                return true;
+            };
+            let Some(caught @ Node::ExprVariable(variable)) = &catch.var else {
+                return true;
+            };
+            let Some(name) = identifier_name(variable.name.as_ref()) else {
+                return true;
+            };
+            if writes_variable(catch.stmts.as_deref().unwrap_or_default(), name) {
+                return true;
+            }
+            for statement in catch.stmts.iter_mut().flatten() {
+                nodewalk::inspect_mut(statement, &mut |child| match child {
+                    Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_) | Node::StmtCatch(_) => false,
+                    Node::StmtThrow(throw) => {
+                        if let Some(Node::ExprNew(new)) = throw.expr.as_mut() {
+                            refactor_throw(arena, new, caught, name);
+                        }
+                        true
+                    }
+                    Node::ExprThrow(throw) => {
+                        if let Some(Node::ExprNew(new)) = throw.expr.as_mut() {
+                            refactor_throw(arena, new, caught, name);
+                        }
+                        true
+                    }
+                    _ => true,
+                });
+            }
+            true
+        });
+    }
+}
+
+fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>, caught_name: &str) {
+    if !new.class.as_ref().is_some_and(is_native_exception) {
+        return;
+    }
+    let argument_count = new.args.as_ref().map_or(0, |args| args.len());
+    let separator_count = new.separator_tkns.as_ref().map_or(0, |separators| separators.len());
+    if separator_count >= argument_count && argument_count > 0 {
+        return;
+    }
+    let arguments = new.args.get_or_insert_with(|| ArenaVec::new_in(arena));
+    for argument in arguments.iter() {
+        let Node::Argument(argument) = argument else {
+            return;
+        };
+        if argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() {
+            return;
+        }
+    }
+    // the exception is already passed
+    if arguments.len() > 2 {
+        return;
+    }
+
+    let use_named = matches!(arguments.first(), Some(Node::Argument(first)) if first.name.is_some());
+    if arguments.len() < 2 && has_named_argument(arguments, "code") {
+        return;
+    }
+
+    let mut changed = false;
+    if arguments.is_empty() {
+        arguments.push(
+            Argument {
+                expr: Some(method_call(arena, caught, "getMessage", false)),
+                ..Default::default()
+            }
+            .node(arena),
+        );
+        changed = true;
+    } else if let Some(Node::Argument(first)) = arguments.first_mut()
+        && argument_name(first) == "previous"
+        && is_same_variable(first.expr.as_ref(), caught_name)
+    {
+        let trivia = first
+            .name
+            .as_ref()
+            .and_then(nodewalk::leading_token)
+            .and_then(|leading| leading.free_floating);
+        first.name = Some(identifier(arena, "message", trivia));
+        first.expr = Some(method_call(arena, caught, "getMessage", true));
+        changed = true;
+    }
+
+    if arguments.len() < 2 {
+        arguments.push(new_argument(
+            arena,
+            method_call(arena, caught, "getCode", true),
+            "code",
+            use_named,
+        ));
+        changed = true;
+    }
+
+    let second_is_previous =
+        matches!(arguments.get(1), Some(Node::Argument(second)) if argument_name(second) == "previous");
+    if second_is_previous {
+        // previous is already passed, code is omitted on purpose
+        if !changed {
+            return;
+        }
+    } else if !has_named_argument(arguments, "previous") {
+        arguments.push(new_argument(
+            arena,
+            variable(arena, caught, true),
+            "previous",
+            use_named,
+        ));
+    } else if !changed {
+        return;
+    }
+
+    let argument_count = arguments.len();
+    let separators = new.separator_tkns.get_or_insert_with(|| ArenaVec::new_in(arena));
+    while separators.len() + 1 < argument_count {
+        separators.push(tokens::char_token(arena, b','));
+    }
+}
+
+fn is_native_exception(class: &Node<'_>) -> bool {
+    if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+        return false;
+    }
+    resolved_name(class).is_some_and(|resolved| {
+        let name = resolved.strip_prefix('\\').unwrap_or(resolved).to_lowercase();
+        NATIVE_EXCEPTIONS.contains(&name.as_str())
+    })
+}
+
+fn argument_name<'a>(argument: &Argument<'a>) -> &'a str {
+    identifier_name(argument.name.as_ref()).unwrap_or_default()
+}
+
+fn has_named_argument(arguments: &[Node<'_>], name: &str) -> bool {
+    arguments
+        .iter()
+        .any(|argument| matches!(argument, Node::Argument(argument) if argument_name(argument) == name))
+}
+
+fn is_same_variable(expr: Option<&Node<'_>>, caught_name: &str) -> bool {
+    matches!(expr, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some(caught_name))
+}
+
+/// Whether the catch body may assign the caught variable, so a later throw
+/// would pass on something else.
+fn writes_variable(statements: &[Node<'_>], name: &str) -> bool {
+    let is_target = |target: &Option<Node<'_>>| match target {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()).is_none_or(|found| found == name),
+        _ => false,
+    };
+    let is_list = |target: &Option<Node<'_>>| matches!(target, Some(Node::ExprList(_)));
+    let mut written = false;
+    for statement in statements {
+        nodewalk::inspect(statement, &mut |node| {
+            match node {
+                Node::ExprAssign(typed) => written = written || is_target(&typed.var) || is_list(&typed.var),
+                Node::ExprAssignReference(typed) => written = written || is_target(&typed.var),
+                Node::ExprAssignCoalesce(typed) => written = written || is_target(&typed.var),
+                Node::StmtForeach(typed) => {
+                    written = written || is_target(&typed.var) || is_target(&typed.key) || is_list(&typed.var)
+                }
+                Node::StmtUnset(_) | Node::StmtGlobal(_) | Node::StmtStatic(_) => written = true,
+                Node::StmtCatch(typed) => written = written || is_target(&typed.var),
+                _ => {}
+            }
+            !written
+        });
+    }
+    written
+}
+
+fn identifier<'a>(arena: &'a Arena, name: &str, trivia: Trivia<'a>) -> Node<'a> {
+    let token = tokens::with_trivia(arena, tokens::token(arena, TokenId::T_STRING, name), trivia);
+    Identifier {
+        identifier_tkn: Some(token),
+        value: token.value,
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Copies the caught variable, led by a space when it follows a comma.
+fn variable<'a>(arena: &'a Arena, caught: &Node<'a>, spaced: bool) -> Node<'a> {
+    let mut clone = nodewalk::clone(arena, caught);
+    let trivia = if spaced { tokens::whitespace(arena, " ") } else { None };
+    nodewalk::set_leading_trivia(arena, &mut clone, trivia);
+    clone
+}
+
+fn method_call<'a>(arena: &'a Arena, caught: &Node<'a>, method: &str, spaced: bool) -> Node<'a> {
+    ExprMethodCall {
+        var: Some(variable(arena, caught, spaced)),
+        object_operator_tkn: Some(tokens::token(arena, TokenId::T_OBJECT_OPERATOR, "->")),
+        method: Some(identifier(arena, method, None)),
+        open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+        close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+fn new_argument<'a>(arena: &'a Arena, expr: Node<'a>, name: &str, named: bool) -> Node<'a> {
+    if !named {
+        return Argument {
+            expr: Some(expr),
+            ..Default::default()
+        }
+        .node(arena);
+    }
+    Argument {
+        name: Some(identifier(arena, name, tokens::whitespace(arena, " "))),
+        colon_tkn: Some(tokens::char_token(arena, b':')),
+        expr: Some(expr),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ThrowWithPreviousException;
+    use crate::testing::assert_rule;
+
+    fn assert(source: &str, expected: &str) {
+        assert_rule(&ThrowWithPreviousException, source, expected);
+    }
+
+    #[test]
+    fn adds_code_and_previous_after_the_message() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups');\n}",
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups', $throwable->getCode(), $throwable);\n}",
+        );
+    }
+
+    #[test]
+    fn adds_message_code_and_previous_to_a_bare_new() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException;\n}",
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException($throwable->getMessage(), $throwable->getCode(), $throwable);\n}",
+        );
+    }
+
+    #[test]
+    fn follows_a_named_message() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\LogicException(message: 'Some exception');\n}",
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\LogicException(message: 'Some exception', code: $throwable->getCode(), previous: $throwable);\n}",
+        );
+    }
+
+    #[test]
+    fn turns_a_lone_named_previous_into_the_full_set() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new \\RuntimeException(previous: $e);\n}",
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new \\RuntimeException(message: $e->getMessage(), code: $e->getCode(), previous: $e);\n}",
+        );
+    }
+
+    #[test]
+    fn resolves_an_imported_native_exception() {
+        assert(
+            "<?php\nnamespace App;\nuse RuntimeException;\ntry {\n} catch (\\Throwable $e) {\n    if (true) {\n        throw new RuntimeException('ups', 5);\n    }\n}",
+            "<?php\nnamespace App;\nuse RuntimeException;\ntry {\n} catch (\\Throwable $e) {\n    if (true) {\n        throw new RuntimeException('ups', 5, $e);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_custom_exception_whose_constructor_is_unknown() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new CustomException('ups');\n}",
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new CustomException('ups');\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_namespaced_class_sharing_a_native_name() {
+        assert(
+            "<?php\nnamespace App;\ntry {\n} catch (\\Throwable $e) {\n    throw new RuntimeException('ups');\n}",
+            "<?php\nnamespace App;\ntry {\n} catch (\\Throwable $e) {\n    throw new RuntimeException('ups');\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_named_previous_with_code_omitted_on_purpose() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\LogicException('Some exception', previous: $throwable);\n}",
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\LogicException('Some exception', previous: $throwable);\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_three_arguments() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new \\RuntimeException('ups', 1, $other);\n}",
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new \\RuntimeException('ups', 1, $other);\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_catch_that_reassigns_the_variable() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    $e = null;\n    throw new \\RuntimeException('ups');\n}",
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    $e = null;\n    throw new \\RuntimeException('ups');\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_throw_inside_a_closure() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    $callback = function () {\n        throw new \\RuntimeException('ups');\n    };\n}",
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    $callback = function () {\n        throw new \\RuntimeException('ups');\n    };\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_catch_without_a_variable() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable) {\n    throw new \\RuntimeException('ups');\n}",
+            "<?php\ntry {\n} catch (\\Throwable) {\n    throw new \\RuntimeException('ups');\n}",
+        );
+    }
+}

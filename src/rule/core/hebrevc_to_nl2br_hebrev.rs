@@ -58,31 +58,12 @@ impl Rule for HebrevcToNl2brHebrev {
             let trivia = leading_token(node).and_then(|leading| leading.free_floating);
             let mut inner = std::mem::replace(node, ExprVariable::default().node(arena));
             set_leading_trivia(arena, &mut inner, None);
-            rename(arena, &mut inner, "hebrev");
+            if let Node::ExprFunctionCall(call) = &mut inner {
+                funccall::rename(arena, call, "hebrev");
+            }
             Some(wrap(arena, "nl2br", trivia, inner))
         });
     }
-}
-
-/// Renames the sole part of a called function's name.
-fn rename<'a>(arena: &'a Arena, call: &mut Node<'a>, name: &str) {
-    let Node::ExprFunctionCall(call) = call else {
-        return;
-    };
-    let parts = match call.function.as_mut() {
-        Some(Node::Name(function)) => function.parts.as_deref_mut(),
-        Some(Node::NameFullyQualified(function)) => function.parts.as_deref_mut(),
-        _ => None,
-    };
-    let Some([Node::NamePart(part)]) = parts else {
-        return;
-    };
-    let token = match part.string_tkn {
-        Some(string_tkn) => tokens::with_value(arena, string_tkn, name),
-        None => tokens::token(arena, php_parser::token::TokenId::T_STRING, name),
-    };
-    part.string_tkn = Some(token);
-    part.value = token.value;
 }
 
 /// Builds `function(inner)`, the trivia ahead of it.

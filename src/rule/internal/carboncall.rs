@@ -100,6 +100,17 @@ pub fn static_call<'a>(
     arguments: std::vec::Vec<Node<'a>>,
 ) -> Node<'a> {
     let trivia = leading_token(replaced).and_then(|leading| leading.free_floating);
+    static_call_with_trivia(arena, class_name, method, trivia, arguments)
+}
+
+/// Builds `\Class::method(arguments)` carrying the given leading trivia.
+pub fn static_call_with_trivia<'a>(
+    arena: &'a Arena,
+    class_name: &str,
+    method: &str,
+    trivia: tokens::Trivia<'a>,
+    arguments: std::vec::Vec<Node<'a>>,
+) -> Node<'a> {
     let (args, separators) = argument_list(arena, arguments);
     php_parser::ast::ExprStaticCall {
         class: Some(nodeutil::fully_qualified_name(arena, class_name, trivia)),

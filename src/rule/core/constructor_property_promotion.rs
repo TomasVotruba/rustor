@@ -1,0 +1,2983 @@
+//! Folds a class's declared properties into the constructor parameters that
+//! assign them, using the promotion syntax PHP 8.0 added, only when the
+//! constructor body is nothing but `$this->x = $y;` assignments. A parameter
+//! named other than its property is renamed to it, along with its `@param`
+//! tag, unless `rename_property: false` is configured. The property's
+//! docblock, attributes and modifiers move onto the parameter; the changed
+//! signature is reprinted as Rector prints it: one line, or one parameter per
+//! line once any carries a comment or an attribute.
+
+use std::collections::{HashMap, HashSet};
+
+use php_parser::ast::{Arena, Identifier, IntoNode, Node, Nullable, StmtClass, StmtClassMethod, Union, Vec};
+use php_parser::token::{Token, TokenId};
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::printer::{Printer, PrinterState};
+use serde_json::Value;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::nodeutil::{fully_qualified_name, has_modifier, identifier_name, text};
+use crate::rule::internal::nodewalk::{
+    clone, indentation, inspect_mut, leading_token, reindent, remove_statements, set_leading_trivia, token_comments,
+    token_text,
+};
+use crate::rule::internal::propertywrite;
+use crate::rule::internal::tokens;
+
+const VISIBILITY_KEYWORDS: &[&str] = &["public", "protected", "private"];
+
+/// The lowercase native and PHPDoc type keywords a bare name in a `@var` tag
+/// can also be.
+const BUILTIN_TYPES: &[&str] = &[
+    "int", "integer", "float", "double", "string", "bool", "boolean", "array", "iterable", "callable", "object",
+    "mixed", "null", "false", "true", "resource", "scalar", "numeric", "list", "self", "static", "never", "void",
+];
+
+/// Folds properties into the constructor parameters that assign them.
+#[derive(Default)]
+pub struct ConstructorPropertyPromotion {
+    pub php_version: Option<Version>,
+    /// Lets a public property of a final root class take a narrower or new type
+    inline_public: bool,
+    /// Leaves Doctrine entities alone entirely
+    disallow_model_based_classes: bool,
+    /// Rector's `rename_property: false`
+    keep_parameter_names: bool,
+}
+
+impl ConstructorPropertyPromotion {
+    pub fn new(php_version: Option<Version>) -> Self {
+        ConstructorPropertyPromotion {
+            php_version,
+            ..Default::default()
+        }
+    }
+
+    /// Reads Rector's `inline_public`, `allow_model_based_classes` and
+    /// `rename_property` options; all default the way Rector's do.
+    pub fn configure(&mut self, configuration: &str) -> Result<(), String> {
+        let options: Value = serde_json::from_str(configuration.trim()).map_err(|error| error.to_string())?;
+        let option = |name: &str| options.get(name).and_then(Value::as_bool);
+        self.inline_public = option("inline_public") == Some(true);
+        self.disallow_model_based_classes = option("allow_model_based_classes") == Some(false);
+        self.keep_parameter_names = option("rename_property") == Some(false);
+        Ok(())
+    }
+}
+
+impl Rule for ConstructorPropertyPromotion {
+    fn name(&self) -> &'static str {
+        "constructor-property-promotion"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
+            return;
+        }
+        inspect_mut(root, &mut |node| {
+            if matches!(node, Node::StmtClass(_))
+                && let Some(plan) = self.plan(node)
+            {
+                promote_class(context.arena, node, plan);
+            }
+            true
+        });
+    }
+}
+
+/// The type a promoted parameter declares, relative to the parameter's and
+/// the property's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PromotedType {
+    /// The parameter's type as written, none for an untyped one
+    Parameter,
+    /// The property's type as written
+    Property,
+    /// The parameter's `?T` or `T|null` without its null: the nullable's inner
+    /// type, or the union member at the index
+    ParameterCore(Option<usize>),
+    /// `?T` of the parameter's T
+    NullableParameter,
+    /// The parameter's union with `null` added
+    UnionWithNull,
+    /// The parameter's T with `false` added
+    UnionWithFalse,
+}
+
+/// One property folded into one parameter.
+struct Promotion {
+    parameter: usize,
+    property_list: usize,
+    /// The property's name, without `$`
+    name: String,
+    promoted_type: PromotedType,
+    /// The property's leading trivia from its first comment on, as token kinds
+    /// and texts, or none when nothing worth keeping is left after dropping
+    /// redundant `@var`s
+    comment_texts: std::vec::Vec<(TokenId, String)>,
+    /// The `@var` type of an untyped property moving onto an untyped
+    /// parameter, which the constructor's docblock takes as `@param`
+    parameter_tag: String,
+    /// The parameter's name before it takes the property's
+    renamed_from: String,
+    has_attributes: bool,
+}
+
+impl Promotion {
+    /// Whether the promoted parameter gains lines of its own - a comment or an
+    /// attribute - that call for one parameter per line.
+    fn decorated(&self) -> bool {
+        !self.comment_texts.is_empty() || self.has_attributes
+    }
+}
+
+/// Everything decided about one class before it changes.
+struct Plan {
+    constructor: usize,
+    promotions: std::vec::Vec<Promotion>,
+    class_indent: String,
+}
+
+impl ConstructorPropertyPromotion {
+    fn plan(&self, node: &Node<'_>) -> Option<Plan> {
+        let Node::StmtClass(class) = node else {
+            return None;
+        };
+        let constructor_index = sole_constructor(class)?;
+        let Node::StmtClassMethod(constructor) = &slice(&class.stmts)[constructor_index] else {
+            return None;
+        };
+        let Some(Node::StmtStmtList(body)) = &constructor.stmt else {
+            return None;
+        };
+        let statements = slice(&body.stmts);
+        if statements.is_empty() {
+            return None;
+        }
+        let promotions = self.planned_promotions(node, class, &slice(&class.stmts)[constructor_index], statements)?;
+        if !can_lay_out(constructor) {
+            return None;
+        }
+        Some(Plan {
+            constructor: constructor_index,
+            promotions,
+            class_indent: indentation(node),
+        })
+    }
+
+    /// Pairs every constructor assignment with the parameter and property it
+    /// folds together, or none unless the whole body can be folded away.
+    fn planned_promotions(
+        &self,
+        node: &Node<'_>,
+        class: &StmtClass<'_>,
+        constructor_node: &Node<'_>,
+        statements: &[Node<'_>],
+    ) -> Option<std::vec::Vec<Promotion>> {
+        let Node::StmtClassMethod(constructor) = constructor_node else {
+            return None;
+        };
+        let (assigned_names, parameter_names) = assigned_property_names(statements)?;
+        let parameters = slice(&constructor.params);
+        let parameters_by_name = parameters_by_name(parameters);
+        let class_statements = slice(&class.stmts);
+        let properties = property_lists_by_name(class_statements);
+        let constructor_docblock = token_comments(leading_token(constructor_node));
+        let is_final = has_class_modifier(class, "final");
+        let is_entity = is_doctrine_entity(node, class);
+        if is_entity && self.disallow_model_based_classes {
+            return None;
+        }
+        let sole_writer = constructor_sole_writer(node, class);
+
+        let mut promotions = std::vec::Vec::new();
+        for name in &assigned_names {
+            let parameter_name = &parameter_names[name];
+            let (&parameter_index, &property_index) = (parameters_by_name.get(parameter_name)?, properties.get(name)?);
+            // like Rector, the parameter takes the property's name, unless
+            // another parameter holds it already
+            if parameter_name != name {
+                let taken = parameters_by_name
+                    .get(name)
+                    .is_some_and(|&other| other != parameter_index);
+                if self.keep_parameter_names || taken {
+                    return None;
+                }
+            }
+            let Node::Parameter(parameter) = &parameters[parameter_index] else {
+                return None;
+            };
+            let Node::StmtPropertyList(property_list) = &class_statements[property_index] else {
+                return None;
+            };
+            let modifiers = slice(&property_list.modifiers);
+
+            let narrowable = sole_writer(name)
+                && class_scoped_writes(modifiers, is_final && class.extends.is_none(), self.inline_public);
+            // a parent declaring the property untyped forbids typing it here
+            let legal = is_legal_promotion(parameter, property_list, is_final, self.inline_public)
+                && (class.extends.is_none() || has_modifier_keyword(modifiers, "private"));
+            let (promoted_type, comments) = planned_promotion(
+                parameter,
+                property_list,
+                leading_token(&class_statements[property_index]),
+                is_final,
+                narrowable,
+                legal,
+            )?;
+            if has_serializer_type(&class_statements[property_index]) {
+                return None;
+            }
+            let promoted_text = promoted_text(promoted_type, parameter, property_list);
+            // Doctrine hydrates an entity's properties by reflection, so one
+            // keeps exactly the type it declared
+            if is_entity
+                && (property_list.r#type.is_none() || promoted_text != written_text(property_list.r#type.as_ref()))
+            {
+                return None;
+            }
+
+            let mut has_parameter_tag = has_param_tag(&constructor_docblock, parameter_name);
+            let mut parameter_tag = String::new();
+            if parameter.r#type.is_none() && !has_parameter_tag {
+                parameter_tag = movable_var_type(&comments)?;
+                has_parameter_tag = !parameter_tag.is_empty();
+            }
+            let comment_texts = kept_comments(&comments, name, &promoted_text, has_parameter_tag)?;
+            if !comment_texts.is_empty() && !slice(&parameter.attr_groups).is_empty() {
+                return None;
+            }
+            promotions.push(Promotion {
+                parameter: parameter_index,
+                property_list: property_index,
+                name: name.clone(),
+                promoted_type,
+                comment_texts,
+                parameter_tag,
+                renamed_from: parameter_name.clone(),
+                has_attributes: !slice(&property_list.attr_groups).is_empty(),
+            });
+        }
+        if promotions.iter().any(|promotion| !promotion.parameter_tag.is_empty())
+            && !can_take_param_tags(constructor_node)
+        {
+            return None;
+        }
+        (!promotions.is_empty()).then_some(promotions)
+    }
+}
+
+fn slice<'t, 'a>(nodes: &'t Option<Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
+    nodes.as_deref().unwrap_or_default()
+}
+
+fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
+    let Node::StmtClass(class) = node else {
+        return;
+    };
+    let Some(statements) = class.stmts.as_mut() else {
+        return;
+    };
+
+    let multiline = plan.promotions.iter().any(Promotion::decorated) || {
+        let Node::StmtClassMethod(constructor) = &statements[plan.constructor] else {
+            return;
+        };
+        slice(&constructor.params).iter().any(|parameter| {
+            matches!(parameter, Node::Parameter(typed) if !slice(&typed.attr_groups).is_empty())
+                || !token_comments(leading_token(parameter)).is_empty()
+        })
+    };
+    let constructor_indent = indentation(&statements[plan.constructor]);
+    let mut indent_unit = constructor_indent
+        .strip_prefix(plan.class_indent.as_str())
+        .unwrap_or(&constructor_indent)
+        .to_string();
+    if indent_unit.is_empty() {
+        indent_unit = "    ".to_string();
+    }
+    if let Node::StmtClassMethod(constructor) = &mut statements[plan.constructor] {
+        lay_out_parameters(arena, constructor, multiline, &constructor_indent, &indent_unit);
+    }
+
+    let property_lists: std::vec::Vec<Node<'a>> = plan
+        .promotions
+        .iter()
+        .map(|promotion| clone(arena, &statements[promotion.property_list]))
+        .collect();
+    let property_indents: std::vec::Vec<String> = plan
+        .promotions
+        .iter()
+        .map(|promotion| indentation(&statements[promotion.property_list]))
+        .collect();
+    let removed: HashSet<usize> = plan
+        .promotions
+        .iter()
+        .map(|promotion| node_id(&statements[promotion.property_list]))
+        .collect();
+    let constructor_id = node_id(&statements[plan.constructor]);
+    remove_statements(arena, statements, &mut |statement| {
+        removed.contains(&node_id(statement))
+    });
+
+    let Some(constructor_node) = statements
+        .iter_mut()
+        .find(|statement| node_id(statement) == constructor_id)
+    else {
+        return;
+    };
+    rename_parameters(arena, constructor_node, &plan.promotions);
+    add_param_tags(arena, constructor_node, &plan.promotions);
+    let Node::StmtClassMethod(constructor) = constructor_node else {
+        return;
+    };
+    for ((promotion, property_list), property_indent) in
+        plan.promotions.iter().zip(property_lists).zip(property_indents)
+    {
+        if let Some(parameter) = constructor
+            .params
+            .as_mut()
+            .and_then(|params| params.get_mut(promotion.parameter))
+        {
+            promote_parameter(arena, parameter, promotion, property_list, &property_indent);
+        }
+    }
+    if let Some(Node::StmtStmtList(body)) = &mut constructor.stmt {
+        body.stmts = None;
+        if let Some(close) = body.close_curly_bracket_tkn {
+            body.close_curly_bracket_tkn = Some(collapse_blank_lines(arena, close));
+        }
+    }
+}
+
+/// Drops the blank lines left before the closing brace of a body emptied by
+/// the rewrite, keeping only the brace's own indentation; a brace preceded by
+/// a comment is left as written.
+fn collapse_blank_lines<'a>(arena: &'a Arena, close_brace: &'a Token<'a>) -> &'a Token<'a> {
+    let mut text = String::new();
+    for trivia in close_brace.free_floating.unwrap_or_default() {
+        if trivia.id != TokenId::T_WHITESPACE {
+            return close_brace;
+        }
+        text.push_str(&String::from_utf8_lossy(trivia.bytes()));
+    }
+    let Some(newline) = text.rfind('\n') else {
+        return close_brace;
+    };
+    tokens::with_trivia(
+        arena,
+        close_brace,
+        tokens::whitespace(arena, &format!("\n{}", &text[newline + 1..])),
+    )
+}
+
+/// The type of the property docblock's `@var` tag, which an untyped parameter
+/// keeps as the constructor's `@param`, or "" when there is none; none for a
+/// tag it cannot move as is: one with a description, a bare class name or a
+/// callable.
+fn movable_var_type(comments: &[(TokenId, String)]) -> Option<String> {
+    let mut var_type = String::new();
+    for (id, comment) in comments {
+        if *id != TokenId::T_DOC_COMMENT {
+            continue;
+        }
+        for line in comment.split('\n') {
+            let trimmed = line.trim();
+            let Some((tag_type, rest)) = var_tag(trimmed.strip_suffix("*/").unwrap_or(trimmed)) else {
+                continue;
+            };
+            if !var_type.is_empty() || !rest.trim().is_empty() || is_class_name(tag_type) || names_callable(tag_type) {
+                return None;
+            }
+            var_type = tag_type.to_string();
+        }
+    }
+    Some(var_type)
+}
+
+/// Whether `@param` lines can be added to the constructor: it has no
+/// docblock, or a multi-line one whose closing `*/` sits on its own line.
+fn can_take_param_tags(constructor: &Node<'_>) -> bool {
+    let mut docblocks = 0;
+    for trivia in leading_token(constructor)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default()
+    {
+        if trivia.id == TokenId::T_COMMENT {
+            return false;
+        }
+        if trivia.id == TokenId::T_DOC_COMMENT {
+            docblocks += 1;
+            let value = String::from_utf8_lossy(trivia.bytes());
+            let lines: std::vec::Vec<&str> = value.split('\n').collect();
+            if lines.len() < 2 || lines.last().is_none_or(|last| last.trim() != "*/") {
+                return false;
+            }
+        }
+    }
+    docblocks <= 1
+}
+
+/// Writes a `@param` line for every promotion that carries one into the
+/// constructor's docblock, creating the docblock when there is none.
+fn add_param_tags<'a>(arena: &'a Arena, constructor: &mut Node<'a>, promotions: &[Promotion]) {
+    let indent = indentation(constructor);
+    let tags: std::vec::Vec<String> = promotions
+        .iter()
+        .filter(|promotion| !promotion.parameter_tag.is_empty())
+        .map(|promotion| format!("{indent} * @param {} ${}", promotion.parameter_tag, promotion.name))
+        .collect();
+    if tags.is_empty() {
+        return;
+    }
+    let Some(leading) = leading_token(constructor) else {
+        return;
+    };
+    let trivia = leading.free_floating.unwrap_or_default();
+    let mut rewritten = trivia.to_vec();
+    if let Some(index) = trivia.iter().position(|each| each.id == TokenId::T_DOC_COMMENT) {
+        let value = String::from_utf8_lossy(trivia[index].bytes()).into_owned();
+        let mut lines: std::vec::Vec<&str> = value.split('\n').collect();
+        let last = lines.pop().unwrap_or_default();
+        let mut joined: std::vec::Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+        joined.extend(tags);
+        joined.push(last.to_string());
+        rewritten[index] = *tokens::with_value(arena, &trivia[index], &joined.join("\n"));
+    } else {
+        if trivia.last().is_none_or(|last| last.id != TokenId::T_WHITESPACE) {
+            return;
+        }
+        let docblock = tokens::token(
+            arena,
+            TokenId::T_DOC_COMMENT,
+            &format!("/**\n{}\n{indent} */", tags.join("\n")),
+        );
+        rewritten.push(*docblock);
+        rewritten.extend_from_slice(tokens::whitespace(arena, &format!("\n{indent}")).unwrap_or_default());
+    }
+    let rewritten: &'a [Token<'a>] = arena.alloc_slice_copy(&rewritten);
+    set_leading_trivia(arena, constructor, Some(rewritten));
+}
+
+/// Gives each promoted parameter its property's name, and renames its
+/// `@param` tag along, as Rector does.
+fn rename_parameters<'a>(arena: &'a Arena, constructor_node: &mut Node<'a>, promotions: &[Promotion]) {
+    for promotion in promotions {
+        if promotion.name == promotion.renamed_from || promotion.renamed_from.is_empty() {
+            continue;
+        }
+        let Node::StmtClassMethod(constructor) = &mut *constructor_node else {
+            return;
+        };
+        if let Some(Node::Parameter(parameter)) = constructor
+            .params
+            .as_mut()
+            .and_then(|params| params.get_mut(promotion.parameter))
+            && let Some(Node::ExprVariable(variable)) = &mut parameter.var
+            && let Some(Node::Identifier(identifier)) = &mut variable.name
+        {
+            let renamed = format!("${}", promotion.name);
+            let value: &'a str = arena.alloc_str(&renamed);
+            identifier.value = Some(value.as_bytes());
+            if let Some(token) = identifier.identifier_tkn {
+                identifier.identifier_tkn = Some(tokens::with_value(arena, token, &renamed));
+            }
+        } else {
+            continue;
+        }
+
+        let Some(leading) = leading_token(constructor_node) else {
+            continue;
+        };
+        let trivia = leading.free_floating.unwrap_or_default();
+        let mut changed = false;
+        let mut rewritten = trivia.to_vec();
+        for each in &mut rewritten {
+            if each.id != TokenId::T_DOC_COMMENT {
+                continue;
+            }
+            let value = String::from_utf8_lossy(each.bytes());
+            let replaced = rename_param_tags(&value, &promotion.renamed_from, &promotion.name);
+            if replaced != value {
+                *each = *tokens::with_value(arena, each, &replaced);
+                changed = true;
+            }
+        }
+        if changed {
+            let rewritten: &'a [Token<'a>] = arena.alloc_slice_copy(&rewritten);
+            set_leading_trivia(arena, constructor_node, Some(rewritten));
+        }
+    }
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Where `\$name\b` first sits in the line of text after an `@param\b` tag
+/// starting at tag, as the end of `@param\b[^\n]*?\$`.
+fn param_tag_variable(docblock: &str, tag: usize, name: &str) -> Option<usize> {
+    let bytes = docblock.as_bytes();
+    let after_tag = tag + "@param".len();
+    if bytes.get(after_tag).is_some_and(|&byte| is_word_byte(byte)) {
+        return None;
+    }
+    let line_end = docblock[after_tag..]
+        .find('\n')
+        .map_or(docblock.len(), |offset| after_tag + offset);
+    let needle = format!("${name}");
+    let mut from = after_tag;
+    while let Some(offset) = docblock[from..line_end].find(&needle) {
+        let start = from + offset;
+        let end = start + needle.len();
+        if !bytes.get(end).is_some_and(|&byte| is_word_byte(byte)) {
+            return Some(start + 1);
+        }
+        from = start + 1;
+    }
+    None
+}
+
+/// Whether a docblock carries a `@param` tag for the named parameter.
+fn has_param_tag(docblock: &str, name: &str) -> bool {
+    docblock
+        .match_indices("@param")
+        .any(|(tag, _)| param_tag_variable(docblock, tag, name).is_some())
+}
+
+/// Replaces `(@param\b[^\n]*?\$)old\b` with the tag naming new.
+fn rename_param_tags(docblock: &str, old: &str, new: &str) -> String {
+    let mut result = String::new();
+    let mut copied = 0;
+    let mut search = 0;
+    while let Some(offset) = docblock[search..].find("@param") {
+        let tag = search + offset;
+        match param_tag_variable(docblock, tag, old) {
+            Some(name_start) => {
+                result.push_str(&docblock[copied..name_start]);
+                result.push_str(new);
+                copied = name_start + old.len();
+                search = copied;
+            }
+            None => search = tag + 1,
+        }
+    }
+    result.push_str(&docblock[copied..]);
+    result
+}
+
+/// The index of the class's one and only `__construct` declaration with a
+/// body; a class declaring the name twice, or abstract or static, is left
+/// alone.
+fn sole_constructor(class: &StmtClass<'_>) -> Option<usize> {
+    let mut constructor = None;
+    for (index, statement) in slice(&class.stmts).iter().enumerate() {
+        let Node::StmtClassMethod(method) = statement else {
+            continue;
+        };
+        if !identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct")) {
+            continue;
+        }
+        if constructor.is_some()
+            || method.stmt.is_none()
+            || has_modifier(method, "abstract")
+            || has_modifier(method, "static")
+        {
+            return None;
+        }
+        constructor = Some(index);
+    }
+    constructor
+}
+
+/// The property names a constructor body assigns, in order, and the parameter
+/// assigned to each, unless some statement is not a plain `$this->name =
+/// $param;` or assigns a name or parameter twice.
+fn assigned_property_names(statements: &[Node<'_>]) -> Option<(std::vec::Vec<String>, HashMap<String, String>)> {
+    let mut names = std::vec::Vec::new();
+    let mut parameter_names = HashMap::new();
+    let mut seen_parameters = HashSet::new();
+    for statement in statements {
+        let Node::StmtExpression(expression) = statement else {
+            return None;
+        };
+        let Some(Node::ExprAssign(assign)) = &expression.expr else {
+            return None;
+        };
+        let Some(Node::ExprPropertyFetch(fetch)) = &assign.var else {
+            return None;
+        };
+        if variable_name(fetch.var.as_ref()).as_deref() != Some("this") {
+            return None;
+        }
+        let property_name = identifier_name(fetch.prop.as_ref())?.to_string();
+        let assigned_name = variable_name(assign.expr.as_ref())?;
+        if parameter_names.contains_key(&property_name) || !seen_parameters.insert(assigned_name.clone()) {
+            return None;
+        }
+        names.push(property_name.clone());
+        parameter_names.insert(property_name, assigned_name);
+    }
+    Some((names, parameter_names))
+}
+
+/// How a parameter and its property fold together: the promoted type and the
+/// property's leading comments, or none when they cannot.
+fn planned_promotion(
+    parameter: &php_parser::ast::Parameter<'_>,
+    property_list: &php_parser::ast::StmtPropertyList<'_>,
+    property_leading: Option<&Token<'_>>,
+    is_final: bool,
+    narrowable: bool,
+    legal: bool,
+) -> Option<(PromotedType, std::vec::Vec<(TokenId, String)>)> {
+    if !slice(&parameter.modifiers).is_empty() {
+        return None;
+    }
+    // an untyped parameter only folds into an untyped property
+    if parameter.r#type.is_none() && property_list.r#type.is_some() {
+        return None;
+    }
+    if parameter.variadic_tkn.is_some() || parameter.ampersand_tkn.is_some() {
+        return None;
+    }
+    if property_list.r#type.is_none()
+        && parameter.r#type.is_some()
+        && (!legal || names_callable(&written_text(parameter.r#type.as_ref())))
+    {
+        return None;
+    }
+    let props = slice(&property_list.props);
+    if props.len() != 1 || !promotable_hooks(parameter, property_list) {
+        return None;
+    }
+    if !slice(&property_list.attr_groups).is_empty() && !slice(&parameter.attr_groups).is_empty() {
+        return None;
+    }
+    let Node::StmtProperty(property) = &props[0] else {
+        return None;
+    };
+    if property.expr.is_some() && !is_final {
+        return None;
+    }
+    if !has_promotable_modifiers(slice(&property_list.modifiers)) {
+        return None;
+    }
+
+    let promoted_type = if parameter.r#type.is_none() {
+        PromotedType::Parameter
+    } else if property_list.r#type.is_none() {
+        // a `T $x = false` default widens the type to `T|false`; any other
+        // constant default other than null is left alone
+        if matches!(parameter.default_value, Some(Node::ExprConstFetch(_)))
+            && !is_null_constant(parameter.default_value.as_ref())
+        {
+            with_false(parameter)?
+        } else {
+            explicitly_nullable(parameter)
+        }
+    } else {
+        match same_or_nullable_type(parameter, property_list) {
+            Some(promoted) => promoted,
+            None if narrowable => narrowed_type(parameter, property_list)?,
+            None => return None,
+        }
+    };
+    Some((promoted_type, leading_comments(property_leading)))
+}
+
+/// Rector's MakePropertyPromotionGuard for an untyped property taking a typed
+/// parameter.
+fn is_legal_promotion(
+    parameter: &php_parser::ast::Parameter<'_>,
+    property_list: &php_parser::ast::StmtPropertyList<'_>,
+    is_final: bool,
+    inline_public: bool,
+) -> bool {
+    let modifiers = slice(&property_list.modifiers);
+    let mut is_public = false;
+    let mut is_private = false;
+    for modifier in modifiers {
+        match modifier_keyword(modifier).as_str() {
+            "private" => is_private = true,
+            "public" | "var" => is_public = true,
+            _ => {}
+        }
+    }
+    if !is_private && !is_public {
+        is_public = !has_modifier_keyword(modifiers, "protected");
+    }
+    if (is_final && !is_public) || inline_public || is_private {
+        return true;
+    }
+    parameter.r#type.is_none() || property_list.r#type.is_some()
+}
+
+fn has_modifier_keyword(modifiers: &[Node<'_>], keyword: &str) -> bool {
+    modifiers.iter().any(|modifier| modifier_keyword(modifier) == keyword)
+}
+
+/// The shared type when both are written alike, and the property's when it
+/// only differs by the null a parameter accepts.
+fn same_or_nullable_type(
+    parameter: &php_parser::ast::Parameter<'_>,
+    property_list: &php_parser::ast::StmtPropertyList<'_>,
+) -> Option<PromotedType> {
+    let parameter_type = written_text(parameter.r#type.as_ref());
+    let property_type = written_text(property_list.r#type.as_ref());
+    if parameter_type == property_type {
+        return Some(PromotedType::Parameter);
+    }
+    if property_type == format!("?{parameter_type}") && is_null_constant(parameter.default_value.as_ref()) {
+        return Some(PromotedType::Property);
+    }
+    if parameter_type == format!("?{property_type}") && parameter.default_value.is_none() {
+        return Some(PromotedType::Property);
+    }
+    None
+}
+
+/// The parameter's type for a property only the constructor writes, when the
+/// parameter is the narrower of the two.
+fn narrowed_type(
+    parameter: &php_parser::ast::Parameter<'_>,
+    property_list: &php_parser::ast::StmtPropertyList<'_>,
+) -> Option<PromotedType> {
+    let (parameter_core, core_path, parameter_nullable) = without_null(parameter.r#type.as_ref()?);
+    let (property_core, _, property_nullable) = without_null(property_list.r#type.as_ref()?);
+    let (parameter_core, property_core) = (parameter_core?, property_core?);
+
+    let parameter_text = written_text(Some(parameter_core));
+    let property_text = written_text(Some(property_core));
+    if parameter_text != property_text
+        && (!is_narrowable_class(&parameter_text) || !is_narrowable_class(&property_text))
+    {
+        return None;
+    }
+    if parameter_nullable && !property_nullable && parameter.default_value.is_none() {
+        return Some(PromotedType::ParameterCore(core_path));
+    }
+    if parameter_nullable && !property_nullable {
+        return None;
+    }
+    if is_null_constant(parameter.default_value.as_ref()) && !parameter_nullable {
+        return Some(explicitly_nullable(parameter));
+    }
+    Some(PromotedType::Parameter)
+}
+
+/// Splits a `?T`, `null|T` or `T|null` type into T, where T sits (none for a
+/// nullable's inner type, else the union member index) and true; any other
+/// type comes back as is with false. A union of more members than T and null
+/// gives no T.
+fn without_null<'t, 'a>(type_node: &'t Node<'a>) -> (Option<&'t Node<'a>>, Option<usize>, bool) {
+    match type_node {
+        Node::Nullable(nullable) => (nullable.expr.as_ref(), None, true),
+        Node::Union(union) => {
+            let types = slice(&union.types);
+            if types.len() != 2 {
+                return (None, None, false);
+            }
+            for (index, member) in types.iter().enumerate() {
+                if written_text(Some(member)).eq_ignore_ascii_case("null") {
+                    return (Some(&types[1 - index]), Some(1 - index), true);
+                }
+            }
+            (None, None, false)
+        }
+        _ => (Some(type_node), None, false),
+    }
+}
+
+/// Whether a type names a class - not a builtin, `parent` or a union.
+fn is_narrowable_class(type_text: &str) -> bool {
+    is_class_name(type_text) && !type_text.eq_ignore_ascii_case("parent")
+}
+
+/// The parameter's type with a `T $x = null` default's implicit null spelled
+/// out as `?T` - or `A|B|null` for a union - and the type as written otherwise.
+fn explicitly_nullable(parameter: &php_parser::ast::Parameter<'_>) -> PromotedType {
+    if !is_null_constant(parameter.default_value.as_ref()) {
+        return PromotedType::Parameter;
+    }
+    match &parameter.r#type {
+        Some(Node::Union(union)) => {
+            if slice(&union.types)
+                .iter()
+                .any(|member| written_text(Some(member)).eq_ignore_ascii_case("null"))
+            {
+                PromotedType::Parameter
+            } else {
+                PromotedType::UnionWithNull
+            }
+        }
+        Some(Node::Intersection(_) | Node::Nullable(_)) => PromotedType::Parameter,
+        declared => {
+            let text = written_text(declared.as_ref()).to_lowercase();
+            if text == "mixed" || text == "null" {
+                PromotedType::Parameter
+            } else {
+                PromotedType::NullableParameter
+            }
+        }
+    }
+}
+
+/// `T|false` for a `T $x = false` parameter whose single scalar or class type
+/// T cannot hold false.
+fn with_false(parameter: &php_parser::ast::Parameter<'_>) -> Option<PromotedType> {
+    let Some(constant @ Node::ExprConstFetch(_)) = &parameter.default_value else {
+        return None;
+    };
+    if !written_text(Some(constant)).eq_ignore_ascii_case("false") {
+        return None;
+    }
+    let written = written_text(parameter.r#type.as_ref());
+    let type_text = written.to_lowercase();
+    if !matches!(
+        type_text.as_str(),
+        "string" | "int" | "float" | "array" | "iterable" | "object"
+    ) && (!is_narrowable_class(&written) || BUILTIN_TYPES.contains(&type_text.as_str()))
+    {
+        return None;
+    }
+    Some(PromotedType::UnionWithFalse)
+}
+
+/// The written text of the type a promotion declares.
+fn promoted_text(
+    promoted: PromotedType,
+    parameter: &php_parser::ast::Parameter<'_>,
+    property_list: &php_parser::ast::StmtPropertyList<'_>,
+) -> String {
+    let parameter_type = || written_text(parameter.r#type.as_ref());
+    match promoted {
+        PromotedType::Parameter => parameter_type(),
+        PromotedType::Property => written_text(property_list.r#type.as_ref()),
+        PromotedType::ParameterCore(_) => {
+            let core = parameter.r#type.as_ref().and_then(|declared| without_null(declared).0);
+            written_text(core)
+        }
+        PromotedType::NullableParameter => format!("?{}", parameter_type()),
+        PromotedType::UnionWithNull => format!("{}|null", parameter_type()),
+        PromotedType::UnionWithFalse => format!("{}|false", parameter_type()),
+    }
+}
+
+/// Whether a property's hooks, if any, can move onto the parameter: every
+/// hook body is a single expression or statement, and the parameter declares
+/// the property's type as written.
+fn promotable_hooks(
+    parameter: &php_parser::ast::Parameter<'_>,
+    property_list: &php_parser::ast::StmtPropertyList<'_>,
+) -> bool {
+    let Some(hooks) = &property_list.hooks else {
+        return true;
+    };
+    if property_list.r#type.is_none()
+        || written_text(parameter.r#type.as_ref()) != written_text(property_list.r#type.as_ref())
+    {
+        return false;
+    }
+    hooks.iter().all(|hook| {
+        let Node::PropertyHook(hook) = hook else {
+            return false;
+        };
+        !matches!(&hook.stmt, Some(Node::StmtStmtList(body)) if slice(&body.stmts).len() > 1)
+    })
+}
+
+/// Whether a type text has a callable member.
+fn names_callable(type_text: &str) -> bool {
+    type_text
+        .to_lowercase()
+        .split(['?', '|', '&', '(', ')'])
+        .any(|member| member.strip_prefix('\\').unwrap_or(member) == "callable")
+}
+
+/// Whether the constructor's assignment is the only write the class makes to
+/// a property name: no other write to that name on any object, no write to a
+/// computed name, and no used trait.
+fn constructor_sole_writer(node: &Node<'_>, class: &StmtClass<'_>) -> impl Fn(&str) -> bool {
+    let uses_trait = slice(&class.stmts)
+        .iter()
+        .any(|statement| matches!(statement, Node::StmtTraitUse(_)));
+    let writes = (!uses_trait).then(|| propertywrite::collect(node));
+    move |name: &str| {
+        writes
+            .as_ref()
+            .is_some_and(|writes| !writes.computed && writes.counts.get(name) == Some(&1))
+    }
+}
+
+/// Whether only the class itself can write a property: a private one or
+/// `private(set)`, or a protected one in a final class with no parent; with
+/// inline_public a public one in such a class counts too.
+fn class_scoped_writes(modifiers: &[Node<'_>], is_final_root: bool, inline_public: bool) -> bool {
+    let mut write_scope = "public".to_string();
+    for modifier in modifiers {
+        let keyword = modifier_keyword(modifier);
+        if VISIBILITY_KEYWORDS.contains(&keyword.as_str()) && write_scope == "public" {
+            write_scope = keyword.clone();
+        }
+        if let Some(scope) = keyword.strip_suffix("(set)") {
+            write_scope = scope.to_string();
+        }
+    }
+    write_scope == "private"
+        || (write_scope == "protected" && is_final_root)
+        || (write_scope == "public" && is_final_root && inline_public)
+}
+
+fn modifier_keyword(modifier: &Node<'_>) -> String {
+    let Node::Identifier(identifier) = modifier else {
+        return String::new();
+    };
+    text(identifier.value).to_lowercase().split_whitespace().collect()
+}
+
+/// Whether a property declares at most one visibility and one set
+/// visibility, at least one of them, optionally with `readonly`.
+fn has_promotable_modifiers(modifiers: &[Node<'_>]) -> bool {
+    let (mut visibilities, mut set_visibilities, mut readonly) = (0, 0, 0);
+    for modifier in modifiers {
+        let keyword = modifier_keyword(modifier);
+        if VISIBILITY_KEYWORDS.contains(&keyword.as_str()) {
+            visibilities += 1;
+        } else if keyword
+            .strip_suffix("(set)")
+            .is_some_and(|scope| VISIBILITY_KEYWORDS.contains(&scope))
+        {
+            set_visibilities += 1;
+        } else if keyword == "readonly" {
+            readonly += 1;
+        } else {
+            return false;
+        }
+    }
+    visibilities <= 1 && set_visibilities <= 1 && visibilities + set_visibilities >= 1 && readonly <= 1
+}
+
+/// A token's leading trivia from its first comment on, with the whitespace
+/// between and after the comments.
+fn leading_comments(carrier: Option<&Token<'_>>) -> std::vec::Vec<(TokenId, String)> {
+    let trivia = carrier.and_then(|carrier| carrier.free_floating).unwrap_or_default();
+    let Some(first) = trivia
+        .iter()
+        .position(|each| each.id == TokenId::T_COMMENT || each.id == TokenId::T_DOC_COMMENT)
+    else {
+        return std::vec::Vec::new();
+    };
+    trivia[first..]
+        .iter()
+        .map(|each| (each.id, String::from_utf8_lossy(each.bytes()).into_owned()))
+        .collect()
+}
+
+/// Drops the `@var` tags a promoted parameter no longer needs from the
+/// property's docblocks; a docblock left empty goes along with the whitespace
+/// after it. None for a `@var` naming another variable.
+fn kept_comments(
+    comments: &[(TokenId, String)],
+    name: &str,
+    native_type: &str,
+    has_parameter_tag: bool,
+) -> Option<std::vec::Vec<(TokenId, String)>> {
+    let mut kept = std::vec::Vec::new();
+    let mut skip_whitespace = false;
+    for (id, comment) in comments {
+        if *id == TokenId::T_WHITESPACE {
+            if !skip_whitespace {
+                kept.push((*id, comment.clone()));
+            }
+            continue;
+        }
+        skip_whitespace = false;
+        if *id != TokenId::T_DOC_COMMENT {
+            kept.push((*id, comment.clone()));
+            continue;
+        }
+        let text = without_redundant_var_tags(comment, name, native_type, has_parameter_tag)?;
+        if text.is_empty() {
+            skip_whitespace = true;
+            continue;
+        }
+        kept.push((*id, text));
+    }
+    if kept.iter().all(|(id, _)| *id == TokenId::T_WHITESPACE) {
+        return Some(std::vec::Vec::new());
+    }
+    Some(kept)
+}
+
+/// Matches `@var\s+(\S+)(.*)$` on one line: the tag's type and the rest.
+fn var_tag(line: &str) -> Option<(&str, &str)> {
+    let is_space = |character: char| matches!(character, ' ' | '\t' | '\n' | '\x0c' | '\r');
+    for (start, _) in line.match_indices("@var") {
+        let after = &line[start + 4..];
+        let type_start = after.trim_start_matches(is_space);
+        if type_start.len() == after.len() || type_start.is_empty() {
+            continue;
+        }
+        let type_end = type_start.find(is_space).unwrap_or(type_start.len());
+        return Some((&type_start[..type_end], &type_start[type_end..]));
+    }
+    None
+}
+
+/// A docblock without the `@var` lines a promoted parameter no longer needs,
+/// or "" when nothing else is left in it.
+fn without_redundant_var_tags(
+    docblock: &str,
+    name: &str,
+    native_type: &str,
+    has_parameter_tag: bool,
+) -> Option<String> {
+    let lines: std::vec::Vec<&str> = docblock.split('\n').collect();
+    let mut kept = std::vec::Vec::new();
+    for line in &lines {
+        let trimmed = line.trim();
+        // only a whole tag line can go; one sharing a line with the
+        // docblock's opening or closing stays
+        let own_line = trimmed.starts_with('*') && !trimmed.contains("*/");
+        let tag = var_tag(trimmed.strip_suffix("*/").unwrap_or(trimmed));
+        let Some((tag_type, rest)) = tag.filter(|_| own_line || lines.len() <= 1) else {
+            kept.push(*line);
+            continue;
+        };
+
+        let mut description = rest.trim();
+        if let Some(variable) = description.strip_prefix('$') {
+            if variable.split_whitespace().next() != Some(name) {
+                return None;
+            }
+            description = variable.strip_prefix(name).unwrap_or(variable).trim();
+        }
+
+        let redundant = has_parameter_tag || (tag_type == native_type && description.is_empty());
+        // a bare class @var narrower than the native type is what a reader
+        // relies on, and Rector leaves such a property alone too
+        if !redundant && description.is_empty() && is_class_name(tag_type) {
+            return None;
+        }
+        if !redundant {
+            kept.push(*line);
+            continue;
+        }
+        // a one-line docblock holds nothing but the tag
+        if lines.len() == 1 {
+            return Some(String::new());
+        }
+    }
+    let has_content = kept
+        .iter()
+        .any(|line| !line.trim().trim_matches(['/', '*']).trim().is_empty());
+    Some(if has_content { kept.join("\n") } else { String::new() })
+}
+
+/// Whether no parameter carries a comment on the signature's line, which the
+/// layout would have to place.
+fn can_lay_out(constructor: &StmtClassMethod<'_>) -> bool {
+    slice(&constructor.params).iter().all(|parameter| {
+        let leading = leading_token(parameter);
+        if token_comments(leading).is_empty() {
+            return true;
+        }
+        leading
+            .and_then(|token| token.free_floating)
+            .and_then(<[_]>::first)
+            .is_some_and(|first| first.id == TokenId::T_WHITESPACE && first.bytes().contains(&b'\n'))
+    })
+}
+
+/// Reprints the constructor signature the way Rector's printer does: every
+/// parameter on one line, or each on its own line one level deeper than the
+/// constructor. Either way the trailing comma goes and the opening brace
+/// moves onto its own line.
+fn lay_out_parameters<'a>(
+    arena: &'a Arena,
+    constructor: &mut StmtClassMethod<'a>,
+    multiline: bool,
+    constructor_indent: &str,
+    indent_unit: &str,
+) {
+    let line = format!("\n{constructor_indent}{indent_unit}");
+    let count = slice(&constructor.params).len();
+    for (index, parameter) in constructor.params.iter_mut().flatten().enumerate() {
+        let trivia = leading_token(parameter)
+            .and_then(|token| token.free_floating)
+            .unwrap_or_default();
+        let rewritten: tokens::Trivia<'a> = if multiline {
+            let rest = match trivia.first() {
+                Some(first) if first.id == TokenId::T_WHITESPACE => &trivia[1..],
+                _ => trivia,
+            };
+            let mut rewritten = tokens::whitespace(arena, &line).unwrap_or_default().to_vec();
+            rewritten.extend_from_slice(rest);
+            Some(arena.alloc_slice_copy(&rewritten))
+        } else if index == 0 {
+            None
+        } else {
+            tokens::whitespace(arena, " ")
+        };
+        set_leading_trivia(arena, parameter, rewritten);
+    }
+
+    if let Some(separators) = constructor.separator_tkns.as_mut() {
+        if separators.len() >= count && count > 0 {
+            separators.truncate(count - 1);
+        }
+        for separator in separators.iter_mut() {
+            *separator = tokens::with_trivia(arena, separator, None);
+        }
+    }
+    if let Some(close) = constructor.close_parenthesis_tkn {
+        let trivia = if multiline {
+            tokens::whitespace(arena, &format!("\n{constructor_indent}"))
+        } else {
+            None
+        };
+        constructor.close_parenthesis_tkn = Some(tokens::with_trivia(arena, close, trivia));
+    }
+    if let Some(Node::StmtStmtList(body)) = &mut constructor.stmt
+        && let Some(open) = body.open_curly_bracket_tkn
+    {
+        body.open_curly_bracket_tkn = Some(tokens::with_trivia(
+            arena,
+            open,
+            tokens::whitespace(arena, &format!("\n{constructor_indent}")),
+        ));
+    }
+}
+
+/// Moves a property's comments, attributes and modifiers onto its parameter,
+/// which takes the promoted type. The parameter keeps its own leading
+/// whitespace; the moved lines are reindented to the parameter's level.
+fn promote_parameter<'a>(
+    arena: &'a Arena,
+    parameter_node: &mut Node<'a>,
+    promotion: &Promotion,
+    mut property_list_node: Node<'a>,
+    property_indent: &str,
+) {
+    let parameter_whitespace = leading_token(parameter_node)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default();
+    let parameter_indent = indentation(parameter_node);
+    let Node::Parameter(parameter) = parameter_node else {
+        return;
+    };
+    let Node::StmtPropertyList(property_list) = &mut property_list_node else {
+        return;
+    };
+
+    if promotion.promoted_type != PromotedType::Parameter
+        && let Some(promoted) = promoted_type_node(arena, promotion.promoted_type, &mut parameter.r#type, property_list)
+    {
+        parameter.r#type = Some(promoted);
+    }
+
+    let mut attr_groups = property_list.attr_groups.take();
+    let mut modifiers = property_list.modifiers.take();
+    // the property's leading trivia is rebuilt below, so the reindent skips it
+    let first = match attr_groups.as_mut().and_then(|groups| groups.first_mut()) {
+        Some(first) => Some(first),
+        None => modifiers.as_mut().and_then(|modifiers| modifiers.first_mut()),
+    };
+    if let Some(first) = first {
+        set_leading_trivia(arena, first, None);
+    }
+    for moved in attr_groups.iter_mut().flatten().chain(modifiers.iter_mut().flatten()) {
+        reindent(arena, moved, property_indent, &parameter_indent);
+    }
+
+    let typed = if parameter.r#type.is_some() {
+        &mut parameter.r#type
+    } else {
+        &mut parameter.var
+    };
+    let type_trivia = typed
+        .as_ref()
+        .and_then(leading_token)
+        .and_then(|token| token.free_floating);
+    if let Some(typed) = typed {
+        set_leading_trivia(arena, typed, tokens::whitespace(arena, " "));
+    }
+
+    let has_own_attributes = !slice(&parameter.attr_groups).is_empty();
+    if has_own_attributes {
+        // the modifiers go between the parameter's own attributes and its type
+        if let Some(first) = modifiers.as_mut().and_then(|modifiers| modifiers.first_mut()) {
+            set_leading_trivia(arena, first, type_trivia);
+        }
+        parameter.modifiers = modifiers;
+    } else {
+        parameter.attr_groups = attr_groups;
+        parameter.modifiers = modifiers;
+        let comments = reindented_comments(arena, &promotion.comment_texts, property_indent, &parameter_indent);
+        let mut trivia = parameter_whitespace.to_vec();
+        trivia.extend(comments);
+        let trivia: &'a [Token<'a>] = arena.alloc_slice_copy(&trivia);
+        set_leading_trivia(arena, parameter_node, (!trivia.is_empty()).then_some(trivia));
+        let Node::Parameter(parameter) = parameter_node else {
+            return;
+        };
+        move_hooks(parameter, property_list);
+        return;
+    }
+    move_hooks(parameter, property_list);
+}
+
+fn move_hooks<'a>(
+    parameter: &mut php_parser::ast::Parameter<'a>,
+    property_list: &mut php_parser::ast::StmtPropertyList<'a>,
+) {
+    if property_list.hooks.is_some() {
+        parameter.open_curly_bracket_tkn = property_list.open_curly_bracket_tkn;
+        parameter.hooks = property_list.hooks.take();
+        parameter.close_curly_bracket_tkn = property_list.close_curly_bracket_tkn;
+    }
+}
+
+/// The comment trivia, moved from the property's indentation to the
+/// parameter's.
+fn reindented_comments<'a>(
+    arena: &'a Arena,
+    comments: &[(TokenId, String)],
+    from_indent: &str,
+    to_indent: &str,
+) -> std::vec::Vec<Token<'a>> {
+    if comments.is_empty() {
+        return std::vec::Vec::new();
+    }
+    let trivia: std::vec::Vec<Token<'a>> = comments
+        .iter()
+        .map(|(id, value)| *tokens::token(arena, *id, value))
+        .collect();
+    let carrier = tokens::with_trivia(
+        arena,
+        tokens::token(arena, TokenId::T_STRING, ""),
+        Some(arena.alloc_slice_copy(&trivia)),
+    );
+    let mut holder = Identifier {
+        identifier_tkn: Some(carrier),
+        ..Default::default()
+    }
+    .node(arena);
+    reindent(arena, &mut holder, from_indent, to_indent);
+    leading_token(&holder)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default()
+        .to_vec()
+}
+
+/// Builds the promoted type node out of the parameter's type or the
+/// property's, its leading trivia taken from the parameter's type; a type
+/// derived from the parameter's has its class names fully qualified.
+fn promoted_type_node<'a>(
+    arena: &'a Arena,
+    promoted: PromotedType,
+    parameter_type: &mut Option<Node<'a>>,
+    property_list: &mut php_parser::ast::StmtPropertyList<'a>,
+) -> Option<Node<'a>> {
+    let previous = parameter_type
+        .as_ref()
+        .and_then(leading_token)
+        .and_then(|token| token.free_floating);
+    let mut node = match promoted {
+        PromotedType::Parameter => return None,
+        PromotedType::Property => property_list.r#type.take()?,
+        PromotedType::ParameterCore(path) => {
+            let mut declared = parameter_type.take()?;
+            let core = match (&mut declared, path) {
+                (Node::Nullable(nullable), _) => nullable.expr.take()?,
+                (Node::Union(union), Some(index)) => {
+                    let types = union.types.as_mut()?;
+                    if index >= types.len() {
+                        return None;
+                    }
+                    types.remove(index)
+                }
+                _ => return None,
+            };
+            fully_qualified_type(arena, core)
+        }
+        PromotedType::NullableParameter => {
+            let inner = parameter_type.take()?;
+            let inner_id = node_id(&inner);
+            let mut inner = fully_qualified_type(arena, inner);
+            // the old type's token is cleared unless the name was rebuilt
+            if node_id(&inner) == inner_id {
+                set_leading_trivia(arena, &mut inner, None);
+            }
+            Nullable {
+                question_tkn: Some(tokens::char_token(arena, b'?')),
+                expr: Some(inner),
+                ..Default::default()
+            }
+            .node(arena)
+        }
+        PromotedType::UnionWithNull => {
+            let Node::Union(union) = parameter_type.take()? else {
+                return None;
+            };
+            let mut types = Vec::new_in(arena);
+            for member in union.types.take().into_iter().flatten() {
+                types.push(fully_qualified_type(arena, member));
+            }
+            types.push(identifier_node(arena, "null"));
+            let mut separators = Vec::new_in(arena);
+            separators.extend(union.separator_tkns.take().into_iter().flatten());
+            separators.push(tokens::char_token(arena, b'|'));
+            Union {
+                types: Some(types),
+                separator_tkns: Some(separators),
+                ..Default::default()
+            }
+            .node(arena)
+        }
+        PromotedType::UnionWithFalse => {
+            let mut types = Vec::new_in(arena);
+            types.push(fully_qualified_type(arena, parameter_type.take()?));
+            types.push(identifier_node(arena, "false"));
+            let mut separators = Vec::new_in(arena);
+            separators.push(tokens::char_token(arena, b'|'));
+            Union {
+                types: Some(types),
+                separator_tkns: Some(separators),
+                ..Default::default()
+            }
+            .node(arena)
+        }
+    };
+    set_leading_trivia(arena, &mut node, previous);
+    Some(node)
+}
+
+fn identifier_node<'a>(arena: &'a Arena, value: &str) -> Node<'a> {
+    crate::rule::internal::nodeutil::identifier(arena, TokenId::T_STRING, value)
+}
+
+/// Spells the class name of a type the rule derived fully qualified, the way
+/// Rector prints a type it rebuilt rather than kept.
+fn fully_qualified_type<'a>(arena: &'a Arena, mut type_node: Node<'a>) -> Node<'a> {
+    match &mut type_node {
+        Node::Nullable(nullable) => {
+            if let Some(inner) = nullable.expr.take() {
+                nullable.expr = Some(fully_qualified_type(arena, inner));
+            }
+            return type_node;
+        }
+        Node::Union(union) => {
+            if let Some(types) = union.types.as_mut() {
+                let members = std::mem::replace(types, Vec::new_in(arena));
+                for member in members {
+                    types.push(fully_qualified_type(arena, member));
+                }
+            }
+            return type_node;
+        }
+        Node::Name(_) | Node::NameRelative(_) => {}
+        _ => return type_node,
+    }
+    let Some(name) = resolved_name(&type_node) else {
+        return type_node;
+    };
+    if !is_narrowable_class(&written_text(Some(&type_node)))
+        || matches!(name.to_lowercase().as_str(), "self" | "static")
+    {
+        return type_node;
+    }
+    let trivia = leading_token(&type_node).and_then(|token| token.free_floating);
+    fully_qualified_name(arena, name, trivia)
+}
+
+/// Matches `^\\?[A-Za-z_][A-Za-z0-9_]*(\\[A-Za-z_][A-Za-z0-9_]*)*$` outside the
+/// builtin type keywords.
+fn is_class_name(type_text: &str) -> bool {
+    let name = type_text.strip_prefix('\\').unwrap_or(type_text);
+    let valid = name.split('\\').all(|segment| {
+        let bytes = segment.as_bytes();
+        bytes
+            .first()
+            .is_some_and(|first| first.is_ascii_alphabetic() || *first == b'_')
+            && bytes.iter().all(|byte| is_word_byte(*byte))
+    });
+    valid && !BUILTIN_TYPES.contains(&type_text.to_lowercase().as_str())
+}
+
+/// Whether the text holds `@` and one of the prefixes, then the word, ending
+/// at a word boundary.
+fn has_tag(text: &str, prefixes: &[&str], word: &str) -> bool {
+    text.match_indices('@').any(|(at, _)| {
+        let rest = &text[at + 1..];
+        prefixes.iter().any(|prefix| {
+            rest.strip_prefix(prefix)
+                .and_then(|rest| rest.strip_prefix(word))
+                .is_some_and(|after| !after.bytes().next().is_some_and(is_word_byte))
+        })
+    })
+}
+
+/// Whether a class is mapped as a Doctrine entity, by annotation or attribute.
+fn is_doctrine_entity(node: &Node<'_>, class: &StmtClass<'_>) -> bool {
+    if has_tag(&token_comments(leading_token(node)), &["", "ORM\\"], "Entity") {
+        return true;
+    }
+    has_attribute_ending_with(slice(&class.attr_groups), "Entity")
+}
+
+/// Whether a property carries a JMS serializer type.
+fn has_serializer_type(property_list_node: &Node<'_>) -> bool {
+    if has_tag(
+        &token_comments(leading_token(property_list_node)),
+        &["JMS\\", "Serializer\\"],
+        "Type",
+    ) {
+        return true;
+    }
+    let Node::StmtPropertyList(property_list) = property_list_node else {
+        return false;
+    };
+    has_attribute_ending_with(slice(&property_list.attr_groups), "JMS\\Type")
+}
+
+fn has_attribute_ending_with(attribute_groups: &[Node<'_>], suffix: &str) -> bool {
+    attribute_groups.iter().any(|group| {
+        let Node::AttributeGroup(group) = group else {
+            return false;
+        };
+        slice(&group.attrs).iter().any(|attribute| {
+            let Node::Attribute(attribute) = attribute else {
+                return false;
+            };
+            let name = written_text(attribute.name.as_ref());
+            name == suffix || name.ends_with(&format!("\\{suffix}"))
+        })
+    })
+}
+
+fn has_class_modifier(class: &StmtClass<'_>, name: &str) -> bool {
+    slice(&class.modifiers)
+        .iter()
+        .any(|modifier| matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name)))
+}
+
+/// A node printed as written, without whitespace, so `A|B` and `A&B` or
+/// `Foo\Bar` and `FooBar` stay apart.
+fn written_text(node: Option<&Node<'_>>) -> String {
+    let Some(node) = node else {
+        return String::new();
+    };
+    let mut printer = Printer::new(std::vec::Vec::new()).with_state(PrinterState::Php);
+    if printer.print(node).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&printer.into_inner())
+        .split_whitespace()
+        .collect()
+}
+
+fn is_null_constant(node: Option<&Node<'_>>) -> bool {
+    matches!(node, Some(constant @ Node::ExprConstFetch(_)) if token_text(constant).eq_ignore_ascii_case("null"))
+}
+
+/// Each plain parameter variable name, mapped to the parameter's index.
+fn parameters_by_name(params: &[Node<'_>]) -> HashMap<String, usize> {
+    let mut by_name = HashMap::new();
+    for (index, parameter) in params.iter().enumerate() {
+        if let Node::Parameter(parameter) = parameter
+            && let Some(name) = variable_name(parameter.var.as_ref())
+        {
+            by_name.insert(name, index);
+        }
+    }
+    by_name
+}
+
+/// Each property name declared alone in a class body, mapped to the index of
+/// the list declaring it.
+fn property_lists_by_name(statements: &[Node<'_>]) -> HashMap<String, usize> {
+    let mut by_name = HashMap::new();
+    for (index, statement) in statements.iter().enumerate() {
+        let Node::StmtPropertyList(property_list) = statement else {
+            continue;
+        };
+        let [Node::StmtProperty(property)] = slice(&property_list.props) else {
+            continue;
+        };
+        if let Some(name) = variable_name(property.var.as_ref()) {
+            by_name.insert(name, index);
+        }
+    }
+    by_name
+}
+
+/// A variable's name without its `$` sigil.
+fn variable_name(node: Option<&Node<'_>>) -> Option<String> {
+    let Some(Node::ExprVariable(variable)) = node else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    Some(name.strip_prefix('$').unwrap_or(name).to_string())
+}
+
+fn node_id(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::assert_rule;
+
+    #[test]
+    fn promotes_a_single_property() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn promotes_several_properties() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    protected int $limit;
+
+    public function __construct(string $name, int $limit)
+    {
+        $this->name = $name;
+        $this->limit = $limit;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name, protected int $limit)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_the_blank_line_left_in_the_emptied_body() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_comment_left_before_the_closing_brace() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+        // name is set
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+        // name is set
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn promotes_a_multiline_signature_onto_one_line() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(
+        string $name
+    ) {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_method_declared_after_the_constructor() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_property_the_constructor_never_assigns() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private array $cache = [];
+
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    private array $cache = [];
+
+    public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn promotes_an_untyped_parameter_into_an_untyped_property() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private $name;
+
+    public function __construct($name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn moves_the_var_of_an_untyped_property_onto_the_constructor_as_param() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    /**
+     * @var string
+     * @Id
+     */
+    public $name;
+
+    public function __construct($name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    /**
+     * @param string $name
+     */
+    public function __construct(
+        /**
+         * @Id
+         */
+        public $name
+    )
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn adds_the_moved_param_to_an_existing_constructor_docblock() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    /** @var int[] */
+    private $ids;
+
+    /**
+     * Builds it.
+     */
+    public function __construct($ids)
+    {
+        $this->ids = $ids;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    /**
+     * Builds it.
+     * @param int[] $ids
+     */
+    public function __construct(private $ids)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_untyped_parameter_untouched_for_a_typed_property() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct($name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_an_untyped_parameter_untouched_for_a_callable_var() {
+        let source = r#"<?php
+final class Repository
+{
+    /** @var callable|null */
+    public $callback;
+
+    public function __construct($callback = null)
+    {
+        $this->callback = $callback;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_mismatched_type_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(int $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_constructor_with_another_statement_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        parent::__construct();
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_computed_assignment_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = strtolower($name);
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn renames_the_parameter_to_the_property_as_rector_does() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $value)
+    {
+        $this->name = $value;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_static_property_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private static string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_defaulted_property_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name = 'anonymous';
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn moves_a_property_docblock_onto_the_parameter() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    /** @var non-empty-string */
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(
+        /** @var non-empty-string */
+        private string $name
+    )
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_var_tag_the_constructor_param_already_states() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    /**
+     * @var list<string>
+     * @Assert\NotBlank()
+     */
+    private array $names;
+
+    /**
+     * @param list<string> $names
+     */
+    public function __construct(array $names)
+    {
+        $this->names = $names;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    /**
+     * @param list<string> $names
+     */
+    public function __construct(
+        /**
+         * @Assert\NotBlank()
+         */
+        private array $names
+    )
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_var_tag_that_restates_the_native_type() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    /**
+     * @var string
+     */
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_var_tag_naming_another_variable_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    /** @var string $other */
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn keeps_the_parameters_on_their_lines_when_already_multiline() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    #[Inject]
+    private string $name;
+
+    public function __construct(
+        string $name,
+        int $limit
+    ) {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(
+        #[Inject]
+        private string $name,
+        int $limit
+    )
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_union_parameter_untouched_when_the_property_is_an_intersection() {
+        let source = r#"<?php
+class Repository
+{
+    private Countable&Traversable $items;
+
+    public function __construct(Countable|Traversable $items)
+    {
+        $this->items = $items;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_whose_var_narrows_it_to_a_class_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    /** @var FileCache */
+    private Cache $cache;
+
+    public function __construct(Cache $cache)
+    {
+        $this->cache = $cache;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn promotes_a_doctrine_entity_property_keeping_its_type() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+#[ORM\Entity]
+class Article
+{
+    private string $content;
+
+    public function __construct(string $content)
+    {
+        $this->content = $content;
+    }
+}"#,
+            r#"<?php
+#[ORM\Entity]
+class Article
+{
+    public function __construct(private string $content)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_doctrine_entity_property_untouched_when_promotion_would_change_its_type() {
+        let source = r#"<?php
+#[ORM\Entity]
+final class Article
+{
+    private ?string $content;
+
+    public function __construct(string $content)
+    {
+        $this->content = $content;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_with_a_jms_serializer_type_untouched() {
+        let source = r#"<?php
+class Article
+{
+    #[JMS\Type('string')]
+    private string $content;
+
+    public function __construct(string $content)
+    {
+        $this->content = $content;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn promotes_a_readonly_property() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private readonly string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private readonly string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn takes_the_nullable_property_type_for_an_implicitly_nullable_parameter() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private ?string $name;
+
+    public function __construct(string $name = null)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private ?string $name = null)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn takes_the_non_nullable_property_type_for_a_nullable_parameter_without_default() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private object $entity;
+
+    public function __construct(?object $entity)
+    {
+        $this->entity = $entity;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private object $entity)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_nullable_parameter_defaulting_to_null_untouched_when_the_property_is_not_nullable() {
+        let source = r#"<?php
+class Repository
+{
+    private object $entity;
+
+    public function __construct(?object $entity = null)
+    {
+        $this->entity = $entity;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn narrows_a_nullable_property_only_the_constructor_writes() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private ?string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn narrows_a_private_set_property_only_the_constructor_writes() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class Repository
+{
+    private(set) ?object $entity;
+
+    public function __construct(object $entity)
+    {
+        $this->entity = $entity;
+    }
+}"#,
+            r#"<?php
+final class Repository
+{
+    public function __construct(private(set) object $entity)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_nullable_property_untouched_when_another_method_writes_it() {
+        let source = r#"<?php
+class Repository
+{
+    private ?string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+
+    public function clear(): void
+    {
+        $this->name = null;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_nullable_property_untouched_when_another_object_of_the_class_writes_it() {
+        let source = r#"<?php
+class Repository
+{
+    private ?string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+
+    public function reset(self $other): void
+    {
+        $other->name = null;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_nullable_property_untouched_when_a_computed_name_is_written() {
+        let source = r#"<?php
+class Repository
+{
+    private ?string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+
+    public function set(string $property): void
+    {
+        $this->$property = null;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_nullable_property_untouched_in_a_class_using_a_trait() {
+        let source = r#"<?php
+class Repository
+{
+    use ClearsName;
+
+    private ?string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_protected_nullable_property_untouched_in_a_non_final_class() {
+        let source = r#"<?php
+class Repository
+{
+    protected ?string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn narrows_an_interface_property_to_the_implementation_the_constructor_takes() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private Storage $storage;
+
+    public function __construct(FileStorage $storage)
+    {
+        $this->storage = $storage;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private FileStorage $storage)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn narrows_to_the_implementation_and_drops_a_null_the_property_rejected() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private Storage $storage;
+
+    public function __construct(null|FileStorage $storage)
+    {
+        $this->storage = $storage;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private \FileStorage $storage)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn narrows_to_the_implementation_and_spells_out_a_null_default() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private ?Storage $storage;
+
+    public function __construct(FileStorage $storage = null)
+    {
+        $this->storage = $storage;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private ?\FileStorage $storage = null)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_builtin_property_type_untouched_for_another_class_parameter() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(Name $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_an_interface_property_untouched_when_another_method_writes_it() {
+        let source = r#"<?php
+class Repository
+{
+    private Storage $storage;
+
+    public function __construct(FileStorage $storage)
+    {
+        $this->storage = $storage;
+    }
+
+    public function change(Storage $storage): void
+    {
+        $this->storage = $storage;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn types_an_untyped_private_property_of_a_final_class_from_its_parameter() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class Repository
+{
+    private $name;
+
+    public function __construct(string $name = null)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+final class Repository
+{
+    public function __construct(private ?string $name = null)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_an_untyped_protected_property_of_a_final_class_with_no_parent() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class Repository
+{
+    /**
+     * @var object
+     */
+    protected $entity;
+
+    public function __construct(object $entity)
+    {
+        $this->entity = $entity;
+    }
+}"#,
+            r#"<?php
+final class Repository
+{
+    public function __construct(protected object $entity)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_untyped_protected_property_untouched_when_a_parent_may_declare_it() {
+        let source = r#"<?php
+final class Repository extends BaseRepository
+{
+    protected $entity;
+
+    public function __construct(object $entity)
+    {
+        $this->entity = $entity;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn types_a_private_untyped_property_in_a_non_final_class_as_rector_does() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_untyped_public_property_untouched() {
+        let source = r#"<?php
+final class Repository
+{
+    public $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_an_untyped_property_untouched_for_a_callable_parameter() {
+        let source = r#"<?php
+final class Repository
+{
+    private $callback;
+
+    public function __construct(?callable $callback)
+    {
+        $this->callback = $callback;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn widens_an_untyped_property_s_type_with_false_for_a_false_default() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class Repository
+{
+    private $name;
+
+    public function __construct(string $name = false)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+final class Repository
+{
+    public function __construct(private string|false $name = false)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn spells_out_the_null_of_a_union_parameter_s_null_default() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class Repository
+{
+    private $name;
+
+    public function __construct(string|false $name = null)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+final class Repository
+{
+    public function __construct(private string|false|null $name = null)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_untyped_property_untouched_for_a_true_default_of_another_type() {
+        let source = r#"<?php
+final class Repository
+{
+    private $name;
+
+    public function __construct(string $name = true)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn drops_a_property_default_in_a_final_class() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class Repository
+{
+    private array $names = [];
+
+    public function __construct(array $names = [])
+    {
+        $this->names = $names;
+    }
+}"#,
+            r#"<?php
+final class Repository
+{
+    public function __construct(private array $names = [])
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_already_promoted_constructor_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_an_undeclared_property_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_partially_promotable_class_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name, int $limit)
+    {
+        $this->name = $name;
+        $this->limit = $limit;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn moves_property_attributes_onto_the_parameter() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class Article
+{
+    #[ORM\Column(type: 'text')]
+    private string $content;
+
+    public function __construct(string $content)
+    {
+        $this->content = $content;
+    }
+}"#,
+            r#"<?php
+final class Article
+{
+    public function __construct(
+        #[ORM\Column(type: 'text')]
+        private string $content
+    )
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_property_alone_when_both_it_and_the_parameter_carry_attributes() {
+        let source = r#"<?php
+final class Article
+{
+    #[ORM\Column(type: 'text')]
+    private string $content;
+
+    public function __construct(#[SensitiveParameter] string $content)
+    {
+        $this->content = $content;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn moves_the_hooks_of_a_hooked_property_onto_the_parameter() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class Setting
+{
+    public mixed $value {
+        set {
+            $this->value = $value;
+        }
+    }
+
+    public function __construct(mixed $value)
+    {
+        $this->value = $value;
+    }
+}"#,
+            r#"<?php
+final class Setting
+{
+    public function __construct(public mixed $value {
+        set {
+            $this->value = $value;
+        }
+    })
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_hooked_property_alone_when_a_hook_body_runs_several_statements() {
+        let source = r#"<?php
+final class Setting
+{
+    public mixed $value {
+        set {
+            log($value);
+            $this->value = $value;
+        }
+    }
+
+    public function __construct(mixed $value)
+    {
+        $this->value = $value;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn configured_leaves_a_doctrine_entity_untouched_when_model_based_classes_are_disallowed() {
+        let mut rule = ConstructorPropertyPromotion::default();
+        rule.configure(r#"{"allow_model_based_classes": false}"#)
+            .expect("configure");
+        assert_rule(
+            &rule,
+            r#"<?php
+#[ORM\Entity]
+class Article
+{
+    private string $content;
+
+    public function __construct(string $content)
+    {
+        $this->content = $content;
+    }
+}"#,
+            r#"<?php
+#[ORM\Entity]
+class Article
+{
+    private string $content;
+
+    public function __construct(string $content)
+    {
+        $this->content = $content;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn configured_types_an_untyped_public_property_of_a_final_class_with_inline_public() {
+        let mut rule = ConstructorPropertyPromotion::default();
+        rule.configure(r#"{"inline_public": true}"#).expect("configure");
+        assert_rule(
+            &rule,
+            r#"<?php
+final class Article
+{
+    public $content;
+
+    public function __construct(string $content = '')
+    {
+        $this->content = $content;
+    }
+}"#,
+            r#"<?php
+final class Article
+{
+    public function __construct(public string $content = '')
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn configured_leaves_an_untyped_public_property_alone_without_inline_public() {
+        let mut rule = ConstructorPropertyPromotion::default();
+        rule.configure(r#"null"#).expect("configure");
+        assert_rule(
+            &rule,
+            r#"<?php
+final class Article
+{
+    public $content;
+
+    public function __construct(string $content = '')
+    {
+        $this->content = $content;
+    }
+}"#,
+            r#"<?php
+final class Article
+{
+    public $content;
+
+    public function __construct(string $content = '')
+    {
+        $this->content = $content;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn configured_leaves_a_parameter_named_other_than_its_property_alone_with_rename_property_off() {
+        let mut rule = ConstructorPropertyPromotion::default();
+        rule.configure(r#"{"rename_property": false}"#).expect("configure");
+        assert_rule(
+            &rule,
+            r#"<?php
+final class Article
+{
+    private string $content;
+
+    public function __construct(string $text)
+    {
+        $this->content = $text;
+    }
+}"#,
+            r#"<?php
+final class Article
+{
+    private string $content;
+
+    public function __construct(string $text)
+    {
+        $this->content = $text;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_old_version() {
+        let source = "<?php\nclass Repository\n{\n    private string $name;\n\n    public function __construct(string $name)\n    {\n        $this->name = $name;\n    }\n}";
+        assert_rule(
+            &ConstructorPropertyPromotion::new(Some(Version::new(7, 4))),
+            source,
+            source,
+        );
+    }
+}
