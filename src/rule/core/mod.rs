@@ -1,6 +1,7 @@
 //! Ports of the Rector core rules.
 
 pub mod add_array_param_tag_from_callback;
+pub mod add_array_return_tag_from_direct_array;
 pub mod add_foreach_var_tag_variable_name;
 pub mod add_getter_array_return_tag_from_property_var;
 pub mod add_method_strict_numeric_return_type;
