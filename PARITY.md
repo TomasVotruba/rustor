@@ -4,118 +4,18 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 
 | Set | reco | ported | todo | % |
 |---|---:|---:|---:|---:|
-| core | 356 | 255 | 101 | 71 |
+| core | 356 | 355 | 1 | 99 |
 | types | 84 | 84 | 0 | 100 |
 | phpunit | 109 | 108 | 1 | 99 |
 | symfony | 144 | 0 | 144 | 0 |
 | doctrine | 83 | 0 | 83 | 0 |
 | downgrade | 97 | 0 | 97 | 0 |
 | pest | 5 | 0 | 5 | 0 |
-| **all** | 878 | 447 | 431 | 50 |
+| **all** | 878 | 547 | 331 | 62 |
 
-## Todo: core (101)
+## Todo: core (1)
 
-- add-constant-visibility
-- add-method-visibility
-- add-param-from-parent-method
-- add-property-visibility
-- add-readonly-private-property
 - addnametoargument
-- array-key-exists-null-to-empty-string
-- array-key-exists-on-property-to-property-exists
-- arrow-function-to-first-class-callable
-- boolean-not-identical-to-not-identical
-- call-user-func-array-to-variadic
-- call-user-func-to-method-call
-- change-method-visibility
-- chr-arg-modulo
-- closure-to-arrow-function
-- closure-to-first-class-callable
-- collection-generic-int-key
-- consecutive-null-compare-returns-to-coalesce
-- convert-array-shape-docblock
-- correct-near-match-param-tag-name
-- create-function-to-anonymous-function
-- date-func-call-to-carbon
-- ereg-to-preg
-- explicit-attribute-named-args
-- explicit-nullable-object-instance
-- fix-docblock-tags
-- foreach-to-array-all
-- foreach-to-array-any
-- foreach-to-array-find
-- foreach-to-array-find-key
-- get-class-on-null
-- if-to-spaceship
-- import-fully-qualified-names
-- inline-if-to-explicit-if
-- inline-is-a-instance-of
-- is-a-with-string-with-third-argument
-- is-countable
-- is-iterable
-- isset-array-dim-ternary-to-null-coalesce
-- isset-on-property-object-to-property-exists
-- isset-variable-ternary-to-null-coalesce
-- logical-to-boolean
-- make-inherited-method-access-same-as-parent
-- mb-strpos-to-str-contains
-- myclabs-class-to-enum
-- myclabs-constructor-call-to-enum-from
-- myclabs-method-call-to-enum-const
-- negated-ands-to-positive-ors
-- null-to-strict-int-preg-split-limit-arg
-- null-to-strict-string-func-call-arg
-- nullable-union-docblock-type
-- ord-single-byte
-- preg-replace-e-modifier-to-callback
-- random-function
-- readonly-anonymous-class
-- readonly-class
-- reduce-always-false-if-or
-- reformat-docblocks
-- remove-always-true-if-condition
-- remove-dead-instance-of
-- remove-dead-instance-of-assert
-- remove-empty-class-method
-- remove-empty-docblock-opening-line
-- remove-extra-docblock-asterisk
-- remove-func-call
-- remove-func-call-arg
-- remove-mismatching-tags
-- remove-php-version-check
-- remove-placeholder-docblock-tags
-- remove-recasting
-- remove-redundant-readonly-on-readonly-class
-- remove-typed-property-dead-instance-of
-- remove-unused-imports
-- remove-useless-comments
-- rename-class
-- repeated-and-not-equal-to-not-in-array
-- repeated-or-equal-to-in-array
-- short-scalar-docblock-type
-- simplify-conditions
-- simplify-de-morgan-binary
-- simplify-empty-check-on-empty-array
-- simplify-foreach-to-coalescing
-- simplify-if-not-null-return
-- simplify-if-nullable-return
-- simplify-if-return-bool
-- single-in-array-to-compare
-- sort-attribute-named-args
-- spatie-enum-class-to-enum
-- spatie-enum-method-call-to-enum-const
-- split-grouped-class-constants
-- split-grouped-properties
-- strict-in-array
-- stringable-for-to-string
-- stringify-str-needles
-- strlen-zero-to-identical-empty-string
-- strpos-to-str-contains
-- ternary-to-elvis
-- ternary-to-nullsafe
-- ternary-to-spaceship
-- version-compare-to-constant
-- wakeup-to-unserialize
 
 ## Todo: phpunit (1)
 
