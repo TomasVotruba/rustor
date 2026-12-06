@@ -1,0 +1,897 @@
+//! Drops trailing `null` arguments passed to a parameter whose default is
+//! `null` already. Only callees whose signature is certain are touched: a
+//! function declared once at the top level of the same namespace and called by
+//! its bare name, and a method of the enclosing class called as `self::name()`,
+//! or as `$this->name()` or `static::name()` when its binding is fixed. Given
+//! the project's class signatures, it also trims a static call, a `new` and a
+//! method call on a typed object whose method no subclass can redeclare. The
+//! named variant drops instead each `name: null` argument whose parameter
+//! defaults to null.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use php_parser::ast::{Node, Root, StmtClass};
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::classsignature::{Collector, LiteralKind};
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::funccall::{is_constant, single_name_part};
+use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_text};
+use crate::rule::internal::objecttype;
+use crate::rule::internal::paramremove::remove_items;
+
+/// Functions that tell a passed null from a defaulted one.
+const ARGUMENT_READERS: &[&str] = &[
+    "func_get_args",
+    "func_get_arg",
+    "func_num_args",
+    "debug_backtrace",
+    "get_defined_vars",
+];
+
+/// Removes null arguments matching a null default.
+#[derive(Default)]
+pub struct RemoveNullArgOnNullDefaultParam {
+    named: bool,
+    collector: Option<Arc<Collector>>,
+}
+
+impl RemoveNullArgOnNullDefaultParam {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Like [`Self::new`], also reading the methods other files declare.
+    pub fn with_collector(collector: Arc<Collector>) -> Self {
+        RemoveNullArgOnNullDefaultParam {
+            named: false,
+            collector: Some(collector),
+        }
+    }
+
+    /// The variant dropping named null arguments.
+    pub fn new_named() -> Self {
+        RemoveNullArgOnNullDefaultParam {
+            named: true,
+            collector: None,
+        }
+    }
+
+    /// Like [`Self::new_named`], also reading the methods other files declare.
+    pub fn named_with_collector(collector: Arc<Collector>) -> Self {
+        RemoveNullArgOnNullDefaultParam {
+            named: true,
+            collector: Some(collector),
+        }
+    }
+}
+
+/// A callee's parameter as the trimming reads it.
+struct Param {
+    /// The variable name with `$`, none when the parameter has no plain one
+    name: Option<String>,
+    variadic: bool,
+    by_reference: bool,
+    null_default: bool,
+}
+
+/// A declaration's parameter list, and whether its body reads its arguments.
+struct Callee {
+    params: Vec<Param>,
+    reads_arguments: bool,
+}
+
+impl Callee {
+    fn of(params: Option<&[Node<'_>]>, body: Option<&[Node<'_>]>) -> Self {
+        let params = params
+            .unwrap_or_default()
+            .iter()
+            .map(|param| match param {
+                Node::Parameter(parameter) => Param {
+                    name: match &parameter.var {
+                        Some(Node::ExprVariable(variable)) => {
+                            identifier_name(variable.name.as_ref()).map(str::to_string)
+                        }
+                        _ => None,
+                    },
+                    variadic: parameter.variadic_tkn.is_some(),
+                    by_reference: parameter.ampersand_tkn.is_some(),
+                    null_default: parameter.default_value.as_ref().is_some_and(is_null),
+                },
+                _ => Param {
+                    name: None,
+                    variadic: true,
+                    by_reference: false,
+                    null_default: false,
+                },
+            })
+            .collect();
+        Callee {
+            params,
+            reads_arguments: body.unwrap_or_default().iter().any(reads_arguments),
+        }
+    }
+
+    fn has_null_default(&self, index: usize) -> bool {
+        self.params
+            .get(index)
+            .is_some_and(|param| !param.variadic && !param.by_reference && param.null_default)
+    }
+
+    fn parameter_index_by_name(&self, name: &str) -> Option<usize> {
+        for (index, param) in self.params.iter().enumerate() {
+            let variable_name = param.name.as_deref()?;
+            if variable_name.strip_prefix('$') == Some(name) {
+                return Some(index);
+            }
+        }
+        None
+    }
+}
+
+impl Rule for RemoveNullArgOnNullDefaultParam {
+    fn name(&self) -> &'static str {
+        if self.named {
+            return "remove-null-named-arg-on-null-default-param";
+        }
+        "remove-null-arg-on-null-default-param"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        let Node::Root(file) = root else {
+            return;
+        };
+        let mut drops: HashMap<usize, Vec<usize>> = HashMap::new();
+        {
+            let mut trim = |call: &Node<'_>, target: &Callee| {
+                let Some(arguments) = call_arguments(call) else {
+                    return;
+                };
+                let drop = if self.named {
+                    trim_named_null_arguments(arguments, target)
+                } else {
+                    trim_null_arguments(arguments, target)
+                };
+                if let Some(drop) = drop {
+                    drops.entry(address(call)).or_insert(drop);
+                }
+            };
+            process_function_calls(file, &mut trim);
+            let root: &Node<'_> = root;
+            inspect(root, &mut |node| {
+                if let Node::StmtClass(class) = node {
+                    process_class(class, &mut trim);
+                }
+                true
+            });
+            if let Some(collector) = &self.collector {
+                process_named_class_calls(collector, root, &mut trim);
+                if !self.named {
+                    process_typed_method_calls(collector, root, &mut trim);
+                }
+            }
+        }
+        if drops.is_empty() {
+            return;
+        }
+
+        let arena = context.arena;
+        inspect_mut(root, &mut |node| {
+            let Some(drop) = drops.get(&address(node)) else {
+                return true;
+            };
+            match node {
+                Node::ExprFunctionCall(call) => remove_items(
+                    arena,
+                    &mut call.args,
+                    &mut call.separator_tkns,
+                    &mut call.close_parenthesis_tkn,
+                    drop,
+                ),
+                Node::ExprMethodCall(call) => remove_items(
+                    arena,
+                    &mut call.args,
+                    &mut call.separator_tkns,
+                    &mut call.close_parenthesis_tkn,
+                    drop,
+                ),
+                Node::ExprStaticCall(call) => remove_items(
+                    arena,
+                    &mut call.args,
+                    &mut call.separator_tkns,
+                    &mut call.close_parenthesis_tkn,
+                    drop,
+                ),
+                Node::ExprNew(call) => remove_items(
+                    arena,
+                    &mut call.args,
+                    &mut call.separator_tkns,
+                    &mut call.close_parenthesis_tkn,
+                    drop,
+                ),
+                _ => {}
+            }
+            true
+        });
+    }
+}
+
+type Trim<'f> = dyn FnMut(&Node<'_>, &Callee) + 'f;
+
+fn call_arguments<'t, 'a>(call: &'t Node<'a>) -> Option<&'t [Node<'a>]> {
+    let arguments = match call {
+        Node::ExprFunctionCall(call) => &call.args,
+        Node::ExprMethodCall(call) => &call.args,
+        Node::ExprStaticCall(call) => &call.args,
+        Node::ExprNew(call) => &call.args,
+        _ => return None,
+    };
+    Some(arguments.as_deref().unwrap_or_default())
+}
+
+/// Trims `$object->method(...)` when the object's native type names one class
+/// whose method no subclass can redeclare: the class is final, or it declares
+/// the method final or private.
+fn process_typed_method_calls(collector: &Collector, root: &Node<'_>, trim: &mut Trim<'_>) {
+    let resolver = objecttype::Resolver::new(root, None);
+    objecttype::walk(root, &mut |node, scope| {
+        let Node::ExprMethodCall(call) = node else {
+            return;
+        };
+        let Some(name) = identifier_name(call.method.as_ref()) else {
+            return;
+        };
+        if is_this(call.var.as_ref()) {
+            return;
+        }
+        let Some(types) = call.var.as_ref().and_then(|var| resolver.object_types(var, scope)) else {
+            return;
+        };
+        let [class_name] = types.as_slice() else {
+            return;
+        };
+        let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+        let Some(method) = collector.method(class_name, name) else {
+            return;
+        };
+        if !collector.is_final_class(class_name) && !method.is_final && method.visibility != "private" {
+            return;
+        }
+        if let Some(target) = method_callee(collector, class_name, name) {
+            trim(node, &target);
+        }
+    });
+}
+
+/// Trims `Name::method(...)` and `new Name(...)`, whose callee the class name
+/// fixes, against the declaration the collector holds.
+fn process_named_class_calls(collector: &Collector, root: &Node<'_>, trim: &mut Trim<'_>) {
+    inspect(root, &mut |node| {
+        match node {
+            Node::ExprStaticCall(call) => {
+                if let Some(name) = identifier_name(call.call.as_ref())
+                    && let Some(target) = named_callee(collector, call.class.as_ref(), name)
+                {
+                    trim(node, &target);
+                }
+            }
+            Node::ExprNew(call) => {
+                if let Some(target) = named_callee(collector, call.class.as_ref(), "__construct") {
+                    trim(node, &target);
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+}
+
+/// The parameters of a method of a class named outright, not self, static or
+/// parent.
+fn named_callee(collector: &Collector, class: Option<&Node<'_>>, method_name: &str) -> Option<Callee> {
+    let class = class.filter(|class| {
+        matches!(
+            class,
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+        )
+    })?;
+    let class_name = resolved_name(class)?;
+    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+    if matches!(class_name.to_lowercase().as_str(), "self" | "static" | "parent") {
+        return None;
+    }
+    method_callee(collector, class_name, method_name)
+}
+
+/// The parameters of a class's method, keeping only names and null defaults.
+fn method_callee(collector: &Collector, class_name: &str, method_name: &str) -> Option<Callee> {
+    let method = collector.method(class_name, method_name)?;
+    if method.reads_arguments || method.is_abstract {
+        return None;
+    }
+    let params = method
+        .params
+        .iter()
+        .map(|declared| Param {
+            name: Some(format!("${}", declared.name)),
+            variadic: declared.variadic,
+            by_reference: declared.by_reference,
+            null_default: declared.has_default && declared.default.kind == LiteralKind::Null,
+        })
+        .collect();
+    Some(Callee {
+        params,
+        reads_arguments: false,
+    })
+}
+
+/// Each top-level statement with its lowercased namespace.
+fn top_level_statements<'t, 'a>(file: &'t Root<'a>) -> Vec<(String, &'t Node<'a>)> {
+    let mut statements = Vec::new();
+    let mut current = String::new();
+    for statement in file.stmts.iter().flatten() {
+        let Node::StmtNamespace(namespace) = statement else {
+            statements.push((current.clone(), statement));
+            continue;
+        };
+        let name = namespace
+            .name
+            .as_ref()
+            .map(|name| token_text(name).trim().to_lowercase())
+            .unwrap_or_default();
+        if namespace.semi_colon_tkn.is_some() {
+            current = name;
+            continue;
+        }
+        for inner in namespace.stmts.iter().flatten() {
+            statements.push((name.clone(), inner));
+        }
+    }
+    statements
+}
+
+fn process_function_calls(file: &Root<'_>, trim: &mut Trim<'_>) {
+    let mut declaration_count: HashMap<String, usize> = HashMap::new();
+    for statement in file.stmts.iter().flatten() {
+        inspect(statement, &mut |node| {
+            if let Node::StmtFunction(function) = node
+                && let Some(name) = identifier_name(function.name.as_ref())
+            {
+                *declaration_count.entry(name.to_lowercase()).or_default() += 1;
+            }
+            true
+        });
+    }
+
+    let statements = top_level_statements(file);
+    let mut functions = HashMap::new();
+    for (namespace, statement) in &statements {
+        let Node::StmtFunction(function) = statement else {
+            continue;
+        };
+        let Some(name) = identifier_name(function.name.as_ref()) else {
+            continue;
+        };
+        if declaration_count.get(&name.to_lowercase()) != Some(&1) {
+            continue;
+        }
+        functions.insert(
+            format!("{namespace}\\{}", name.to_lowercase()),
+            Callee::of(function.params.as_deref(), function.stmts.as_deref()),
+        );
+    }
+    if functions.is_empty() {
+        return;
+    }
+
+    for (namespace, statement) in &statements {
+        inspect(statement, &mut |node| {
+            if let Node::ExprFunctionCall(call) = node
+                && let Some(function @ Node::Name(_)) = &call.function
+                && let Some(part) = single_name_part(Some(function))
+                && let Some(target) = functions.get(&format!("{namespace}\\{}", text(part.value).to_lowercase()))
+            {
+                trim(node, target);
+            }
+            true
+        });
+    }
+}
+
+fn process_class(class: &StmtClass<'_>, trim: &mut Trim<'_>) {
+    if has_hidden_members(class) {
+        return;
+    }
+    let final_class = has_modifier(class.modifiers.as_deref(), "final");
+    // lowercased name -> method, and whether its binding is fixed for $this-> and static::
+    let mut methods = HashMap::new();
+    let mut fixed = HashMap::new();
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtClassMethod(method) = statement else {
+            continue;
+        };
+        let Some(Node::StmtStmtList(body)) = &method.stmt else {
+            continue;
+        };
+        let Some(name) = identifier_name(method.name.as_ref()) else {
+            continue;
+        };
+        let key = name.to_lowercase();
+        methods.insert(key.clone(), Callee::of(method.params.as_deref(), body.stmts.as_deref()));
+        let modifiers = method.modifiers.as_deref();
+        fixed.insert(
+            key,
+            final_class || has_modifier(modifiers, "private") || has_modifier(modifiers, "final"),
+        );
+    }
+    if methods.is_empty() {
+        return;
+    }
+
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtClassMethod(method) = statement else {
+            continue;
+        };
+        let Some(body) = &method.stmt else {
+            continue;
+        };
+        inspect(body, &mut |node| {
+            match node {
+                // another $this, or one a closure may be rebound to
+                Node::StmtClass(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) => return false,
+                Node::ExprMethodCall(call) => {
+                    let Some(name) = identifier_name(call.method.as_ref()) else {
+                        return true;
+                    };
+                    if !is_this(call.var.as_ref()) {
+                        return true;
+                    }
+                    let key = name.to_lowercase();
+                    if let Some(target) = methods.get(&key)
+                        && fixed.get(&key) == Some(&true)
+                    {
+                        trim(node, target);
+                    }
+                }
+                Node::ExprStaticCall(call) => {
+                    let Some(name) = identifier_name(call.call.as_ref()) else {
+                        return true;
+                    };
+                    let reference = class_reference(call.class.as_ref());
+                    let key = name.to_lowercase();
+                    let Some(target) = methods.get(&key) else {
+                        return true;
+                    };
+                    if reference != "self" && (reference != "static" || fixed.get(&key) != Some(&true)) {
+                        return true;
+                    }
+                    trim(node, target);
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+}
+
+/// The indexes of the trailing null arguments whose parameter defaults to
+/// null, none when the call or callee is unsure.
+fn trim_null_arguments(arguments: &[Node<'_>], target: &Callee) -> Option<Vec<usize>> {
+    for argument in arguments {
+        let Node::Argument(argument) = argument else {
+            return None;
+        };
+        if argument.name.is_some()
+            || argument.variadic_tkn.is_some()
+            || argument.ampersand_tkn.is_some()
+            || argument.expr.is_none()
+        {
+            return None;
+        }
+    }
+
+    let mut drop = Vec::new();
+    for (index, node) in arguments.iter().enumerate().rev() {
+        let Node::Argument(argument) = node else {
+            break;
+        };
+        if !argument.expr.as_ref().is_some_and(is_null)
+            || !comment_text(node).is_empty()
+            || !target.has_null_default(index)
+        {
+            break;
+        }
+        drop.push(index);
+    }
+    (!drop.is_empty() && !target.reads_arguments).then_some(drop)
+}
+
+/// The indexes of each `name: null` argument whose parameter defaults to
+/// null; the arguments left still bind by position or by name.
+fn trim_named_null_arguments(arguments: &[Node<'_>], target: &Callee) -> Option<Vec<usize>> {
+    let mut drop = Vec::new();
+    for (index, node) in arguments.iter().enumerate() {
+        let Node::Argument(argument) = node else {
+            return None;
+        };
+        if argument.variadic_tkn.is_some() || argument.ampersand_tkn.is_some() || argument.expr.is_none() {
+            return None;
+        }
+        let Some(name) = identifier_name(argument.name.as_ref()) else {
+            continue;
+        };
+        if !argument.expr.as_ref().is_some_and(is_null) || !comment_text(node).is_empty() {
+            continue;
+        }
+        if target
+            .parameter_index_by_name(name)
+            .is_some_and(|parameter_index| target.has_null_default(parameter_index))
+        {
+            drop.push(index);
+        }
+    }
+    (!drop.is_empty() && !target.reads_arguments).then_some(drop)
+}
+
+fn is_null(expr: &Node<'_>) -> bool {
+    is_constant(expr, "null")
+}
+
+/// Whether a callee body can tell how many arguments it got.
+fn reads_arguments(body: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(body, &mut |node| {
+        match node {
+            Node::ExprFunctionCall(call) => match single_name_part(call.function.as_ref()) {
+                Some(part) if !ARGUMENT_READERS.contains(&text(part.value).to_lowercase().as_str()) => {}
+                _ => found = true,
+            },
+            Node::ExprEval(_)
+            | Node::ExprInclude(_)
+            | Node::ExprIncludeOnce(_)
+            | Node::ExprRequire(_)
+            | Node::ExprRequireOnce(_) => found = true,
+            _ => {}
+        }
+        !found
+    });
+    found
+}
+
+fn is_this(node: Option<&Node<'_>>) -> bool {
+    matches!(node, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some("$this"))
+}
+
+/// "self" or "static" for those class references, or "".
+fn class_reference(node: Option<&Node<'_>>) -> &'static str {
+    let value = match node {
+        Some(Node::Name(_)) => match single_name_part(node) {
+            Some(part) => text(part.value),
+            None => return "",
+        },
+        Some(Node::Identifier(identifier)) => text(identifier.value),
+        _ => return "",
+    };
+    match value.to_lowercase().as_str() {
+        "self" => "self",
+        "static" => "static",
+        _ => "",
+    }
+}
+
+fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
+    modifiers
+        .unwrap_or_default()
+        .iter()
+        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|value| value.eq_ignore_ascii_case(name)))
+}
+
+/// Whether the class uses a trait or declares property hooks.
+fn has_hidden_members(class: &StmtClass<'_>) -> bool {
+    class.stmts.iter().flatten().any(|statement| match statement {
+        Node::StmtTraitUse(_) => true,
+        Node::StmtPropertyList(list) => list.hooks.is_some(),
+        _ => false,
+    })
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::RemoveNullArgOnNullDefaultParam;
+    use crate::classsignature::Collector;
+    use crate::testing::{assert_rule, with_root};
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&RemoveNullArgOnNullDefaultParam::new(), source, expected);
+    }
+
+    fn check_named(source: &str, expected: &str) {
+        assert_rule(&RemoveNullArgOnNullDefaultParam::new_named(), source, expected);
+    }
+
+    fn collector(source: &str) -> Arc<Collector> {
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        Arc::new(collector)
+    }
+
+    #[test]
+    fn drops_null_arguments_to_a_function_in_the_same_namespace() {
+        check(
+            "<?php
+namespace App;
+
+function run(?string $name = null, int $data = 1, $item = null, $other = null)
+{
+}
+
+run(null);
+run(null, 1, null, NULL);
+run(null, 2, 'item', null);",
+            "<?php
+namespace App;
+
+function run(?string $name = null, int $data = 1, $item = null, $other = null)
+{
+}
+
+run();
+run(null, 1);
+run(null, 2, 'item');",
+        );
+    }
+
+    #[test]
+    fn drops_null_arguments_to_methods_with_a_fixed_binding() {
+        check(
+            "<?php
+class SomeClass
+{
+    public function run()
+    {
+        $this->privateOne(null);
+        self::publicOne(1, null);
+        static::privateOne(null);
+    }
+
+    private function privateOne($value = null)
+    {
+    }
+
+    public function publicOne($value, $other = null)
+    {
+    }
+}",
+            "<?php
+class SomeClass
+{
+    public function run()
+    {
+        $this->privateOne();
+        self::publicOne(1);
+        static::privateOne();
+    }
+
+    private function privateOne($value = null)
+    {
+    }
+
+    public function publicOne($value, $other = null)
+    {
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_calls_to_an_overridable_method_a_required_param_and_an_unknown_callee() {
+        let source = "<?php
+class SomeClass
+{
+    public function run($object)
+    {
+        $this->publicOne(null);
+        static::publicOne(null);
+        $this->required(null);
+        $object->privateOne(null);
+        unknown(null);
+    }
+
+    public function publicOne($value = null)
+    {
+    }
+
+    private function required(?int $value)
+    {
+    }
+
+    private function privateOne($value = null)
+    {
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_named_arguments_and_callees_counting_their_arguments() {
+        let source = "<?php
+function named(?string $someClass = null)
+{
+}
+
+function counted($a, $b = null)
+{
+    return func_num_args();
+}
+
+named(someClass: null);
+counted(1, null);";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_call_to_a_function_of_another_namespace() {
+        let source = "<?php
+namespace First {
+    function run($value = null)
+    {
+    }
+}
+
+namespace Second {
+    run(null);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn named_drops_named_null_arguments_in_any_position() {
+        check_named(
+            "<?php
+function run(string $name, ?int $id = null, $other = null)
+{
+}
+
+run(name: 'John', id: null);
+run(id: null, name: 'John');
+run('John', other: null, id: 5);",
+            "<?php
+function run(string $name, ?int $id = null, $other = null)
+{
+}
+
+run(name: 'John');
+run(name: 'John');
+run('John', id: 5);",
+        );
+    }
+
+    #[test]
+    fn named_drops_a_named_null_argument_of_a_private_method() {
+        check_named(
+            "<?php
+class Service
+{
+    public function run()
+    {
+        $this->load(item: null);
+    }
+
+    private function load($item = null)
+    {
+    }
+}",
+            "<?php
+class Service
+{
+    public function run()
+    {
+        $this->load();
+    }
+
+    private function load($item = null)
+    {
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn named_keeps_a_named_null_argument_for_a_parameter_with_another_default() {
+        let source = "<?php
+function run($id = 1)
+{
+}
+
+run(id: null);";
+        check_named(source, source);
+    }
+
+    #[test]
+    fn named_keeps_named_arguments_of_a_callee_reading_its_arguments() {
+        let source = "<?php
+function run($id = null)
+{
+    return func_get_args();
+}
+
+run(id: null);";
+        check_named(source, source);
+    }
+
+    #[test]
+    fn named_keeps_positional_null_arguments() {
+        let source = "<?php
+function run($id = null)
+{
+}
+
+run(null);";
+        check_named(source, source);
+    }
+
+    #[test]
+    fn named_keeps_a_call_unpacking_arguments() {
+        let source = "<?php
+function run($id = null, ...$rest)
+{
+}
+
+run(...$values, id: null);";
+        check_named(source, source);
+    }
+
+    #[test]
+    fn named_class_in_other_file() {
+        let collector = collector(
+            "<?php
+namespace Source;
+final class External
+{
+    public function __construct(string $name, ?int $id = null) {}
+    public static function make(?int $id = null, int $data = 1, $other = 5) {}
+}",
+        );
+        let source = "<?php\nuse Source\\External;\n$object = new External(id: null, name: 'John');\nExternal::make(id: null, other: null);";
+        let expected =
+            "<?php\nuse Source\\External;\n$object = new External(name: 'John');\nExternal::make(other: null);";
+        assert_rule(
+            &RemoveNullArgOnNullDefaultParam::named_with_collector(collector),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn class_in_other_file() {
+        let collector = collector(
+            "<?php
+namespace Source;
+final class External
+{
+    public function __construct(string $name, ?int $id = null) {}
+    public function call(?string $name = null) {}
+    public static function make(?int $id = null, int $data = 1, ?string $name = null) {}
+}
+class Open
+{
+    public function call(?string $name = null) {}
+}",
+        );
+        let source = "<?php\nuse Source\\External;\nuse Source\\Open;\nfunction run(External $external, Open $open) {\n    new External('John', null);\n    External::make(null, 1, null);\n    $external->call(null);\n    $open->call(null);\n}";
+        let expected = "<?php\nuse Source\\External;\nuse Source\\Open;\nfunction run(External $external, Open $open) {\n    new External('John');\n    External::make(null, 1);\n    $external->call();\n    $open->call(null);\n}";
+        assert_rule(
+            &RemoveNullArgOnNullDefaultParam::with_collector(collector),
+            source,
+            expected,
+        );
+    }
+}

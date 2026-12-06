@@ -105,11 +105,11 @@ struct Class {
     is_interface: bool,
     uses_traits: bool,
     ambiguous: bool,
+    is_final: bool,
     methods: HashMap<String, Method>,
     /// Declared type of each property without hooks, keyed by name without
     /// `$`, a static one prefixed with `::`.
     properties: HashMap<String, Type>,
-    is_final: bool,
     /// The names of the constants declared final here
     final_constants: HashSet<String>,
 }
@@ -545,11 +545,11 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
             _ => {}
         }
     }
-    method.params = parameters(node.params.as_deref().unwrap_or_default())?;
-    method.callable_doc = callable_doc(node);
     if let Some(body) = &node.stmt {
         method.reads_arguments = reads_arguments(body);
     }
+    method.params = parameters(node.params.as_deref().unwrap_or_default())?;
+    method.callable_doc = callable_doc(node);
     if let Some(return_type @ Node::Name(_)) = &node.return_type {
         method.returns_self = resolved_name(return_type).is_some_and(|name| normalize(name) == "self");
     }
