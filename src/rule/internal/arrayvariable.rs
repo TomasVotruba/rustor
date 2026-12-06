@@ -10,6 +10,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::walk;
 
 use super::docblock;
+use super::funccall::single_name_part;
 use super::methodreturn::{body_write_count, collect_returns, is_written};
 use super::nodeutil::{identifier_name, text};
 
@@ -20,6 +21,25 @@ pub type ArrayMethods = HashMap<String, bool>;
 
 /// Approves an assigned call returning an array of untyped items.
 pub type ArrayCall<'f> = Option<&'f dyn Fn(&Node<'_>) -> bool>;
+
+/// Built-ins that read an argument but never write it.
+const BY_VALUE_FUNCTIONS: &[&str] = &[
+    "count",
+    "sizeof",
+    "in_array",
+    "is_array",
+    "implode",
+    "array_key_exists",
+    "key_exists",
+];
+
+/// Whether a variable of a function body is assigned an array literal, and
+/// whether it is written any other way. Passing the variable to a built-in
+/// that only reads it, like count(), is no write.
+pub fn writes_reading_by_value(body: &Node<'_>, name: &str) -> (bool, bool) {
+    let writes = collect_writes_with(std::slice::from_ref(body), None, None, true);
+    (writes.array_assigned.contains(name), writes.other_write.contains(name))
+}
 
 const BUILTIN_TYPE_NAMES: &[&str] = &[
     "int", "string", "float", "bool", "array", "iterable", "callable", "object", "mixed", "void", "null", "never",
@@ -111,8 +131,27 @@ fn collect_writes(
     array_methods: Option<&ArrayMethods>,
     array_call: ArrayCall<'_>,
 ) -> WriteFacts {
+    collect_writes_with(statements, array_methods, array_call, false)
+}
+
+fn collect_writes_with(
+    statements: &[Node<'_>],
+    array_methods: Option<&ArrayMethods>,
+    array_call: ArrayCall<'_>,
+    reading_by_value: bool,
+) -> WriteFacts {
     let mut facts = WriteFacts::default();
+    let mut read_arguments: HashSet<usize> = HashSet::new();
     let mut visit = |node: &Node<'_>| match node {
+        Node::ExprFunctionCall(call) if reading_by_value => {
+            if single_name_part(call.function.as_ref())
+                .is_some_and(|part| BY_VALUE_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str()))
+            {
+                for argument in call.args.iter().flatten() {
+                    read_arguments.insert(std::ptr::from_ref(argument.attributes()) as usize);
+                }
+            }
+        }
         Node::ExprAssign(node) => {
             let Some(Node::ExprVariable(variable)) = &node.var else {
                 facts.mark_destructured(node.var.as_ref());
@@ -135,7 +174,13 @@ fn collect_writes(
                 facts.other_write.insert(name.to_string());
             }
         }
-        Node::Argument(node) => facts.mark_written(node.expr.as_ref()),
+        Node::Argument(argument) => {
+            if !(read_arguments.contains(&(std::ptr::from_ref(node.attributes()) as usize))
+                && argument.variadic_tkn.is_none())
+            {
+                facts.mark_written(argument.expr.as_ref());
+            }
+        }
         Node::ExprAssignReference(node) => {
             facts.mark_written(node.var.as_ref());
             facts.mark_written(node.expr.as_ref());
