@@ -1,7 +1,7 @@
 //! Named groups of rules, mirroring reco's sets. Rules run in the order listed.
 
 use crate::rector::Rule;
-use crate::registry::{ProjectData, phpunit_rules};
+use crate::registry::{ProjectData, phpunit_rules, return_type_rules};
 
 /// Stricter assertions, attributes over annotations.
 const PHPUNIT: &[&str] = &[
@@ -122,15 +122,38 @@ const PHPUNIT_STYLE: &[&str] = &[
     "declare-strict-types-tests",
 ];
 
+/// Void and scalar return types, where every return proves the type.
+const RETURN_TYPE: &[&str] = &[
+    "add-private-method-bool-return-type",
+    "add-private-method-int-float-return-type",
+    "add-private-method-string-return-type",
+    "add-private-method-void-return-type",
+    "add-protected-method-void-return-type",
+    "add-public-method-void-return-type",
+    "add-closure-void-return-type",
+    "add-function-void-return-type",
+    "add-public-protected-method-bool-return-type",
+    "add-public-protected-method-int-float-return-type",
+    "add-public-protected-method-string-return-type",
+    "add-method-native-bool-call-return-type",
+    "add-method-strict-string-return-type",
+    "add-method-strict-numeric-return-type",
+];
+
 pub const SETS: &[(&str, &[&str])] = &[
     ("phpunit", PHPUNIT),
     ("phpunit-upgrade", PHPUNIT_UPGRADE),
     ("phpunit-style", PHPUNIT_STYLE),
+    ("return-type", RETURN_TYPE),
 ];
 
 /// The rules of the named sets in set order, then the single rules in the given order, each rule once.
 pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) -> Result<Vec<Box<dyn Rule>>, String> {
-    let mut available: Vec<Option<Box<dyn Rule>>> = phpunit_rules(data).into_iter().map(Some).collect();
+    let mut available: Vec<Option<Box<dyn Rule>>> = phpunit_rules(data)
+        .into_iter()
+        .chain(return_type_rules(data))
+        .map(Some)
+        .collect();
     let mut rules = Vec::new();
     let mut take = |rule_name: &str, rules: &mut Vec<Box<dyn Rule>>| {
         let slot = available
@@ -167,7 +190,11 @@ mod tests {
     #[test]
     fn every_listed_rule_is_registered() {
         let data = ProjectCollector::default().finish();
-        let registered: Vec<&str> = phpunit_rules(&data).iter().map(|rule| rule.name()).collect();
+        let all: Vec<_> = phpunit_rules(&data)
+            .into_iter()
+            .chain(return_type_rules(&data))
+            .collect();
+        let registered: Vec<&str> = all.iter().map(|rule| rule.name()).collect();
         for (set_name, rule_names) in SETS {
             for rule_name in *rule_names {
                 assert!(
