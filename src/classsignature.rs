@@ -109,6 +109,7 @@ struct Class {
     interfaces: Vec<String>,
     is_interface: bool,
     is_final: bool,
+    is_readonly: bool,
     is_attribute: bool,
     uses_traits: bool,
     ambiguous: bool,
@@ -255,6 +256,13 @@ impl Collector {
             .is_some_and(|declaration| !declaration.ambiguous && declaration.is_final)
     }
 
+    /// Whether the class is declared once, as readonly.
+    pub fn is_readonly_class(&self, class_fqn: &str) -> bool {
+        self.classes
+            .get(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous && declaration.is_readonly)
+    }
+
     /// Whether the class, declared once, declares the constant itself as final.
     pub fn is_final_constant(&self, class_fqn: &str, constant_name: &str) -> bool {
         self.classes
@@ -359,6 +367,9 @@ impl Collector {
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
         declared.is_final = has_final(node.modifiers.as_deref());
+        declared.is_readonly = node.modifiers.iter().flatten().any(|modifier| {
+            matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("readonly"))
+        });
         declared.is_attribute = node.attr_groups.iter().flatten().any(|group| {
             matches!(group, Node::AttributeGroup(group) if group.attrs.iter().flatten().any(|attribute| {
                 matches!(attribute, Node::Attribute(attribute)
@@ -1512,6 +1523,15 @@ class Mixed extends Base { use Helps; }"#]);
         assert!(!collector.is_trait(r"App\Service"));
         assert!(!collector.is_trait(r"App\Twice"));
         assert!(!collector.is_trait(r"App\Missing"));
+    }
+
+    #[test]
+    fn is_readonly_class() {
+        let collector = collect(&["<?php\nnamespace App;\nreadonly abstract class Frozen {}\nclass Open {}"]);
+
+        assert!(collector.is_readonly_class(r"App\Frozen"));
+        assert!(!collector.is_readonly_class(r"App\Open"));
+        assert!(!collector.is_readonly_class(r"App\Missing"));
     }
 
     #[test]

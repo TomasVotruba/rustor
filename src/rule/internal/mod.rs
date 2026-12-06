@@ -44,6 +44,7 @@ pub mod phpunit;
 pub mod privatize;
 pub mod propertyinit;
 pub mod propertywrite;
+pub mod readonlymembers;
 pub mod returnscope;
 pub mod samefile;
 pub mod setupvartype;
