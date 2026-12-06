@@ -310,6 +310,7 @@ pub mod simplify_if_return_bool;
 pub mod simplify_in_array_values;
 pub mod simplify_quote_escape;
 pub mod simplify_tautology_ternary;
+pub mod single_in_array_to_compare;
 pub mod single_space_use_import;
 pub mod singular_switch_to_if;
 pub mod sleep_to_serialize;

@@ -237,7 +237,11 @@ macro_rules! binary_parts {
 #[allow(clippy::type_complexity)]
 fn binary_parts<'t, 'a>(
     node: &'t mut Node<'a>,
-) -> Option<(&'t mut Option<Node<'a>>, &'t mut Option<&'a Token<'a>>, &'t mut Option<Node<'a>>)> {
+) -> Option<(
+    &'t mut Option<Node<'a>>,
+    &'t mut Option<&'a Token<'a>>,
+    &'t mut Option<Node<'a>>,
+)> {
     binary_parts!(
         node,
         [
@@ -289,7 +293,11 @@ fn respace_binary<'a>(arena: &'a Arena, node: &mut Node<'a>) {
     if has_comment(Some(operator_token)) || has_comment(Some(*right_leading)) {
         return;
     }
-    *operator = Some(tokens::with_trivia(arena, operator_token, tokens::whitespace(arena, " ")));
+    *operator = Some(tokens::with_trivia(
+        arena,
+        operator_token,
+        tokens::whitespace(arena, " "),
+    ));
     *right_leading = tokens::with_trivia(arena, right_leading, tokens::whitespace(arena, " "));
     if let Some(left) = left.as_mut() {
         respace_binary(arena, left);
@@ -538,5 +546,4 @@ mod tests {
             "<?php\nfunction run($a)\n{\n    if ($a) {\n        return true;\n        // found\n    }\n    return false;\n}",
         );
     }
-
 }

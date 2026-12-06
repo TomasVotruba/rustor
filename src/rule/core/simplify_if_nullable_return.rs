@@ -331,7 +331,9 @@ mod tests {
     #[test]
     fn returns_the_nullable_call_directly() {
         check(
-            &with_finder("    public function run()\n    {\n        $item = $this->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n\n        return $item;\n    }\n}"),
+            &with_finder(
+                "    public function run()\n    {\n        $item = $this->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n\n        return $item;\n    }\n}",
+            ),
             &with_finder("    public function run()\n    {\n        return $this->find();\n    }\n}"),
         );
     }
@@ -346,7 +348,9 @@ mod tests {
 
     #[test]
     fn skips_a_different_checked_class() {
-        let source = with_finder("    public function run()\n    {\n        $item = $this->find();\n        if (! $item instanceof Other) {\n            return null;\n        }\n        return $item;\n    }\n}");
+        let source = with_finder(
+            "    public function run()\n    {\n        $item = $this->find();\n        if (! $item instanceof Other) {\n            return null;\n        }\n        return $item;\n    }\n}",
+        );
         check(&source, &source);
     }
 
@@ -358,25 +362,33 @@ mod tests {
 
     #[test]
     fn skips_a_call_on_another_object() {
-        let source = with_finder("    public function run($other)\n    {\n        $item = $other->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n        return $item;\n    }\n}");
+        let source = with_finder(
+            "    public function run($other)\n    {\n        $item = $other->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n        return $item;\n    }\n}",
+        );
         check(&source, &source);
     }
 
     #[test]
     fn skips_a_variable_used_elsewhere() {
-        let source = with_finder("    public function run()\n    {\n        global $item;\n        $item = $this->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n        return $item;\n    }\n}");
+        let source = with_finder(
+            "    public function run()\n    {\n        global $item;\n        $item = $this->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n        return $item;\n    }\n}",
+        );
         check(&source, &source);
     }
 
     #[test]
     fn skips_an_assignment_typed_by_a_docblock() {
-        let source = with_finder("    public function run()\n    {\n        /** @var Item|null $item */\n        $item = $this->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n        return $item;\n    }\n}");
+        let source = with_finder(
+            "    public function run()\n    {\n        /** @var Item|null $item */\n        $item = $this->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n        return $item;\n    }\n}",
+        );
         check(&source, &source);
     }
 
     #[test]
     fn skips_a_method_returning_by_reference() {
-        let source = with_finder("    public function &run()\n    {\n        $item = $this->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n        return $item;\n    }\n}");
+        let source = with_finder(
+            "    public function &run()\n    {\n        $item = $this->find();\n        if (! $item instanceof Item) {\n            return null;\n        }\n        return $item;\n    }\n}",
+        );
         check(&source, &source);
     }
 }
