@@ -1,5 +1,6 @@
 //! Checks and edits shared by the rules.
 
+pub mod arraycallable;
 pub mod arraydoc;
 pub mod arrayvariable;
 pub mod blankline;
