@@ -3,6 +3,7 @@
 pub mod arraycallable;
 pub mod arraydoc;
 pub mod arrayvariable;
+pub mod attributeconstructor;
 pub mod blankline;
 pub mod boolexpr;
 pub mod callarg;

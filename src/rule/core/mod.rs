@@ -147,6 +147,7 @@ pub mod else_if_to_elseif;
 pub mod empty_list;
 pub mod empty_string_to_array_for_append;
 pub mod exception_handler_param_to_throwable;
+pub mod explicit_attribute_named_args;
 pub mod explicit_nullable_param_type;
 pub mod explicit_return_null;
 pub mod filesystem_iterator_skip_dots;
