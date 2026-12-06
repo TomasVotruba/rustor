@@ -839,6 +839,52 @@ fn ancestors_known_in_file(
     found || resolvable
 }
 
+/// Counts the writes [`is_written`] looks for; a variable-variable write
+/// counts as one.
+pub fn count_writes(body: &Node<'_>, name: &str) -> usize {
+    let mut count = 0;
+    inspect(body, &mut |node| {
+        let mut mark = |target: Option<&Node<'_>>| count += write_count(target, name);
+        match node {
+            Node::ExprAssign(node) => mark(node.var.as_ref()),
+            Node::ExprAssignReference(node) => {
+                mark(node.var.as_ref());
+                mark(node.expr.as_ref());
+            }
+            Node::ExprArrayItem(node) if node.ampersand_tkn.is_some() => mark(node.val.as_ref()),
+            Node::ExprClosureUse(node) if node.ampersand_tkn.is_some() => mark(node.var.as_ref()),
+            Node::StmtForeach(node) => {
+                mark(node.key.as_ref());
+                mark(node.var.as_ref());
+            }
+            Node::StmtCatch(node) => mark(node.var.as_ref()),
+            Node::StmtGlobal(node) => node.vars.iter().flatten().for_each(|variable| mark(Some(variable))),
+            Node::StmtStaticVar(node) => mark(node.var.as_ref()),
+            Node::StmtUnset(node) => node.vars.iter().flatten().for_each(|variable| mark(Some(variable))),
+            Node::ExprPreInc(node) => mark(node.var.as_ref()),
+            Node::ExprPreDec(node) => mark(node.var.as_ref()),
+            Node::ExprPostInc(node) => mark(node.var.as_ref()),
+            Node::ExprPostDec(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseAnd(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseOr(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseXor(node) => mark(node.var.as_ref()),
+            Node::ExprAssignCoalesce(node) => mark(node.var.as_ref()),
+            Node::ExprAssignConcat(node) => mark(node.var.as_ref()),
+            Node::ExprAssignDiv(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMinus(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMod(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMul(node) => mark(node.var.as_ref()),
+            Node::ExprAssignPlus(node) => mark(node.var.as_ref()),
+            Node::ExprAssignPow(node) => mark(node.var.as_ref()),
+            Node::ExprAssignShiftLeft(node) => mark(node.var.as_ref()),
+            Node::ExprAssignShiftRight(node) => mark(node.var.as_ref()),
+            _ => {}
+        }
+        true
+    });
+    count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

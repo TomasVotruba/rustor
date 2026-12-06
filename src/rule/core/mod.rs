@@ -7,6 +7,7 @@ pub mod add_missing_property_var_tag;
 pub mod add_override_attribute_to_overridden_properties;
 pub mod add_private_method_array_literal_return_type;
 pub mod add_private_method_array_param_type;
+pub mod add_private_method_array_variable_return_type;
 pub mod add_private_method_cast_return_type;
 pub mod add_private_method_int_float_return_type;
 pub mod add_private_method_object_param_type;
