@@ -11,6 +11,7 @@ pub mod docblock;
 pub mod docclass;
 pub mod doctrineannotation;
 pub mod funccall;
+pub mod inferparam;
 pub mod literalvalue;
 pub mod localcallee;
 pub mod localobject;
