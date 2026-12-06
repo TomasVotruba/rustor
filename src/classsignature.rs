@@ -256,6 +256,43 @@ impl Collector {
         self.traits.get(&key) == Some(&1) && !self.classes.contains_key(&key)
     }
 
+    /// `(declared, known)`: whether a collected class extending the class
+    /// declares the method, matched case-insensitively. Not known when such a
+    /// class uses a trait.
+    pub fn descendant_declares_method(&self, class_fqn: &str, method_name: &str) -> (bool, bool) {
+        let ancestor = normalize(class_fqn);
+        let method_key = method_name.to_lowercase();
+        let mut declared = false;
+        for (name, declaration) in &self.classes {
+            if *name == ancestor || declaration.is_interface || !self.extends(name, &ancestor) {
+                continue;
+            }
+            if declaration.uses_traits {
+                return (false, false);
+            }
+            if declaration.methods.contains_key(&method_key) {
+                declared = true;
+            }
+        }
+        (declared, true)
+    }
+
+    /// Whether a class above the named one is the ancestor.
+    fn extends(&self, name: &str, ancestor: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut current = self.classes.get(name);
+        while let Some(declaration) = current {
+            if declaration.parent.is_empty() || !seen.insert(declaration.parent.as_str()) {
+                return false;
+            }
+            if declaration.parent == ancestor {
+                return true;
+            }
+            current = self.classes.get(&declaration.parent);
+        }
+        false
+    }
+
     /// Whether the class is the ancestor, extends it or implements it, through
     /// the collected declarations and PHP's own throwables.
     pub fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
