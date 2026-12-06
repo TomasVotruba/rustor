@@ -175,10 +175,10 @@ impl<'t, 'a> Resolver<'t, 'a> {
                         }
                     }
                     Node::Argument(argument) => {
-                        // an array literal cannot bind a by-reference parameter, so the
-                        // variables inside it keep their kind; an `&$item` in it is
-                        // caught as an array item
-                        if !matches!(argument.expr, Some(Node::ExprArray(_)))
+                        // an array literal or an interpolated string cannot bind a
+                        // by-reference parameter, so the variables inside it keep their
+                        // kind; an `&$item` in an array is caught as an array item
+                        if !matches!(argument.expr, Some(Node::ExprArray(_) | Node::ScalarEncapsed(_)))
                             && !safe_arguments.contains(&address(&**argument))
                         {
                             writes.extend(invalidate_target(argument.expr.as_ref()));
