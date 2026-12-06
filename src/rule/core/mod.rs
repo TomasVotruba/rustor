@@ -177,6 +177,7 @@ pub mod inline_array_return_assign;
 pub mod inline_constructor_default_to_property;
 pub mod inline_is_a_instance_of;
 pub mod inline_property_fetch_variable;
+pub mod is_a_with_string_with_third_argument;
 pub mod json_validate;
 pub mod list_each_to_key_current;
 pub mod list_long_to_short;
