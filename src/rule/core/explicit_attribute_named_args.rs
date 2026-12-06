@@ -1,0 +1,246 @@
+//! Names the positional arguments of an attribute after its constructor parameters:
+//! `#[Middleware(Token::class, null)]` becomes `#[Middleware(middleware: Token::class, only: null)]`. The attribute
+//! class must be declared in the scanned files. With a variadic constructor only the arguments before the variadic
+//! are named, and none when one reaches it.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use php_parser::ast::{Arena, Attribute, Identifier, IntoNode, Node, Vec as ArenaVec};
+use php_parser::token::TokenId;
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::classresolver::Registry;
+use crate::classsignature::Collector;
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::attributeconstructor;
+use crate::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_comments};
+use crate::rule::internal::tokens;
+
+/// Names positional attribute arguments.
+#[derive(Default)]
+pub struct ExplicitAttributeNamedArgs {
+    pub php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
+}
+
+impl ExplicitAttributeNamedArgs {
+    /// Also reads the project-wide signatures, which keep a variadic constructor the registry leaves out.
+    pub fn with_signatures(
+        php_version: Option<Version>,
+        class_registry: Option<Arc<Registry>>,
+        signatures: Option<Arc<Collector>>,
+    ) -> Self {
+        ExplicitAttributeNamedArgs {
+            php_version,
+            class_registry,
+            signatures,
+        }
+    }
+
+    /// The names of the constructor parameters before its variadic one, which positional arguments may be named
+    /// after.
+    fn parameters_before_variadic(&self, attribute: &Attribute<'_>) -> Option<Vec<String>> {
+        let signatures = self.signatures.as_deref()?;
+        let class_fqn = attribute.name.as_ref().and_then(resolved_name)?;
+        let constructor =
+            signatures.declared_method(class_fqn.strip_prefix('\\').unwrap_or(class_fqn), "__construct")?;
+        if constructor.reads_arguments {
+            return None;
+        }
+        let mut names = Vec::new();
+        for parameter in &constructor.params {
+            if parameter.variadic {
+                return Some(names);
+            }
+            names.push(parameter.name.clone());
+        }
+        None
+    }
+
+    /// The parameter names to name each attribute's arguments after, by attribute address.
+    fn plan(&self, root: &Node<'_>) -> HashMap<usize, Vec<String>> {
+        let mut resolver = None;
+        let mut plans = HashMap::new();
+        inspect(root, &mut |node| {
+            let Node::Attribute(attribute) = node else {
+                return true;
+            };
+            if !has_positional_argument(attribute.args.as_deref().unwrap_or_default()) {
+                return true;
+            }
+            let resolver = resolver
+                .get_or_insert_with(|| attributeconstructor::Resolver::new(root, self.class_registry.as_deref()));
+            if let Some(names) = resolver
+                .parameter_names(attribute)
+                .or_else(|| self.parameters_before_variadic(attribute))
+            {
+                plans.insert(address(node), names);
+            }
+            true
+        });
+        plans
+    }
+}
+
+impl Rule for ExplicitAttributeNamedArgs {
+    fn name(&self) -> &'static str {
+        "explicit-attribute-named-args"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
+            return;
+        }
+        let plans = self.plan(root);
+        if plans.is_empty() {
+            return;
+        }
+        inspect_mut(root, &mut |node| {
+            let Some(names) = plans.get(&address(node)) else {
+                return true;
+            };
+            if let Node::Attribute(attribute) = node
+                && let Some(arguments) = attribute.args.as_mut()
+            {
+                name_arguments(context.arena, arguments, names);
+            }
+            true
+        });
+    }
+}
+
+fn has_positional_argument(arguments: &[Node<'_>]) -> bool {
+    arguments
+        .iter()
+        .any(|argument| matches!(argument, Node::Argument(argument) if argument.name.is_none()))
+}
+
+/// Names every positional argument after the parameter at its position, leaving the attribute alone when one has no
+/// such parameter or carries a comment the name would split off.
+fn name_arguments<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<'a>>, parameter_names: &[String]) {
+    for (index, each) in arguments.iter().enumerate() {
+        let Node::Argument(argument) = each else {
+            return;
+        };
+        let Some(expr) = argument.expr.as_ref() else {
+            return;
+        };
+        if argument.variadic_tkn.is_some() {
+            return;
+        }
+        if argument.name.is_some() {
+            continue;
+        }
+        let leading = leading_token(expr);
+        if index >= parameter_names.len() || leading.is_none() || !token_comments(leading).is_empty() {
+            return;
+        }
+    }
+
+    for (index, each) in arguments.iter_mut().enumerate() {
+        let Node::Argument(argument) = each else {
+            continue;
+        };
+        if argument.name.is_some() {
+            continue;
+        }
+        let Some(expr) = argument.expr.as_mut() else {
+            continue;
+        };
+        let trivia = leading_token(expr).and_then(|token| token.free_floating);
+        let name = tokens::with_trivia(
+            arena,
+            tokens::token(arena, TokenId::T_STRING, &parameter_names[index]),
+            trivia,
+        );
+        argument.name = Some(
+            Identifier {
+                identifier_tkn: Some(name),
+                value: name.value,
+                ..Default::default()
+            }
+            .node(arena),
+        );
+        argument.colon_tkn = Some(tokens::char_token(arena, b':'));
+        set_leading_trivia(arena, expr, tokens::whitespace(arena, " "));
+    }
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::testing::with_root;
+
+    fn check(source: &str, expected: &str) {
+        let actual = with_root(source, |arena, root| {
+            let context = FileContext { arena };
+            let mut signatures = Collector::new();
+            signatures.collect(root);
+            ExplicitAttributeNamedArgs::with_signatures(None, None, Some(Arc::new(signatures))).apply(root, &context);
+            crate::testing::print(root)
+        });
+        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+    }
+
+    #[test]
+    fn names_every_positional_argument() {
+        check(
+            "<?php\nnamespace App;\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(Token::class, null, ['home'])]\nclass Controller {}",
+            "<?php\nnamespace App;\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(middleware: Token::class, only: null, except: ['home'])]\nclass Controller {}",
+        );
+    }
+
+    #[test]
+    fn names_a_positional_argument_before_a_named_one() {
+        check(
+            "<?php\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(Token::class, except: ['home'])]\nclass Controller {}",
+            "<?php\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(middleware: Token::class, except: ['home'])]\nclass Controller {}",
+        );
+    }
+
+    #[test]
+    fn keeps_multi_line_argument_layout() {
+        check(
+            "<?php\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(\n    Token::class,\n    ['export'],\n)]\nclass Controller {}",
+            "<?php\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(\n    middleware: Token::class,\n    only: ['export'],\n)]\nclass Controller {}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_attribute_of_an_unknown_class() {
+        let source = "<?php\n#[Unknown('a', 'b')]\nclass Controller {}";
+        check(source, source);
+    }
+
+    #[test]
+    fn names_the_arguments_before_a_variadic() {
+        check(
+            "<?php\n#[\\Attribute]\nclass Groups {\n    public function __construct($middleware = null, ...$groups) {}\n}\n#[Groups(Token::class)]\nclass Controller {}",
+            "<?php\n#[\\Attribute]\nclass Groups {\n    public function __construct($middleware = null, ...$groups) {}\n}\n#[Groups(middleware: Token::class)]\nclass Controller {}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_attribute_with_an_argument_reaching_the_variadic() {
+        let source = "<?php\n#[\\Attribute]\nclass Groups {\n    public function __construct($middleware = null, ...$groups) {}\n}\n#[Groups(Token::class, 'a', 'b')]\nclass Controller {}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_more_arguments_than_parameters() {
+        let source = "<?php\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(1, 2, 3, 4)]\nclass Controller {}";
+        check(source, source);
+    }
+}

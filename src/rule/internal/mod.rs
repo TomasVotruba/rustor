@@ -1,7 +1,9 @@
 //! Checks and edits shared by the rules.
 
+pub mod arraycallable;
 pub mod arraydoc;
 pub mod arrayvariable;
+pub mod attributeconstructor;
 pub mod blankline;
 pub mod boolexpr;
 pub mod callarg;
@@ -49,3 +51,4 @@ pub mod sideeffect;
 pub mod strictdeclare;
 pub mod tokens;
 pub mod variablescope;
+pub mod visibility;
