@@ -80,7 +80,10 @@ fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
             if !calls.contains(&address(node)) {
                 return None;
             }
-            Some(variable(arena, leading_token(node).and_then(|token| token.free_floating)))
+            Some(variable(
+                arena,
+                leading_token(node).and_then(|token| token.free_floating),
+            ))
         });
         index += 2;
     }
@@ -135,7 +138,11 @@ fn uses_result_variable(root: &Node<'_>) -> bool {
 }
 
 fn variable<'a>(arena: &'a Arena, leading: Trivia<'a>) -> Node<'a> {
-    let token = tokens::with_trivia(arena, tokens::token(arena, TokenId::T_VARIABLE, RESULT_VARIABLE), leading);
+    let token = tokens::with_trivia(
+        arena,
+        tokens::token(arena, TokenId::T_VARIABLE, RESULT_VARIABLE),
+        leading,
+    );
     ExprVariable {
         name: Some(
             Identifier {
@@ -198,6 +205,10 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = "<?php\nparse_str($query);\n$data = get_defined_vars();\n";
-        assert_rule(&ParseStrWithResultArgument::new(Some(Version::new(7, 1))), source, source);
+        assert_rule(
+            &ParseStrWithResultArgument::new(Some(Version::new(7, 1))),
+            source,
+            source,
+        );
     }
 }

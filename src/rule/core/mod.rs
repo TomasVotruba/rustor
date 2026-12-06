@@ -131,6 +131,7 @@ pub mod parenthesize_nested_ternary;
 pub mod parse_str_with_result_argument;
 pub mod php4_constructor_to_construct;
 pub mod pow_to_exp;
+pub mod prepared_value_to_early_return;
 pub mod reduce_multiple_default_switch;
 pub mod regex_dash_escape;
 pub mod remove_call_time_pass_by_reference;
