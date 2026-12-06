@@ -138,6 +138,7 @@ pub mod privatize_final_class_protected_properties;
 pub mod reduce_multiple_default_switch;
 pub mod reflection_export_to_string_cast;
 pub mod regex_dash_escape;
+pub mod remove_always_else;
 pub mod remove_and_true;
 pub mod remove_call_time_pass_by_reference;
 pub mod remove_class_over_scalar_tags;
