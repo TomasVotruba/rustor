@@ -118,6 +118,8 @@ struct Class {
     properties: HashMap<String, Type>,
     /// The names of the constants declared final here
     final_constants: HashSet<String>,
+    /// The names of the constants declared here
+    constants: HashSet<String>,
 }
 
 /// The declarations of every collected file.
@@ -371,7 +373,10 @@ impl Collector {
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
-                Node::StmtClassConstList(member) => record_final_constants(&mut declared, member),
+                Node::StmtClassConstList(member) => {
+                    record_final_constants(&mut declared, member);
+                    record_constants(&mut declared, member);
+                }
                 Node::StmtPropertyList(member) => record_properties(&mut declared, member),
                 Node::StmtClassMethod(member) => {
                     if let Some(mut method) = method(member) {
@@ -1339,6 +1344,45 @@ impl Collector {
                     && !declaration.methods.contains_key("__call")
             })
         })
+    }
+}
+
+/// Records the names of the constants a class declares.
+fn record_constants(declared: &mut Class, constant_list: &php_parser::ast::StmtClassConstList<'_>) {
+    for constant in constant_list.consts.iter().flatten() {
+        if let Node::StmtConstant(constant) = constant
+            && let Some(name) = identifier_name(constant.name.as_ref())
+        {
+            declared.constants.insert(name.to_string());
+        }
+    }
+}
+
+impl Collector {
+    /// Whether the class, or a parent up its chain, is proven to declare the
+    /// constant. A trait use, an interface or an unknown class proves nothing.
+    pub fn declares_class_constant(&self, class_fqn: &str, constant_name: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() {
+            if !seen.insert(name.clone()) {
+                return false;
+            }
+            let Some(declaration) = self.classes.get(&name) else {
+                return false;
+            };
+            if declaration.ambiguous || declaration.is_interface {
+                return false;
+            }
+            if declaration.constants.contains(constant_name) {
+                return true;
+            }
+            if declaration.uses_traits {
+                return false;
+            }
+            name.clone_from(&declaration.parent);
+        }
+        false
     }
 }
 

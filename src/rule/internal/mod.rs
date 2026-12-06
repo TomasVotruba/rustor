@@ -10,6 +10,7 @@ pub mod callarg;
 pub mod carboncall;
 pub mod classmember;
 pub mod classscope;
+pub mod commentwalk;
 pub mod configtype;
 pub mod dimfetchparam;
 pub mod docblock;
