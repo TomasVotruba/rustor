@@ -127,6 +127,7 @@ pub mod combined_assign;
 pub mod common_not_equal;
 pub mod compact_to_variables;
 pub mod complete_missing_if_else_bracket;
+pub mod consecutive_null_compare_returns_to_coalesce;
 pub mod consistent_implode;
 pub mod constant_to_dynamic_class_const_fetch;
 pub mod constructor_property_promotion;
