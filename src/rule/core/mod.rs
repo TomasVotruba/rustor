@@ -141,6 +141,7 @@ pub mod no_leading_import_slash;
 pub mod null_coalesce_to_coalesce_assign;
 pub mod null_debug_info_return;
 pub mod number_compare_to_max;
+pub mod one_use_per_line;
 pub mod parenthesize_nested_ternary;
 pub mod reduce_multiple_default_switch;
 pub mod regex_dash_escape;
