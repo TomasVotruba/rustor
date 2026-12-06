@@ -87,6 +87,7 @@ pub mod alternative_if_to_bracket;
 pub mod array_key_exists_ternary_to_coalesce;
 pub mod array_key_first_last;
 pub mod array_keys_to_key_first_last;
+pub mod array_merge_literals_to_array;
 pub mod array_long_to_short;
 pub mod backticks_to_shell_exec;
 pub mod break_not_in_loop_or_switch_to_return;
