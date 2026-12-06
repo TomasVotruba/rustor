@@ -1,11 +1,16 @@
 //! Writing the array type of a `@param`, `@return` or `@var` tag into a docblock, as Rector's
 //! PhpDocTypeChanger does.
 
-use php_parser::ast::Arena;
+use std::collections::HashMap;
+
+use php_parser::ast::{Arena, Node, Parameter, StmtClassMethod, StmtFunction};
 use php_parser::token::{Token, TokenId};
+use php_parser::visitor::nsresolver::resolved_name;
 
 use super::docblock::{self, TagLine};
-use super::nodeutil::text;
+use super::methodreturn;
+use super::nodeutil::{identifier_name, text};
+use super::nodewalk::{inspect, inspect_mut};
 use super::tokens;
 
 fn find_tag(comment: &str, tag_name: &str, variable: &str) -> (Option<usize>, TagLine, usize) {
@@ -181,6 +186,296 @@ fn indent_before<'a>(free_floating: &[Token<'a>], index: usize) -> Option<&'a st
     }
     let whitespace = text(previous.value);
     whitespace.rsplit_once('\n').map(|(_, indent)| indent)
+}
+
+/// A method or a named function: `class` and `method` are none for a function, `body` is none for an
+/// abstract or interface method.
+pub struct Function<'t, 'a> {
+    pub class: Option<&'t Node<'a>>,
+    pub method: Option<&'t StmtClassMethod<'a>>,
+    pub params: &'t [Node<'a>],
+    pub return_type: Option<&'t Node<'a>>,
+    pub body: Option<&'t [Node<'a>]>,
+    pub carrier: Option<&'a Token<'a>>,
+    key: usize,
+}
+
+/// Calls visit for every method and named function under root.
+pub fn each<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&Function<'t, 'a>)) {
+    inspect(root, &mut |node| {
+        match node {
+            Node::StmtFunction(function) => visit(&Function {
+                class: None,
+                method: None,
+                params: function.params.as_deref().unwrap_or_default(),
+                return_type: function.return_type.as_ref(),
+                body: Some(function.stmts.as_deref().unwrap_or_default()),
+                carrier: docblock::function_leading_token(function),
+                key: std::ptr::from_ref::<StmtFunction<'a>>(function) as usize,
+            }),
+            Node::StmtClass(class) => each_method(node, class.stmts.as_deref(), visit),
+            Node::StmtTrait(class) => each_method(node, class.stmts.as_deref(), visit),
+            Node::StmtInterface(class) => each_method(node, class.stmts.as_deref(), visit),
+            Node::StmtEnum(class) => each_method(node, class.stmts.as_deref(), visit),
+            _ => {}
+        }
+        true
+    });
+}
+
+fn each_method<'t, 'a>(
+    class: &'t Node<'a>,
+    statements: Option<&'t [Node<'a>]>,
+    visit: &mut dyn FnMut(&Function<'t, 'a>),
+) {
+    for statement in statements.unwrap_or_default() {
+        let Node::StmtClassMethod(method) = statement else {
+            continue;
+        };
+        let body = match &method.stmt {
+            Some(Node::StmtStmtList(list)) => Some(list.stmts.as_deref().unwrap_or_default()),
+            _ => None,
+        };
+        visit(&Function {
+            class: Some(class),
+            method: Some(method),
+            params: method.params.as_deref().unwrap_or_default(),
+            return_type: method.return_type.as_ref(),
+            body,
+            carrier: docblock::method_leading_token(method),
+            key: std::ptr::from_ref::<StmtClassMethod<'a>>(method) as usize,
+        });
+    }
+}
+
+/// A tag to write with [`set_tag_type`] into the docblock of a function [`each`] visited.
+pub struct TagWrite {
+    pub tag_name: &'static str,
+    pub variable: String,
+    pub type_text: String,
+}
+
+/// Collects the tag writes per function, to apply with [`write_tags`] once the walk is done.
+#[derive(Default)]
+pub struct TagWrites(HashMap<usize, std::vec::Vec<TagWrite>>);
+
+impl TagWrites {
+    pub fn add(&mut self, function: &Function<'_, '_>, tag_name: &'static str, variable: &str, type_text: String) {
+        self.0.entry(function.key).or_default().push(TagWrite {
+            tag_name,
+            variable: variable.to_string(),
+            type_text,
+        });
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Writes the collected tags into the docblocks of the functions they were collected for, in order.
+pub fn write_tags<'a>(arena: &'a Arena, root: &mut Node<'a>, writes: &TagWrites) {
+    if writes.is_empty() {
+        return;
+    }
+    inspect_mut(root, &mut |node| {
+        let (key, carrier) = match node {
+            Node::StmtFunction(function) => (
+                std::ptr::from_ref::<StmtFunction<'a>>(function) as usize,
+                docblock::function_leading_token_mut(function),
+            ),
+            Node::StmtClassMethod(method) => (
+                std::ptr::from_ref::<StmtClassMethod<'a>>(method) as usize,
+                docblock::method_leading_token_mut(method),
+            ),
+            _ => return true,
+        };
+        let (Some(tags), Some(carrier)) = (writes.0.get(&key), carrier) else {
+            return true;
+        };
+        for tag in tags {
+            set_tag_type(arena, Some(&mut *carrier), tag.tag_name, &tag.variable, &tag.type_text);
+        }
+        true
+    });
+}
+
+impl<'t, 'a> Function<'t, 'a> {
+    /// Whether the function declares no return type or `array`.
+    pub fn allows_array_return(&self) -> bool {
+        self.return_type.is_none_or(is_array_type)
+    }
+
+    /// The expression of the function's single return, when that return carries one and is the only way out
+    /// of the body.
+    pub fn only_return_expr(&self) -> Option<&'t Node<'a>> {
+        let body = self.body?;
+        if body.iter().any(methodreturn::contains_yield) {
+            return None;
+        }
+        let returns: std::vec::Vec<_> = body.iter().flat_map(methodreturn::collect_returns).collect();
+        let [only] = returns.as_slice() else {
+            return None;
+        };
+        let expr = only.expr.as_ref()?;
+        body.last().is_some_and(methodreturn::always_returns).then_some(expr)
+    }
+
+    /// The parameter named with its `$`.
+    pub fn parameter(&self, name: &str) -> Option<&'t Parameter<'a>> {
+        self.params.iter().find_map(|param| match param {
+            Node::Parameter(parameter) if variable_name(parameter.var.as_ref()) == name => Some(&**parameter),
+            _ => None,
+        })
+    }
+
+    /// Whether the body may rebind the variable, named with its `$`; see [`methodreturn::is_written`].
+    pub fn is_written(&self, name: &str) -> bool {
+        self.body
+            .unwrap_or_default()
+            .iter()
+            .any(|statement| methodreturn::is_written(statement, name))
+    }
+
+    /// The docblock type of a value as Rector prints it once constants are generalized: `string` for a string
+    /// literal, `\Foo` for `new Foo` or a parameter typed `Foo` the body never rebinds. Anything else - an
+    /// array, a call, a nullable or union parameter - is unresolved.
+    pub fn value_type(&self, expr: &Node<'_>) -> Option<String> {
+        match expr {
+            Node::ExprNew(node) => return class_name(node.class.as_ref()?),
+            Node::ExprVariable(_) => {
+                let name = variable_name(Some(expr));
+                let parameter = self.parameter(name)?;
+                let parameter_type = parameter.r#type.as_ref()?;
+                if parameter.default_value.is_some()
+                    || parameter.ampersand_tkn.is_some()
+                    || parameter.variadic_tkn.is_some()
+                {
+                    return None;
+                }
+                if self.body.is_none() || self.is_written(name) {
+                    return None;
+                }
+                if let Some(type_name) = keyword(parameter_type)
+                    && is_reserved_name(type_name)
+                {
+                    return scalar_type(type_name);
+                }
+                return class_name(parameter_type);
+            }
+            _ => {}
+        }
+        scalar_type(methodreturn::expression_type(expr)?)
+    }
+}
+
+/// Whether a declared type is plain `array`.
+pub fn is_array_type(type_node: &Node<'_>) -> bool {
+    keyword(type_node).is_some_and(|name| name.eq_ignore_ascii_case("array"))
+}
+
+/// The name of an identifier or a single-part unqualified name, the two shapes a built-in type keyword parses
+/// to.
+fn keyword<'a>(node: &Node<'a>) -> Option<&'a str> {
+    if let Some(name) = identifier_name(Some(node)) {
+        return Some(name);
+    }
+    let Node::Name(name) = node else {
+        return None;
+    };
+    match name.parts.as_deref() {
+        Some([Node::NamePart(part)]) => Some(text(part.value)),
+        _ => None,
+    }
+}
+
+/// A plain variable's name with its `$`, or "" for anything else.
+pub fn variable_name<'a>(node: Option<&Node<'a>>) -> &'a str {
+    match node {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()).unwrap_or_default(),
+        _ => "",
+    }
+}
+
+/// Like [`inspect`] over a body, staying out of nested closures, functions and classes, which run in a scope
+/// of their own.
+pub fn scoped_inspect<'t, 'a>(body: &'t [Node<'a>], visit: &mut dyn FnMut(&'t Node<'a>) -> bool) {
+    for statement in body {
+        inspect(statement, &mut |node| {
+            if matches!(
+                node,
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_)
+            ) {
+                return false;
+            }
+            visit(node)
+        });
+    }
+}
+
+/// Resolves a class reference to `\Fully\Qualified\Name`; the relative names `self`, `static` and `parent`,
+/// a built-in type and anything dynamic stay unresolved.
+pub fn class_name(node: &Node<'_>) -> Option<String> {
+    match node {
+        Node::Name(_) => {
+            if keyword(node).is_some_and(is_reserved_name) {
+                return None;
+            }
+        }
+        Node::NameFullyQualified(_) => {}
+        _ => return None,
+    }
+    let resolved = resolved_name(node).unwrap_or_default();
+    let resolved = resolved.strip_prefix('\\').unwrap_or(resolved);
+    (!resolved.is_empty()).then(|| format!("\\{resolved}"))
+}
+
+fn is_reserved_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "self"
+            | "static"
+            | "parent"
+            | "array"
+            | "callable"
+            | "iterable"
+            | "object"
+            | "mixed"
+            | "int"
+            | "float"
+            | "string"
+            | "bool"
+            | "void"
+            | "null"
+            | "never"
+            | "false"
+            | "true"
+    )
+}
+
+fn scalar_type(type_name: &str) -> Option<String> {
+    let lowered = type_name.to_ascii_lowercase();
+    matches!(lowered.as_str(), "int" | "string" | "float" | "bool").then_some(lowered)
+}
+
+/// The type of the only matching tag of the docblock on the carrier: a `@var` or `@return`, or a `@param` of
+/// the variable. "" when there is no such tag, none when the docblock is out of reach, or the tag repeats or
+/// names no type.
+pub fn tag_type(carrier: Option<&Token<'_>>, tag_name: &str, variable: &str) -> Option<String> {
+    let carrier = carrier?;
+    let Some((_, comment)) = docblock::doc_comment(Some(carrier)) else {
+        return Some(String::new());
+    };
+    let (_, tag, count) = find_tag(comment, tag_name, variable);
+    if count > 1 || (count == 1 && tag.r#type.is_empty()) {
+        return None;
+    }
+    Some(tag.r#type)
+}
+
+/// Whether a docblock type says more than a plain `array`, as Rector's UsefulArrayTagNodeAnalyzer judges it.
+pub fn is_useful_type(type_text: &str) -> bool {
+    !matches!(type_text, "" | "array" | "mixed" | "iterable" | "mixed[]")
 }
 
 #[cfg(test)]

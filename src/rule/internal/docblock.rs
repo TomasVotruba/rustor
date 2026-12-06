@@ -628,6 +628,27 @@ pub fn trait_leading_token<'a>(node: &php_parser::ast::StmtTrait<'a>) -> Option<
     first_attribute(&node.attr_groups).or(node.trait_tkn)
 }
 
+/// The lowercased members of a type, whitespace dropped, `?T` read as `T|null`, sorted and deduplicated.
+pub fn type_members(type_text: &str) -> std::vec::Vec<String> {
+    let mut stripped: String = type_text.split_whitespace().collect();
+    if let Some(bare) = stripped.strip_prefix('?') {
+        stripped = format!("{bare}|null");
+    }
+    let mut members: std::vec::Vec<String> = stripped.to_lowercase().split('|').map(str::to_string).collect();
+    members.sort();
+    members.dedup();
+    members
+}
+
+/// The token carrying a promoted parameter's docblock: its first modifier. None for an attributed
+/// parameter, whose docblock sits out of reach.
+pub fn parameter_leading_token<'a>(node: &php_parser::ast::Parameter<'a>) -> Option<&'a Token<'a>> {
+    if has_attributes(&node.attr_groups) {
+        return None;
+    }
+    first_modifier(&node.modifiers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
