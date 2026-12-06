@@ -839,6 +839,99 @@ fn ancestors_known_in_file(
     found || resolvable
 }
 
+/// Counts the writes [`is_written`] looks for; a variable-variable write counts
+/// as one, since it may write any variable.
+pub fn count_writes(body: &Node<'_>, name: &str) -> usize {
+    let mut count = 0;
+    inspect(body, &mut |node| {
+        let mut mark = |target: Option<&Node<'_>>| count += write_count(target, name);
+        match node {
+            Node::ExprAssign(node) => mark(node.var.as_ref()),
+            Node::ExprAssignReference(node) => {
+                mark(node.var.as_ref());
+                mark(node.expr.as_ref());
+            }
+            Node::ExprArrayItem(node) if node.ampersand_tkn.is_some() => mark(node.val.as_ref()),
+            Node::ExprClosureUse(node) if node.ampersand_tkn.is_some() => mark(node.var.as_ref()),
+            Node::StmtForeach(node) => {
+                mark(node.key.as_ref());
+                mark(node.var.as_ref());
+            }
+            Node::StmtCatch(node) => mark(node.var.as_ref()),
+            Node::StmtGlobal(node) => node.vars.iter().flatten().for_each(|variable| mark(Some(variable))),
+            Node::StmtStaticVar(node) => mark(node.var.as_ref()),
+            Node::StmtUnset(node) => node.vars.iter().flatten().for_each(|variable| mark(Some(variable))),
+            Node::ExprPreInc(node) => mark(node.var.as_ref()),
+            Node::ExprPreDec(node) => mark(node.var.as_ref()),
+            Node::ExprPostInc(node) => mark(node.var.as_ref()),
+            Node::ExprPostDec(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseAnd(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseOr(node) => mark(node.var.as_ref()),
+            Node::ExprAssignBitwiseXor(node) => mark(node.var.as_ref()),
+            Node::ExprAssignCoalesce(node) => mark(node.var.as_ref()),
+            Node::ExprAssignConcat(node) => mark(node.var.as_ref()),
+            Node::ExprAssignDiv(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMinus(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMod(node) => mark(node.var.as_ref()),
+            Node::ExprAssignMul(node) => mark(node.var.as_ref()),
+            Node::ExprAssignPlus(node) => mark(node.var.as_ref()),
+            Node::ExprAssignPow(node) => mark(node.var.as_ref()),
+            Node::ExprAssignShiftLeft(node) => mark(node.var.as_ref()),
+            Node::ExprAssignShiftRight(node) => mark(node.var.as_ref()),
+            _ => {}
+        }
+        true
+    });
+    count
+}
+
+/// Joins the types of every return of a method. Equal types are kept as
+/// written; different ones need PHP 8.0 union types and are flattened into one
+/// union in order of appearance - `?int` and `?string` give `int|null|string`.
+/// Only members PHP accepts side by side are joined: no mixed, void, never,
+/// iterable, object, callable or true, no bool next to false, and at most one
+/// class-like member.
+pub fn merge_types(type_names: &[String], php_version: Option<php_parser::version::Version>) -> Option<String> {
+    let first = type_names.first()?;
+    if type_names.iter().all(|type_name| type_name == first) {
+        return Some(first.clone());
+    }
+    if php_version.is_some_and(|version| version.less(&php_parser::version::Version::new(8, 0))) {
+        return None;
+    }
+
+    let mut members: Vec<&str> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut class_like_count = 0;
+    for type_name in type_names {
+        if type_name.contains(['&', '(']) {
+            return None;
+        }
+        let parts: Vec<&str> = match type_name.strip_prefix('?') {
+            Some(bare) => vec![bare, "null"],
+            None => type_name.split('|').collect(),
+        };
+        for part in parts {
+            let lowered = part.to_lowercase();
+            if seen.contains(&lowered) {
+                continue;
+            }
+            match lowered.as_str() {
+                "mixed" | "void" | "never" | "iterable" | "object" | "callable" | "true" => return None,
+                "int" | "float" | "string" | "bool" | "false" | "array" | "null" => {}
+                _ => class_like_count += 1,
+            }
+            seen.insert(lowered);
+            members.push(part);
+        }
+    }
+
+    if class_like_count > 1 || (seen.contains("bool") && seen.contains("false")) {
+        return None;
+    }
+    Some(members.join("|"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

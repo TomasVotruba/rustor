@@ -88,11 +88,16 @@ pub struct Method {
     pub by_reference_return: bool,
     pub return_type: Type,
     pub params: Vec<Parameter>,
+    /// The method's doc comment, kept only when it documents a `callable(` or
+    /// `Closure(` signature.
+    pub callable_doc: String,
 }
 
 #[derive(Debug, Default)]
 struct Class {
     parent: String,
+    /// Lowercased names implemented, or extended by an interface.
+    interfaces: Vec<String>,
     is_interface: bool,
     uses_traits: bool,
     ambiguous: bool,
@@ -208,6 +213,34 @@ impl Collector {
         self.traits.get(&key) == Some(&1) && !self.classes.contains_key(&key)
     }
 
+    /// Whether the class is the ancestor, extends it or implements it, through
+    /// the collected declarations and PHP's own throwables.
+    pub fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
+        let target = normalize(ancestor_fqn);
+        let mut seen = HashSet::new();
+        let mut pending = vec![normalize(class_fqn)];
+        while let Some(name) = pending.pop() {
+            if name == target {
+                return true;
+            }
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            if let Some(declaration) = self.classes.get(&name) {
+                if declaration.ambiguous {
+                    continue;
+                }
+                if !declaration.parent.is_empty() {
+                    pending.push(declaration.parent.clone());
+                }
+                pending.extend(declaration.interfaces.iter().cloned());
+                continue;
+            }
+            pending.extend(builtin_throwable_parent(&name).map(str::to_string));
+        }
+        false
+    }
+
     fn collect_class(&mut self, node: &StmtClass<'_>) {
         // an anonymous class has no name to look up
         let Some(name) = attributes_resolved_name(&node.attributes) else {
@@ -221,6 +254,7 @@ impl Collector {
                 None => declared.ambiguous = true,
             }
         }
+        declared.interfaces = resolved_list(node.implements.as_deref().unwrap_or_default());
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
@@ -241,6 +275,7 @@ impl Collector {
         };
         let mut declared = Class {
             is_interface: true,
+            interfaces: resolved_list(node.extends.as_deref().unwrap_or_default()),
             ..Class::default()
         };
         for statement in node.stmts.iter().flatten() {
@@ -342,6 +377,53 @@ fn builtin_method(class_name: &str, method_key: &str) -> Option<&'static Method>
     Some(&THROWABLE_CONSTRUCTOR)
 }
 
+/// The parent of a builtin throwable class or interface, lowercased.
+fn builtin_throwable_parent(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "throwable" => "stringable",
+        "exception" | "error" => "throwable",
+        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => "exception",
+        "badfunctioncallexception"
+        | "domainexception"
+        | "invalidargumentexception"
+        | "lengthexception"
+        | "outofrangeexception" => "logicexception",
+        "badmethodcallexception" => "badfunctioncallexception",
+        "outofboundsexception"
+        | "overflowexception"
+        | "rangeexception"
+        | "underflowexception"
+        | "unexpectedvalueexception" => "runtimeexception",
+        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
+            "error"
+        }
+        "argumentcounterror" => "typeerror",
+        "divisionbyzeroerror" => "arithmeticerror",
+        "parseerror" => "compileerror",
+        _ => return None,
+    })
+}
+
+/// The lowercased fully qualified names the resolver stored on the names; an
+/// unresolved one keeps a placeholder no lookup finds.
+fn resolved_list(names: &[Node<'_>]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| resolved_name(name).map_or_else(|| "\0unresolved".to_string(), normalize))
+        .collect()
+}
+
+/// The doc comment ahead of the method when it mentions a `callable(` or
+/// `Closure(` signature, else empty.
+fn callable_doc(node: &StmtClassMethod<'_>) -> String {
+    let doc = crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
+        .map_or("", |(_, comment)| comment);
+    if doc.contains("callable(") || doc.contains("Closure(") {
+        return doc.to_string();
+    }
+    String::new()
+}
+
 fn normalize(name: &str) -> String {
     name.strip_prefix('\\').unwrap_or(name).to_lowercase()
 }
@@ -368,6 +450,7 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
         }
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
+    method.callable_doc = callable_doc(node);
     Some(method)
 }
 

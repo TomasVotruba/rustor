@@ -1,5 +1,9 @@
 //! Ports of the Rector core rules.
 
+pub mod add_array_callback_closure_param_type;
+pub mod add_closure_iterable_method_call_param_type;
+pub mod add_closure_variable_call_param_type;
+pub mod add_data_provider_param_type;
 pub mod add_foreach_var_tag_variable_name;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;

@@ -183,6 +183,340 @@ fn indent_before<'a>(free_floating: &[Token<'a>], index: usize) -> Option<&'a st
     whitespace.rsplit_once('\n').map(|(_, indent)| indent)
 }
 
+/// Which shape a [`Type`] has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Mixed,
+    /// The item type of an empty array.
+    Never,
+    /// A builtin named by `name`: string, int, float, bool, null, true or false.
+    Scalar,
+    /// An instance of the class `name`, fully qualified without a leading separator.
+    Object,
+    /// The class-string of the class `name`.
+    ClassString,
+    /// Maps `key` (none for mixed) to `item` (none for mixed).
+    Array,
+    /// A `list<item>` read from a docblock.
+    List,
+    Union,
+}
+
+/// The static type of an array or of what it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Type {
+    pub kind: Kind,
+    pub name: String,
+    pub key: Option<Box<Type>>,
+    pub item: Option<Box<Type>>,
+    pub members: Vec<Type>,
+}
+
+impl Type {
+    fn of_kind(kind: Kind) -> Type {
+        Type {
+            kind,
+            name: String::new(),
+            key: None,
+            item: None,
+            members: Vec::new(),
+        }
+    }
+
+    fn scalar(name: &str) -> Type {
+        Type {
+            name: name.to_string(),
+            ..Type::of_kind(Kind::Scalar)
+        }
+    }
+
+    fn array_of(key: Option<Type>, item: Option<Type>) -> Type {
+        Type {
+            key: key.map(Box::new),
+            item: item.map(Box::new),
+            ..Type::of_kind(Kind::Array)
+        }
+    }
+
+    /// Reads a `list<T>` as the array of T under an int key it is.
+    pub fn as_array(&self) -> Type {
+        if self.kind == Kind::List {
+            return Type::array_of(Some(Type::scalar("int")), self.item.as_deref().cloned());
+        }
+        self.clone()
+    }
+}
+
+fn is_mixed_type(typ: Option<&Type>) -> bool {
+    typ.is_none_or(|typ| typ.kind == Kind::Mixed)
+}
+
+/// PHPStan's type-only description, which orders union members.
+fn describe(typ: &Type) -> String {
+    match typ.kind {
+        Kind::Scalar | Kind::Object => typ.name.clone(),
+        Kind::ClassString => format!("class-string<{}>", typ.name),
+        Kind::Array => "array".to_string(),
+        Kind::List => "list".to_string(),
+        Kind::Never => "never".to_string(),
+        _ => "mixed".to_string(),
+    }
+}
+
+/// Joins types as PHPStan's TypeCombinator does for the shapes modelled here:
+/// duplicates collapse, mixed swallows everything, true and false make bool,
+/// string swallows a class-string, and arrays merge into one array of the
+/// joined keys and items.
+pub fn union(types: Vec<Type>) -> Type {
+    let mut flat = Vec::new();
+    for typ in types {
+        if typ.kind == Kind::Union {
+            flat.extend(typ.members);
+        } else {
+            flat.push(typ);
+        }
+    }
+
+    let mut arrays = Vec::new();
+    let mut members: Vec<Type> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let (mut has_string, mut has_true, mut has_false) = (false, false, false);
+    for typ in flat {
+        match typ.kind {
+            Kind::Mixed => return Type::of_kind(Kind::Mixed),
+            Kind::Never => continue,
+            Kind::Array | Kind::List => {
+                arrays.push(typ);
+                continue;
+            }
+            _ => {}
+        }
+        if !seen.insert(describe(&typ)) {
+            continue;
+        }
+        if typ.kind == Kind::Scalar {
+            has_string |= typ.name == "string";
+            has_true |= typ.name == "true";
+            has_false |= typ.name == "false";
+        }
+        members.push(typ);
+    }
+
+    let is_constant_boolean = |typ: &Type| typ.kind == Kind::Scalar && (typ.name == "true" || typ.name == "false");
+    members.retain(|typ| {
+        !(has_string && typ.kind == Kind::ClassString) && !(has_true && has_false && is_constant_boolean(typ))
+    });
+    if has_true && has_false && !seen.contains("bool") {
+        members.push(Type::scalar("bool"));
+    }
+    if seen.contains("bool") {
+        members.retain(|typ| !is_constant_boolean(typ));
+    }
+
+    if let Some(merged) = merge_arrays(arrays) {
+        members.push(merged);
+    }
+
+    match members.len() {
+        0 => Type::of_kind(Kind::Never),
+        1 => members.remove(0),
+        _ => Type {
+            members,
+            ..Type::of_kind(Kind::Union)
+        },
+    }
+}
+
+/// Joins arrays into one; a lone list stays a list.
+fn merge_arrays(mut arrays: Vec<Type>) -> Option<Type> {
+    match arrays.len() {
+        0 => return None,
+        1 => return arrays.pop(),
+        _ => {}
+    }
+    let mut keys = Vec::new();
+    let mut items = Vec::new();
+    let mut mixed_key = false;
+    for array in arrays {
+        items.push(array.item.map_or_else(|| Type::of_kind(Kind::Mixed), |item| *item));
+        let key = if array.kind == Kind::List {
+            Some(Type::scalar("int"))
+        } else {
+            array.key.map(|key| *key)
+        };
+        if is_mixed_type(key.as_ref()) {
+            mixed_key = true;
+        }
+        keys.extend(key);
+    }
+    let key = (!mixed_key).then(|| union(keys));
+    Some(Type::array_of(key, Some(union(items))))
+}
+
+/// Splits a docblock type into its tokens: names, `[]`, punctuation and any
+/// other single character, whitespace dropped.
+fn doc_tokens(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(end) = doc_name_end(bytes, index) {
+            tokens.push(&text[index..end]);
+            index = end;
+            continue;
+        }
+        if bytes[index..].starts_with(b"[]") {
+            tokens.push("[]");
+            index += 2;
+            continue;
+        }
+        if bytes[index].is_ascii_whitespace() {
+            index += 1;
+            continue;
+        }
+        let width = text[index..].chars().next().map_or(1, char::len_utf8);
+        tokens.push(&text[index..index + width]);
+        index += width;
+    }
+    tokens
+}
+
+fn is_name_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_'
+}
+
+fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// The end of a `\?Name(\Name)*` starting at index.
+fn doc_name_end(bytes: &[u8], index: usize) -> Option<usize> {
+    let mut position = index;
+    if bytes.get(position) == Some(&b'\\') {
+        position += 1;
+    }
+    if !bytes.get(position).copied().is_some_and(is_name_start) {
+        return None;
+    }
+    loop {
+        while bytes.get(position).copied().is_some_and(is_name_byte) {
+            position += 1;
+        }
+        if bytes.get(position) == Some(&b'\\') && bytes.get(position + 1).copied().is_some_and(is_name_start) {
+            position += 1;
+            continue;
+        }
+        return Some(position);
+    }
+}
+
+fn is_doc_name(token: &str) -> bool {
+    !token.is_empty() && doc_name_end(token.as_bytes(), 0) == Some(token.len())
+}
+
+/// Reads a docblock type made of builtins, classes, `T[]`, `array<V>`,
+/// `array<K, V>`, `list<V>` and unions of those, resolving class names against
+/// the file's imports. Anything else - shapes, nullable `?T`, pseudo types like
+/// `non-empty-array` - gives none.
+pub fn parse_doc(text: &str, imports: Option<&super::docclass::Imports>) -> Option<Type> {
+    let mut parser = DocParser {
+        tokens: doc_tokens(text),
+        position: 0,
+        imports,
+    };
+    let typ = parser.union()?;
+    (parser.position == parser.tokens.len()).then_some(typ)
+}
+
+struct DocParser<'s, 'i> {
+    tokens: Vec<&'s str>,
+    position: usize,
+    imports: Option<&'i super::docclass::Imports>,
+}
+
+impl DocParser<'_, '_> {
+    fn peek(&self) -> &str {
+        self.tokens.get(self.position).copied().unwrap_or_default()
+    }
+
+    fn union(&mut self) -> Option<Type> {
+        let mut members = vec![self.member()?];
+        while self.peek() == "|" {
+            self.position += 1;
+            members.push(self.member()?);
+        }
+        if members.len() == 1 {
+            return members.pop();
+        }
+        Some(union(members))
+    }
+
+    fn member(&mut self) -> Option<Type> {
+        let mut typ = self.atom()?;
+        while self.peek() == "[]" {
+            self.position += 1;
+            typ = Type::array_of(None, Some(typ));
+        }
+        Some(typ)
+    }
+
+    fn atom(&mut self) -> Option<Type> {
+        let name = self.peek().to_string();
+        if !is_doc_name(&name) {
+            return None;
+        }
+        self.position += 1;
+
+        if self.peek() == "<" {
+            self.position += 1;
+            let mut arguments = vec![self.union()?];
+            while self.peek() == "," {
+                self.position += 1;
+                arguments.push(self.union()?);
+            }
+            if self.peek() != ">" {
+                return None;
+            }
+            self.position += 1;
+            let mut arguments = arguments.into_iter();
+            return match (name.as_str(), arguments.len()) {
+                ("array", 1) => Some(Type::array_of(None, arguments.next())),
+                ("array", 2) => {
+                    let key = arguments.next();
+                    Some(Type::array_of(key, arguments.next()))
+                }
+                ("list", 1) => Some(Type {
+                    item: arguments.next().map(Box::new),
+                    ..Type::of_kind(Kind::List)
+                }),
+                _ => None,
+            };
+        }
+
+        match name.as_str() {
+            "string" | "int" | "float" | "bool" | "null" | "true" | "false" => return Some(Type::scalar(&name)),
+            "mixed" => return Some(Type::of_kind(Kind::Mixed)),
+            "array" => return Some(Type::array_of(None, None)),
+            _ => {}
+        }
+        // a lowercase word is a pseudo type, not a class
+        if name.to_lowercase() == name && !name.contains('\\') {
+            return None;
+        }
+        if ["self", "static", "parent"]
+            .iter()
+            .any(|keyword| name.eq_ignore_ascii_case(keyword))
+        {
+            return None;
+        }
+        let class_name = self.imports?.resolve(&name)?;
+        Some(Type {
+            name: class_name,
+            ..Type::of_kind(Kind::Object)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use php_parser::ast::Node;
