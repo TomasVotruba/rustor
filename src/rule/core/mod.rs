@@ -109,6 +109,8 @@ pub mod filesystem_iterator_skip_dots;
 pub mod final_private_to_private;
 pub mod finalize_test_case_class;
 pub mod flip_negated_ternary_instanceof;
+pub mod get_called_class_to_self_class;
+pub mod get_called_class_to_static_class;
 pub mod get_headers_argument_format;
 pub mod getter_call_to_property_fetch;
 pub mod hebrevc_to_nl2br_hebrev;

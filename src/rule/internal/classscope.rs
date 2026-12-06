@@ -188,3 +188,31 @@ pub fn keyword<'a>(arena: &'a Arena, keyword: &str, trivia: Trivia<'a>) -> Node<
     }
     .node(arena)
 }
+
+/// Whether nothing can extend a class: one declared final, or an anonymous
+/// class.
+pub fn is_final_or_anonymous(class: &StmtClass<'_>) -> bool {
+    class.name.is_none() || has_final_modifier(class)
+}
+
+/// Builds `self::class` or `static::class`, taking over the leading trivia of
+/// the node it replaces.
+pub fn class_const_fetch<'a>(arena: &'a Arena, keyword_name: &str, replaced: &Node<'a>) -> Node<'a> {
+    let trivia = php_parser::visitor::leading::leading_token(replaced).and_then(|leading| leading.free_floating);
+    php_parser::ast::ExprClassConstFetch {
+        class: Some(keyword(arena, keyword_name, trivia)),
+        double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+        r#const: Some(identifier(arena, TokenId::T_CLASS, "class")),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Whether a token has a comment among its trivia.
+pub fn carries_comment(carrier: Option<&php_parser::token::Token<'_>>) -> bool {
+    carrier
+        .and_then(|carrier| carrier.free_floating)
+        .unwrap_or_default()
+        .iter()
+        .any(|trivia| trivia.id != TokenId::T_WHITESPACE)
+}
