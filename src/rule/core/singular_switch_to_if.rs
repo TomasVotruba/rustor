@@ -33,7 +33,10 @@ impl Rule for SingularSwitchToIf {
         }
         let arena = context.arena;
         nodewalk::rewrite_statements(root, &mut |statements| {
-            if !statements.iter().any(|statement| plans.contains_key(&address(statement))) {
+            if !statements
+                .iter()
+                .any(|statement| plans.contains_key(&address(statement)))
+            {
                 return;
             }
             let all = std::mem::replace(statements, ArenaVec::new_in(arena));
@@ -197,7 +200,11 @@ fn build_if<'a>(
     } else {
         ExprBinaryEqual {
             left: subject,
-            op_tkn: Some(tokens::with_trivia(arena, tokens::token(arena, TokenId::T_IS_EQUAL, "=="), space())),
+            op_tkn: Some(tokens::with_trivia(
+                arena,
+                tokens::token(arena, TokenId::T_IS_EQUAL, "=="),
+                space(),
+            )),
             right: Some(case_value),
             ..Default::default()
         }
@@ -550,5 +557,4 @@ function run($value)
             "<?php\nswitch ($a) {\n    // the only one\n    case 1:\n        echo 1;\n}",
         );
     }
-
 }

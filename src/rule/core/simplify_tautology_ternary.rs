@@ -95,7 +95,10 @@ fn matches_branches(left: &Node<'_>, right: &Node<'_>, if_true: &Node<'_>, if_fa
 /// any of its items may hold one.
 fn may_hold_float(expr: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
     if let Node::ExprBrackets(brackets) = expr {
-        return brackets.expr.as_ref().is_none_or(|inner| may_hold_float(inner, resolver));
+        return brackets
+            .expr
+            .as_ref()
+            .is_none_or(|inner| may_hold_float(inner, resolver));
     }
     if funccall::is_constant(expr, "null") {
         return false;

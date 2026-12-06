@@ -9,8 +9,8 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::nodeutil::identifier_name;
-use crate::rule::internal::tokens::{self, Trivia};
 use crate::rule::internal::nodewalk;
+use crate::rule::internal::tokens::{self, Trivia};
 
 /// The native classes, lowercased, constructed as
 /// `($message = "", $code = 0, $previous = null)`.
@@ -150,14 +150,20 @@ fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>
         changed = true;
     }
 
-    let second_is_previous = matches!(arguments.get(1), Some(Node::Argument(second)) if argument_name(second) == "previous");
+    let second_is_previous =
+        matches!(arguments.get(1), Some(Node::Argument(second)) if argument_name(second) == "previous");
     if second_is_previous {
         // previous is already passed, code is omitted on purpose
         if !changed {
             return;
         }
     } else if !has_named_argument(arguments, "previous") {
-        arguments.push(new_argument(arena, variable(arena, caught, true), "previous", use_named));
+        arguments.push(new_argument(
+            arena,
+            variable(arena, caught, true),
+            "previous",
+            use_named,
+        ));
     } else if !changed {
         return;
     }
@@ -372,5 +378,4 @@ mod tests {
             "<?php\ntry {\n} catch (\\Throwable) {\n    throw new \\RuntimeException('ups');\n}",
         );
     }
-
 }

@@ -28,7 +28,10 @@ impl Rule for WhileEachToForeach {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(7, 2))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 2)))
+        {
             return;
         }
         nodewalk::replace(root, &mut |node| as_foreach(context.arena, node));
@@ -85,7 +88,11 @@ fn as_foreach<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
         )),
         open_parenthesis_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b'('), spaced())),
         expr: Some(iterated),
-        as_tkn: Some(tokens::with_trivia(arena, tokens::token(arena, TokenId::T_AS, "as"), spaced())),
+        as_tkn: Some(tokens::with_trivia(
+            arena,
+            tokens::token(arena, TokenId::T_AS, "as"),
+            spaced(),
+        )),
         var: Some(value_var),
         close_parenthesis_tkn: while_statement.close_parenthesis_tkn,
         stmt: while_statement.stmt.take(),
@@ -347,6 +354,10 @@ foreach ($items as $key => $value) {
     #[test]
     fn skips_old_version() {
         let source = "<?php while (list($key, $value) = each($items)) {\n}";
-        assert_rule(&WhileEachToForeach::with_version(Some(Version::new(7, 1))), source, source);
+        assert_rule(
+            &WhileEachToForeach::with_version(Some(Version::new(7, 1))),
+            source,
+            source,
+        );
     }
 }

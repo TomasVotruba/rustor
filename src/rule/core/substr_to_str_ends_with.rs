@@ -33,7 +33,10 @@ impl Rule for SubstrToStrEndsWith {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
             return;
         }
         nodewalk::replace(root, &mut |node| as_str_ends_with(context.arena, node));

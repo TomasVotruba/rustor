@@ -33,7 +33,10 @@ impl Rule for Utf8DecodeEncodeToMbConvertEncoding {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 2))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 2)))
+        {
             return;
         }
         let arena = context.arena;
@@ -79,7 +82,9 @@ impl Rule for Utf8DecodeEncodeToMbConvertEncoding {
 /// Rejects a call with a trailing comma, where the appended arguments would land
 /// after the comma, or a comment before the closing parenthesis.
 fn rewritable(call: &ExprFunctionCall<'_>) -> bool {
-    call.separator_tkns.as_ref().is_none_or(|separators| separators.is_empty())
+    call.separator_tkns
+        .as_ref()
+        .is_none_or(|separators| separators.is_empty())
         && nodewalk::token_comments(call.close_parenthesis_tkn).is_empty()
 }
 
@@ -151,12 +156,18 @@ mod tests {
 
     #[test]
     fn leaves_a_named_argument_call_untouched() {
-        assert(r"<?php utf8_decode(string: $text);", r"<?php utf8_decode(string: $text);");
+        assert(
+            r"<?php utf8_decode(string: $text);",
+            r"<?php utf8_decode(string: $text);",
+        );
     }
 
     #[test]
     fn leaves_a_spread_argument_call_untouched() {
-        assert(r"<?php utf8_decode(...$arguments);", r"<?php utf8_decode(...$arguments);");
+        assert(
+            r"<?php utf8_decode(...$arguments);",
+            r"<?php utf8_decode(...$arguments);",
+        );
     }
 
     #[test]
@@ -166,7 +177,10 @@ mod tests {
 
     #[test]
     fn leaves_a_call_commented_before_its_closing_parenthesis_untouched() {
-        assert(r"<?php utf8_decode($text /* raw */);", r"<?php utf8_decode($text /* raw */);");
+        assert(
+            r"<?php utf8_decode($text /* raw */);",
+            r"<?php utf8_decode($text /* raw */);",
+        );
     }
 
     #[test]

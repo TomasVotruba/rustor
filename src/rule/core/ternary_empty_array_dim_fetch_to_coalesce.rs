@@ -33,7 +33,10 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(7, 0))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 0)))
+        {
             return;
         }
         let ternaries = coalescible_ternaries(root);
@@ -191,7 +194,10 @@ fn array_property_names(class: &StmtClass<'_>) -> Option<HashSet<String>> {
                     "__construct" => {
                         for parameter in member.params.iter().flatten() {
                             if let Node::Parameter(parameter) = parameter
-                                && parameter.modifiers.as_ref().is_some_and(|modifiers| !modifiers.is_empty())
+                                && parameter
+                                    .modifiers
+                                    .as_ref()
+                                    .is_some_and(|modifiers| !modifiers.is_empty())
                                 && parameter.hooks.is_none()
                                 && parameter.r#type.as_ref().is_some_and(is_array_type)
                             {
@@ -308,5 +314,4 @@ mod tests {
             "<?php\nclass Foo { private array $items = []; public function run() { return function () { return !empty($this->items) ? $this->items[0] : 1; }; } }",
         );
     }
-
 }

@@ -34,7 +34,10 @@ impl Rule for SimplifyEmptyArrayCheck {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
         // PHP 5.4 introduced the short `[]` array the rewrite compares against
-        if self.php_version.is_some_and(|version| version.less(&Version::new(5, 4))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(5, 4)))
+        {
             return;
         }
         nodewalk::replace(root, &mut |node| simplify(context.arena, node));

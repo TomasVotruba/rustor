@@ -201,7 +201,9 @@ class ChildStaticClass extends SomeOldStaticClass {}
 
     #[test]
     fn skips_another_class() {
-        skip(r"<?php namespace Fixture; class SomeClass { public function someMethod() { \Source\Other::render('template'); } }");
+        skip(
+            r"<?php namespace Fixture; class SomeClass { public function someMethod() { \Source\Other::render('template'); } }",
+        );
     }
 
     #[test]
@@ -227,7 +229,8 @@ class ChildStaticClass extends SomeOldStaticClass {}
     #[test]
     fn unknown_value_object() {
         let mut rule = StaticCallToFuncCall::new();
-        let configuration = r#"[{"@class": "Rector\\Transform\\ValueObject\\Unknown", "class": "A", "method": "a", "function": "b"}]"#;
+        let configuration =
+            r#"[{"@class": "Rector\\Transform\\ValueObject\\Unknown", "class": "A", "method": "a", "function": "b"}]"#;
         assert!(rule.configure(configuration).is_err());
     }
 }

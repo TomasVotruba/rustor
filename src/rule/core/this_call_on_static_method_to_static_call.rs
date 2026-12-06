@@ -41,7 +41,10 @@ impl Rule for ThisCallOnStaticMethodToStaticCall {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(7, 0))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 0)))
+        {
             return;
         }
         let arena = context.arena;
@@ -257,7 +260,8 @@ mod tests {
 
     #[test]
     fn skips_old_version() {
-        let source = r"<?php class Foo { public function run() { return $this->name(); } public static function name() {} }";
+        let source =
+            r"<?php class Foo { public function run() { return $this->name(); } public static function name() {} }";
         assert_rule(
             &ThisCallOnStaticMethodToStaticCall::with_version(Some(Version::new(5, 6))),
             source,

@@ -1,9 +1,9 @@
-//! Unwraps an `if` whose every branch - the `if`, each `elseif` and the `else`
-//! - runs the same statements. The statements of the `if` branch take the
-//! place of the whole statement, one indentation level up. The conditions must
-//! be free of side effects to be dropped. Only brace-delimited blocks are
-//! touched, and an `if` carrying comments outside its branches, or branches
-//! that differ only in their comments, is left alone.
+//! Unwraps an `if` whose every branch, the `if`, each `elseif` and the `else`,
+//! runs the same statements. The statements of the `if` branch take the place
+//! of the whole statement, one indentation level up. The conditions must be
+//! free of side effects to be dropped. Only brace-delimited blocks are touched,
+//! and an `if` carrying comments outside its branches, or branches that differ
+//! only in their comments, is left alone.
 
 use std::collections::HashSet;
 
@@ -84,7 +84,9 @@ fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) {
         changed = true;
     }
     if changed && !emptied.is_empty() {
-        nodewalk::remove_statements(arena, statements, &mut |statement| emptied.contains(&address(statement)));
+        nodewalk::remove_statements(arena, statements, &mut |statement| {
+            emptied.contains(&address(statement))
+        });
     }
 }
 
@@ -154,7 +156,11 @@ fn unwrappable(statements: &[Node<'_>]) -> bool {
     !statements.iter().any(|statement| {
         matches!(
             statement,
-            Node::StmtFunction(_) | Node::StmtClass(_) | Node::StmtInterface(_) | Node::StmtTrait(_) | Node::StmtEnum(_)
+            Node::StmtFunction(_)
+                | Node::StmtClass(_)
+                | Node::StmtInterface(_)
+                | Node::StmtTrait(_)
+                | Node::StmtEnum(_)
         )
     })
 }
@@ -192,9 +198,8 @@ fn dedent<'a>(arena: &'a Arena, statement: &mut Node<'a>, from: &[u8], replaceme
         let mut changed = false;
         let mut rewritten = Vec::with_capacity(trivia.len());
         for item in trivia {
-            let dedentable = item.id == TokenId::T_WHITESPACE
-                || item.id == TokenId::T_COMMENT
-                || item.id == TokenId::T_DOC_COMMENT;
+            let dedentable =
+                item.id == TokenId::T_WHITESPACE || item.id == TokenId::T_COMMENT || item.id == TokenId::T_DOC_COMMENT;
             let text = item.bytes();
             if dedentable && contains(text, from) {
                 changed = true;
@@ -532,5 +537,4 @@ if ($value) {
 }",
         );
     }
-
 }

@@ -40,7 +40,10 @@ impl Rule for TernaryToBooleanAnd {
                 return None;
             }
             if !nodewalk::token_comments(ternary.colon_tkn).is_empty()
-                || ternary.if_false.as_ref().is_some_and(|expr| !nodewalk::comment_text(expr).is_empty())
+                || ternary
+                    .if_false
+                    .as_ref()
+                    .is_some_and(|expr| !nodewalk::comment_text(expr).is_empty())
             {
                 return None;
             }
@@ -70,7 +73,10 @@ fn bool_ternaries(root: &Node<'_>) -> HashSet<usize> {
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprTernary(ternary) = node
             && ternary.question_tkn.is_some()
-            && ternary.if_true.as_ref().is_some_and(|if_true| resolver.kind(if_true) == Kind::Bool)
+            && ternary
+                .if_true
+                .as_ref()
+                .is_some_and(|if_true| resolver.kind(if_true) == Kind::Bool)
         {
             found.insert(address(node));
         }

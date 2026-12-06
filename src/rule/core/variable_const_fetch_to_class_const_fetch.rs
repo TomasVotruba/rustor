@@ -12,8 +12,8 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use crate::classsignature::Collector;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
-use crate::rule::internal::objecttype::{self, Resolver, Scope};
 use crate::rule::internal::nodewalk;
+use crate::rule::internal::objecttype::{self, Resolver, Scope};
 
 /// Replaces a constant fetch on a typed variable with one on its class.
 #[derive(Default)]
@@ -310,5 +310,4 @@ mod tests {
             "<?php\nfunction run(\\App\\Open $object) {\n    return $object::NAME;\n}",
         );
     }
-
 }

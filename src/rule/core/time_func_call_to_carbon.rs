@@ -57,7 +57,11 @@ fn arrow_function<'a>(arena: &'a Arena, trivia: Trivia<'a>) -> Node<'a> {
         expr: Some(
             ExprArrowFunction {
                 static_tkn: Some(tokens::token(arena, TokenId::T_STATIC, "static")),
-                fn_tkn: Some(tokens::with_trivia(arena, tokens::token(arena, TokenId::T_FN, "fn"), space())),
+                fn_tkn: Some(tokens::with_trivia(
+                    arena,
+                    tokens::token(arena, TokenId::T_FN, "fn"),
+                    space(),
+                )),
                 open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
                 close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
                 double_arrow_tkn: Some(tokens::with_trivia(

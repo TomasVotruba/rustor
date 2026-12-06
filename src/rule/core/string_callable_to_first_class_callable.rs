@@ -81,7 +81,10 @@ impl Rule for StringCallableToFirstClassCallable {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 1))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 1)))
+        {
             return;
         }
         let Node::Root(root) = root else {
@@ -348,8 +351,8 @@ fn callable_name_node<'a>(arena: &'a Arena, name: &str, fully_qualified: bool, l
     let mut parts = ArenaVec::new_in(arena);
     for (index, segment) in name.split('\\').enumerate() {
         let value: &'a str = arena.alloc_str(segment);
-        let string_tkn = (index == 0)
-            .then(|| tokens::with_trivia(arena, tokens::token(arena, TokenId::T_STRING, segment), leading));
+        let string_tkn =
+            (index == 0).then(|| tokens::with_trivia(arena, tokens::token(arena, TokenId::T_STRING, segment), leading));
         parts.push(
             NamePart {
                 string_tkn,

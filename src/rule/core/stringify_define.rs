@@ -59,7 +59,10 @@ impl Rule for StringifyDefine {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(7, 2))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 2)))
+        {
             return;
         }
         let string_constants = file_string_constants(root);
@@ -206,7 +209,10 @@ fn file_string_constants(root: &Node<'_>) -> HashSet<String> {
 }
 
 fn is_string_literal(expr: &Node<'_>) -> bool {
-    matches!(expr, Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_))
+    matches!(
+        expr,
+        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_)
+    )
 }
 
 #[cfg(test)]
@@ -246,10 +252,7 @@ mod tests {
 
     #[test]
     fn quotes_an_unguarded_define() {
-        assert(
-            r"<?php define(FOO, 1);",
-            r"<?php define('FOO', 1);",
-        );
+        assert(r"<?php define(FOO, 1);", r"<?php define('FOO', 1);");
     }
 
     #[test]
@@ -270,10 +273,7 @@ mod tests {
 
     #[test]
     fn keeps_a_built_in_string_constant() {
-        assert(
-            r"<?php define(PHP_EOL, 1);",
-            r"<?php define(PHP_EOL, 1);",
-        );
+        assert(r"<?php define(PHP_EOL, 1);", r"<?php define(PHP_EOL, 1);");
     }
 
     #[test]

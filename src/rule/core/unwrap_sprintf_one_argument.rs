@@ -84,7 +84,10 @@ mod tests {
 
     #[test]
     fn keeps_a_spread_argument() {
-        assert("<?php\necho sprintf(...$arguments);", "<?php\necho sprintf(...$arguments);");
+        assert(
+            "<?php\necho sprintf(...$arguments);",
+            "<?php\necho sprintf(...$arguments);",
+        );
     }
 
     #[test]

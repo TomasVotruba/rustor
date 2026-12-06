@@ -30,7 +30,10 @@ impl Rule for SleepToSerialize {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 5))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 5)))
+        {
             return;
         }
         let arena = context.arena;
@@ -100,7 +103,9 @@ fn convert<'a>(arena: &'a Arena, sleep: &mut StmtClassMethod<'a>) {
 /// The non-empty returned arrays, by address, when every return of the body is
 /// an array of property names and at least one is non-empty.
 fn property_name_arrays(body: &Node<'_>) -> Option<HashSet<usize>> {
-    if !matches!(body, Node::StmtStmtList(_)) || methodreturn::contains_yield(body) || !methodreturn::always_returns(body)
+    if !matches!(body, Node::StmtStmtList(_))
+        || methodreturn::contains_yield(body)
+        || !methodreturn::always_returns(body)
     {
         return None;
     }
@@ -259,6 +264,10 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = "<?php\nclass User {\n    public function __sleep() {\n        return ['id'];\n    }\n}\n";
-        assert_rule(&SleepToSerialize::with_version(Some(Version::new(8, 4))), source, source);
+        assert_rule(
+            &SleepToSerialize::with_version(Some(Version::new(8, 4))),
+            source,
+            source,
+        );
     }
 }

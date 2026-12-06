@@ -181,7 +181,11 @@ pub fn negated<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
 /// it when the call had one.
 pub fn append_true<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) {
     let mut parts = ArenaVec::new_in(arena);
-    parts.push(super::nodeutil::name_part(arena, "true", tokens::whitespace(arena, " ")));
+    parts.push(super::nodeutil::name_part(
+        arena,
+        "true",
+        tokens::whitespace(arena, " "),
+    ));
     let constant = php_parser::ast::ExprConstFetch {
         r#const: Some(
             Name {

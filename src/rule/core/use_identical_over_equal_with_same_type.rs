@@ -155,7 +155,10 @@ fn parses_as_float(text: &str) -> bool {
     if let Some(hex) = lower.strip_prefix("0x") {
         return parses_as_hex_float(hex);
     }
-    if !unsigned.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-')) {
+    if !unsigned
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'))
+    {
         return false;
     }
     trimmed.parse::<f64>().is_ok_and(f64::is_finite)
@@ -295,5 +298,4 @@ mod tests {
             "<?php\nfunction run(int $first, float $second) {\n    return $first == $second;\n}",
         );
     }
-
 }

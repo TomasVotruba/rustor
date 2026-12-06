@@ -52,7 +52,10 @@ impl Rule for StringsAssertNaked {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(7, 2))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 2)))
+        {
             return;
         }
         let arena = context.arena;
@@ -184,6 +187,10 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = "<?php\nassert('true === true');\n";
-        assert_rule(&StringsAssertNaked::with_version(Some(Version::new(7, 1))), source, source);
+        assert_rule(
+            &StringsAssertNaked::with_version(Some(Version::new(7, 1))),
+            source,
+            source,
+        );
     }
 }

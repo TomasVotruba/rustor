@@ -44,7 +44,10 @@ impl Rule for VersionCompareFuncCallArgument {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
             return;
         }
         let arena = context.arena;
@@ -124,7 +127,10 @@ mod tests {
 
     #[test]
     fn spells_out_the_exclamation_mark() {
-        assert(r"<?php version_compare(1, 2, '!');", r"<?php version_compare(1, 2, '!=');");
+        assert(
+            r"<?php version_compare(1, 2, '!');",
+            r"<?php version_compare(1, 2, '!=');",
+        );
     }
 
     #[test]
@@ -145,7 +151,10 @@ mod tests {
 
     #[test]
     fn spells_the_empty_operator_as_less_than_the_first_operator_it_prefixed() {
-        assert(r"<?php version_compare(1, 2, '');", r"<?php version_compare(1, 2, '<');");
+        assert(
+            r"<?php version_compare(1, 2, '');",
+            r"<?php version_compare(1, 2, '<');",
+        );
     }
 
     #[test]
@@ -188,6 +197,10 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = r"<?php version_compare(PHP_VERSION, '5.6', 'g');";
-        assert_rule(&VersionCompareFuncCallArgument::with_version(Version::new(7, 4)), source, source);
+        assert_rule(
+            &VersionCompareFuncCallArgument::with_version(Version::new(7, 4)),
+            source,
+            source,
+        );
     }
 }

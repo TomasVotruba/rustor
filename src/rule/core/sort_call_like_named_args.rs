@@ -48,7 +48,10 @@ impl Rule for SortCallLikeNamedArgs {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
             return;
         }
         let reorders = plan(root);
@@ -222,7 +225,11 @@ fn sort_arguments(arguments: &[Node<'_>], params: Option<&[Node<'_>]>) -> Option
 
 /// Plans the sort by a name -> position map; has_variadic lets names outside it
 /// through, to land last.
-fn sort_arguments_in_order(arguments: &[Node<'_>], order: &HashMap<String, usize>, has_variadic: bool) -> Option<Reorder> {
+fn sort_arguments_in_order(
+    arguments: &[Node<'_>],
+    order: &HashMap<String, usize>,
+    has_variadic: bool,
+) -> Option<Reorder> {
     let mut first_named = None;
     for (index, argument_node) in arguments.iter().enumerate() {
         let Node::Argument(argument) = argument_node else {
@@ -273,7 +280,9 @@ fn sort_arguments_in_order(arguments: &[Node<'_>], order: &HashMap<String, usize
 /// Moves the named arguments into their planned slots. Each slot keeps its own
 /// leading trivia, so only the arguments move.
 fn apply_reorder<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<'a>>, reorder: &Reorder) {
-    let mut all: Vec<Node<'a>> = std::mem::replace(arguments, ArenaVec::new_in(arena)).into_iter().collect();
+    let mut all: Vec<Node<'a>> = std::mem::replace(arguments, ArenaVec::new_in(arena))
+        .into_iter()
+        .collect();
     let named: Vec<Node<'a>> = all.split_off(reorder.first_named.min(all.len()));
     let trivia: Vec<_> = named
         .iter()
@@ -295,11 +304,9 @@ fn apply_reorder<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<'a>>, r
 fn is_pure_argument(expr: &Node<'_>) -> bool {
     match expr {
         Node::ExprArrowFunction(_) => true,
-        Node::ExprClosure(function) => function
-            .uses
-            .iter()
-            .flatten()
-            .all(|use_node| matches!(use_node, Node::ExprClosureUse(closure_use) if closure_use.ampersand_tkn.is_none())),
+        Node::ExprClosure(function) => function.uses.iter().flatten().all(
+            |use_node| matches!(use_node, Node::ExprClosureUse(closure_use) if closure_use.ampersand_tkn.is_none()),
+        ),
         _ => sideeffect::pure(Some(expr)),
     }
 }
@@ -342,7 +349,11 @@ mod tests {
     use crate::testing::assert_rule;
 
     fn assert(source: &str, expected: &str) {
-        assert_rule(&SortCallLikeNamedArgs::with_version(Some(Version::new(8, 0))), source, expected);
+        assert_rule(
+            &SortCallLikeNamedArgs::with_version(Some(Version::new(8, 0))),
+            source,
+            expected,
+        );
     }
 
     #[test]
@@ -500,6 +511,10 @@ mod tests {
     #[test]
     fn skips_below_php80() {
         let source = "<?php\nfunction run($foo = null, $bar = null) {}\nrun(bar: $bar, foo: $foo);";
-        assert_rule(&SortCallLikeNamedArgs::with_version(Some(Version::new(7, 4))), source, source);
+        assert_rule(
+            &SortCallLikeNamedArgs::with_version(Some(Version::new(7, 4))),
+            source,
+            source,
+        );
     }
 }

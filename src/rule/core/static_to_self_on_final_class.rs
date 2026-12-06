@@ -27,7 +27,10 @@ impl Rule for StaticToSelfOnFinalClass {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        if self.php_version.is_some_and(|version| version.less(&Version::new(5, 5))) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(5, 5)))
+        {
             return;
         }
         let arena = context.arena;
@@ -120,6 +123,10 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = r"<?php final class Foo { public function run() { return static::class; } }";
-        assert_rule(&StaticToSelfOnFinalClass::with_version(Some(Version::new(5, 4))), source, source);
+        assert_rule(
+            &StaticToSelfOnFinalClass::with_version(Some(Version::new(5, 4))),
+            source,
+            source,
+        );
     }
 }
