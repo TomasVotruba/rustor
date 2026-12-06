@@ -156,6 +156,35 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
     Some(type_name)
 }
 
+/// The union return type a known native function declares in its PHP 8.0+
+/// signature, for the functions declaring a union instead of one type.
+pub fn union_return_type(expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    // a namespaced name is some other function
+    let part = single_name_part(call.function.as_ref())?;
+    let type_name = match text(part.value).to_ascii_lowercase().as_str() {
+        "abs" => "float|int",
+        "file_get_contents" | "json_encode" | "ob_get_clean" | "ob_get_contents" | "realpath" => "string|false",
+        "pathinfo" => "string|array",
+        "strpos" | "strrpos" => "int|false",
+        "time_nanosleep" => "bool|array",
+        _ => return None,
+    };
+    // `abs(...)` is a first-class callable and `abs(?)` a partial application,
+    // both yielding a Closure rather than a call result
+    let arguments = call.args.as_deref().unwrap_or_default();
+    if is_first_class_callable(arguments)
+        || arguments
+            .iter()
+            .any(|argument| matches!(argument, Node::Argument(argument) if argument.placeholder_tkn.is_some()))
+    {
+        return None;
+    }
+    Some(type_name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::return_type;

@@ -9,6 +9,7 @@ pub mod classmember;
 pub mod classscope;
 pub mod docblock;
 pub mod docclass;
+pub mod doctrine;
 pub mod doctrineannotation;
 pub mod funccall;
 pub mod jmspropertytype;

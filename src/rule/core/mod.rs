@@ -21,6 +21,7 @@ pub mod add_private_property_container_get_type;
 pub mod add_private_property_docblock_setup_type;
 pub mod add_private_property_get_repository_type;
 pub mod add_private_property_setup_type;
+pub mod add_private_property_type;
 pub mod add_var_param_tag_variable_name;
 pub mod alternative_if_to_bracket;
 pub mod array_long_to_short;
