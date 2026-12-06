@@ -238,6 +238,8 @@ pub mod remove_duplicated_case_in_switch;
 pub mod remove_filter_var_on_exact_type;
 pub mod remove_final_from_const;
 pub mod remove_finfo_buffer_context_arg;
+pub mod remove_func_call;
+pub mod remove_func_call_arg;
 pub mod remove_interfaces;
 pub mod remove_magic_method_void_return_tag;
 pub mod remove_mixed_tags_over_native_type;
