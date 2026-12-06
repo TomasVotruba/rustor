@@ -308,6 +308,7 @@ pub mod set_state_to_static;
 pub mod short_scalar_cast;
 pub mod simplify_array_search;
 pub mod simplify_bool_identical_true;
+pub mod simplify_conditions;
 pub mod simplify_empty_array_check;
 pub mod simplify_empty_check_on_empty_array;
 pub mod simplify_foreach_to_coalescing;
