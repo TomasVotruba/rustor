@@ -152,3 +152,9 @@ fn last_name_part<'a>(node: &Node<'a>) -> Option<&'a str> {
         _ => None,
     }
 }
+
+/// Whether a body may read a local variable without naming it: through `compact()`, `func_get_args()`, a variable
+/// variable, a call through a variable, an include or eval.
+pub fn reads_scope_indirectly(body: &Node<'_>) -> bool {
+    scope_usage(body).is_none()
+}

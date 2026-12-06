@@ -96,6 +96,8 @@ pub struct Method {
     pub callable_doc: String,
     /// Set for a return type of `self` alone.
     pub returns_self: bool,
+    /// Set when the method or its class is tagged `@no-named-arguments`.
+    pub no_named_arguments: bool,
 }
 
 #[derive(Debug, Default)]
@@ -103,6 +105,7 @@ struct Class {
     parent: String,
     interfaces: Vec<String>,
     is_interface: bool,
+    is_final: bool,
     uses_traits: bool,
     ambiguous: bool,
     methods: HashMap<String, Method>,
@@ -266,12 +269,21 @@ impl Collector {
             }
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
+        declared.is_final = node
+            .modifiers
+            .iter()
+            .flatten()
+            .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("final")));
+        let class_no_named_arguments =
+            crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::class_leading_token(node))
+                .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
                 Node::StmtPropertyList(member) => record_properties(&mut declared, member),
                 Node::StmtClassMethod(member) => {
-                    if let Some(method) = method(member) {
+                    if let Some(mut method) = method(member) {
+                        method.no_named_arguments |= class_no_named_arguments;
                         declared.methods.insert(method.name.to_lowercase(), method);
                     }
                     if identifier_name(member.name.as_ref())
@@ -459,6 +471,9 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
     method.callable_doc = callable_doc(node);
+    method.no_named_arguments =
+        crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
+            .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
     if let Some(return_type @ Node::Name(_)) = &node.return_type {
         method.returns_self = resolved_name(return_type).is_some_and(|name| normalize(name) == "self");
     }
@@ -1155,6 +1170,13 @@ fn is_portable_value(expr: &Node<'_>) -> bool {
 }
 
 impl Collector {
+    /// Whether the class is declared once, as final.
+    pub fn is_final_class(&self, class_fqn: &str) -> bool {
+        self.classes
+            .get(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous && declaration.is_final)
+    }
+
     /// Whether a call to the method on the class fails for want of a declaration: the class and all its ancestors
     /// are known, use no trait, and none declares the method or `__call`.
     pub fn proves_method_missing(&self, class_fqn: &str, method_name: &str) -> bool {
