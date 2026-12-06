@@ -186,6 +186,52 @@ fn join_parts<'t, 'a: 't>(parts: impl IntoIterator<Item = &'t Node<'a>>) -> Stri
         .join("\\")
 }
 
+/// The type keywords a type declaration spells without a class, lowercased.
+const NON_CLASS_TYPES: &[&str] = &[
+    "int", "float", "string", "bool", "array", "object", "iterable", "callable", "void", "null", "false", "true",
+    "mixed", "never", "self", "static", "parent",
+];
+
+impl Imports {
+    /// Rewrites every class name in a type declaration text - plain, nullable,
+    /// union or intersection - to its `\Vendor\Name` form, keywords kept. When
+    /// a name cannot be resolved, the text is returned unchanged.
+    pub fn qualify_type(&self, type_text: &str) -> String {
+        let mut built = String::new();
+        let mut start: Option<usize> = None;
+        let flush = |built: &mut String, start: &mut Option<usize>, end: usize| -> bool {
+            let Some(begin) = start.take() else {
+                return true;
+            };
+            let name = &type_text[begin..end];
+            if NON_CLASS_TYPES.contains(&name.to_lowercase().as_str()) {
+                built.push_str(name);
+                return true;
+            }
+            let Some(fully_qualified) = self.resolve(name) else {
+                return false;
+            };
+            built.push('\\');
+            built.push_str(&fully_qualified);
+            true
+        };
+        for (index, character) in type_text.char_indices() {
+            if matches!(character, '?' | '|' | '&' | '(' | ')' | ' ') {
+                if !flush(&mut built, &mut start, index) {
+                    return type_text.to_string();
+                }
+                built.push(character);
+            } else if start.is_none() {
+                start = Some(index);
+            }
+        }
+        if !flush(&mut built, &mut start, type_text.len()) {
+            return type_text.to_string();
+        }
+        built
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
