@@ -110,6 +110,7 @@ pub mod array_merge_literals_to_array;
 pub mod array_to_first_class_callable;
 pub mod backticks_to_shell_exec;
 pub mod binary_op_between_number_and_string;
+pub mod boolean_not_identical_to_not_identical;
 pub mod break_not_in_loop_or_switch_to_return;
 pub mod call_user_method_to_call_user_func;
 pub mod catch_exception_name_matching_type;
