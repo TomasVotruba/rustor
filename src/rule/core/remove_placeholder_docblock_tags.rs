@@ -340,5 +340,4 @@ mod tests {
             "<?php\n/*\n * @return [type]\n */\nfunction load() {}",
         );
     }
-
 }
