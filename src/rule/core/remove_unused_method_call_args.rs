@@ -257,13 +257,11 @@ impl Trimmer<'_> {
     }
 }
 
+type Arguments<'a> = Option<ArenaVec<'a, Node<'a>>>;
+type Separators<'a> = Option<ArenaVec<'a, &'a Token<'a>>>;
+
 /// The arguments and separators of a function, method or static call.
-fn call_arguments_mut<'t, 'a>(
-    node: &'t mut Node<'a>,
-) -> Option<(
-    &'t mut Option<ArenaVec<'a, Node<'a>>>,
-    &'t mut Option<ArenaVec<'a, &'a Token<'a>>>,
-)> {
+fn call_arguments_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<(&'t mut Arguments<'a>, &'t mut Separators<'a>)> {
     match node {
         Node::ExprMethodCall(call) => Some((&mut call.args, &mut call.separator_tkns)),
         Node::ExprStaticCall(call) => Some((&mut call.args, &mut call.separator_tkns)),

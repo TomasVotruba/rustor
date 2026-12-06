@@ -217,11 +217,7 @@ fn collect_call_sites<'t, 'a>(class_node: &'t Node<'a>, name: &str) -> Option<(V
                     foreign = true;
                 }
             }
-            Node::ScalarEncapsedStringPart(part) => {
-                if mentions(nodeutil::text(part.value), &name) {
-                    foreign = true;
-                }
-            }
+            Node::ScalarEncapsedStringPart(part) if mentions(nodeutil::text(part.value), &name) => foreign = true,
             _ => {}
         }
         true

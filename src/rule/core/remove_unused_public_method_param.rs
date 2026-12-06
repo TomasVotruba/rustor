@@ -43,10 +43,10 @@ impl CallCollector {
                 Node::ExprNullsafeMethodCall(call) => self.record(call.method.as_ref(), call.args.as_deref()),
                 Node::ExprStaticCall(call) => self.record(call.call.as_ref(), call.args.as_deref()),
                 // `$object(...)`, `[$object, 'name'](...)` and alike may reach any method
-                Node::ExprFunctionCall(call) => {
-                    if !matches!(call.function, Some(Node::Name(_) | Node::NameFullyQualified(_))) {
-                        self.record(None, call.args.as_deref());
-                    }
+                Node::ExprFunctionCall(call)
+                    if !matches!(call.function, Some(Node::Name(_) | Node::NameFullyQualified(_))) =>
+                {
+                    self.record(None, call.args.as_deref());
                 }
                 _ => {}
             }

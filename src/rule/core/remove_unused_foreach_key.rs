@@ -75,12 +75,10 @@ fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) {
                         keyed_foreaches.push((node, name));
                     }
                 }
-                Node::ExprVariable(variable) => {
-                    if !key_nodes.contains(&address(node)) {
-                        match nodeutil::identifier_name(variable.name.as_ref()) {
-                            Some(name) => *read_count.entry(name).or_default() += 1,
-                            None => dynamic_access = true,
-                        }
+                Node::ExprVariable(variable) if !key_nodes.contains(&address(node)) => {
+                    match nodeutil::identifier_name(variable.name.as_ref()) {
+                        Some(name) => *read_count.entry(name).or_default() += 1,
+                        None => dynamic_access = true,
                     }
                 }
                 _ => {}
