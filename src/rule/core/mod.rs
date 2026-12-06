@@ -2,14 +2,21 @@
 
 pub mod add_array_param_tag_from_callback;
 pub mod add_array_return_tag_from_direct_array;
+pub mod add_arrow_function_return_type;
 pub mod add_closure_never_return_type;
 pub mod add_closure_void_return_type;
+pub mod add_data_provider_iterator_return_type;
+pub mod add_doctrine_repository_return_type;
 pub mod add_foreach_var_tag_variable_name;
 pub mod add_function_void_return_type;
 pub mod add_generator_return_type;
 pub mod add_getter_array_return_tag_from_property_var;
+pub mod add_method_fluent_return_type;
+pub mod add_method_get_repository_return_type;
+pub mod add_method_mock_object_return_type;
 pub mod add_method_strict_numeric_return_type;
 pub mod add_method_strict_string_return_type;
+pub mod add_method_symfony_serializer_return_type;
 pub mod add_missing_property_var_tag;
 pub mod add_override_attribute_to_overridden_properties;
 pub mod add_param_array_tag_from_dim_fetch;

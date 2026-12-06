@@ -182,7 +182,6 @@ fn is_abstract(class: &StmtClass<'_>) -> bool {
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use php_parser::version::Version;
@@ -194,23 +193,27 @@ mod tests {
     fn applies() {
         let cases = [
             // types a private method that always throws
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail($message): never
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // types a method that throws through every branch
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail($message)
@@ -221,7 +224,8 @@ class Importer
             throw new RuntimeException($message);
         }
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail($message): never
@@ -232,9 +236,11 @@ class Importer
             throw new RuntimeException($message);
         }
     }
-}"#),
+}"#,
+            ),
             // types a method whose last statement throws
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail($message)
@@ -242,7 +248,8 @@ class Importer
         $this->logger->error($message);
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail($message): never
@@ -250,9 +257,11 @@ class Importer
         $this->logger->error($message);
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // types a private method that always exits
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function stop()
@@ -260,7 +269,8 @@ class Importer
         echo 'done';
         exit;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function stop(): never
@@ -268,41 +278,49 @@ class Importer
         echo 'done';
         exit;
     }
-}"#),
+}"#,
+            ),
             // narrows void to never in a final class
-            (r#"<?php
+            (
+                r#"<?php
 final class Importer
 {
     private function fail(): void
     {
         throw new RuntimeException();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Importer
 {
     private function fail(): never
     {
         throw new RuntimeException();
     }
-}"#),
+}"#,
+            ),
             // keeps void in a class that is not final
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail(): void
     {
         throw new RuntimeException();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail(): void
     {
         throw new RuntimeException();
     }
-}"#),
+}"#,
+            ),
             // types a method whose nested class yields and returns
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail()
@@ -316,7 +334,8 @@ class Importer
         };
         throw new RuntimeException();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail(): never
@@ -330,9 +349,11 @@ class Importer
         };
         throw new RuntimeException();
     }
-}"#),
+}"#,
+            ),
             // leaves a generator untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail()
@@ -340,7 +361,8 @@ class Importer
         yield 1;
         throw new RuntimeException();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail()
@@ -348,9 +370,11 @@ class Importer
         yield 1;
         throw new RuntimeException();
     }
-}"#),
+}"#,
+            ),
             // leaves a branch that can fall through untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail($message)
@@ -359,7 +383,8 @@ class Importer
             throw new RuntimeException($message);
         }
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail($message)
@@ -368,9 +393,11 @@ class Importer
             throw new RuntimeException($message);
         }
     }
-}"#),
+}"#,
+            ),
             // leaves a method holding a return untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail($message)
@@ -380,7 +407,8 @@ class Importer
         }
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail($message)
@@ -390,9 +418,11 @@ class Importer
         }
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // leaves a throw inside a loop untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail($messages)
@@ -401,7 +431,8 @@ class Importer
             throw new RuntimeException($message);
         }
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail($messages)
@@ -410,57 +441,68 @@ class Importer
             throw new RuntimeException($message);
         }
     }
-}"#),
+}"#,
+            ),
             // leaves a protected method untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     protected function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     protected function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // leaves a public method untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     public function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     public function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // leaves an already-typed method untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function fail($message): void
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function fail($message): void
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // leaves a method with an @return docblock untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     /** @return void */
@@ -468,7 +510,8 @@ class Importer
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     /** @return void */
@@ -476,33 +519,40 @@ class Importer
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // leaves the constructor untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     private function __construct()
     {
         throw new RuntimeException('no');
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     private function __construct()
     {
         throw new RuntimeException('no');
     }
-}"#),
+}"#,
+            ),
             // leaves an abstract method untouched
-            (r#"<?php
+            (
+                r#"<?php
 abstract class Importer
 {
     abstract private function fail($message);
-}"#, r#"<?php
+}"#,
+                r#"<?php
 abstract class Importer
 {
     abstract private function fail($message);
-}"#),
+}"#,
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(&AddPrivateMethodNeverReturnType::new(None), source, expected);
@@ -513,69 +563,82 @@ abstract class Importer
     fn applies_public_protected() {
         let cases = [
             // types a public method of a final class that always throws
-            (r#"<?php
+            (
+                r#"<?php
 final class Importer
 {
     public function run()
     {
         throw new InvalidException();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Importer
 {
     public function run(): never
     {
         throw new InvalidException();
     }
-}"#),
+}"#,
+            ),
             // types a protected method that always exits
-            (r#"<?php
+            (
+                r#"<?php
 final class Importer
 {
     protected function stop()
     {
         die;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Importer
 {
     protected function stop(): never
     {
         die;
     }
-}"#),
+}"#,
+            ),
             // types a method of an anonymous class implementing an unscanned interface
-            (r#"<?php
+            (
+                r#"<?php
 new class implements Runnable {
     public function run()
     {
         throw new Exception();
     }
-};"#, r#"<?php
+};"#,
+                r#"<?php
 new class implements Runnable {
     public function run(): never
     {
         throw new Exception();
     }
-};"#),
+};"#,
+            ),
             // types a method of a class no subclass extends
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     public function run()
     {
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     public function run(): never
     {
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // types a method every override of which declares never
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     public function run()
@@ -590,7 +653,8 @@ class CsvImporter extends Importer
     {
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     public function run(): never
@@ -605,25 +669,30 @@ class CsvImporter extends Importer
     {
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // narrows void to never in a final class
-            (r#"<?php
+            (
+                r#"<?php
 final class Importer
 {
     public function run(): void
     {
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Importer
 {
     public function run(): never
     {
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // leaves a method an override returns a value from untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     public function run()
@@ -638,7 +707,8 @@ class CsvImporter extends Importer
     {
         return 1;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     public function run()
@@ -653,9 +723,11 @@ class CsvImporter extends Importer
     {
         return 1;
     }
-}"#),
+}"#,
+            ),
             // holds back a parent whose override is still untyped
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     public function run()
@@ -670,7 +742,8 @@ class CsvImporter extends Importer
     {
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     public function run()
@@ -685,9 +758,11 @@ class CsvImporter extends Importer
     {
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // leaves a method whose class an anonymous class extends untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     public function run()
@@ -697,7 +772,8 @@ class Importer
 }
 
 $importer = new class extends Importer {
-};"#, r#"<?php
+};"#,
+                r#"<?php
 class Importer
 {
     public function run()
@@ -707,89 +783,106 @@ class Importer
 }
 
 $importer = new class extends Importer {
-};"#),
+};"#,
+            ),
             // leaves a method of an abstract class untouched
-            (r#"<?php
+            (
+                r#"<?php
 abstract class Importer
 {
     public function run()
     {
         throw new Exception('implement in child');
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 abstract class Importer
 {
     public function run()
     {
         throw new Exception('implement in child');
     }
-}"#),
+}"#,
+            ),
             // leaves a trait method untouched
-            (r#"<?php
+            (
+                r#"<?php
 trait Importer
 {
     public function run()
     {
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 trait Importer
 {
     public function run()
     {
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // leaves a magic method untouched
-            (r#"<?php
+            (
+                r#"<?php
 final class Importer
 {
     public function __toString()
     {
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Importer
 {
     public function __toString()
     {
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // leaves a private method to its sibling
-            (r#"<?php
+            (
+                r#"<?php
 final class Importer
 {
     private function run()
     {
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Importer
 {
     private function run()
     {
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // keeps void in a class that is not final
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     public function run(): void
     {
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     public function run(): void
     {
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // keeps void on a test method
-            (r#"<?php
+            (
+                r#"<?php
 final class ImporterTest extends TestCase
 {
     public function testRun(): void
@@ -797,7 +890,8 @@ final class ImporterTest extends TestCase
         $this->expectException(Exception::class);
         throw new Exception();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class ImporterTest extends TestCase
 {
     public function testRun(): void
@@ -805,9 +899,11 @@ final class ImporterTest extends TestCase
         $this->expectException(Exception::class);
         throw new Exception();
     }
-}"#),
+}"#,
+            ),
             // leaves a conditional throw untouched
-            (r#"<?php
+            (
+                r#"<?php
 final class Importer
 {
     public function run($value)
@@ -816,7 +912,8 @@ final class Importer
             throw new Exception();
         }
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Importer
 {
     public function run($value)
@@ -825,10 +922,15 @@ final class Importer
             throw new Exception();
         }
     }
-}"#),
+}"#,
+            ),
         ];
         for (source, expected) in cases {
-            assert_rule(&AddPrivateMethodNeverReturnType::public_protected(None), source, expected);
+            assert_rule(
+                &AddPrivateMethodNeverReturnType::public_protected(None),
+                source,
+                expected,
+            );
         }
     }
 
@@ -836,17 +938,21 @@ final class Importer
     fn applies_function() {
         let cases = [
             // types a function that always throws
-            (r#"<?php
+            (
+                r#"<?php
 function fail()
 {
     throw new Exception('no');
-}"#, r#"<?php
+}"#,
+                r#"<?php
 function fail(): never
 {
     throw new Exception('no');
-}"#),
+}"#,
+            ),
             // types a function declared inside a method
-            (r#"<?php
+            (
+                r#"<?php
 final class Runner
 {
     public function run()
@@ -856,7 +962,8 @@ final class Runner
             exit(1);
         }
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Runner
 {
     public function run()
@@ -866,33 +973,40 @@ final class Runner
             exit(1);
         }
     }
-}"#),
+}"#,
+            ),
             // leaves a function that may return untouched
-            (r#"<?php
+            (
+                r#"<?php
 function check($flag)
 {
     if ($flag) {
         throw new Exception('no');
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 function check($flag)
 {
     if ($flag) {
         throw new Exception('no');
     }
-}"#),
+}"#,
+            ),
             // leaves a function with a return tag untouched
-            (r#"<?php
+            (
+                r#"<?php
 /** @return void */
 function fail()
 {
     throw new Exception('no');
-}"#, r#"<?php
+}"#,
+                r#"<?php
 /** @return void */
 function fail()
 {
     throw new Exception('no');
-}"#),
+}"#,
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(&AddPrivateMethodNeverReturnType::function(None), source, expected);
@@ -909,6 +1023,10 @@ class Importer
         throw new RuntimeException($message);
     }
 }"#;
-        assert_rule(&AddPrivateMethodNeverReturnType::new(Some(Version::new(8, 0))), source, source);
+        assert_rule(
+            &AddPrivateMethodNeverReturnType::new(Some(Version::new(8, 0))),
+            source,
+            source,
+        );
     }
 }

@@ -54,7 +54,6 @@ impl Rule for AddFunctionVoidReturnType {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use php_parser::version::Version;
@@ -66,17 +65,21 @@ mod tests {
     fn applies() {
         let cases = [
             // types a function with no return
-            (r#"<?php
+            (
+                r#"<?php
 function restore($state)
 {
     $GLOBALS['state'] = $state;
-}"#, r#"<?php
+}"#,
+                r#"<?php
 function restore($state): void
 {
     $GLOBALS['state'] = $state;
-}"#),
+}"#,
+            ),
             // types a function nested in a condition with a bare return
-            (r#"<?php
+            (
+                r#"<?php
 if (!function_exists('restore')) {
     function restore($state)
     {
@@ -85,7 +88,8 @@ if (!function_exists('restore')) {
         }
         echo $state;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 if (!function_exists('restore')) {
     function restore($state): void
     {
@@ -94,93 +98,115 @@ if (!function_exists('restore')) {
         }
         echo $state;
     }
-}"#),
+}"#,
+            ),
             // types a function when only a nested closure returns a value
-            (r#"<?php
+            (
+                r#"<?php
 function sortItems(array $items)
 {
     usort($items, function ($first, $second) {
         return $first <=> $second;
     });
-}"#, r#"<?php
+}"#,
+                r#"<?php
 function sortItems(array $items): void
 {
     usort($items, function ($first, $second) {
         return $first <=> $second;
     });
-}"#),
+}"#,
+            ),
             // leaves a function returning a value untouched
-            (r#"<?php
+            (
+                r#"<?php
 function count_items()
 {
     return 1;
-}"#, r#"<?php
+}"#,
+                r#"<?php
 function count_items()
 {
     return 1;
-}"#),
+}"#,
+            ),
             // leaves a generator function untouched
-            (r#"<?php
+            (
+                r#"<?php
 function rows()
 {
     yield 1;
-}"#, r#"<?php
+}"#,
+                r#"<?php
 function rows()
 {
     yield 1;
-}"#),
+}"#,
+            ),
             // leaves a function that throws on every path untouched
-            (r#"<?php
+            (
+                r#"<?php
 function fail()
 {
     throw new RuntimeException();
-}"#, r#"<?php
+}"#,
+                r#"<?php
 function fail()
 {
     throw new RuntimeException();
-}"#),
+}"#,
+            ),
             // leaves a function with a return docblock untouched
-            (r#"<?php
+            (
+                r#"<?php
 /**
  * @return mixed
  */
 function restore()
 {
     echo 1;
-}"#, r#"<?php
+}"#,
+                r#"<?php
 /**
  * @return mixed
  */
 function restore()
 {
     echo 1;
-}"#),
+}"#,
+            ),
             // leaves a by-reference function untouched
-            (r#"<?php
+            (
+                r#"<?php
 function &restore()
 {
     echo 1;
-}"#, r#"<?php
+}"#,
+                r#"<?php
 function &restore()
 {
     echo 1;
-}"#),
+}"#,
+            ),
             // leaves class methods untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     public function record()
     {
         echo 1;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     public function record()
     {
         echo 1;
     }
-}"#),
+}"#,
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(&AddFunctionVoidReturnType::new(None), source, expected);
@@ -194,6 +220,10 @@ function restore()
 {
     echo 1;
 }"#;
-        assert_rule(&AddFunctionVoidReturnType::new(Some(Version::new(7, 0))), source, source);
+        assert_rule(
+            &AddFunctionVoidReturnType::new(Some(Version::new(7, 0))),
+            source,
+            source,
+        );
     }
 }

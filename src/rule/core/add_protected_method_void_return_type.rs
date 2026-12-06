@@ -139,7 +139,6 @@ fn override_safe(
         .is_some_and(|overrides| !overrides.iter().any(|r#override| r#override.returns_value))
 }
 
-
 #[cfg(test)]
 mod tests {
     use php_parser::version::Version;
@@ -151,39 +150,46 @@ mod tests {
     fn applies() {
         let cases = [
             // types a protected method with no return
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function record($message)
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function record($message): void
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // types a protected static method
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected static function record($message)
     {
         self::$messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected static function record($message): void
     {
         self::$messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // types a protected method with only a bare return
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function record($message)
@@ -193,7 +199,8 @@ class Logger
         }
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function record($message): void
@@ -203,57 +210,68 @@ class Logger
         }
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves a method returning a value untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function count()
     {
         return 1;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function count()
     {
         return 1;
     }
-}"#),
+}"#,
+            ),
             // leaves a method that always throws untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // types a method that always throws in a final class
-            (r#"<?php
+            (
+                r#"<?php
 final class Logger
 {
     protected function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Logger
 {
     protected function fail($message): void
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // types a method that throws on one branch only
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function record($message)
@@ -263,7 +281,8 @@ class Logger
         }
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function record($message): void
@@ -273,89 +292,106 @@ class Logger
         }
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves a generator untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function rows()
     {
         yield 1;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function rows()
     {
         yield 1;
     }
-}"#),
+}"#,
+            ),
             // leaves the constructor untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function __construct()
     {
         $this->messages = [];
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function __construct()
     {
         $this->messages = [];
     }
-}"#),
+}"#,
+            ),
             // leaves a private method untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function record($message)
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function record($message)
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves a public method untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     public function record($message)
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     public function record($message)
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves a method that already declares a return type untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function record($message): int
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function record($message): int
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves a method with an @return docblock untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     /**
@@ -365,7 +401,8 @@ class Logger
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     /**
@@ -375,19 +412,24 @@ class Logger
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves an abstract method untouched
-            (r#"<?php
+            (
+                r#"<?php
 abstract class Logger
 {
     abstract protected function record($message);
-}"#, r#"<?php
+}"#,
+                r#"<?php
 abstract class Logger
 {
     abstract protected function record($message);
-}"#),
+}"#,
+            ),
             // keeps a method a subclass overrides, where void would be a fatal error
-            (r#"<?php
+            (
+                r#"<?php
 class CommonController
 {
     protected function setListFilters($name = null)
@@ -402,7 +444,8 @@ class StandardController extends CommonController
     {
         return parent::setListFilters($name);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class CommonController
 {
     protected function setListFilters($name = null)
@@ -417,9 +460,11 @@ class StandardController extends CommonController
     {
         return parent::setListFilters($name);
     }
-}"#),
+}"#,
+            ),
             // types a method a subclass overrides without returning a value, typing the override too
-            (r#"<?php
+            (
+                r#"<?php
 class CommonController
 {
     protected function setListFilters($name = null)
@@ -434,7 +479,8 @@ class StandardController extends CommonController
     {
         parent::setListFilters($name);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class CommonController
 {
     protected function setListFilters($name = null): void
@@ -449,9 +495,11 @@ class StandardController extends CommonController
     {
         parent::setListFilters($name);
     }
-}"#),
+}"#,
+            ),
             // types a method a subclass leaves alone
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function record($message)
@@ -466,7 +514,8 @@ class FileLogger extends Logger
     {
         $this->messages = [];
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function record($message): void
@@ -481,9 +530,11 @@ class FileLogger extends Logger
     {
         $this->messages = [];
     }
-}"#),
+}"#,
+            ),
             // keeps a method whose class an anonymous class extends
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function record($message)
@@ -492,7 +543,8 @@ class Logger
     }
 }
 
-$logger = new class extends Logger {};"#, r#"<?php
+$logger = new class extends Logger {};"#,
+                r#"<?php
 class Logger
 {
     protected function record($message)
@@ -501,113 +553,135 @@ class Logger
     }
 }
 
-$logger = new class extends Logger {};"#),
+$logger = new class extends Logger {};"#,
+            ),
             // keeps a Command execute() method, whose parent fixes an int return
-            (r#"<?php
+            (
+                r#"<?php
 class ImportCommand extends Command
 {
     protected function execute($input, $output)
     {
         $this->doWork();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class ImportCommand extends Command
 {
     protected function execute($input, $output)
     {
         $this->doWork();
     }
-}"#),
+}"#,
+            ),
             // keeps a Command execute() method extending a fully qualified Command
-            (r#"<?php
+            (
+                r#"<?php
 class ImportCommand extends \Symfony\Component\Console\Command\Command
 {
     protected function execute($input, $output)
     {
         $this->doWork();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class ImportCommand extends \Symfony\Component\Console\Command\Command
 {
     protected function execute($input, $output)
     {
         $this->doWork();
     }
-}"#),
+}"#,
+            ),
             // types an execute() method on a class that does not extend Command
-            (r#"<?php
+            (
+                r#"<?php
 class Runner
 {
     protected function execute($input)
     {
         $this->doWork();
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Runner
 {
     protected function execute($input): void
     {
         $this->doWork();
     }
-}"#),
+}"#,
+            ),
             // keeps a trait method, whose composing classes cannot be enumerated
-            (r#"<?php
+            (
+                r#"<?php
 trait LoggerTrait
 {
     protected function record($message)
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 trait LoggerTrait
 {
     protected function record($message)
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves an empty protected method of an extendable class alone, a hook for subclasses
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     protected function beforeImport()
     {
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     protected function beforeImport()
     {
     }
-}"#),
+}"#,
+            ),
             // types an empty final protected method of an extendable class, which no subclass can override
-            (r#"<?php
+            (
+                r#"<?php
 class Importer
 {
     final protected function beforeImport()
     {
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Importer
 {
     final protected function beforeImport(): void
     {
     }
-}"#),
+}"#,
+            ),
             // types an empty protected method of a final class
-            (r#"<?php
+            (
+                r#"<?php
 final class Importer
 {
     protected function beforeImport()
     {
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Importer
 {
     protected function beforeImport(): void
     {
     }
-}"#),
+}"#,
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(&AddProtectedMethodVoidReturnType::new(None), source, expected);
@@ -624,6 +698,10 @@ class Logger
         $this->messages[] = $message;
     }
 }"#;
-        assert_rule(&AddProtectedMethodVoidReturnType::new(Some(Version::new(7, 0))), source, source);
+        assert_rule(
+            &AddProtectedMethodVoidReturnType::new(Some(Version::new(7, 0))),
+            source,
+            source,
+        );
     }
 }

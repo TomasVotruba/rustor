@@ -53,7 +53,6 @@ impl Rule for AddClosureVoidReturnType {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use php_parser::version::Version;
@@ -65,107 +64,137 @@ mod tests {
     fn applies() {
         let cases = [
             // types a closure with no return
-            (r#"<?php
+            (
+                r#"<?php
 $record = function ($message) {
     echo $message;
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $record = function ($message): void {
     echo $message;
-};"#),
+};"#,
+            ),
             // types a static closure with a use clause and a bare return
-            (r#"<?php
+            (
+                r#"<?php
 $record = static function ($message) use ($logger) {
     if ($message === null) {
         return;
     }
     $logger->log($message);
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $record = static function ($message) use ($logger): void {
     if ($message === null) {
         return;
     }
     $logger->log($message);
-};"#),
+};"#,
+            ),
             // types both closures when the inner one is nested
-            (r#"<?php
+            (
+                r#"<?php
 $outer = function () {
     $inner = function () {
         echo 1;
     };
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $outer = function (): void {
     $inner = function (): void {
         echo 1;
     };
-};"#),
+};"#,
+            ),
             // types the outer closure when only a nested closure returns a value
-            (r#"<?php
+            (
+                r#"<?php
 $sort = function (array $items) {
     usort($items, function ($first, $second) {
         return $first <=> $second;
     });
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $sort = function (array $items): void {
     usort($items, function ($first, $second) {
         return $first <=> $second;
     });
-};"#),
+};"#,
+            ),
             // leaves a closure returning a value untouched
-            (r#"<?php
+            (
+                r#"<?php
 $count = function () {
     return 1;
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $count = function () {
     return 1;
-};"#),
+};"#,
+            ),
             // leaves a generator closure untouched
-            (r#"<?php
+            (
+                r#"<?php
 $rows = function () {
     yield 1;
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $rows = function () {
     yield 1;
-};"#),
+};"#,
+            ),
             // leaves a closure that throws on every path untouched
-            (r#"<?php
+            (
+                r#"<?php
 $fail = function () {
     throw new RuntimeException();
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $fail = function () {
     throw new RuntimeException();
-};"#),
+};"#,
+            ),
             // leaves an already typed closure untouched
-            (r#"<?php
+            (
+                r#"<?php
 $count = function (): ?int {
     echo 1;
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $count = function (): ?int {
     echo 1;
-};"#),
+};"#,
+            ),
             // leaves a by-reference closure untouched
-            (r#"<?php
+            (
+                r#"<?php
 $record = function &() {
     echo 1;
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $record = function &() {
     echo 1;
-};"#),
+};"#,
+            ),
             // leaves arrow functions and methods untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function record()
     {
         $print = fn () => print(1);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function record()
     {
         $print = fn () => print(1);
     }
-}"#),
+}"#,
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(&AddClosureVoidReturnType::new(None), source, expected);

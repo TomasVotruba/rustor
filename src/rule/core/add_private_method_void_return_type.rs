@@ -35,7 +35,6 @@ impl Rule for AddPrivateMethodVoidReturnType {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use php_parser::version::Version;
@@ -47,23 +46,27 @@ mod tests {
     fn applies() {
         let cases = [
             // types a private method with no return
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function record($message)
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function record($message): void
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // types a private method with only a bare return
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function record($message)
@@ -73,7 +76,8 @@ class Logger
         }
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function record($message): void
@@ -83,9 +87,11 @@ class Logger
         }
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // types when a value return lives only in a nested closure
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function sort($items)
@@ -94,7 +100,8 @@ class Logger
             return $first <=> $second;
         });
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function sort($items): void
@@ -103,57 +110,68 @@ class Logger
             return $first <=> $second;
         });
     }
-}"#),
+}"#,
+            ),
             // leaves a method returning a value untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function count()
     {
         return 1;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function count()
     {
         return 1;
     }
-}"#),
+}"#,
+            ),
             // leaves a method that always throws untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // leaves a method that always throws in a final class to the never rule
-            (r#"<?php
+            (
+                r#"<?php
 final class Logger
 {
     private function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 final class Logger
 {
     private function fail($message)
     {
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // leaves a method whose branches all throw untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function fail($message)
@@ -164,7 +182,8 @@ class Logger
             throw new RuntimeException($message);
         }
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function fail($message)
@@ -175,9 +194,11 @@ class Logger
             throw new RuntimeException($message);
         }
     }
-}"#),
+}"#,
+            ),
             // types a method that throws on one branch only
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function record($message)
@@ -187,7 +208,8 @@ class Logger
         }
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function record($message): void
@@ -197,9 +219,11 @@ class Logger
         }
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // types a method that can leave through a bare return before a throw
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function record($message)
@@ -209,7 +233,8 @@ class Logger
         }
         throw new RuntimeException($message);
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function record($message): void
@@ -219,9 +244,11 @@ class Logger
         }
         throw new RuntimeException($message);
     }
-}"#),
+}"#,
+            ),
             // leaves a generator untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function rows()
@@ -229,7 +256,8 @@ class Logger
         yield 1;
         yield 2;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function rows()
@@ -237,89 +265,106 @@ class Logger
         yield 1;
         yield 2;
     }
-}"#),
+}"#,
+            ),
             // leaves a yield from generator untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function rows($source)
     {
         yield from $source;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function rows($source)
     {
         yield from $source;
     }
-}"#),
+}"#,
+            ),
             // leaves the constructor untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function __construct()
     {
         $this->messages = [];
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function __construct()
     {
         $this->messages = [];
     }
-}"#),
+}"#,
+            ),
             // leaves a public method untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     public function record($message)
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     public function record($message)
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves a protected method untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     protected function record($message)
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     protected function record($message)
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves a method that already declares a return type untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     private function record($message): int
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     private function record($message): int
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves a method with an @return docblock untouched
-            (r#"<?php
+            (
+                r#"<?php
 class Logger
 {
     /**
@@ -329,7 +374,8 @@ class Logger
     {
         $this->messages[] = $message;
     }
-}"#, r#"<?php
+}"#,
+                r#"<?php
 class Logger
 {
     /**
@@ -339,17 +385,21 @@ class Logger
     {
         $this->messages[] = $message;
     }
-}"#),
+}"#,
+            ),
             // leaves an abstract method untouched
-            (r#"<?php
+            (
+                r#"<?php
 abstract class Logger
 {
     abstract private function record($message);
-}"#, r#"<?php
+}"#,
+                r#"<?php
 abstract class Logger
 {
     abstract private function record($message);
-}"#),
+}"#,
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(&AddPrivateMethodVoidReturnType::new(None), source, expected);
@@ -366,6 +416,10 @@ class Logger
         $this->messages[] = $message;
     }
 }"#;
-        assert_rule(&AddPrivateMethodVoidReturnType::new(Some(Version::new(7, 0))), source, source);
+        assert_rule(
+            &AddPrivateMethodVoidReturnType::new(Some(Version::new(7, 0))),
+            source,
+            source,
+        );
     }
 }

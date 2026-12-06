@@ -235,6 +235,13 @@ impl Imports {
     }
 }
 
+impl Imports {
+    /// Like [`Imports::known`], against the project-wide class hierarchy.
+    pub fn known_in(&self, fully_qualified: &str, class_registry: Option<&crate::classresolver::Registry>) -> bool {
+        self.known(fully_qualified, None) || class_registry.is_some_and(|registry| registry.is_unique(fully_qualified))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

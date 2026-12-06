@@ -52,7 +52,6 @@ impl Rule for AddClosureNeverReturnType {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use php_parser::version::Version;
@@ -64,73 +63,91 @@ mod tests {
     fn applies() {
         let cases = [
             // types a closure that always throws
-            (r#"<?php
+            (
+                r#"<?php
 $fail = function ($message) {
     throw new RuntimeException($message);
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $fail = function ($message): never {
     throw new RuntimeException($message);
-};"#),
+};"#,
+            ),
             // types a closure whose branches all throw
-            (r#"<?php
+            (
+                r#"<?php
 $fail = static function ($message) use ($code) {
     if ($message === null) {
         throw new LogicException();
     } else {
         throw new RuntimeException($message, $code);
     }
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $fail = static function ($message) use ($code): never {
     if ($message === null) {
         throw new LogicException();
     } else {
         throw new RuntimeException($message, $code);
     }
-};"#),
+};"#,
+            ),
             // leaves a closure that can leave through a return untouched
-            (r#"<?php
+            (
+                r#"<?php
 $fail = function ($message) {
     if ($message === null) {
         return;
     }
     throw new RuntimeException($message);
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $fail = function ($message) {
     if ($message === null) {
         return;
     }
     throw new RuntimeException($message);
-};"#),
+};"#,
+            ),
             // leaves a closure that throws on one branch only untouched
-            (r#"<?php
+            (
+                r#"<?php
 $check = function ($message) {
     if ($message === null) {
         throw new LogicException();
     }
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $check = function ($message) {
     if ($message === null) {
         throw new LogicException();
     }
-};"#),
+};"#,
+            ),
             // leaves a generator closure untouched
-            (r#"<?php
+            (
+                r#"<?php
 $rows = function () {
     yield 1;
     throw new RuntimeException();
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $rows = function () {
     yield 1;
     throw new RuntimeException();
-};"#),
+};"#,
+            ),
             // leaves an already typed closure untouched
-            (r#"<?php
+            (
+                r#"<?php
 $fail = function (): void {
     throw new RuntimeException();
-};"#, r#"<?php
+};"#,
+                r#"<?php
 $fail = function (): void {
     throw new RuntimeException();
-};"#),
+};"#,
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(&AddClosureNeverReturnType::new(None), source, expected);
@@ -143,6 +160,10 @@ $fail = function (): void {
 $fail = function () {
     throw new RuntimeException();
 };"#;
-        assert_rule(&AddClosureNeverReturnType::new(Some(Version::new(8, 0))), source, source);
+        assert_rule(
+            &AddClosureNeverReturnType::new(Some(Version::new(8, 0))),
+            source,
+            source,
+        );
     }
 }
