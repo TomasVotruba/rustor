@@ -204,6 +204,7 @@ pub mod null_to_strict_string_func_call_arg;
 pub mod number_compare_to_max;
 pub mod one_use_per_line;
 pub mod optional_parameters_after_required;
+pub mod ord_single_byte;
 pub mod parenthesize_nested_ternary;
 pub mod parse_str_with_result_argument;
 pub mod php4_constructor_to_construct;
