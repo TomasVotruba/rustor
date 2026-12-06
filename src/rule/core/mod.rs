@@ -94,6 +94,7 @@ pub mod binary_op_between_number_and_string;
 pub mod break_not_in_loop_or_switch_to_return;
 pub mod call_user_method_to_call_user_func;
 pub mod change_array_push_to_array_assign;
+pub mod change_if_else_value_assign_to_early_return;
 pub mod class_string_to_class_constant;
 pub mod cleanup_unneeded_nullsafe_operator;
 pub mod colon_after_switch_case;
