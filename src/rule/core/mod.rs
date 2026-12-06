@@ -152,6 +152,7 @@ pub mod remove_next_same_value_condition;
 pub mod remove_non_existing_var_tag;
 pub mod remove_null_arg_on_null_default_param;
 pub mod remove_null_property_initialization;
+pub mod remove_null_tags;
 pub mod remove_param_description_duplicate_name;
 pub mod remove_redundant_tags;
 pub mod remove_unreachable_statement;
