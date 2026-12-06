@@ -433,6 +433,14 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
         match expr {
             Node::ExprBrackets(brackets) => self.nullable_object_type_seen(brackets.expr.as_ref()?, scope, seen),
             Node::ExprAssign(assign) => self.nullable_object_type_seen(assign.expr.as_ref()?, scope, seen),
+            Node::ExprAssignCoalesce(assign) => {
+                // `$a ??= $b` is $a when it is not null, $b otherwise; each side is resolved on its own, as
+                // both may read the same variable
+                let (name, _) = self.nullable_object_type_seen(assign.var.as_ref()?, scope, &mut seen.clone())?;
+                let (value_name, value_nullable) =
+                    self.nullable_object_type_seen(assign.expr.as_ref()?, scope, &mut seen.clone())?;
+                name.eq_ignore_ascii_case(&value_name).then_some((name, value_nullable))
+            }
             Node::ExprVariable(variable) => {
                 let name = identifier_name(variable.name.as_ref())?;
                 if name == "$this" || !seen.insert(name.to_string()) {
@@ -449,12 +457,18 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
                 self.nullable_type_name(type_node, false, scope)
             }
             Node::ExprMethodCall(call) => {
-                if variable_name_of(call.var.as_ref()) != "$this"
-                    || is_first_class_callable(call.args.as_deref().unwrap_or_default())
-                {
+                if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
                     return None;
                 }
                 let method_name = identifier_name(call.method.as_ref())?;
+                if variable_name_of(call.var.as_ref()) != "$this" {
+                    let (receiver_name, receiver_nullable) =
+                        self.nullable_object_type_seen(call.var.as_ref()?, scope, &mut seen.clone())?;
+                    if receiver_nullable {
+                        return None;
+                    }
+                    return native_method_class(&receiver_name, method_name).map(|returned| (returned, false));
+                }
                 let return_type = declared_return_type(scope.class_like, method_name)?;
                 self.nullable_type_name(return_type, false, scope)
             }
@@ -472,7 +486,8 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
         if body.has_hidden_access() {
             return None;
         }
-        let (values, written) = body.assigned_values(name);
+        // a parameter holds a value before any `??=`, which then keeps or replaces it
+        let (values, written) = body.collect_assigned_values(name, true);
         if written {
             return None;
         }
@@ -480,17 +495,38 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
             let Node::Parameter(parameter) = parameter else {
                 return None;
             };
-            let all_null = values.iter().all(|value| is_constant(value, "null"));
-            if !all_null || parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+            if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
                 return None;
             }
-            let null_default = !values.is_empty()
-                || parameter
-                    .default_value
-                    .as_ref()
-                    .is_some_and(|default| is_constant(default, "null"));
-            return self.nullable_type_name(parameter.r#type.as_ref()?, null_default, scope);
+            let null_default = parameter
+                .default_value
+                .as_ref()
+                .is_some_and(|default| is_constant(default, "null"));
+            let (type_name, mut nullable) = self.nullable_type_name(parameter.r#type.as_ref()?, null_default, scope)?;
+            // a value assigned later must be the same class, or null
+            for value in values {
+                if is_constant(value, "null") {
+                    nullable = true;
+                    continue;
+                }
+                let mut resolved = self.nullable_object_type_seen(value, scope, seen);
+                // `$x = $x->method()` keeps the class when the method returns it
+                if let Node::ExprMethodCall(call) = value
+                    && variable_name_of(call.var.as_ref()) == name
+                    && !is_first_class_callable(call.args.as_deref().unwrap_or_default())
+                    && let Some(method_name) = identifier_name(call.method.as_ref())
+                {
+                    resolved = native_method_class(&type_name, method_name).map(|returned| (returned, false));
+                }
+                let (value_name, value_nullable) = resolved?;
+                if !value_name.eq_ignore_ascii_case(&type_name) {
+                    return None;
+                }
+                nullable = nullable || value_nullable;
+            }
+            return Some((type_name, nullable));
         }
+        let (values, _) = body.assigned_values(name);
         let [value] = values.as_slice() else {
             return None;
         };
@@ -622,6 +658,13 @@ fn node_id(node: &Node<'_>) -> usize {
 }
 
 /// The last parameter declaring the variable, as PHP lets it shadow earlier ones.
+/// The class a native class's method always returns.
+fn native_method_class(class_name: &str, method_name: &str) -> Option<String> {
+    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+    (class_name.eq_ignore_ascii_case("ReflectionMethod") && method_name.eq_ignore_ascii_case("getPrototype"))
+        .then(|| "ReflectionMethod".to_string())
+}
+
 fn find_parameter<'t, 'a>(parameters: &'t [Node<'a>], name: &str) -> Option<&'t Node<'a>> {
     parameters.iter().rev().find(
         |candidate| matches!(candidate, Node::Parameter(parameter) if variable_name_of(parameter.var.as_ref()) == name),
@@ -732,15 +775,21 @@ impl<'t, 'a> Body<'t, 'a> {
     }
 
     fn assigned_values(&self, name: &str) -> (Vec<&'t Node<'a>>, bool) {
+        self.collect_assigned_values(name, false)
+    }
+
+    /// Like [`Body::assigned_values`], also counting the right-hand side of a `??=` to the variable as a
+    /// value it may take when with_coalesce is set.
+    fn collect_assigned_values(&self, name: &str, with_coalesce: bool) -> (Vec<&'t Node<'a>>, bool) {
         let mut values = Vec::new();
         let mut written = false;
         match self {
             Body::Node(root) => for_each_child(root, &mut |child| {
-                collect_assigned(child, Some(root), name, &mut values, &mut written)
+                collect_assigned(child, Some(root), name, with_coalesce, &mut values, &mut written)
             }),
             Body::Statements(statements) => {
                 for statement in statements.iter() {
-                    collect_assigned(statement, None, name, &mut values, &mut written);
+                    collect_assigned(statement, None, name, with_coalesce, &mut values, &mut written);
                 }
             }
         }
@@ -761,6 +810,7 @@ fn collect_assigned<'t, 'a>(
     node: &'t Node<'a>,
     parent: Option<&'t Node<'a>>,
     name: &str,
+    with_coalesce: bool,
     values: &mut Vec<&'t Node<'a>>,
     written: &mut bool,
 ) {
@@ -784,12 +834,15 @@ fn collect_assigned<'t, 'a>(
         }
         Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some(name) => match parent {
             Some(Node::ExprAssign(assign)) if holds(&assign.var, node) => values.extend(assign.expr.as_ref()),
+            Some(Node::ExprAssignCoalesce(assign)) if with_coalesce && holds(&assign.var, node) => {
+                values.extend(assign.expr.as_ref())
+            }
             _ => *written = writes(node, parent),
         },
         _ => {}
     }
     for_each_child(node, &mut |child| {
-        collect_assigned(child, Some(node), name, values, written)
+        collect_assigned(child, Some(node), name, with_coalesce, values, written)
     });
 }
 
