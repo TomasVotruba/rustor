@@ -286,6 +286,8 @@ pub mod rename_constant;
 pub mod rename_function;
 pub mod rename_method;
 pub mod rename_property;
+pub mod repeated_and_not_equal_to_not_in_array;
+pub mod repeated_or_equal_to_in_array;
 pub mod replace_block_to_its_stmts;
 pub mod replace_constant_boolean_not;
 pub mod replace_multiple_boolean_not;

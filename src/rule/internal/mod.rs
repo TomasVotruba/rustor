@@ -16,6 +16,7 @@ pub mod doctrine;
 pub mod doctrineannotation;
 pub mod enumcollector;
 pub mod funccall;
+pub mod inarraychain;
 pub mod inferparam;
 pub mod jmspropertytype;
 pub mod literalvalue;
