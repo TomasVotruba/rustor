@@ -123,6 +123,7 @@ pub mod magic_class_constant_to_self_class;
 pub mod mb_strrpos_encoding_argument_position;
 pub mod merge_identical_catch_blocks;
 pub mod merge_phpstan_doc_tag_into_native;
+pub mod min_max_to_clamp;
 pub mod mktime_without_args_to_time;
 pub mod move_param_tag_variable_before_description;
 pub mod multi_dirname;
