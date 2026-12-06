@@ -9,3 +9,9 @@ invokable = "invokable"
 Invokable = "Invokable"
 # reco rule name `negated-ands-to-positive-ors`
 ands = "ands"
+# near-match test fixture, e.g. `$intrface_name`
+intrface = "intrface"
+
+[files]
+# generated tables of PHP native function and class names
+extend-exclude = ["src/rule/internal/nativefunction/signatures.rs", "src/rule/internal/nativeclass/*.rs"]
