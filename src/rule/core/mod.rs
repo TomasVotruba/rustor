@@ -96,6 +96,8 @@ pub mod continue_to_break_in_switch;
 pub mod convert_static_to_self;
 pub mod correct_param_tag_name;
 pub mod curly_offset_to_square_bracket;
+pub mod date_time_instance_to_carbon;
+pub mod date_time_method_call_to_carbon;
 pub mod dollar_curly_to_curly_dollar;
 pub mod else_if_to_elseif;
 pub mod empty_list;
