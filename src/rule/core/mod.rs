@@ -164,6 +164,7 @@ pub mod restore_default_null_to_nullable_property;
 pub mod restore_include_path_to_ini_restore;
 pub mod rounding_mode_enum;
 pub mod safe_declare_strict_types;
+pub mod sensitive_constant_name;
 pub mod sensitive_here_now_doc;
 pub mod short_scalar_cast;
 pub mod simplify_quote_escape;
