@@ -175,11 +175,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
                         }
                     }
                     Node::Argument(argument) => {
-                        // an array literal cannot bind a by-reference parameter, so the
-                        // variables inside it keep their kind; an `&$item` in it is
-                        // caught as an array item
-                        if !matches!(argument.expr, Some(Node::ExprArray(_)))
+                        // an array literal, an interpolated string or a computed value
+                        // cannot bind a by-reference parameter, so the variables inside it
+                        // keep their kind; an `&$item` in an array is caught as an item
+                        if !argument.expr.as_ref().is_some_and(is_rvalue_literal)
                             && !safe_arguments.contains(&address(&**argument))
+                            && !argument.expr.as_ref().is_some_and(is_computed_value)
                         {
                             writes.extend(invalidate_target(argument.expr.as_ref()));
                         }
@@ -514,4 +515,58 @@ fn write<'t, 'a>(name: &str, kind: WriteKind, value: Option<&'t Node<'a>>) -> Wr
         value,
         statement: 0,
     }
+}
+
+/// Whether an argument is a literal no by-reference parameter can bind: an array or an interpolated string.
+fn is_rvalue_literal(expr: &Node<'_>) -> bool {
+    matches!(expr, Node::ExprArray(_) | Node::ScalarEncapsed(_))
+}
+
+/// Whether an argument is a value computed by a cast or an operator, which a by-reference parameter cannot
+/// bind to the variables it reads.
+fn is_computed_value(expr: &Node<'_>) -> bool {
+    matches!(
+        expr,
+        Node::ExprBooleanNot(_)
+            | Node::ExprBitwiseNot(_)
+            | Node::ExprUnaryMinus(_)
+            | Node::ExprUnaryPlus(_)
+            | Node::ExprInstanceOf(_)
+            | Node::ExprBinaryBitwiseAnd(_)
+            | Node::ExprBinaryBitwiseOr(_)
+            | Node::ExprBinaryBitwiseXor(_)
+            | Node::ExprBinaryBooleanAnd(_)
+            | Node::ExprBinaryBooleanOr(_)
+            | Node::ExprBinaryCoalesce(_)
+            | Node::ExprBinaryPipe(_)
+            | Node::ExprBinaryConcat(_)
+            | Node::ExprBinaryDiv(_)
+            | Node::ExprBinaryEqual(_)
+            | Node::ExprBinaryGreater(_)
+            | Node::ExprBinaryGreaterOrEqual(_)
+            | Node::ExprBinaryIdentical(_)
+            | Node::ExprBinaryLogicalAnd(_)
+            | Node::ExprBinaryLogicalOr(_)
+            | Node::ExprBinaryLogicalXor(_)
+            | Node::ExprBinaryMinus(_)
+            | Node::ExprBinaryMod(_)
+            | Node::ExprBinaryMul(_)
+            | Node::ExprBinaryNotEqual(_)
+            | Node::ExprBinaryNotIdentical(_)
+            | Node::ExprBinaryPlus(_)
+            | Node::ExprBinaryPow(_)
+            | Node::ExprBinaryShiftLeft(_)
+            | Node::ExprBinaryShiftRight(_)
+            | Node::ExprBinarySmaller(_)
+            | Node::ExprBinarySmallerOrEqual(_)
+            | Node::ExprBinarySpaceship(_)
+            | Node::ExprCastArray(_)
+            | Node::ExprCastBool(_)
+            | Node::ExprCastDouble(_)
+            | Node::ExprCastInt(_)
+            | Node::ExprCastObject(_)
+            | Node::ExprCastString(_)
+            | Node::ExprCastUnset(_)
+            | Node::ExprCastVoid(_)
+    )
 }
