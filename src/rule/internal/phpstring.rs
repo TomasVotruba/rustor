@@ -5,6 +5,16 @@
 /// The value of a single- or double-quoted literal and its quote. A
 /// double-quoted one holding a `$` or a `\u{}` escape is rejected.
 pub fn decode(raw: &[u8]) -> Option<(Vec<u8>, u8)> {
+    decode_with(raw, false)
+}
+
+/// [`decode`] reading a double-quoted literal that holds an escaped `\$` or a
+/// `$` no name follows, as code passed in a string does.
+pub fn decode_allowing_dollar(raw: &[u8]) -> Option<(Vec<u8>, u8)> {
+    decode_with(raw, true)
+}
+
+fn decode_with(raw: &[u8], allow_dollar: bool) -> Option<(Vec<u8>, u8)> {
     let (&quote, &last) = (raw.first()?, raw.last()?);
     if raw.len() < 2 || quote != last || (quote != b'\'' && quote != b'"') {
         return None;
@@ -22,7 +32,7 @@ pub fn decode(raw: &[u8]) -> Option<(Vec<u8>, u8)> {
         }
         return Some((value, quote));
     }
-    if body.contains(&b'$') {
+    if !allow_dollar && body.contains(&b'$') {
         return None;
     }
 
@@ -204,5 +214,11 @@ mod tests {
                 String::from_utf8_lossy(value)
             );
         }
+    }
+
+    #[test]
+    fn decodes_allowing_dollar() {
+        let decoded = decode_allowing_dollar(br#""return \$a.\$b;""#);
+        assert_eq!(decoded, Some((b"return $a.$b;".to_vec(), b'"')));
     }
 }
