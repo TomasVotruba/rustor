@@ -166,6 +166,7 @@ pub mod hebrevc_to_nl2br_hebrev;
 pub mod http_vars_to_superglobals;
 pub mod if_isset_to_coalescing;
 pub mod if_to_null_coalescing_assign;
+pub mod import_fully_qualified_names;
 pub mod inline_array_return_assign;
 pub mod inline_constructor_default_to_property;
 pub mod inline_property_fetch_variable;
