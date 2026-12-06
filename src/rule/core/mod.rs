@@ -140,6 +140,7 @@ pub mod reflection_export_to_string_cast;
 pub mod regex_dash_escape;
 pub mod remove_always_else;
 pub mod remove_and_true;
+pub mod remove_argument_from_default_parent_call;
 pub mod remove_call_time_pass_by_reference;
 pub mod remove_class_over_scalar_tags;
 pub mod remove_concat_autocast;

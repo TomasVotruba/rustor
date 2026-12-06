@@ -86,6 +86,9 @@ pub struct Method {
     pub is_abstract: bool,
     pub is_final: bool,
     pub by_reference_return: bool,
+    /// Set when the body can see how many arguments it got, through
+    /// func_get_args() and friends.
+    pub reads_arguments: bool,
     pub return_type: Type,
     pub params: Vec<Parameter>,
     /// The method's doc comment, kept only when it documents a `callable(` or
@@ -456,6 +459,9 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
     method.callable_doc = callable_doc(node);
+    if let Some(body) = &node.stmt {
+        method.reads_arguments = reads_arguments(body);
+    }
     if let Some(return_type @ Node::Name(_)) = &node.return_type {
         method.returns_self = resolved_name(return_type).is_some_and(|name| normalize(name) == "self");
     }
@@ -1105,6 +1111,37 @@ fn trait_touched_properties(node: &php_parser::ast::StmtTrait<'_>) -> Option<Has
         });
     }
     (!computed).then_some(properties)
+}
+
+/// The functions that let a body see how many arguments it got.
+const ARGUMENT_READERS: [&str; 5] = [
+    "func_get_args",
+    "func_get_arg",
+    "func_num_args",
+    "get_defined_vars",
+    "debug_backtrace",
+];
+
+fn reads_arguments(body: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(body, &mut |node| {
+        match node {
+            Node::ExprFunctionCall(call) => {
+                let name = call.function.as_ref().and_then(last_name_part);
+                if name.is_none_or(|name| ARGUMENT_READERS.contains(&name.to_lowercase().as_str())) {
+                    found = true;
+                }
+            }
+            Node::ExprEval(_)
+            | Node::ExprInclude(_)
+            | Node::ExprIncludeOnce(_)
+            | Node::ExprRequire(_)
+            | Node::ExprRequireOnce(_) => found = true,
+            _ => {}
+        }
+        true
+    });
+    found
 }
 
 #[cfg(test)]
