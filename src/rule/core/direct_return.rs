@@ -1,7 +1,8 @@
 //! Folds `$x = <expr>; return $x;` into `return <expr>;` when dropping the
 //! write to `$x` cannot be observed: the variable is not bound by reference,
-//! a global, a static or a reference alias, and the scope does not return by
-//! reference. A comment above the return stays, unless it names the variable.
+//! a global, a static, a reference alias or captured by reference, and the
+//! scope does not return by reference. A comment above the return stays,
+//! unless it names the variable.
 
 use std::collections::HashSet;
 
@@ -257,8 +258,8 @@ fn calls_on_variable(expr: &Node<'_>, name: &str) -> bool {
 }
 
 /// The variable names whose write is observable outside the assignment: a
-/// by-reference parameter or closure use, a global, a static, or the target of
-/// a reference alias in the body.
+/// by-reference parameter or closure use, a global, a static, the target of
+/// a reference alias, or a by-reference use of a nested closure in the body.
 fn unsafe_vars(params: &[Node<'_>], uses: &[Node<'_>], statements: &[Node<'_>]) -> HashSet<String> {
     let mut names = HashSet::new();
     for param in params {
@@ -295,6 +296,9 @@ fn unsafe_vars(params: &[Node<'_>], uses: &[Node<'_>], statements: &[Node<'_>]) 
                 }
                 Node::ExprAssignReference(assign) => {
                     names.extend(assign.var.as_ref().and_then(variable_name).map(str::to_string));
+                }
+                Node::ExprClosureUse(closure_use) if closure_use.ampersand_tkn.is_some() => {
+                    names.extend(closure_use.var.as_ref().and_then(variable_name).map(str::to_string));
                 }
                 _ => {}
             }
@@ -392,6 +396,12 @@ mod tests {
     fn keeps_a_by_reference_closure_use() {
         let source =
             "<?php\n$callback = function () use (&$result) {\n    $result = compute();\n    return $result;\n};";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_variable_captured_by_reference_in_a_nested_closure() {
+        let source = "<?php\nfunction run()\n{\n    $recurse = function ($value) use (&$recurse) {\n        return $recurse($value);\n    };\n\n    return $recurse;\n}";
         check(source, source);
     }
 
