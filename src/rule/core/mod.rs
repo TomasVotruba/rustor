@@ -101,6 +101,7 @@ pub mod argument_remover;
 pub mod array_explicit_bool_compare;
 pub mod array_first_last;
 pub mod array_key_exists_null_to_empty_string;
+pub mod array_key_exists_on_property_to_property_exists;
 pub mod array_key_exists_ternary_to_coalesce;
 pub mod array_key_first_last;
 pub mod array_keys_to_key_first_last;
