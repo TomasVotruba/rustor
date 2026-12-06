@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use php_parser::ast::{Arena, Node, Parameter, StmtClassMethod, StmtFunction};
+use php_parser::ast::{
+    Arena, ExprArray, Node, Parameter, ScalarString, StmtClass, StmtClassMethod, StmtFunction, StmtPropertyList,
+};
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::nsresolver::resolved_name;
 
@@ -810,6 +812,729 @@ impl DocParser<'_, '_> {
             ..Type::of_kind(Kind::Object)
         })
     }
+}
+
+impl Type {
+    /// Whether the type is a single array.
+    pub fn is_array(&self) -> bool {
+        self.kind == Kind::Array
+    }
+
+    /// Whether the type says nothing an `array` does not: mixed, an empty array, or an array of mixed under an
+    /// int or mixed key.
+    pub fn is_bare_mixed(&self) -> bool {
+        if self.kind == Kind::Mixed {
+            return true;
+        }
+        if self.kind != Kind::Array {
+            return false;
+        }
+        if self.item.as_ref().is_some_and(|item| item.kind == Kind::Never) {
+            return true;
+        }
+        if !is_mixed_type(self.item.as_deref()) {
+            return false;
+        }
+        self.key
+            .as_deref()
+            .is_none_or(|key| key.kind == Kind::Mixed || (key.kind == Kind::Scalar && key.name == "int"))
+    }
+}
+
+/// An array of the item type under a mixed key, as a bare append fills it.
+pub fn array_of(item: Type) -> Type {
+    Type::array_of(None, Some(item))
+}
+
+/// A printed docblock type.
+#[derive(Clone)]
+enum DocNode {
+    Identifier(String),
+    Generic(String, Vec<DocNode>),
+    Array(Box<DocNode>),
+    Union(Vec<DocNode>),
+}
+
+impl std::fmt::Display for DocNode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DocNode::Identifier(name) => formatter.write_str(name),
+            DocNode::Generic(name, children) => {
+                let parts: Vec<String> = children.iter().map(ToString::to_string).collect();
+                write!(formatter, "{name}<{}>", parts.join(", "))
+            }
+            DocNode::Array(inner) => match **inner {
+                DocNode::Union(_) => write!(formatter, "({inner})[]"),
+                _ => write!(formatter, "{inner}[]"),
+            },
+            DocNode::Union(children) => {
+                let parts: Vec<String> = children.iter().map(ToString::to_string).collect();
+                formatter.write_str(&parts.join("|"))
+            }
+        }
+    }
+}
+
+/// Renders the type as Rector writes it into a docblock; none when the type carries nothing worth writing.
+pub fn print(typ: &Type) -> Option<String> {
+    if typ.is_bare_mixed() {
+        return None;
+    }
+    let mut node = style(&to_doc_node(Some(typ)));
+    if let DocNode::Identifier(name) = &node {
+        if name != "mixed" {
+            return None;
+        }
+        node = DocNode::Array(Box::new(node));
+    }
+    Some(node.to_string())
+}
+
+fn to_doc_node(typ: Option<&Type>) -> DocNode {
+    let Some(typ) = typ else {
+        return DocNode::Identifier("mixed".to_string());
+    };
+    match typ.kind {
+        Kind::Scalar => DocNode::Identifier(typ.name.clone()),
+        Kind::Object => DocNode::Identifier(format!("\\{}", typ.name)),
+        Kind::ClassString => DocNode::Generic(
+            "class-string".to_string(),
+            vec![DocNode::Identifier(format!("\\{}", typ.name))],
+        ),
+        Kind::List => DocNode::Generic(
+            "list".to_string(),
+            vec![to_doc_node(never_as_mixed(typ.item.as_deref()))],
+        ),
+        Kind::Array => {
+            let item = never_as_mixed(typ.item.as_deref());
+            if is_mixed_type(typ.key.as_deref()) {
+                if is_mixed_type(item) {
+                    return DocNode::Identifier("array".to_string());
+                }
+                return DocNode::Generic("array".to_string(), vec![to_doc_node(item)]);
+            }
+            DocNode::Generic(
+                "array".to_string(),
+                vec![to_doc_node(typ.key.as_deref()), to_doc_node(item)],
+            )
+        }
+        Kind::Union => DocNode::Union(
+            sort_members(&typ.members)
+                .into_iter()
+                .map(|member| to_doc_node(Some(member)))
+                .collect(),
+        ),
+        _ => DocNode::Identifier("mixed".to_string()),
+    }
+}
+
+fn never_as_mixed(typ: Option<&Type>) -> Option<&Type> {
+    typ.filter(|typ| typ.kind != Kind::Never)
+}
+
+/// Rector's StaticTypeMapper::styleTypeNode(): `array` reads `mixed[]` and `array<T>` or `array<int, T>` reads
+/// `T[]`, unless that would lose the int key of nested arrays.
+fn style(node: &DocNode) -> DocNode {
+    match node {
+        DocNode::Union(children) => {
+            let mut styled = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for child in children {
+                let singles = match style(child) {
+                    DocNode::Union(members) => members,
+                    single => vec![single],
+                };
+                for single in singles {
+                    if seen.insert(single.to_string()) {
+                        styled.push(single);
+                    }
+                }
+            }
+            DocNode::Union(styled)
+        }
+        DocNode::Identifier(name) if name == "array" => {
+            DocNode::Array(Box::new(DocNode::Identifier("mixed".to_string())))
+        }
+        DocNode::Generic(name, children) => {
+            let children: Vec<DocNode> = children.iter().map(style).collect();
+            if name == "array"
+                && is_array_of_items_only(&children)
+                && let Some(item) = children.last()
+            {
+                return match item {
+                    DocNode::Union(members) => DocNode::Union(
+                        members
+                            .iter()
+                            .map(|member| DocNode::Array(Box::new(member.clone())))
+                            .collect(),
+                    ),
+                    _ => DocNode::Array(Box::new(item.clone())),
+                };
+            }
+            DocNode::Generic(name.clone(), children)
+        }
+        _ => node.clone(),
+    }
+}
+
+fn is_array_of_items_only(children: &[DocNode]) -> bool {
+    if children.len() == 2 && children[0].to_string() != "int" {
+        return false;
+    }
+    let Some(item) = children.last() else {
+        return false;
+    };
+    let items = match item {
+        DocNode::Union(members) => members.as_slice(),
+        _ => std::slice::from_ref(item),
+    };
+    for single in items {
+        if matches!(single, DocNode::Generic(..)) && items.len() > 1 {
+            return false;
+        }
+        if children.len() == 2 && matches!(single, DocNode::Array(_) | DocNode::Generic(..)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Orders union members as PHPStan's UnionTypeHelper: null last, constant booleans before it, the rest by their
+/// description, ignoring case.
+fn sort_members(members: &[Type]) -> Vec<&Type> {
+    let rank = |typ: &Type| match (typ.kind, typ.name.as_str()) {
+        (Kind::Scalar, "null") => 2,
+        (Kind::Scalar, "true" | "false") => 1,
+        _ => 0,
+    };
+    let mut sorted: Vec<&Type> = members.iter().collect();
+    sorted.sort_by(|left, right| {
+        let (left_description, right_description) = (describe(left), describe(right));
+        rank(left)
+            .cmp(&rank(right))
+            .then_with(|| left_description.to_lowercase().cmp(&right_description.to_lowercase()))
+            .then_with(|| left_description.cmp(&right_description))
+    });
+    sorted
+}
+
+/// Types constant expressions: scalar literals, `Foo::class`, `new Foo` and array literals of those.
+#[derive(Default)]
+pub struct Literals<'i> {
+    pub imports: Option<&'i super::docclass::Imports>,
+    /// Leaves the value of an array holding one constant as that constant (`[true]` reads `true[]`), as Rector's
+    /// property-default rule prints it.
+    pub keep_sole_constant: bool,
+}
+
+struct Entry<'t, 'a> {
+    key: Type,
+    value: &'t Node<'a>,
+}
+
+impl Literals<'_> {
+    /// Types an expression as PHPStan generalizes it, an array literal as a nested one - a list keyed by int.
+    pub fn value(&self, expr: &Node<'_>) -> Option<Type> {
+        if let Node::ExprArray(array) = expr {
+            return self.constant_array(array, false, true);
+        }
+        self.scalar(expr, false)
+    }
+
+    /// Types an array literal standing on its own, as PHPStan generalizes it: a list of two or more items then
+    /// has a mixed key.
+    pub fn array(&self, array: &ExprArray<'_>) -> Option<Type> {
+        self.constant_array(array, true, true)
+    }
+
+    /// Mirrors Rector's TypeNormalizer::generalizeConstantTypes() on a constant array. root_key picks a mixed
+    /// key for an implicit list; sole_root says whether a lone array value is generalized afresh.
+    fn constant_array(&self, array: &ExprArray<'_>, root_key: bool, sole_root: bool) -> Option<Type> {
+        if array_items(array).is_empty() {
+            return Some(Type::array_of(None, Some(Type::of_kind(Kind::Never))));
+        }
+        let (entries, implicit_list) = self.entries(array)?;
+        let key = match (implicit_list, root_key) {
+            (true, true) => None,
+            (true, false) => Some(Type::scalar("int")),
+            _ => Some(union(entries.iter().map(|entry| entry.key.clone()).collect())),
+        };
+
+        let mut distinct: Vec<&Node<'_>> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for entry in &entries {
+            if seen.insert(self.canonical(entry.value)?) {
+                distinct.push(entry.value);
+            }
+        }
+
+        if let [value] = distinct.as_slice() {
+            if let Node::ExprArray(nested) = value {
+                let item = if sole_root {
+                    self.constant_array(nested, true, false)?
+                } else {
+                    self.constant_array(nested, false, true)?
+                };
+                return Some(Type::array_of(key, Some(item)));
+            }
+            let item = self.scalar(value, sole_root && self.keep_sole_constant)?;
+            return Some(Type::array_of(key, Some(item)));
+        }
+        let item = self.value_union(&distinct)?;
+        Some(Type::array_of(key, Some(item)))
+    }
+
+    /// Types several distinct values; arrays whose printing depends on PHPStan merging them, mixed with other
+    /// values or empty, are declined.
+    fn value_union(&self, values: &[&Node<'_>]) -> Option<Type> {
+        let mut array_count = 0;
+        for value in values {
+            let Node::ExprArray(nested) = value else {
+                continue;
+            };
+            array_count += 1;
+            if array_items(nested).is_empty() {
+                return None;
+            }
+            let (_, implicit_list) = self.entries(nested)?;
+            if implicit_list && holds_array(nested) {
+                return None;
+            }
+        }
+        if array_count > 0 && array_count != values.len() {
+            return None;
+        }
+        let mut members = Vec::with_capacity(values.len());
+        for value in values {
+            members.push(self.value(value)?);
+        }
+        Some(union(members))
+    }
+
+    /// Reads the keys of an array literal, reporting whether they run 0, 1, 2... over at least two items, the
+    /// list PHPStan treats as implicitly numbered.
+    fn entries<'t, 'a>(&self, array: &'t ExprArray<'a>) -> Option<(Vec<Entry<'t, 'a>>, bool)> {
+        let items = array_items(array);
+        let mut entries = Vec::with_capacity(items.len());
+        let mut next_index: i64 = 0;
+        let mut implicit_list = items.len() >= 2;
+        let mut seen_keys = std::collections::HashSet::new();
+        for (position, item) in items.iter().enumerate() {
+            let Node::ExprArrayItem(array_item) = item else {
+                return None;
+            };
+            let value = array_item.val.as_ref()?;
+            if array_item.ellipsis_tkn.is_some() || array_item.ampersand_tkn.is_some() {
+                return None;
+            }
+            let (key_text, key_type) = match &array_item.key {
+                None => {
+                    let key = (next_index.to_string(), Type::scalar("int"));
+                    next_index += 1;
+                    key
+                }
+                Some(key) => {
+                    let (key_text, key_type) = literal_key(key)?;
+                    if key_type.name == "int" {
+                        let value: i64 = key_text.parse().unwrap_or_default();
+                        next_index = next_index.max(value + 1);
+                    }
+                    (key_text, key_type)
+                }
+            };
+            if key_text != position.to_string() {
+                implicit_list = false;
+            }
+            if !seen_keys.insert(key_text) {
+                return None;
+            }
+            entries.push(Entry { key: key_type, value });
+        }
+        Some((entries, implicit_list))
+    }
+
+    /// Spells a constant value so equal constants compare equal.
+    fn canonical(&self, expr: &Node<'_>) -> Option<String> {
+        match expr {
+            Node::ScalarString(node) => Some(format!("s:{}", string_content(node)?)),
+            Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprUnaryMinus(_) => {
+                Some(format!("n:{}", literal_text(expr).to_lowercase()))
+            }
+            Node::ExprConstFetch(node) => Some(format!("c:{}", constant_name(node.r#const.as_ref())?)),
+            Node::ExprClassConstFetch(node) => {
+                Some(format!("k:{}", literal_class_name(node.class.as_ref())?.to_lowercase()))
+            }
+            Node::ExprNew(node) => Some(format!("o:{}", literal_class_name(node.class.as_ref())?.to_lowercase())),
+            Node::ExprArray(node) => {
+                let (entries, _) = self.entries(node)?;
+                let items = array_items(node);
+                let mut parts = Vec::with_capacity(entries.len());
+                for (index, entry) in entries.iter().enumerate() {
+                    let value = self.canonical(entry.value)?;
+                    let key = match &items[index] {
+                        Node::ExprArrayItem(item) => item.key.as_ref().and_then(literal_key).map(|(text, _)| text),
+                        _ => None,
+                    };
+                    parts.push(format!("{}=>{value}", key.unwrap_or_default()));
+                }
+                Some(format!("a:[{}]", parts.join(",")))
+            }
+            _ => None,
+        }
+    }
+
+    /// Types a non-array value. keep_constant leaves a boolean or null as its constant; a float constant,
+    /// whose printing Rector does not normalize, is declined then.
+    fn scalar(&self, expr: &Node<'_>, keep_constant: bool) -> Option<Type> {
+        match expr {
+            Node::ScalarString(node) => {
+                string_content(node)?;
+                Some(Type::scalar("string"))
+            }
+            Node::ScalarLnumber(_) => Some(Type::scalar("int")),
+            Node::ScalarDnumber(_) => (!keep_constant).then(|| Type::scalar("float")),
+            Node::ExprUnaryMinus(node) => match node.expr.as_ref()? {
+                Node::ScalarLnumber(_) => Some(Type::scalar("int")),
+                Node::ScalarDnumber(_) => (!keep_constant).then(|| Type::scalar("float")),
+                _ => None,
+            },
+            Node::ExprConstFetch(node) => {
+                let name = constant_name(node.r#const.as_ref())?;
+                if name == "null" || keep_constant {
+                    return Some(Type::scalar(name));
+                }
+                Some(Type::scalar("bool"))
+            }
+            Node::ExprClassConstFetch(node) => {
+                let constant = identifier_name(node.r#const.as_ref())?;
+                if !constant.eq_ignore_ascii_case("class") {
+                    return None;
+                }
+                let class_name = literal_class_name(node.class.as_ref())?;
+                if self.imports.is_some_and(|imports| imports.known(&class_name, None)) {
+                    return Some(Type {
+                        name: class_name,
+                        ..Type::of_kind(Kind::ClassString)
+                    });
+                }
+                Some(Type::scalar("string"))
+            }
+            Node::ExprNew(node) => Some(Type {
+                name: literal_class_name(node.class.as_ref())?,
+                ..Type::of_kind(Kind::Object)
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The items of an array literal without the empty one a trailing comma leaves.
+fn array_items<'t, 'a>(array: &'t ExprArray<'a>) -> &'t [Node<'a>] {
+    let items = array.items.as_deref().unwrap_or_default();
+    if let Some((Node::ExprArrayItem(last), rest)) = items.split_last()
+        && last.val.is_none()
+        && last.key.is_none()
+    {
+        return rest;
+    }
+    items
+}
+
+fn holds_array(array: &ExprArray<'_>) -> bool {
+    array_items(array)
+        .iter()
+        .any(|item| matches!(item, Node::ExprArrayItem(item) if matches!(item.val, Some(Node::ExprArray(_)))))
+}
+
+/// Reads a string or int literal key; a decimal string key is an int key in PHP.
+fn literal_key(key: &Node<'_>) -> Option<(String, Type)> {
+    match key {
+        Node::ScalarString(node) => {
+            let content = string_content(node)?;
+            if is_integer_key(content) {
+                return Some((content.to_string(), Type::scalar("int")));
+            }
+            Some((format!("s:{content}"), Type::scalar("string")))
+        }
+        Node::ScalarLnumber(node) => {
+            let value = parse_int_literal(&text(node.value).replace('_', ""))?;
+            Some((value.to_string(), Type::scalar("int")))
+        }
+        _ => None,
+    }
+}
+
+/// Whether the text is `0|-?[1-9][0-9]*`.
+fn is_integer_key(content: &str) -> bool {
+    if content == "0" {
+        return true;
+    }
+    let digits = content.strip_prefix('-').unwrap_or(content);
+    digits.starts_with(|digit: char| ('1'..='9').contains(&digit)) && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Parses an int literal as Go's strconv.ParseInt with base 0: `0x`, `0o`, `0b` and a leading `0` pick the base.
+fn parse_int_literal(literal: &str) -> Option<i64> {
+    let lowered = literal.to_ascii_lowercase();
+    let (digits, radix) = if let Some(rest) = lowered.strip_prefix("0x") {
+        (rest, 16)
+    } else if let Some(rest) = lowered.strip_prefix("0o") {
+        (rest, 8)
+    } else if let Some(rest) = lowered.strip_prefix("0b") {
+        (rest, 2)
+    } else if lowered.len() > 1 && lowered.starts_with('0') {
+        (&lowered[1..], 8)
+    } else {
+        (lowered.as_str(), 10)
+    };
+    if digits.is_empty() || digits.starts_with(['+', '-']) {
+        return None;
+    }
+    i64::from_str_radix(digits, radix).ok()
+}
+
+/// The text between the quotes of a string literal free of escapes.
+fn string_content<'a>(node: &ScalarString<'a>) -> Option<&'a str> {
+    let raw = text(node.value);
+    let bytes = raw.as_bytes();
+    if bytes.len() < 2 || (bytes[0] != b'\'' && bytes[0] != b'"') || bytes[bytes.len() - 1] != bytes[0] {
+        return None;
+    }
+    let content = &raw[1..raw.len() - 1];
+    (!content.contains(['\\', '$'])).then_some(content)
+}
+
+fn literal_text(expr: &Node<'_>) -> String {
+    match expr {
+        Node::ScalarLnumber(node) => text(node.value).to_string(),
+        Node::ScalarDnumber(node) => text(node.value).to_string(),
+        Node::ExprUnaryMinus(node) => format!("-{}", node.expr.as_ref().map(literal_text).unwrap_or_default()),
+        _ => String::new(),
+    }
+}
+
+/// Reads `true`, `false` or `null`, lowercased.
+fn constant_name(node: Option<&Node<'_>>) -> Option<&'static str> {
+    match plain_function_name(node?)?.to_ascii_lowercase().as_str() {
+        "true" => Some("true"),
+        "false" => Some("false"),
+        "null" => Some("null"),
+        _ => None,
+    }
+}
+
+/// Resolves a named class reference without a leading separator; `self`, `static` and dynamic classes stay
+/// unresolved.
+fn literal_class_name(node: Option<&Node<'_>>) -> Option<String> {
+    let node = node?;
+    match node {
+        Node::Name(name) => {
+            if let Some([Node::NamePart(part)]) = name.parts.as_deref()
+                && matches!(
+                    text(part.value).to_ascii_lowercase().as_str(),
+                    "self" | "static" | "parent"
+                )
+            {
+                return None;
+            }
+        }
+        Node::NameFullyQualified(_) => {}
+        _ => return None,
+    }
+    let resolved = resolved_name(node).unwrap_or_default();
+    let resolved = resolved.strip_prefix('\\').unwrap_or(resolved);
+    (!resolved.is_empty()).then(|| resolved.to_string())
+}
+
+/// Reads a single-part function or constant name.
+fn plain_function_name<'a>(node: &Node<'a>) -> Option<&'a str> {
+    let parts = match node {
+        Node::Name(name) => name.parts.as_deref(),
+        Node::NameFullyQualified(name) => name.parts.as_deref(),
+        _ => None,
+    };
+    match parts? {
+        [Node::NamePart(part)] => Some(text(part.value)),
+        _ => None,
+    }
+}
+
+/// Functions that take an array by value, so passing a property to them leaves it as it was.
+const READING_FUNCTIONS: &[&str] = &[
+    "count",
+    "sizeof",
+    "in_array",
+    "implode",
+    "join",
+    "array_keys",
+    "array_values",
+    "array_key_exists",
+    "array_merge",
+    "array_map",
+    "array_filter",
+    "array_search",
+    "array_slice",
+    "array_unique",
+    "array_key_first",
+    "array_key_last",
+    "array_column",
+    "array_combine",
+    "array_diff",
+    "array_intersect",
+    "array_flip",
+    "array_reverse",
+    "array_sum",
+    "is_array",
+    "json_encode",
+    "sprintf",
+    "max",
+    "min",
+];
+
+/// Whether `$this->name` is passed to a call that may take it by reference and change it: any call but a
+/// function known to read its arguments by value.
+pub fn handed_to_call(class: &StmtClass<'_>, name: &str) -> bool {
+    let mut handed = false;
+    for statement in class.stmts.iter().flatten() {
+        inspect(statement, &mut |node| {
+            if handed {
+                return false;
+            }
+            let arguments = match node {
+                Node::ExprFunctionCall(call) => {
+                    if call
+                        .function
+                        .as_ref()
+                        .and_then(plain_function_name)
+                        .is_some_and(|function| READING_FUNCTIONS.contains(&function.to_ascii_lowercase().as_str()))
+                    {
+                        return true;
+                    }
+                    call.args.as_deref()
+                }
+                Node::ExprMethodCall(call) => call.args.as_deref(),
+                Node::ExprNullsafeMethodCall(call) => call.args.as_deref(),
+                Node::ExprStaticCall(call) => call.args.as_deref(),
+                Node::ExprNew(call) => call.args.as_deref(),
+                _ => return true,
+            };
+            for argument in arguments.unwrap_or_default() {
+                if let Node::Argument(argument) = argument
+                    && refers_to_property(argument.expr.as_ref(), name)
+                {
+                    handed = true;
+                }
+            }
+            true
+        });
+    }
+    handed
+}
+
+fn refers_to_property(mut expr: Option<&Node<'_>>, name: &str) -> bool {
+    while let Some(Node::ExprArrayDimFetch(dim_fetch)) = expr {
+        expr = dim_fetch.var.as_ref();
+    }
+    this_property_name(expr) == Some(name)
+}
+
+/// The name of a `$this->name` fetch.
+pub fn this_property_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
+    let Some(Node::ExprPropertyFetch(fetch)) = node else {
+        return None;
+    };
+    if variable_name(fetch.var.as_ref()) != "$this" {
+        return None;
+    }
+    identifier_name(fetch.prop.as_ref())
+}
+
+/// A non-static property list declaring one `array` property whose `@var` tag says nothing more than that.
+pub struct Property<'t, 'a> {
+    pub list: &'t StmtPropertyList<'a>,
+    /// The property name without the `$`.
+    pub name: &'a str,
+    pub default: Option<&'t Node<'a>>,
+}
+
+impl Property<'_, '_> {
+    /// Whether the property is private.
+    pub fn is_private(&self) -> bool {
+        has_list_modifier(self.list, "private")
+    }
+}
+
+fn has_list_modifier(list: &StmtPropertyList<'_>, name: &str) -> bool {
+    list.modifiers
+        .iter()
+        .flatten()
+        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|modifier| modifier.eq_ignore_ascii_case(name)))
+}
+
+/// The class's array properties that lack a useful `@var` tag; a property out of reach of its docblock is left
+/// out.
+pub fn untyped_array_properties<'t, 'a>(class: &'t StmtClass<'a>) -> Vec<Property<'t, 'a>> {
+    let mut properties = Vec::new();
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtPropertyList(list) = statement else {
+            continue;
+        };
+        let Some([Node::StmtProperty(property)]) = list.props.as_deref() else {
+            continue;
+        };
+        if list.hooks.is_some() || !list.r#type.as_ref().is_some_and(is_array_type) || has_list_modifier(list, "static")
+        {
+            continue;
+        }
+        let name = variable_name(property.var.as_ref());
+        let name = name.strip_prefix('$').unwrap_or(name);
+        if name.is_empty() {
+            continue;
+        }
+        let Some(existing) = tag_type(docblock::property_leading_token(list), "@var", "") else {
+            continue;
+        };
+        if is_useful_type(&existing) {
+            continue;
+        }
+        properties.push(Property {
+            list,
+            name,
+            default: property.expr.as_ref(),
+        });
+    }
+    properties
+}
+
+/// Collects the `@var` types to write into properties [`untyped_array_properties`] found, to apply with
+/// [`write_var_tags`] once the walk is done.
+#[derive(Default)]
+pub struct VarWrites(HashMap<usize, String>);
+
+impl VarWrites {
+    /// Records the type for the property's `@var` tag, unless it prints as nothing worth writing.
+    pub fn set_var_type(&mut self, property: &Property<'_, '_>, typ: &Type) {
+        if let Some(type_text) = print(typ) {
+            self.0.insert(std::ptr::from_ref(property.list) as usize, type_text);
+        }
+    }
+}
+
+/// Writes the collected `@var` types into the docblocks of their properties.
+pub fn write_var_tags<'a>(arena: &'a Arena, root: &mut Node<'a>, writes: &VarWrites) {
+    if writes.0.is_empty() {
+        return;
+    }
+    inspect_mut(root, &mut |node| {
+        if let Node::StmtPropertyList(list) = node
+            && let Some(type_text) = writes
+                .0
+                .get(&(std::ptr::from_ref::<StmtPropertyList<'a>>(list) as usize))
+        {
+            set_tag_type(arena, docblock::property_leading_token_mut(list), "@var", "", type_text);
+        }
+        true
+    });
 }
 
 #[cfg(test)]

@@ -43,3 +43,13 @@ pub fn strict_types(root: &Node<'_>) -> bool {
     });
     found
 }
+
+/// Calls visit for every named or anonymous class of the tree, with its node.
+pub fn each_class<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t Node<'a>, &'t StmtClass<'a>)) {
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node {
+            visit(node, class);
+        }
+        true
+    });
+}
