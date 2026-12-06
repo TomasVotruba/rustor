@@ -7,6 +7,7 @@ use php_parser::ast::Node;
 use crate::classresolver::Registry;
 use crate::classsignature::Collector;
 use crate::rector::Rule;
+use crate::rule::core::*;
 use crate::rule::internal::phpunit::DataProviderCollector;
 use crate::rule::phpunit::add_does_not_perform_assertion_to_non_asserting_test::ParentCollector;
 use crate::rule::phpunit::assert_equals_to_same::ConstantCollector;
@@ -163,5 +164,50 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(with_callback_identical_to_standalone_asserts::WithCallbackIdenticalToStandaloneAsserts),
         Box::new(with_consecutive::WithConsecutive),
         Box::new(yield_data_provider::YieldDataProvider),
+    ]
+}
+
+/// The void and scalar return type rules, PHP version unrestricted.
+pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    let registry = || Arc::clone(&data.registry);
+    vec![
+        Box::new(add_private_method_bool_return_type::AddPrivateMethodBoolReturnType::new()),
+        Box::new(add_private_method_int_float_return_type::AddPrivateMethodIntFloatReturnType::new()),
+        Box::new(add_private_method_string_return_type::AddPrivateMethodStringReturnType::new(None)),
+        Box::new(add_private_method_void_return_type::AddPrivateMethodVoidReturnType::new(None)),
+        Box::new(
+            add_protected_method_void_return_type::AddProtectedMethodVoidReturnType::with_registry(None, registry()),
+        ),
+        Box::new(add_public_method_void_return_type::AddPublicMethodVoidReturnType::with_registry(None, registry())),
+        Box::new(add_closure_void_return_type::AddClosureVoidReturnType::new(None)),
+        Box::new(add_function_void_return_type::AddFunctionVoidReturnType::new(None)),
+        Box::new(
+            add_private_method_bool_return_type::AddPrivateMethodBoolReturnType::public_protected(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(
+            add_private_method_int_float_return_type::AddPrivateMethodIntFloatReturnType::public_protected(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(add_private_method_string_return_type::AddPrivateMethodStringReturnType::new_public_protected(None)),
+        Box::new(
+            add_method_native_bool_call_return_type::AddMethodNativeBoolCallReturnType::with_registry(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(
+            add_method_strict_string_return_type::AddMethodStrictStringReturnType::with_registry(None, registry()),
+        ),
+        Box::new(
+            add_method_strict_numeric_return_type::AddMethodStrictNumericReturnType::with_registry(
+                None,
+                Some(registry()),
+            ),
+        ),
     ]
 }

@@ -14,6 +14,7 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 - Target: `src/rule/<package>/<snake case of Name()>.rs`, declared in the package `mod.rs` (keep the list sorted).
   The struct implements `crate::rector::Rule` and returns the same `name()` as Go's `Name()`.
 - Behavior must match Go exactly: same edge cases, same printed output.
+  One exception: a changed call in a chain keeps its own line, never joined to the call before.
 - Port every case of `rule_test.go` verbatim into a `#[cfg(test)] mod tests` using `crate::testing::assert_rule`.
 - Shared Go helpers from `rector/rule/internal/<pkg>/` live in `src/rule/internal/<pkg>.rs`. Port only what is used,
   and reuse existing helpers before adding new ones.
