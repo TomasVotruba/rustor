@@ -66,9 +66,7 @@ macro_rules! combined_assign {
     };
 }
 
-fn operands<'t, 'a>(
-    expr: &'t Node<'a>,
-) -> Option<(Option<&'t Node<'a>>, Option<&'t Node<'a>>, Option<&'a Token<'a>>)> {
+fn operands<'t, 'a>(expr: &'t Node<'a>) -> Option<(Option<&'t Node<'a>>, Option<&'t Node<'a>>, Option<&'a Token<'a>>)> {
     binary_operands!(
         expr,
         ExprBinaryPlus,
@@ -228,7 +226,11 @@ mod tests {
 
     #[test]
     fn folds_a_static_property_target_on_a_variable_class() {
-        assert_rule(&CombinedAssign, "<?php\n$class::$count = $class::$count + 1;", "<?php\n$class::$count += 1;");
+        assert_rule(
+            &CombinedAssign,
+            "<?php\n$class::$count = $class::$count + 1;",
+            "<?php\n$class::$count += 1;",
+        );
     }
 
     #[test]

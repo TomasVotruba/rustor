@@ -327,7 +327,11 @@ mod tests {
                 version: Some(Version::new(8, 3)),
             };
             let result = parse(&arena, rewritten.as_bytes(), config).expect("supported version");
-            assert!(result.errors.is_empty(), "rewritten source does not parse: {rewritten} ({:?})", result.errors);
+            assert!(
+                result.errors.is_empty(),
+                "rewritten source does not parse: {rewritten} ({:?})",
+                result.errors
+            );
         }
     }
 }

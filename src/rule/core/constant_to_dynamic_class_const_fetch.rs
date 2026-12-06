@@ -86,7 +86,10 @@ fn is_match(node: &Node<'_>) -> bool {
         return false;
     };
     let arguments = call.args.as_deref().unwrap_or_default();
-    if call.separator_tkns.as_ref().is_some_and(|separators| !separators.is_empty())
+    if call
+        .separator_tkns
+        .as_ref()
+        .is_some_and(|separators| !separators.is_empty())
         || !comment_text(&arguments[0]).is_empty()
         || !token_comments(call.open_parenthesis_tkn).is_empty()
         || !token_comments(call.close_parenthesis_tkn).is_empty()
@@ -165,6 +168,10 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = "<?php\nconstant(Example::class . '::' . $constName);\n";
-        assert_rule(&ConstantToDynamicClassConstFetch::new(Some(Version::new(8, 2))), source, source);
+        assert_rule(
+            &ConstantToDynamicClassConstFetch::new(Some(Version::new(8, 2))),
+            source,
+            source,
+        );
     }
 }

@@ -171,7 +171,10 @@ mod tests {
 
     #[test]
     fn rewrites_call_user_method() {
-        assert_default("<?php call_user_method($method, $object);", "<?php call_user_func([$object, $method]);");
+        assert_default(
+            "<?php call_user_method($method, $object);",
+            "<?php call_user_func([$object, $method]);",
+        );
     }
 
     #[test]
@@ -208,12 +211,18 @@ mod tests {
 
     #[test]
     fn matches_the_name_without_regard_to_case() {
-        assert_default("<?php CALL_USER_METHOD($method, $object);", "<?php call_user_func([$object, $method]);");
+        assert_default(
+            "<?php CALL_USER_METHOD($method, $object);",
+            "<?php call_user_func([$object, $method]);",
+        );
     }
 
     #[test]
     fn rewrites_a_root_qualified_call() {
-        assert_default("<?php \\call_user_method($method, $object);", "<?php \\call_user_func([$object, $method]);");
+        assert_default(
+            "<?php \\call_user_method($method, $object);",
+            "<?php \\call_user_func([$object, $method]);",
+        );
     }
 
     #[test]
@@ -254,7 +263,11 @@ mod tests {
     #[test]
     fn skips_before_php70() {
         let source = "<?php call_user_method($method, $object);";
-        assert_rule(&CallUserMethodToCallUserFunc::new(Some(Version::new(5, 6))), source, source);
+        assert_rule(
+            &CallUserMethodToCallUserFunc::new(Some(Version::new(5, 6))),
+            source,
+            source,
+        );
     }
 
     #[test]
@@ -282,7 +295,11 @@ mod tests {
                 version: Some(Version::new(8, 0)),
             };
             let result = parse(&arena, rewritten.as_bytes(), config).expect("supported version");
-            assert!(result.errors.is_empty(), "rewrite does not parse:\n{rewritten}\n\n{:?}", result.errors);
+            assert!(
+                result.errors.is_empty(),
+                "rewrite does not parse:\n{rewritten}\n\n{:?}",
+                result.errors
+            );
         }
     }
 }

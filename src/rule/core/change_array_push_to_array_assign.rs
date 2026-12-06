@@ -11,8 +11,8 @@ use php_parser::ast::{Arena, ExprArrayDimFetch, ExprAssign, IntoNode, Node, Stmt
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::funccall;
 use crate::rule::internal::nodewalk::{
-    clone, comment_text, indentation, inspect, leading_token, rewrite_statements, set_leading_trivia,
-    token_comments, token_text,
+    clone, comment_text, indentation, inspect, leading_token, rewrite_statements, set_leading_trivia, token_comments,
+    token_text,
 };
 use crate::rule::internal::sideeffect;
 use crate::rule::internal::tokens;
@@ -148,7 +148,10 @@ fn to_assignments<'a>(arena: &'a Arena, mut statement: Node<'a>) -> std::vec::Ve
 fn is_writable(target: &Node<'_>) -> bool {
     matches!(
         target,
-        Node::ExprVariable(_) | Node::ExprPropertyFetch(_) | Node::ExprArrayDimFetch(_) | Node::ExprStaticPropertyFetch(_)
+        Node::ExprVariable(_)
+            | Node::ExprPropertyFetch(_)
+            | Node::ExprArrayDimFetch(_)
+            | Node::ExprStaticPropertyFetch(_)
     ) && sideeffect::pure(Some(target))
 }
 

@@ -58,7 +58,11 @@ fn prepend_empty_glue<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) {
     let trivia = leading.free_floating;
     set_leading_trivia(arena, &mut args[0], tokens::whitespace(arena, " "));
 
-    let string = tokens::with_trivia(arena, tokens::token(arena, TokenId::T_CONSTANT_ENCAPSED_STRING, "''"), trivia);
+    let string = tokens::with_trivia(
+        arena,
+        tokens::token(arena, TokenId::T_CONSTANT_ENCAPSED_STRING, "''"),
+        trivia,
+    );
     let glue = Argument {
         expr: Some(
             ScalarString {
@@ -123,22 +127,38 @@ mod tests {
 
     #[test]
     fn adds_the_empty_glue_to_a_one_argument_implode() {
-        assert_rule(&ConsistentImplode, "<?php $joined = implode($items);", "<?php $joined = implode('', $items);");
+        assert_rule(
+            &ConsistentImplode,
+            "<?php $joined = implode($items);",
+            "<?php $joined = implode('', $items);",
+        );
     }
 
     #[test]
     fn adds_the_empty_glue_to_a_one_argument_join() {
-        assert_rule(&ConsistentImplode, "<?php $joined = join($items);", "<?php $joined = join('', $items);");
+        assert_rule(
+            &ConsistentImplode,
+            "<?php $joined = join($items);",
+            "<?php $joined = join('', $items);",
+        );
     }
 
     #[test]
     fn moves_a_trailing_string_glue_to_the_front() {
-        assert_rule(&ConsistentImplode, "<?php $joined = implode($items, '|');", "<?php $joined = implode('|', $items);");
+        assert_rule(
+            &ConsistentImplode,
+            "<?php $joined = implode($items, '|');",
+            "<?php $joined = implode('|', $items);",
+        );
     }
 
     #[test]
     fn matches_the_function_name_without_regard_to_case_or_a_leading_separator() {
-        assert_rule(&ConsistentImplode, "<?php $joined = \\IMPLODE($items);", "<?php $joined = \\IMPLODE('', $items);");
+        assert_rule(
+            &ConsistentImplode,
+            "<?php $joined = \\IMPLODE($items);",
+            "<?php $joined = \\IMPLODE('', $items);",
+        );
     }
 
     #[test]
