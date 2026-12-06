@@ -27,6 +27,7 @@ const PHPUNIT: &[&str] = &[
     "replace-test-annotation-with-prefixed-function",
     "prefer-phpunit-this-call",
     "single-mock-property-type",
+    "add-method-mock-object-return-type",
     "remove-never-used-mock-property",
     "narrow-unused-set-up-defined-property",
     "test-with-to-data-provider",
