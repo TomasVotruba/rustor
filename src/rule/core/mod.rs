@@ -101,6 +101,7 @@ pub mod date_time_method_call_to_carbon;
 pub mod dirname_dir_concat_to_direct_path;
 pub mod dirname_file_constant_to_dir_constant;
 pub mod dollar_curly_to_curly_dollar;
+pub mod each_assign_to_key_current;
 pub mod else_if_to_elseif;
 pub mod empty_list;
 pub mod exception_handler_param_to_throwable;
