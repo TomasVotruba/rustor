@@ -136,6 +136,7 @@ pub mod remove_concat_autocast;
 pub mod remove_dead_continue;
 pub mod remove_dead_statement;
 pub mod remove_dead_try_catch;
+pub mod remove_dead_zero_and_one_operation;
 pub mod remove_double_self_assign;
 pub mod remove_duplicated_case_in_switch;
 pub mod remove_final_from_const;
