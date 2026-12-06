@@ -106,6 +106,7 @@ pub mod else_if_to_elseif;
 pub mod empty_list;
 pub mod exception_handler_param_to_throwable;
 pub mod explicit_nullable_param_type;
+pub mod explicit_return_null;
 pub mod filesystem_iterator_skip_dots;
 pub mod filter_var_to_add_slashes;
 pub mod final_private_to_private;
