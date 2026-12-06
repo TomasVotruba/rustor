@@ -142,6 +142,7 @@ pub mod remove_null_property_initialization;
 pub mod remove_param_description_duplicate_name;
 pub mod remove_redundant_tags;
 pub mod remove_self_assign;
+pub mod remove_sole_value_sprintf;
 pub mod remove_unreachable_statement;
 pub mod remove_useless_alias_in_use_statement;
 pub mod rename_cast;
