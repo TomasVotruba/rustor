@@ -356,8 +356,12 @@ fn assert_for<'a>(arena: &'a Arena, mut check: Node<'a>) -> Option<(&'static str
     Some((method, arguments))
 }
 
+/// The expected value goes first: the right side, or a yoda-style left side.
 fn compare_arguments<'a>(method: &str, left: Node<'a>, right: Node<'a>) -> Option<std::vec::Vec<Node<'a>>> {
     if method != "assertCount" {
+        if is_expected_like(&left) && !is_expected_like(&right) {
+            return Some(vec![left, right]);
+        }
         return Some(vec![right, left]);
     }
     let Node::ExprFunctionCall(call) = left else {
@@ -365,6 +369,33 @@ fn compare_arguments<'a>(method: &str, left: Node<'a>, right: Node<'a>) -> Optio
     };
     let counted = take_plain_argument(call.args.take()?.into_iter().next()?)?;
     Some(vec![right, counted])
+}
+
+/// A literal, a constant or an array of them, as an expected value is written.
+fn is_expected_like(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprConstFetch(_) => true,
+        Node::ExprClassConstFetch(fetch) => {
+            matches!(fetch.r#const, Some(Node::Identifier(_)))
+                && match fetch.class.as_ref() {
+                    Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)) => true,
+                    Some(Node::Identifier(identifier)) => !text(identifier.value).eq_ignore_ascii_case("static"),
+                    _ => false,
+                }
+        }
+        Node::ExprUnaryMinus(unary) => unary.expr.as_ref().is_some_and(is_expected_like),
+        Node::ExprUnaryPlus(unary) => unary.expr.as_ref().is_some_and(is_expected_like),
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| match item {
+            Node::ExprArrayItem(item) => {
+                item.ellipsis_tkn.is_none()
+                    && item.ampersand_tkn.is_none()
+                    && matches!(item.key, None | Some(Node::ScalarString(_) | Node::ScalarLnumber(_)))
+                    && item.val.as_ref().is_some_and(is_expected_like)
+            }
+            _ => false,
+        }),
+        _ => false,
+    }
 }
 
 /// Builds `$this->method(arguments);`, or `self::method(...)` in a static
@@ -617,6 +648,20 @@ mod tests {
     fn keeps_the_layout_of_a_declined_closure() {
         let source = "<?php\nfinal class IssetArrayKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count( $args) ===5 && isset($args[0]) && $args[0] === 'some_value';\n        }));\n    }\n}";
         let expected = "<?php\nfinal class IssetArrayKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count( $args) ===5 && isset($args[0]) && $args[0] === 'some_value';\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_yoda_expected_value_first() {
+        let source = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            return 'example.com' === $c->getHost() && 'x' === $c->getName();\n        }), $this->callback(fn ($item): bool => self::URL === $item->getUrl()), $this->callback(fn ($m): bool => ['a' => 1] === json_decode($m, true)));\n    }\n}";
+        let expected = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            $this->assertSame('example.com', $c->getHost());\n            $this->assertSame('x', $c->getName());\n            return true;\n        }), $this->callback(function ($item): bool {\n            $this->assertSame(self::URL, $item->getUrl());\n            return true;\n        }), $this->callback(function ($m): bool {\n            $this->assertSame(['a' => 1], json_decode($m, true));\n            return true;\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn keeps_the_right_side_first_when_neither_side_is_a_literal() {
+        let source = "<?php\nfinal class BothDynamic extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($a): bool {\n            return $a === $b && static::URL === $a->getUrl();\n        }));\n    }\n}";
+        let expected = "<?php\nfinal class BothDynamic extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($a): bool {\n            $this->assertSame($b, $a);\n            $this->assertSame($a->getUrl(), static::URL);\n            return true;\n        }));\n    }\n}";
         assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
     }
 }
