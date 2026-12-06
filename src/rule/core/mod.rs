@@ -86,6 +86,7 @@ pub mod add_scalar_array_return_tag_from_assigns;
 pub mod add_union_return_type;
 pub mod add_var_param_tag_variable_name;
 pub mod alternative_if_to_bracket;
+pub mod and_assigns_to_separate_lines;
 pub mod array_explicit_bool_compare;
 pub mod array_long_to_short;
 pub mod backticks_to_shell_exec;
