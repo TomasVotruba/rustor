@@ -56,6 +56,9 @@ pub struct Parameter {
     pub variadic: bool,
     pub has_default: bool,
     pub default: Literal,
+    /// The default as written, when it is a literal, a float or an array of such, so it reads the same in any
+    /// file; empty otherwise.
+    pub default_source: String,
 }
 
 /// A declared type as normalised text. A type naming self or parent means a
@@ -96,6 +99,8 @@ pub struct Method {
     pub callable_doc: String,
     /// Set for a return type of `self` alone.
     pub returns_self: bool,
+    /// Set when the method or its class is tagged `@no-named-arguments`.
+    pub no_named_arguments: bool,
 }
 
 #[derive(Debug, Default)]
@@ -103,9 +108,10 @@ struct Class {
     parent: String,
     interfaces: Vec<String>,
     is_interface: bool,
+    is_final: bool,
+    is_attribute: bool,
     uses_traits: bool,
     ambiguous: bool,
-    is_final: bool,
     methods: HashMap<String, Method>,
     /// Declared type of each property without hooks, keyed by name without
     /// `$`, a static one prefixed with `::`.
@@ -353,13 +359,23 @@ impl Collector {
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
         declared.is_final = has_final(node.modifiers.as_deref());
+        declared.is_attribute = node.attr_groups.iter().flatten().any(|group| {
+            matches!(group, Node::AttributeGroup(group) if group.attrs.iter().flatten().any(|attribute| {
+                matches!(attribute, Node::Attribute(attribute)
+                    if attribute.name.as_ref().and_then(resolved_name).is_some_and(|name| normalize(name) == "attribute"))
+            }))
+        });
+        let class_no_named_arguments =
+            crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::class_leading_token(node))
+                .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
                 Node::StmtClassConstList(member) => record_final_constants(&mut declared, member),
                 Node::StmtPropertyList(member) => record_properties(&mut declared, member),
                 Node::StmtClassMethod(member) => {
-                    if let Some(method) = method(member) {
+                    if let Some(mut method) = method(member) {
+                        method.no_named_arguments |= class_no_named_arguments;
                         declared.methods.insert(method.name.to_lowercase(), method);
                     }
                     if identifier_name(member.name.as_ref())
@@ -550,6 +566,9 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
     method.callable_doc = callable_doc(node);
+    method.no_named_arguments =
+        crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
+            .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
     if let Some(return_type @ Node::Name(_)) = &node.return_type {
         method.returns_self = resolved_name(return_type).is_some_and(|name| normalize(name) == "self");
     }
@@ -573,9 +592,11 @@ fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
             variadic: parameter.variadic_tkn.is_some(),
             has_default: parameter.default_value.is_some(),
             default: Literal::default(),
+            default_source: String::new(),
         };
         if let Some(default) = &parameter.default_value {
             declared.default = literal_of(default);
+            declared.default_source = default_source(default);
         }
         declared_params.push(declared);
     }
@@ -1248,6 +1269,76 @@ fn record_final_constants(declared: &mut Class, constant_list: &php_parser::ast:
         {
             declared.final_constants.insert(name.to_string());
         }
+    }
+}
+
+/// The default as written when it is portable - a literal, a float or an array of such - and holds no comment;
+/// empty otherwise.
+fn default_source(expr: &Node<'_>) -> String {
+    if !is_portable_value(expr) {
+        return String::new();
+    }
+    let mut printer = php_parser::visitor::printer::Printer::new(Vec::new())
+        .with_state(php_parser::visitor::printer::PrinterState::Php);
+    if printer.print(expr).is_err() {
+        return String::new();
+    }
+    let printed = String::from_utf8_lossy(&printer.into_inner()).trim().to_string();
+    // a comment inside the default would travel along with it
+    if printed.contains("/*") || printed.contains("//") || printed.contains('#') {
+        return String::new();
+    }
+    printed
+}
+
+fn is_portable_value(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarDnumber(_) => true,
+        Node::ExprUnaryMinus(minus) => {
+            matches!(minus.expr, Some(Node::ScalarDnumber(_))) || literal_of(expr).kind != LiteralKind::NotLiteral
+        }
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| {
+            let Node::ExprArrayItem(item) = item else {
+                return false;
+            };
+            if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+                return false;
+            }
+            // the empty item a trailing comma leaves
+            if item.val.is_none() && item.key.is_none() {
+                return true;
+            }
+            item.key.as_ref().is_none_or(is_portable_value) && item.val.as_ref().is_some_and(is_portable_value)
+        }),
+        _ => literal_of(expr).kind != LiteralKind::NotLiteral,
+    }
+}
+
+impl Collector {
+    /// Whether the class is marked #[Attribute]; none when it is not collected, declared twice or an interface.
+    pub fn is_attribute_class(&self, class_fqn: &str) -> Option<bool> {
+        let declaration = self.classes.get(&normalize(class_fqn))?;
+        (!declaration.ambiguous && !declaration.is_interface).then_some(declaration.is_attribute)
+    }
+
+    /// Whether a call to the method on the class fails for want of a declaration: the class and all its ancestors
+    /// are known, use no trait, and none declares the method or `__call`.
+    pub fn proves_method_missing(&self, class_fqn: &str, method_name: &str) -> bool {
+        match self.classes.get(&normalize(class_fqn)) {
+            Some(current) if !current.ambiguous && !current.is_interface => {}
+            _ => return false,
+        }
+        let Some(ancestry) = self.ancestry(class_fqn) else {
+            return false;
+        };
+        let method_key = method_name.to_lowercase();
+        ancestry.iter().all(|name| {
+            self.classes.get(name).is_some_and(|declaration| {
+                !declaration.uses_traits
+                    && !declaration.methods.contains_key(&method_key)
+                    && !declaration.methods.contains_key("__call")
+            })
+        })
     }
 }
 

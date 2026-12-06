@@ -244,6 +244,39 @@ impl ArrayBuilder {
     }
 }
 
+/// Reads a configured JSON value: null, a bool, a string, a number, or a list or
+/// object of them. Object keys come in the order serde_json keeps them.
+pub fn from_json(raw: &serde_json::Value) -> Result<Value, String> {
+    match raw {
+        serde_json::Value::Null => Ok(Value::plain("n".into(), "null".into())),
+        serde_json::Value::Bool(value) => Ok(bool_value(*value)),
+        serde_json::Value::String(value) => Ok(Value::string(value.as_bytes())),
+        serde_json::Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                return Ok(int_value(integer));
+            }
+            number
+                .as_f64()
+                .and_then(float_value)
+                .ok_or_else(|| format!("unsupported value {number}"))
+        }
+        serde_json::Value::Array(items) => {
+            let mut array = ArrayBuilder::default();
+            for item in items {
+                array.add(None, from_json(item)?);
+            }
+            Ok(array.value())
+        }
+        serde_json::Value::Object(items) => {
+            let mut array = ArrayBuilder::default();
+            for (key, item) in items {
+                array.add(Some(array_key(key.as_bytes())), from_json(item)?);
+            }
+            Ok(array.value())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
