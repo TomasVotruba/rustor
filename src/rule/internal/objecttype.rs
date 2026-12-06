@@ -284,6 +284,17 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
         Some(vec![normalize(name).to_string()])
     }
 
+    /// Resolves the class side of a static access or class constant fetch: a
+    /// class name, `self`, `static` and `parent` included, or an object expression.
+    pub fn class_types(&self, class: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Vec<String>> {
+        match class {
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_) => {
+                self.class_name(class, scope)
+            }
+            _ => self.object_types(class, scope),
+        }
+    }
+
     /// Resolves the classes an object expression may be an instance of; the object
     /// is an instance of one of them. None means unknown.
     pub fn object_types(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Vec<String>> {
