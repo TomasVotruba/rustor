@@ -2,8 +2,8 @@
 
 use crate::rector::Rule;
 use crate::registry::{
-    ProjectData, dead_code_rules, doctrine_rules, downgrade_rules, pest_rules, phpunit_rules, return_type_rules,
-    symfony_rules,
+    ProjectData, dead_code_rules, dead_doc_rules, doctrine_rules, downgrade_rules, pest_rules, phpunit_rules,
+    return_type_rules, symfony_rules,
 };
 
 /// Stricter assertions, attributes over annotations.
@@ -390,6 +390,8 @@ const DOWNGRADE_PHP74: &[&str] = &[
 
 const DOWNGRADE_PHP73: &[&str] = &["downgrade-array-key-first-last"];
 
+const DEAD_DOC: &[&str] = &["remove-redundant-tags", "remove-useless-var-tag"];
+
 pub const SETS: &[(&str, &[&str])] = &[
     ("phpunit", PHPUNIT),
     ("phpunit-upgrade", PHPUNIT_UPGRADE),
@@ -410,6 +412,7 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("downgrade-php80", DOWNGRADE_PHP80),
     ("downgrade-php74", DOWNGRADE_PHP74),
     ("downgrade-php73", DOWNGRADE_PHP73),
+    ("dead-doc", DEAD_DOC),
 ];
 
 /// The rules of the named sets in set order, then the single rules in the given order, each rule once.
@@ -422,8 +425,10 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
         .chain(pest_rules(data))
         .chain(symfony_rules(data))
         .chain(downgrade_rules(data))
+        .chain(dead_doc_rules(data))
         .map(Some)
         .collect();
+    let known_rules: Vec<&'static str> = available.iter().flatten().map(|rule| rule.name()).collect();
     let mut rules = Vec::new();
     let mut take = |rule_name: &str, rules: &mut Vec<Box<dyn Rule>>| {
         let slot = available
@@ -442,9 +447,8 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
             take(rule_name, &mut rules);
         }
     }
-    let registered: Vec<&str> = SETS.iter().flat_map(|(_, names)| names.iter().copied()).collect();
     for rule_name in rule_names {
-        if !registered.contains(&rule_name.as_str()) {
+        if !known_rules.contains(&rule_name.as_str()) {
             return Err(format!("unknown rule {rule_name:?}"));
         }
         take(rule_name, &mut rules);
@@ -468,6 +472,7 @@ mod tests {
             .chain(pest_rules(&data))
             .chain(symfony_rules(&data))
             .chain(downgrade_rules(&data))
+            .chain(dead_doc_rules(&data))
             .collect();
         let registered: Vec<&str> = all.iter().map(|rule| rule.name()).collect();
         for (set_name, rule_names) in SETS {
@@ -491,6 +496,16 @@ mod tests {
         .expect("known rules");
         assert_eq!(picked.len(), PHPUNIT.len() + 1);
         assert_eq!(picked.last().map(|rule| rule.name()), Some("get-mock-to-create-mock"));
+    }
+
+    #[test]
+    fn picks_a_single_rule_outside_any_set() {
+        let data = ProjectCollector::default().finish();
+        let picked = rules(&[], &["remove-useless-param-tag".to_string()], &data).expect("known rule");
+        assert_eq!(
+            picked.iter().map(|rule| rule.name()).collect::<Vec<_>>(),
+            ["remove-useless-param-tag"]
+        );
     }
 
     #[test]

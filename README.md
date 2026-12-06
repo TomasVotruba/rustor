@@ -44,6 +44,10 @@ Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations)
 newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other). Repeat `--set` or `--rule` to
 combine them. There is no config file yet and the PHP version is not restricted.
 
+`dead-doc` removes docblock tags the native types already say: `remove-redundant-tags` (`@param` and `@return`) and
+`remove-useless-var-tag`. For one tag at a time, `--rule remove-useless-param-tag` and `--rule
+remove-useless-return-tag` match Rector's single rules.
+
 Names the rules add, like `#[\PHPUnit\Framework\Attributes\DataProvider('items')]`, are imported with a `use` when the
 project prefers imports: its coding standard enforces them (PHP-CS-Fixer or Pint `fully_qualified_strict_types` with
 `import_symbols`, Slevomat `ReferenceUsedNamesOnly`), or its files import classes of that namespace more often than

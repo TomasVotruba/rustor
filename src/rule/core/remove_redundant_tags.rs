@@ -26,6 +26,16 @@ use crate::rule::internal::tokens::with_trivia;
 #[derive(Default)]
 pub struct RemoveRedundantTags {
     class_registry: Option<Arc<Registry>>,
+    tags: Tags,
+}
+
+/// Which tags the rule prunes.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Tags {
+    #[default]
+    All,
+    Param,
+    Return,
 }
 
 impl RemoveRedundantTags {
@@ -38,13 +48,30 @@ impl RemoveRedundantTags {
     pub fn with_registry(class_registry: Arc<Registry>) -> Self {
         RemoveRedundantTags {
             class_registry: Some(class_registry),
+            tags: Tags::All,
         }
+    }
+
+    /// Prunes only `@param` tags, as Rector's RemoveUselessParamTagRector.
+    pub fn param_only(mut self) -> Self {
+        self.tags = Tags::Param;
+        self
+    }
+
+    /// Prunes only `@return` tags, as Rector's RemoveUselessReturnTagRector.
+    pub fn return_only(mut self) -> Self {
+        self.tags = Tags::Return;
+        self
     }
 }
 
 impl Rule for RemoveRedundantTags {
     fn name(&self) -> &'static str {
-        "remove-redundant-tags"
+        match self.tags {
+            Tags::All => "remove-redundant-tags",
+            Tags::Param => "remove-useless-param-tag",
+            Tags::Return => "remove-useless-return-tag",
+        }
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
@@ -62,6 +89,8 @@ impl Rule for RemoveRedundantTags {
         let pruner = Pruner {
             imports: FileImports::collect(root),
             class_registry,
+            params: self.tags != Tags::Return,
+            returns: self.tags != Tags::Param,
         };
         let arena = context.arena;
 
@@ -149,6 +178,8 @@ impl Signature {
 struct Pruner<'r> {
     imports: FileImports,
     class_registry: &'r Registry,
+    params: bool,
+    returns: bool,
 }
 
 impl Pruner<'_> {
@@ -163,14 +194,16 @@ impl Pruner<'_> {
         let mut changed = false;
 
         // drop `@param`/`@return` lines that only restate a declared native type
-        if !signature.declared_types.is_empty()
+        if self.params
+            && !signature.declared_types.is_empty()
             && let Some(pruned) = self.prune_param_lines(&new_value, signature)
         {
             new_value = pruned;
             changed = true;
         }
 
-        if let Some(native_return) = &signature.native_return
+        if self.returns
+            && let Some(native_return) = &signature.native_return
             && let Some(pruned) = prune_return_lines(&new_value, native_return, in_final_class, &self.imports)
         {
             new_value = pruned;
@@ -178,13 +211,16 @@ impl Pruner<'_> {
         }
 
         // drop `@param $name` lines that give neither a type nor a description
-        if let Some(pruned) = prune_typeless_param_lines(&new_value) {
+        if self.params
+            && let Some(pruned) = prune_typeless_param_lines(&new_value)
+        {
             new_value = pruned;
             changed = true;
         }
 
         // drop nameless `@param <type>` lines restating a declared native type
-        if !signature.native_types.is_empty()
+        if self.params
+            && !signature.native_types.is_empty()
             && let Some(pruned) = prune_nameless_param_lines(&new_value, &signature.native_types, &self.imports)
         {
             new_value = pruned;
@@ -639,6 +675,66 @@ fn concat_parts(part_lists: &[&[Node<'_>]]) -> String {
 mod tests {
     use super::RemoveRedundantTags;
     use crate::testing::assert_rule;
+
+    #[test]
+    fn param_only_keeps_return_tags() {
+        assert_rule(
+            &RemoveRedundantTags::new().param_only(),
+            r#"<?php
+final class SomeClass
+{
+    /**
+     * @param string $name
+     * @return int
+     */
+    public function run(string $name): int
+    {
+        return 1;
+    }
+}"#,
+            r#"<?php
+final class SomeClass
+{
+    /**
+     * @return int
+     */
+    public function run(string $name): int
+    {
+        return 1;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn return_only_keeps_param_tags() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            r#"<?php
+final class SomeClass
+{
+    /**
+     * @param string $name
+     * @return int
+     */
+    public function run(string $name): int
+    {
+        return 1;
+    }
+}"#,
+            r#"<?php
+final class SomeClass
+{
+    /**
+     * @param string $name
+     */
+    public function run(string $name): int
+    {
+        return 1;
+    }
+}"#,
+        );
+    }
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveRedundantTags::new(), source, expected);
