@@ -10,6 +10,7 @@ pub mod add_private_method_array_literal_return_type;
 pub mod add_private_method_array_param_type;
 pub mod add_private_method_call_return_type;
 pub mod add_private_method_cast_return_type;
+pub mod add_private_method_exact_class_return_type;
 pub mod add_private_method_int_float_return_type;
 pub mod add_private_method_object_param_type;
 pub mod add_private_method_object_return_type;
