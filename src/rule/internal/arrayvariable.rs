@@ -391,11 +391,7 @@ impl<'t, 'a> ItemTyper<'t, 'a> {
 
     /// An array started empty and filled through computed keys with untyped
     /// values, which PHPStan generalizes to an array of mixed.
-    fn untyped_keyed_array(
-        &self,
-        writes: &[ArrayWrite<'_, '_>],
-        top_level: &HashSet<usize>,
-    ) -> Option<String> {
+    fn untyped_keyed_array(&self, writes: &[ArrayWrite<'_, '_>], top_level: &HashSet<usize>) -> Option<String> {
         let mut saw_item_write = false;
         for write in writes {
             let Some(dim_fetch) = write.dim_fetch else {
