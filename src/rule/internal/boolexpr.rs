@@ -2,10 +2,16 @@
 //! type inference, so only shapes that yield a bool whatever their operands
 //! count.
 
-use php_parser::ast::{ExprFunctionCall, Node};
+use php_parser::ast::{
+    Arena, ExprBinaryEqual, ExprBinaryIdentical, ExprBinaryNotEqual, ExprBinaryNotIdentical, ExprBooleanNot,
+    ExprBrackets, ExprCastBool, ExprFunctionCall, IntoNode, Node,
+};
+use php_parser::token::{Token, TokenId};
 
 use super::funccall;
 use super::nodeutil::text;
+use super::nodewalk::{leading_token, set_leading_trivia};
+use super::tokens::{self, Trivia};
 
 /// Native functions, lowercased, that return bool on every supported PHP
 /// version.
@@ -63,6 +69,26 @@ const BOOL_FUNCTIONS: &[&str] = &[
     "trait_exists",
 ];
 
+/// Builds the comparison of another kind over the operands of node, its
+/// operator token keeping the trivia of the replaced one.
+macro_rules! binary {
+    ($arena:expr, $kind:ident, $node:expr, $id:expr, $value:expr) => {{
+        let node = $node;
+        let operator = tokens::token($arena, $id, $value);
+        let operator = match node.op_tkn {
+            Some(original) => tokens::with_trivia($arena, operator, original.free_floating),
+            None => operator,
+        };
+        $kind {
+            left: node.left.take(),
+            op_tkn: Some(operator),
+            right: node.right.take(),
+            ..Default::default()
+        }
+        .node($arena)
+    }};
+}
+
 /// Whether an expression is the `true` literal, in any casing.
 pub fn is_true(expr: &Node<'_>) -> bool {
     funccall::is_constant(expr, "true")
@@ -114,6 +140,136 @@ fn is_bool_function_call(call: &ExprFunctionCall<'_>) -> bool {
     !call.args.iter().flatten().any(|argument| {
         matches!(argument, Node::Argument(argument) if argument.variadic_tkn.is_some() && argument.expr.is_none())
     })
+}
+
+/// The bool negation of an expression: an equality comparison flips its
+/// operator, bracketed or not, `!$x` drops the `!` (casting `$x` unless it is
+/// a bool already), and anything else gains a `!`, bracketed when its
+/// precedence needs it. The result keeps the expression's leading trivia.
+pub fn negate<'a>(arena: &'a Arena, expr: Node<'a>) -> Node<'a> {
+    let expr = match expr {
+        Node::ExprBinaryIdentical(node) => {
+            return binary!(arena, ExprBinaryNotIdentical, node, TokenId::T_IS_NOT_IDENTICAL, "!==");
+        }
+        Node::ExprBinaryNotIdentical(node) => {
+            return binary!(arena, ExprBinaryIdentical, node, TokenId::T_IS_IDENTICAL, "===");
+        }
+        Node::ExprBinaryEqual(node) => return binary!(arena, ExprBinaryNotEqual, node, TokenId::T_IS_NOT_EQUAL, "!="),
+        Node::ExprBinaryNotEqual(node) => return binary!(arena, ExprBinaryEqual, node, TokenId::T_IS_EQUAL, "=="),
+        Node::ExprBrackets(node) if node.expr.as_ref().is_some_and(is_equality) => {
+            if let Some(inner) = node.expr.take() {
+                node.expr = Some(negate(arena, inner));
+            }
+            return Node::ExprBrackets(node);
+        }
+        Node::ExprBooleanNot(node) if node.expr.is_some() => {
+            let Some(mut inner) = node.expr.take() else {
+                return Node::ExprBooleanNot(node);
+            };
+            if let Some(exclamation) = node.exclamation_tkn
+                && leading_token(&inner).is_some()
+            {
+                set_leading_trivia(arena, &mut inner, exclamation.free_floating);
+            }
+            return cast(arena, inner);
+        }
+        expr => expr,
+    };
+
+    let needs_brackets = !matches!(expr, Node::ExprInstanceOf(_)) && !is_atomic(&expr);
+    let exclamation = tokens::char_token(arena, b'!');
+    let (exclamation, operand) = prefixed(arena, exclamation, expr, needs_brackets, None);
+    ExprBooleanNot {
+        exclamation_tkn: Some(exclamation),
+        expr: Some(operand),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// The expression itself when it is already a bool, and a `(bool)` cast of it
+/// otherwise, bracketed when its precedence needs it. The result keeps the
+/// expression's leading trivia.
+pub fn cast<'a>(arena: &'a Arena, expr: Node<'a>) -> Node<'a> {
+    if is_bool(&expr) {
+        return expr;
+    }
+    let cast_token = tokens::token(arena, TokenId::T_BOOL_CAST, "(bool)");
+    let needs_brackets = !is_atomic(&expr);
+    let (cast_token, operand) = prefixed(arena, cast_token, expr, needs_brackets, tokens::whitespace(arena, " "));
+    ExprCastBool {
+        cast_tkn: Some(cast_token),
+        expr: Some(operand),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+fn is_equality(expr: &Node<'_>) -> bool {
+    matches!(
+        expr,
+        Node::ExprBinaryIdentical(_)
+            | Node::ExprBinaryNotIdentical(_)
+            | Node::ExprBinaryEqual(_)
+            | Node::ExprBinaryNotEqual(_)
+    )
+}
+
+/// Moves the expression's leading trivia onto the prefix token now preceding
+/// it, brackets the expression when asked, and returns the prefix with the
+/// operand to put after it, separated from it by the spacing.
+fn prefixed<'a>(
+    arena: &'a Arena,
+    prefix: &'a Token<'a>,
+    mut expr: Node<'a>,
+    needs_brackets: bool,
+    spacing: Trivia<'a>,
+) -> (&'a Token<'a>, Node<'a>) {
+    let mut prefix = prefix;
+    if let Some(leading) = leading_token(&expr) {
+        prefix = tokens::with_trivia(arena, prefix, leading.free_floating);
+        let trivia = if needs_brackets { None } else { spacing };
+        set_leading_trivia(arena, &mut expr, trivia);
+    }
+    if !needs_brackets {
+        return (prefix, expr);
+    }
+    let open = tokens::with_trivia(arena, tokens::char_token(arena, b'('), spacing);
+    let bracketed = ExprBrackets {
+        open_parenthesis_tkn: Some(open),
+        expr: Some(expr),
+        close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena);
+    (prefix, bracketed)
+}
+
+/// Whether a prefix operator can be put in front of an expression without
+/// brackets.
+fn is_atomic(expr: &Node<'_>) -> bool {
+    matches!(
+        expr,
+        Node::ExprVariable(_)
+            | Node::ExprPropertyFetch(_)
+            | Node::ExprNullsafePropertyFetch(_)
+            | Node::ExprStaticPropertyFetch(_)
+            | Node::ExprArrayDimFetch(_)
+            | Node::ExprFunctionCall(_)
+            | Node::ExprMethodCall(_)
+            | Node::ExprNullsafeMethodCall(_)
+            | Node::ExprStaticCall(_)
+            | Node::ExprConstFetch(_)
+            | Node::ExprClassConstFetch(_)
+            | Node::ExprIsset(_)
+            | Node::ExprEmpty(_)
+            | Node::ExprBrackets(_)
+            | Node::ExprBooleanNot(_)
+            | Node::ExprCastBool(_)
+            | Node::ScalarLnumber(_)
+            | Node::ScalarDnumber(_)
+            | Node::ScalarString(_)
+    )
 }
 
 #[cfg(test)]
