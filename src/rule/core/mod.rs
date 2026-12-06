@@ -151,6 +151,7 @@ pub mod remove_unused_foreach_key;
 pub mod remove_unused_method_call_args;
 pub mod remove_unused_non_empty_array_before_foreach;
 pub mod remove_unused_private_class_constant;
+pub mod remove_unused_private_method;
 pub mod remove_useless_alias_in_use_statement;
 pub mod rename_cast;
 pub mod rename_constant;
