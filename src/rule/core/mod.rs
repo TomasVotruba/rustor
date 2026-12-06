@@ -151,6 +151,7 @@ pub mod remove_dead_condition_above_return;
 pub mod remove_dead_continue;
 pub mod remove_dead_if_block;
 pub mod remove_dead_initial_assign;
+pub mod remove_dead_loop;
 pub mod remove_dead_try_catch;
 pub mod remove_double_self_assign;
 pub mod remove_duplicated_case_in_switch;

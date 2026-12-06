@@ -77,17 +77,16 @@ fn rewrite_returns<'a>(arena: &'a Arena, body: &mut Node<'a>, nested: &HashSet<u
             Node::StmtStmtList(list) => split(arena, &mut list.stmts, nested),
             Node::StmtCase(case) => split(arena, &mut case.stmts, nested),
             Node::StmtDefault(default) => split(arena, &mut default.stmts, nested),
-            Node::StmtReturn(return_node) => {
+            Node::StmtReturn(return_node)
                 if !is_nested
                     && return_node.expr.is_some()
                     && sideeffect::pure(return_node.expr.as_ref())
                     && return_node
                         .expr
                         .as_ref()
-                        .is_some_and(|expr| comment_text(expr).is_empty())
-                {
-                    return_node.expr = None;
-                }
+                        .is_some_and(|expr| comment_text(expr).is_empty()) =>
+            {
+                return_node.expr = None;
             }
             _ => {}
         }
