@@ -199,6 +199,7 @@ pub mod newline_between_class_like_stmts;
 pub mod no_leading_import_slash;
 pub mod null_coalesce_to_coalesce_assign;
 pub mod null_debug_info_return;
+pub mod null_to_strict_int_preg_split_limit_arg;
 pub mod number_compare_to_max;
 pub mod one_use_per_line;
 pub mod optional_parameters_after_required;
