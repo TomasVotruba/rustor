@@ -21,6 +21,14 @@ pub type ArrayMethods = HashMap<String, bool>;
 /// Approves an assigned call returning an array of untyped items.
 pub type ArrayCall<'f> = Option<&'f dyn Fn(&Node<'_>) -> bool>;
 
+/// Whether a variable of a function body is assigned an array literal, and
+/// whether it is written any other way. Passing the variable to a built-in
+/// that only reads it, like count(), is no write.
+pub fn writes_reading_by_value(body: &Node<'_>, name: &str) -> (bool, bool) {
+    let writes = collect_writes_with(std::slice::from_ref(body), None, None, true);
+    (writes.array_assigned.contains(name), writes.other_write.contains(name))
+}
+
 const BUILTIN_TYPE_NAMES: &[&str] = &[
     "int", "string", "float", "bool", "array", "iterable", "callable", "object", "mixed", "void", "null", "never",
     "false", "true", "self", "static", "parent",
