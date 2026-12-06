@@ -46,6 +46,7 @@ pub mod returnscope;
 pub mod samefile;
 pub mod setupvartype;
 pub mod sideeffect;
+pub mod spaceship;
 pub mod strictdeclare;
 pub mod tokens;
 pub mod variablescope;

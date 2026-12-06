@@ -326,6 +326,7 @@ pub mod ternary_condition_variable_assignment;
 pub mod ternary_empty_array_dim_fetch_to_coalesce;
 pub mod ternary_implode_to_implode;
 pub mod ternary_to_boolean_and;
+pub mod ternary_to_spaceship;
 pub mod this_call_on_static_method_to_static_call;
 pub mod this_class_to_static_class;
 pub mod throw_with_previous_exception;
