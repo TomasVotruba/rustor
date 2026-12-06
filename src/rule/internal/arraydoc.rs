@@ -820,6 +820,38 @@ impl Type {
         self.kind == Kind::Array
     }
 
+    /// Drops an array of mixed under a mixed key, alone or in a union, as Rector's CallTypesResolver drops it
+    /// from the argument types; none when nothing else remains.
+    pub fn without_bare_array(&self) -> Option<Type> {
+        let is_bare = |member: &Type| {
+            member.kind == Kind::Array && member.is_bare_mixed() && is_mixed_type(member.key.as_deref())
+        };
+        if self.kind != Kind::Union {
+            return (!is_bare(self)).then(|| self.clone());
+        }
+        let members: Vec<Type> = self.members.iter().filter(|member| !is_bare(member)).cloned().collect();
+        (!members.is_empty()).then(|| union(members))
+    }
+
+    /// Whether an array holds arrays.
+    pub fn has_nested_array(&self) -> bool {
+        matches!(self.kind, Kind::Array | Kind::List) && self.item.as_deref().is_some_and(contains_array)
+    }
+
+    /// Drops the null member of a union.
+    pub fn without_null(&self) -> Type {
+        if self.kind != Kind::Union {
+            return self.clone();
+        }
+        union(
+            self.members
+                .iter()
+                .filter(|member| !(member.kind == Kind::Scalar && member.name == "null"))
+                .cloned()
+                .collect(),
+        )
+    }
+
     /// Whether the type says nothing an `array` does not: mixed, an empty array, or an array of mixed under an
     /// int or mixed key.
     pub fn is_bare_mixed(&self) -> bool {
@@ -838,6 +870,14 @@ impl Type {
         self.key
             .as_deref()
             .is_none_or(|key| key.kind == Kind::Mixed || (key.kind == Kind::Scalar && key.name == "int"))
+    }
+}
+
+fn contains_array(typ: &Type) -> bool {
+    match typ.kind {
+        Kind::Array | Kind::List => true,
+        Kind::Union => typ.members.iter().any(contains_array),
+        _ => false,
     }
 }
 

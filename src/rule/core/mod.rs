@@ -34,6 +34,7 @@ pub mod add_method_strict_string_return_type;
 pub mod add_method_symfony_serializer_return_type;
 pub mod add_missing_property_var_tag;
 pub mod add_override_attribute_to_overridden_properties;
+pub mod add_param_array_doc_from_local_calls;
 pub mod add_param_array_tag_from_dim_fetch;
 pub mod add_param_array_tag_from_reference_assign;
 pub mod add_param_type_declaration;
