@@ -211,6 +211,20 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     self.kind_of(binary.left.as_ref()).is_number() && self.kind_of(binary.right.as_ref()).is_number();
                 return if numbers { Kind::Int } else { Kind::Unknown };
             }
+            Node::ExprBinaryShiftLeft(binary) => {
+                return shift(self.kind_of(binary.left.as_ref()), self.kind_of(binary.right.as_ref()));
+            }
+            Node::ExprBinaryShiftRight(binary) => {
+                return shift(self.kind_of(binary.left.as_ref()), self.kind_of(binary.right.as_ref()));
+            }
+            Node::ExprTernary(ternary) => {
+                // either branch is the value; a short ternary hands back its condition
+                let if_true = ternary.if_true.as_ref().or(ternary.cond.as_ref());
+                let kind = self.kind_of(if_true);
+                if kind != Kind::Unknown && kind == self.kind_of(ternary.if_false.as_ref()) {
+                    return kind;
+                }
+            }
             Node::ExprMethodCall(call) => {
                 if let Some(&kind) = self.method_calls.get(&address(&**call)) {
                     return kind;
@@ -527,6 +541,15 @@ fn this_call_kind(call: &php_parser::ast::ExprMethodCall<'_>, kinds: &HashMap<St
         return None;
     }
     kinds.get(&name.to_ascii_lowercase()).copied()
+}
+
+/// Types a shift: two numbers make an int.
+fn shift(left: Kind, right: Kind) -> Kind {
+    if left.is_number() && right.is_number() {
+        Kind::Int
+    } else {
+        Kind::Unknown
+    }
 }
 
 #[cfg(test)]

@@ -866,6 +866,38 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
     }
 }
 
+/// The definition a local variable gets: the value of its one plain assignment, or the parameter declaring it
+/// when it is never assigned.
+pub type SoleDefinition<'t, 'a> = (Option<&'t Node<'a>>, Option<&'t Node<'a>>);
+
+impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
+    /// The only definition of the variable (named with its `$`) in its scope, none when it is written any
+    /// other way or the scope hides access to it.
+    pub fn sole_definition(&self, name: &str, scope: &Scope<'t, 'a>) -> Option<SoleDefinition<'t, 'a>> {
+        let (body, parameters) = self.function_body(scope.function, name)?;
+        if body.has_hidden_access() {
+            return None;
+        }
+        let (values, written) = body.assigned_values(name);
+        if written {
+            return None;
+        }
+        if let Some(parameter) = find_parameter(parameters, name) {
+            let Node::Parameter(typed) = parameter else {
+                return None;
+            };
+            if !values.is_empty() || typed.ampersand_tkn.is_some() || typed.variadic_tkn.is_some() {
+                return None;
+            }
+            return Some((None, Some(parameter)));
+        }
+        let [value] = values.as_slice() else {
+            return None;
+        };
+        Some((Some(*value), None))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use php_parser::ast::Node;
