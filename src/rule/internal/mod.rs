@@ -16,6 +16,7 @@ pub mod docclass;
 pub mod doctrine;
 pub mod doctrineannotation;
 pub mod enumcollector;
+pub mod foreachcallback;
 pub mod funccall;
 pub mod groupsplit;
 pub mod inferparam;
