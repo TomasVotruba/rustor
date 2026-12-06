@@ -284,17 +284,6 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
         Some(vec![normalize(name).to_string()])
     }
 
-    /// Resolves the class side of a static access or class constant fetch: a
-    /// class name, `self`, `static` and `parent` included, or an object expression.
-    pub fn class_types(&self, class: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Vec<String>> {
-        match class {
-            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_) => {
-                self.class_name(class, scope)
-            }
-            _ => self.object_types(class, scope),
-        }
-    }
-
     /// Resolves the classes an object expression may be an instance of; the object
     /// is an instance of one of them. None means unknown.
     pub fn object_types(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Vec<String>> {
@@ -852,6 +841,28 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
             Box::new(move |name: &str, target: &str| registry.is_subtype_of(name, target)) as SubtypeCheck<'r>
         });
         resolver
+    }
+}
+
+impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
+    /// Resolves the class part of a static call, a static property fetch or a
+    /// class constant fetch: a name, `self`/`static`/`parent`, or an object
+    /// expression.
+    pub fn class_types(&self, class: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Vec<String>> {
+        match class {
+            // a fully qualified name an earlier rule wrote in names itself
+            Node::NameFullyQualified(_) if resolved_name(class).is_none() => {
+                let name = name_text(class);
+                if is_reserved_type(&name) {
+                    return None;
+                }
+                Some(vec![normalize(&name).to_string()])
+            }
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_) => {
+                self.class_name(class, scope)
+            }
+            _ => self.object_types(class, scope),
+        }
     }
 }
 

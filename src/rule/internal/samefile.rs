@@ -76,3 +76,8 @@ pub fn unqualified_name<'a>(name: Option<&Node<'a>>) -> Option<&'a str> {
         _ => None,
     }
 }
+
+/// Whether an expression is the `$this` variable.
+pub fn is_this(expr: Option<&Node<'_>>) -> bool {
+    matches!(expr, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some("$this"))
+}
