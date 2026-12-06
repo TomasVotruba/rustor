@@ -660,3 +660,10 @@ fn count_occurrences(body: &Node<'_>, name: &str) -> usize {
 fn address(assign: &ExprAssign<'_>) -> usize {
     std::ptr::from_ref(assign) as usize
 }
+
+/// Whether a variable of a function body is assigned an array literal, and
+/// whether it is written any other way.
+pub fn writes(body: &Node<'_>, name: &str) -> (bool, bool) {
+    let facts = collect_writes(std::slice::from_ref(body), None, None);
+    (facts.array_assigned.contains(name), facts.other_write.contains(name))
+}

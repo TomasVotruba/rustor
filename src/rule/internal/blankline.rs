@@ -73,3 +73,10 @@ fn collapse_token<'a>(arena: &'a Arena, slot: &mut &'a Token<'a>) {
         *slot = tokens::with_trivia(arena, slot, Some(rewritten));
     }
 }
+
+/// Drops the blank lines ahead of one statement.
+pub fn collapse_before<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
+    if let Some(slot) = leading_token_mut(statement) {
+        collapse_token(arena, slot);
+    }
+}
