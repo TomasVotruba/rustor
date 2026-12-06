@@ -147,6 +147,7 @@ pub mod remove_useless_alias_in_use_statement;
 pub mod remove_useless_assign_from_property_promotion;
 pub mod remove_useless_readonly_tag;
 pub mod remove_useless_ternary;
+pub mod remove_useless_union_return_tag;
 pub mod rename_cast;
 pub mod rename_constant;
 pub mod rename_function;
