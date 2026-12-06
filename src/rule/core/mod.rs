@@ -319,6 +319,7 @@ pub mod simplify_tautology_ternary;
 pub mod single_space_use_import;
 pub mod singular_switch_to_if;
 pub mod sleep_to_serialize;
+pub mod sort_attribute_named_args;
 pub mod sort_call_like_named_args;
 pub mod sort_use_imports;
 pub mod split_double_assign;
