@@ -315,6 +315,8 @@ pub mod sleep_to_serialize;
 pub mod sort_call_like_named_args;
 pub mod sort_use_imports;
 pub mod split_double_assign;
+pub mod split_grouped_class_constants;
+pub mod split_grouped_properties;
 pub mod static_call_to_func_call;
 pub mod static_to_self_on_final_class;
 pub mod strict_array_search;
