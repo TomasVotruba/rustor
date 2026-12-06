@@ -2,6 +2,7 @@
 
 pub mod arraycallable;
 pub mod arraydoc;
+pub mod arrayorinstance;
 pub mod arrayvariable;
 pub mod attributeconstructor;
 pub mod blankline;
@@ -18,7 +19,9 @@ pub mod docclass;
 pub mod doctrine;
 pub mod doctrineannotation;
 pub mod enumcollector;
+pub mod foreachcallback;
 pub mod funccall;
+pub mod groupsplit;
 pub mod inferparam;
 pub mod jmspropertytype;
 pub mod literalvalue;
@@ -53,3 +56,4 @@ pub mod strictdeclare;
 pub mod tokens;
 pub mod variablescope;
 pub mod visibility;
+pub mod zerovariable;
