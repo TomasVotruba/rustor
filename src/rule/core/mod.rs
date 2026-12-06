@@ -349,6 +349,7 @@ pub mod utf8_decode_encode_to_mb_convert_encoding;
 pub mod var_tag_above_method_to_param_return;
 pub mod variable_const_fetch_to_class_const_fetch;
 pub mod version_compare_func_call_argument;
+pub mod version_compare_to_constant;
 pub mod while_each_to_foreach;
 pub mod widen_datetime_property_type;
 pub mod wrap_variable_variable_name_in_curly_braces;
