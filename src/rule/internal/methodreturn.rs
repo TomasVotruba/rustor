@@ -839,6 +839,46 @@ fn ancestors_known_in_file(
     found || resolvable
 }
 
+/// Like [`always_returns`], with `exit` and `die` ending a path too.
+pub fn always_terminates(stmt: &Node<'_>) -> bool {
+    match stmt {
+        Node::StmtExpression(node) => matches!(node.expr, Some(Node::ExprExit(_))),
+        Node::StmtStmtList(node) => last_always_terminates(node.stmts.as_deref()),
+        Node::StmtIf(node) => {
+            let (Some(body), Some(otherwise)) = (&node.stmt, &node.r#else) else {
+                return false;
+            };
+            always_terminates(body)
+                && always_terminates(otherwise)
+                && node.else_if.iter().flatten().all(always_terminates)
+        }
+        Node::StmtElseIf(node) => node.stmt.as_ref().is_some_and(always_terminates),
+        Node::StmtElse(node) => node.stmt.as_ref().is_some_and(always_terminates),
+        Node::StmtTry(node) => {
+            last_always_terminates(node.stmts.as_deref()) && node.catches.iter().flatten().all(always_terminates)
+        }
+        Node::StmtCatch(node) => last_always_terminates(node.stmts.as_deref()),
+        Node::StmtSwitch(node) => {
+            let cases = node.cases.as_deref().unwrap_or_default();
+            if !cases.iter().any(|case| matches!(case, Node::StmtDefault(_))) || contains_jump(stmt) {
+                return false;
+            }
+            match cases.last() {
+                Some(Node::StmtCase(case)) => last_always_terminates(case.stmts.as_deref()),
+                Some(Node::StmtDefault(case)) => last_always_terminates(case.stmts.as_deref()),
+                _ => false,
+            }
+        }
+        _ => always_returns(stmt),
+    }
+}
+
+/// Whether the last statement of a list always terminates, as
+/// [`always_terminates`] judges it.
+pub fn last_always_terminates(statements: Option<&[Node<'_>]>) -> bool {
+    statements.and_then(<[Node<'_>]>::last).is_some_and(always_terminates)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

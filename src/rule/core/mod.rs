@@ -50,6 +50,8 @@ pub mod lowercase_type_keyword;
 pub mod merge_identical_catch_blocks;
 pub mod merge_phpstan_doc_tag_into_native;
 pub mod move_param_tag_variable_before_description;
+pub mod narrow_nullable_return_type;
+pub mod narrow_object_return_type;
 pub mod native_bool_arg_to_bool;
 pub mod new_array_item_concat_assign_to_assign;
 pub mod new_method_call_without_parentheses;

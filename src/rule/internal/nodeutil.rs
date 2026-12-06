@@ -154,3 +154,36 @@ pub fn is_boolean_constant(node: &ExprConstFetch<'_>) -> bool {
         _ => false,
     }
 }
+
+/// Whether a method carries an `@return` docblock tag, analyser-specific
+/// variants included, on the token leading its docblock.
+pub fn has_return_docblock(method: &StmtClassMethod<'_>) -> bool {
+    has_return_annotation(super::docblock::method_leading_token(method))
+}
+
+/// Whether the comments ahead of the token carry an `@return` tag in any form:
+/// `@return`, `@phpstan-return`, `@psalm-return`.
+pub fn has_return_annotation(carrier: Option<&php_parser::token::Token<'_>>) -> bool {
+    carrier.is_some_and(|carrier| {
+        carrier
+            .free_floating
+            .unwrap_or_default()
+            .iter()
+            .any(|trivia| has_return_tag(trivia.value.unwrap_or_default()))
+    })
+}
+
+/// Matches `@(?:[A-Za-z0-9_-]+-)?return\b` by hand.
+fn has_return_tag(bytes: &[u8]) -> bool {
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let at_return = |rest: &[u8]| rest.starts_with(b"return") && rest.get(6).is_none_or(|byte| !is_word(*byte));
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'@')
+        .any(|(at, _)| {
+            let rest = &bytes[at + 1..];
+            let run = rest.iter().take_while(|byte| is_word(**byte) || **byte == b'-').count();
+            at_return(rest) || (1..run).any(|dash| rest[dash] == b'-' && at_return(&rest[dash + 1..]))
+        })
+}

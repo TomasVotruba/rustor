@@ -18,6 +18,7 @@ pub mod localobject;
 pub mod methodparam;
 pub mod methodreturn;
 pub mod mockpropertyvar;
+pub mod narrowreturn;
 pub mod nativefunction;
 pub mod nativetype;
 pub mod nodeutil;
