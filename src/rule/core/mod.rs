@@ -263,6 +263,7 @@ pub mod remove_reflection_set_accessible;
 pub mod remove_self_assign;
 pub mod remove_sole_value_sprintf;
 pub mod remove_tests_overridden_private_method_param;
+pub mod remove_typed_property_dead_instance_of;
 pub mod remove_unnecessary_ternary;
 pub mod remove_unreachable_statement;
 pub mod remove_unused_closure_use;
