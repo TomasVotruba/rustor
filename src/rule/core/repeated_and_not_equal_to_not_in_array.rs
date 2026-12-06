@@ -39,7 +39,6 @@ impl Rule for RepeatedAndNotEqualToNotInArray {
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn join<'t, 'a>(
     node: &'t mut Node<'a>,
 ) -> Result<(&'t mut Option<Node<'a>>, &'t mut Option<Node<'a>>), &'t mut Node<'a>> {
@@ -49,7 +48,6 @@ fn join<'t, 'a>(
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn compare<'t, 'a>(node: &'t mut Node<'a>) -> Option<(&'t mut Option<Node<'a>>, &'t mut Option<Node<'a>>, bool)> {
     match node {
         Node::ExprBinaryNotIdentical(comparison) => Some((&mut comparison.left, &mut comparison.right, true)),

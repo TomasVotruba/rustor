@@ -9,6 +9,7 @@ pub mod carboncall;
 pub mod classmember;
 pub mod classscope;
 pub mod configtype;
+pub mod delegatingcall;
 pub mod dimfetchparam;
 pub mod docblock;
 pub mod docclass;
