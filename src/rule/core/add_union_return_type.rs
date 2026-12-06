@@ -781,7 +781,7 @@ mod tests {
     #[test]
     fn types_a_function() {
         check(
-            &r#"<?php
+            r#"<?php
 function run($value)
 {
     if ($value) {
@@ -789,7 +789,7 @@ function run($value)
     }
     return 'one';
 }"#,
-            &r#"<?php
+            r#"<?php
 function run($value): int|string
 {
     if ($value) {

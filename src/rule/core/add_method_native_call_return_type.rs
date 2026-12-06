@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn types_bool_from_a_native_method_of_a_typed_parameter() {
         check(
-            &r#"<?php
+            r#"<?php
 final class Finder
 {
     public function run(\SplFileInfo $file)
@@ -198,7 +198,7 @@ final class Finder
         return $file->isDir();
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 final class Finder
 {
     public function run(\SplFileInfo $file): bool
@@ -212,7 +212,7 @@ final class Finder
     #[test]
     fn leaves_a_native_method_of_a_reassigned_parameter_untouched() {
         check(
-            &r#"<?php
+            r#"<?php
 final class Finder
 {
     public function run(\SplFileInfo $file)
@@ -221,7 +221,7 @@ final class Finder
         return $file->isDir();
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 final class Finder
 {
     public function run(\SplFileInfo $file)
@@ -388,7 +388,7 @@ final class Finder
     #[test]
     fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
         check(
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     public function handle($field)
@@ -404,7 +404,7 @@ class ChildRepository extends Repository
         return 5;
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     public function handle($field)

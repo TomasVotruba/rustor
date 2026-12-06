@@ -154,3 +154,41 @@ pub fn is_boolean_constant(node: &ExprConstFetch<'_>) -> bool {
         _ => false,
     }
 }
+
+/// Whether the trivia ahead of the carrier holds an `@return` tag in any form,
+/// analyser-specific variants such as `@phpstan-return` included.
+pub fn has_return_annotation(carrier: Option<&php_parser::token::Token<'_>>) -> bool {
+    carrier.is_some_and(|carrier| {
+        carrier
+            .free_floating
+            .unwrap_or_default()
+            .iter()
+            .any(|trivia| contains_return_tag(text(trivia.value)))
+    })
+}
+
+/// Matches `@(?:[A-Za-z0-9_-]+-)?return\b`.
+fn contains_return_tag(value: &str) -> bool {
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let bytes = value.as_bytes();
+    bytes.iter().enumerate().any(|(at, byte)| {
+        if *byte != b'@' {
+            return false;
+        }
+        let rest = &bytes[at + 1..];
+        let mut offset = 0;
+        loop {
+            let prefix_fits = offset == 0 || (offset >= 2 && rest[offset - 1] == b'-');
+            if prefix_fits
+                && rest[offset..].starts_with(b"return")
+                && rest.get(offset + 6).is_none_or(|next| !is_word(*next))
+            {
+                return true;
+            }
+            if offset >= rest.len() || !(is_word(rest[offset]) || rest[offset] == b'-') {
+                return false;
+            }
+            offset += 1;
+        }
+    })
+}

@@ -30,7 +30,13 @@ const BUILTIN_TYPE_NAMES: &[&str] = &[
 /// variable known to hold only array literals. A method whose returns are all
 /// direct literals is left to the array-literal rules.
 pub fn resolve_return_type(returns: &[&StmtReturn<'_>], method_body: &Node<'_>) -> Option<String> {
-    resolve_from_writes(returns, &collect_writes(method_body, None, None))
+    resolve_from_writes(returns, &collect_writes(std::slice::from_ref(method_body), None, None))
+}
+
+/// Like [`resolve_return_type`], for a body given as its statements, such as a
+/// closure's.
+pub fn resolve_return_type_in(returns: &[&StmtReturn<'_>], statements: &[Node<'_>]) -> Option<String> {
+    resolve_from_writes(returns, &collect_writes(statements, None, None))
 }
 
 /// Like [`resolve_return_type`], also counting an assignment from a call of one
@@ -42,7 +48,10 @@ pub fn resolve_return_type_with_array_methods(
     array_methods: &ArrayMethods,
     array_call: ArrayCall<'_>,
 ) -> Option<String> {
-    resolve_from_writes(returns, &collect_writes(method_body, Some(array_methods), array_call))
+    resolve_from_writes(
+        returns,
+        &collect_writes(std::slice::from_ref(method_body), Some(array_methods), array_call),
+    )
 }
 
 fn resolve_from_writes(returns: &[&StmtReturn<'_>], writes: &WriteFacts) -> Option<String> {
@@ -97,9 +106,13 @@ impl WriteFacts {
 
 /// Records, per bare variable, whether it was assigned an array literal and
 /// whether it was written any other way. Dim-fetch writes keep it an array.
-fn collect_writes(stmt: &Node<'_>, array_methods: Option<&ArrayMethods>, array_call: ArrayCall<'_>) -> WriteFacts {
+fn collect_writes(
+    statements: &[Node<'_>],
+    array_methods: Option<&ArrayMethods>,
+    array_call: ArrayCall<'_>,
+) -> WriteFacts {
     let mut facts = WriteFacts::default();
-    walk(stmt, &mut |node| match node {
+    let mut visit = |node: &Node<'_>| match node {
         Node::ExprAssign(node) => {
             let Some(Node::ExprVariable(variable)) = &node.var else {
                 facts.mark_destructured(node.var.as_ref());
@@ -156,7 +169,10 @@ fn collect_writes(stmt: &Node<'_>, array_methods: Option<&ArrayMethods>, array_c
         Node::ExprAssignShiftLeft(node) => facts.mark_written(node.var.as_ref()),
         Node::ExprAssignShiftRight(node) => facts.mark_written(node.var.as_ref()),
         _ => {}
-    });
+    };
+    for statement in statements {
+        walk(statement, &mut visit);
+    }
     facts
 }
 

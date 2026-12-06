@@ -945,7 +945,7 @@ mod tests {
     #[test]
     fn removes_a_docblock_holding_only_the_restated_return_bool() {
         check(
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     /**
@@ -956,7 +956,7 @@ class Repository
         return is_string($field);
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     public function handle($field): bool
@@ -970,7 +970,7 @@ class Repository
     #[test]
     fn removes_a_restated_return_boolean_and_keeps_the_other_tags() {
         check(
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     /**
@@ -983,7 +983,7 @@ class Repository
         return is_string($field);
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     /**
@@ -1001,7 +1001,7 @@ class Repository
     #[test]
     fn keeps_a_return_bool_tag_carrying_a_description() {
         check(
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     /**
@@ -1012,7 +1012,7 @@ class Repository
         return is_string($field);
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     /**
@@ -1029,7 +1029,7 @@ class Repository
     #[test]
     fn keeps_the_return_bool_tag_on_a_method_left_untyped() {
         check(
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     /**
@@ -1040,7 +1040,7 @@ class Repository
         return strpos($field, 'x');
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     /**
@@ -1057,7 +1057,7 @@ class Repository
     #[test]
     fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
         check(
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     public function has($field)
@@ -1072,7 +1072,7 @@ class SpecialRepository extends Repository
         return 1;
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 class Repository
 {
     public function has($field)
@@ -1093,7 +1093,7 @@ class SpecialRepository extends Repository
     #[test]
     fn leaves_a_protected_method_a_trait_declares_untouched() {
         check(
-            &r#"<?php
+            r#"<?php
 trait HasTrait
 {
     protected function has($field)
@@ -1101,7 +1101,7 @@ trait HasTrait
         return is_string($field);
     }
 }"#,
-            &r#"<?php
+            r#"<?php
 trait HasTrait
 {
     protected function has($field)

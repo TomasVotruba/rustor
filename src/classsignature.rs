@@ -88,6 +88,8 @@ pub struct Method {
     pub by_reference_return: bool,
     pub return_type: Type,
     pub params: Vec<Parameter>,
+    /// Set for a return type of `self` alone.
+    pub returns_self: bool,
 }
 
 #[derive(Debug, Default)]
@@ -368,6 +370,9 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
         }
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
+    if let Some(return_type @ Node::Name(_)) = &node.return_type {
+        method.returns_self = resolved_name(return_type).is_some_and(|name| normalize(name) == "self");
+    }
     Some(method)
 }
 
