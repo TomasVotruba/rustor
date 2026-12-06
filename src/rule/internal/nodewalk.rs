@@ -271,9 +271,22 @@ fn inherit_whitespace<'a>(arena: &'a Arena, statement: &mut Node<'a>, pending: &
         return;
     }
     let mut rewritten = trivia.to_vec();
-    rewritten[0].value = pending.value;
+    let value = own_indentation(pending.bytes(), rewritten[0].bytes());
+    rewritten[0].value = Some(arena.alloc_slice_copy(&value));
     let rewritten: &'a [Token<'a>] = arena.alloc_slice_copy(&rewritten);
     *slot = tokens::with_trivia(arena, slot, Some(rewritten));
+}
+
+/// The line breaks of the removed run's whitespace with the survivor's own indentation, so a removed
+/// statement that opened with a comment at another column does not shift the survivor.
+fn own_indentation(removed: &[u8], survivor: &[u8]) -> std::vec::Vec<u8> {
+    let (Some(removed_break), Some(survivor_break)) = (
+        removed.iter().rposition(|&byte| byte == b'\n'),
+        survivor.iter().rposition(|&byte| byte == b'\n'),
+    ) else {
+        return removed.to_vec();
+    };
+    [&removed[..=removed_break], &survivor[survivor_break + 1..]].concat()
 }
 
 /// Hands every statement list of the tree - a file, a namespace, a block, a
