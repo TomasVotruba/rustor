@@ -42,7 +42,7 @@ impl Rule for AddPrivateMethodCastReturnType {
 
 /// The type a cast guarantees. `(object)` needs the PHP 7.2 `object` type, and
 /// `(unset)` yields null, which no type describes.
-fn classify_cast_return(expr: &Node<'_>, object_type_allowed: bool) -> Option<&'static str> {
+pub(crate) fn classify_cast_return(expr: &Node<'_>, object_type_allowed: bool) -> Option<&'static str> {
     match expr {
         Node::ExprCastArray(_) => Some("array"),
         Node::ExprCastBool(_) => Some("bool"),
