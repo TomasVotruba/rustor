@@ -85,6 +85,7 @@ pub mod add_return_array_tag_from_dim_assigned_object;
 pub mod add_return_type_declaration;
 pub mod add_return_type_from_parent_method;
 pub mod add_scalar_array_return_tag_from_assigns;
+pub mod add_type_to_const;
 pub mod add_union_return_type;
 pub mod add_var_array_doc_from_constructor_param;
 pub mod add_var_array_doc_from_dim_fetch_assign;
