@@ -156,6 +156,7 @@ pub mod rename_class_const_fetch;
 pub mod rename_constant;
 pub mod rename_function;
 pub mod rename_method;
+pub mod rename_property;
 pub mod replace_block_to_its_stmts;
 pub mod replace_multiple_boolean_not;
 pub mod sensitive_here_now_doc;
