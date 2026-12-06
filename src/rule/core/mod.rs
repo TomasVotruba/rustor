@@ -89,6 +89,7 @@ pub mod array_key_first_last;
 pub mod array_keys_to_key_first_last;
 pub mod array_long_to_short;
 pub mod array_merge_literals_to_array;
+pub mod array_to_first_class_callable;
 pub mod backticks_to_shell_exec;
 pub mod binary_op_between_number_and_string;
 pub mod break_not_in_loop_or_switch_to_return;

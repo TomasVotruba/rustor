@@ -844,6 +844,20 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
     }
 }
 
+impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
+    /// Resolves the class part of a static call, a static property fetch or a
+    /// class constant fetch: a name, `self`/`static`/`parent`, or an object
+    /// expression.
+    pub fn class_types(&self, class: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Vec<String>> {
+        match class {
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_) => {
+                self.class_name(class, scope)
+            }
+            _ => self.object_types(class, scope),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use php_parser::ast::Node;

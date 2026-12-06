@@ -1,0 +1,804 @@
+//! Turns an array callable `[$object, 'method']` or `[Foo::class, 'method']`
+//! into a first-class callable (PHP 8.1+), where the caller's class is known
+//! and declares the method. The array is left where a Closure would not fit:
+//! an argument whose parameter type rejects one, the return of a function
+//! declaring an array return type, a constant, property or parameter default,
+//! an attribute, an unpacked argument, a `callback`/`factory`/
+//! `validation_groups` config value and Symfony's `setFactory()`. A method of
+//! another object has to be public, and one named through another class's
+//! `::class` has to be public and static.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprStaticCall, IntoNode, Node, Vec};
+use php_parser::token::TokenId;
+use php_parser::version::Version;
+
+use crate::classsignature::{Collector, Parameter};
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::classscope::Kind;
+use crate::rule::internal::localcallee::is_this;
+use crate::rule::internal::nodeutil::{has_modifier, identifier, identifier_name, text};
+use crate::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia, token_text};
+use crate::rule::internal::objecttype::{self, Resolver, Scope};
+use crate::rule::internal::tokens;
+
+/// Replaces `[$this, 'name']` with `$this->name(...)`.
+#[derive(Default)]
+pub struct ArrayToFirstClassCallable {
+    pub php_version: Option<Version>,
+    collector: Option<Arc<Collector>>,
+}
+
+impl ArrayToFirstClassCallable {
+    pub fn new(php_version: Option<Version>) -> Self {
+        ArrayToFirstClassCallable {
+            php_version,
+            collector: None,
+        }
+    }
+
+    /// Reads the classes, methods and signatures the project declares.
+    pub fn with_collector(php_version: Option<Version>, collector: Arc<Collector>) -> Self {
+        ArrayToFirstClassCallable {
+            php_version,
+            collector: Some(collector),
+        }
+    }
+}
+
+/// What an array callable becomes, the caller moved out of its first item.
+enum Plan {
+    /// `Class::method(...)`
+    Static(String),
+    /// `$caller->method(...)`
+    Method(String),
+}
+
+impl Rule for ArrayToFirstClassCallable {
+    fn name(&self) -> &'static str {
+        "array-to-first-class-callable"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 1)))
+        {
+            return;
+        }
+        let Some(collector) = self.collector.as_deref() else {
+            return;
+        };
+        let plans = plans(root, collector);
+        if plans.is_empty() {
+            return;
+        }
+
+        let arena = context.arena;
+        replace(root, &mut |node| {
+            let plan = plans.get(&node_id(node))?;
+            let trivia = leading_token(node).and_then(|token| token.free_floating);
+            let Node::ExprArray(array) = node else {
+                return None;
+            };
+            let Some(Node::ExprArrayItem(item)) = array.items.as_mut().and_then(|items| items.first_mut()) else {
+                return None;
+            };
+            let caller = item.val.take()?;
+            let mut replacement = build(arena, plan, caller)?;
+            set_leading_trivia(arena, &mut replacement, trivia);
+            Some(replacement)
+        });
+    }
+}
+
+fn plans(root: &Node<'_>, collector: &Collector) -> HashMap<usize, Plan> {
+    let mut converter = Converter {
+        collector,
+        resolver: Resolver::new(root, None),
+        skipped: skipped_arrays(root),
+        static_this: static_this(root),
+        plans: HashMap::new(),
+    };
+    mark_returns_rejecting_closure(root, &mut converter.skipped);
+
+    objecttype::walk(root, &mut |node, scope| match node {
+        Node::ExprMethodCall(_)
+        | Node::ExprNullsafeMethodCall(_)
+        | Node::ExprStaticCall(_)
+        | Node::ExprNew(_)
+        | Node::ExprFunctionCall(_) => converter.mark_arguments_rejecting_closure(node, scope),
+        Node::ExprArray(_) => {
+            if let Some(plan) = converter.convert(node, scope) {
+                converter.plans.insert(node_id(node), plan);
+            }
+        }
+        _ => {}
+    });
+    converter.plans
+}
+
+fn build<'a>(arena: &'a Arena, plan: &Plan, caller: Node<'a>) -> Option<Node<'a>> {
+    Some(match plan {
+        Plan::Static(method) => {
+            let Node::ExprClassConstFetch(fetch) = caller else {
+                return None;
+            };
+            ExprStaticCall {
+                class: fetch.class.take(),
+                double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+                call: Some(identifier(arena, TokenId::T_STRING, method)),
+                open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+                args: Some(placeholder(arena)),
+                close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+                ..Default::default()
+            }
+            .node(arena)
+        }
+        Plan::Method(method) => ExprMethodCall {
+            var: Some(caller),
+            object_operator_tkn: Some(tokens::token(arena, TokenId::T_OBJECT_OPERATOR, "->")),
+            method: Some(identifier(arena, TokenId::T_STRING, method)),
+            open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+            args: Some(placeholder(arena)),
+            close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+            ..Default::default()
+        }
+        .node(arena),
+    })
+}
+
+struct Converter<'t, 'a, 'c> {
+    collector: &'c Collector,
+    resolver: Resolver<'t, 'a, 'static>,
+    /// The arrays the context rules out
+    skipped: HashSet<usize>,
+    /// The `$this` reads in a static method or closure, which have no object
+    static_this: HashSet<usize>,
+    plans: HashMap<usize, Plan>,
+}
+
+impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
+    /// The first-class callable an array callable becomes.
+    fn convert(&self, node: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Plan> {
+        if self.skipped.contains(&node_id(node)) {
+            return None;
+        }
+        let Node::ExprArray(array) = node else {
+            return None;
+        };
+        let (caller, method_name) = callable_parts(array.items.as_deref().unwrap_or_default())?;
+        if method_name == "__construct" {
+            return None;
+        }
+        let class_name = self.caller_class(caller, scope)?;
+        let method = self.collector.method(&class_name, &method_name)?;
+
+        match caller {
+            Node::ExprClassConstFetch(fetch) => {
+                if fetch.class.as_ref().is_some_and(is_named_class)
+                    && !class_name.eq_ignore_ascii_case(&scope.class_name)
+                    && (!method.is_static || method.visibility != "public")
+                {
+                    return None;
+                }
+                Some(Plan::Static(method_name))
+            }
+            Node::ExprVariable(_) | Node::ExprPropertyFetch(_) => {
+                if !is_this(Some(caller)) && !method.visibility.is_empty() && method.visibility != "public" {
+                    return None;
+                }
+                Some(Plan::Method(method_name))
+            }
+            _ => None,
+        }
+    }
+
+    /// The class of the first item: a `::class` of a class whose constructor
+    /// needs no argument, or an object of one known class.
+    fn caller_class(&self, caller: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
+        let Node::ExprClassConstFetch(fetch) = caller else {
+            if matches!(caller, Node::ExprVariable(_)) && self.static_this.contains(&node_id(caller)) {
+                return None;
+            }
+            let classes = self.resolver.object_types(caller, scope)?;
+            let [class] = classes.as_slice() else {
+                return None;
+            };
+            return Some(class.strip_prefix('\\').unwrap_or(class).to_string());
+        };
+
+        if !identifier_name(fetch.r#const.as_ref()).is_some_and(|constant| constant.eq_ignore_ascii_case("class")) {
+            return None;
+        }
+        let class = fetch.class.as_ref()?;
+        if !is_named_class(class) && scope.kind != Kind::Class {
+            return None;
+        }
+        let classes = self.resolver.class_types(class, scope)?;
+        let [class_name] = classes.as_slice() else {
+            return None;
+        };
+        let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_string();
+        if !self.collector.is_class(&class_name) {
+            return None;
+        }
+        if let Some(constructor) = self.collector.method(&class_name, "__construct")
+            && constructor.params.iter().any(|param| !param.has_default)
+        {
+            return None;
+        }
+        Some(class_name)
+    }
+
+    /// Skips the array callables passed to a parameter whose declared type
+    /// does not accept a Closure.
+    fn mark_arguments_rejecting_closure(&mut self, call: &Node<'_>, scope: &Scope<'t, 'a>) {
+        let arguments = match call {
+            Node::ExprMethodCall(typed) => &typed.args,
+            Node::ExprNullsafeMethodCall(typed) => &typed.args,
+            Node::ExprStaticCall(typed) => &typed.args,
+            Node::ExprNew(typed) => &typed.args,
+            Node::ExprFunctionCall(typed) => &typed.args,
+            _ => return,
+        };
+        let mut params: Option<&[Parameter]> = None;
+        for (position, argument) in arguments.iter().flatten().enumerate() {
+            let Node::Argument(argument) = argument else {
+                continue;
+            };
+            let Some(array_node @ Node::ExprArray(array)) = &argument.expr else {
+                continue;
+            };
+            if array.items.as_ref().is_none_or(|items| items.len() != 2) {
+                continue;
+            }
+            if params.is_none() {
+                let Some(resolved) = self.parameters(call, scope) else {
+                    return;
+                };
+                params = Some(resolved);
+            }
+            if let Some(param) = match_parameter(argument, position, params.unwrap_or_default())
+                && !accepts_closure(&param.r#type.text)
+            {
+                self.skipped.insert(node_id(array_node));
+            }
+        }
+    }
+
+    /// The declared parameters of the function or method a call reaches.
+    fn parameters(&self, call: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<&'c [Parameter]> {
+        let (classes, method_name) = match call {
+            Node::ExprMethodCall(typed) => (
+                self.resolver.object_types(typed.var.as_ref()?, scope)?,
+                identifier_name(typed.method.as_ref())?.to_string(),
+            ),
+            Node::ExprNullsafeMethodCall(typed) => (
+                self.resolver.object_types(typed.var.as_ref()?, scope)?,
+                identifier_name(typed.method.as_ref())?.to_string(),
+            ),
+            Node::ExprStaticCall(typed) => (
+                self.resolver.class_types(typed.class.as_ref()?, scope)?,
+                identifier_name(typed.call.as_ref())?.to_string(),
+            ),
+            Node::ExprNew(typed) => (
+                self.resolver.class_types(typed.class.as_ref()?, scope)?,
+                "__construct".to_string(),
+            ),
+            // the collector holds no function signatures
+            _ => return None,
+        };
+        let [class_name] = classes.as_slice() else {
+            return None;
+        };
+        let method = self
+            .collector
+            .method(class_name.strip_prefix('\\').unwrap_or(class_name), &method_name)?;
+        Some(&method.params)
+    }
+}
+
+/// The parameter an argument binds to: by name, by position, or the trailing
+/// variadic one.
+fn match_parameter<'p>(argument: &Argument<'_>, position: usize, params: &'p [Parameter]) -> Option<&'p Parameter> {
+    if argument.name.is_some() {
+        let name = identifier_name(argument.name.as_ref())?;
+        let name = name.strip_prefix('$').unwrap_or(name);
+        return params
+            .iter()
+            .find(|param| param.name.strip_prefix('$').unwrap_or(&param.name) == name);
+    }
+    if let Some(param) = params.get(position) {
+        return Some(param);
+    }
+    params.last().filter(|param| param.variadic)
+}
+
+/// Whether a declared type takes a Closure: no type, or a type naming
+/// callable, Closure, mixed or object.
+fn accepts_closure(type_text: &str) -> bool {
+    let type_text = type_text.strip_prefix('?').unwrap_or(type_text).to_lowercase();
+    if type_text.is_empty() {
+        return true;
+    }
+    type_text
+        .split(['|', '(', ')'])
+        .filter(|part| !part.is_empty())
+        .any(|part| {
+            let part = part.trim();
+            matches!(
+                part.strip_prefix('\\').unwrap_or(part),
+                "callable" | "closure" | "mixed" | "object"
+            )
+        })
+}
+
+/// Skips an array returned straight from a function whose return type is an
+/// array or iterable that takes no Closure.
+fn mark_returns_rejecting_closure(root: &Node<'_>, skipped: &mut HashSet<usize>) {
+    inspect(root, &mut |node| {
+        let (return_type, body) = match node {
+            Node::StmtFunction(typed) => (typed.return_type.as_ref(), typed.stmts.as_deref()),
+            Node::StmtClassMethod(typed) => (
+                typed.return_type.as_ref(),
+                match &typed.stmt {
+                    Some(Node::StmtStmtList(list)) => list.stmts.as_deref(),
+                    _ => None,
+                },
+            ),
+            Node::ExprClosure(typed) => (typed.return_type.as_ref(), typed.stmts.as_deref()),
+            Node::ExprArrowFunction(typed) => {
+                if let Some(array @ Node::ExprArray(_)) = &typed.expr
+                    && is_array_not_accepting_closure(typed.return_type.as_ref())
+                {
+                    skipped.insert(node_id(array));
+                }
+                return true;
+            }
+            _ => return true,
+        };
+        if !is_array_not_accepting_closure(return_type) {
+            return true;
+        }
+        for statement in body.unwrap_or_default() {
+            inspect(statement, &mut |child| match child {
+                Node::StmtFunction(_) | Node::StmtClass(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) => false,
+                Node::StmtReturn(typed) => {
+                    if let Some(array @ Node::ExprArray(_)) = &typed.expr {
+                        skipped.insert(node_id(array));
+                    }
+                    true
+                }
+                _ => true,
+            });
+        }
+        true
+    });
+}
+
+/// Whether a return type names array or iterable, and neither callable,
+/// Closure, mixed nor object.
+fn is_array_not_accepting_closure(return_type: Option<&Node<'_>>) -> bool {
+    let mut return_type = return_type;
+    if let Some(Node::Nullable(nullable)) = return_type {
+        return_type = nullable.expr.as_ref();
+    }
+    let Some(return_type) = return_type else {
+        return false;
+    };
+    let types: std::vec::Vec<&Node<'_>> = match return_type {
+        Node::Union(union) => union.types.iter().flatten().collect(),
+        _ => vec![return_type],
+    };
+
+    let mut is_array = false;
+    for type_node in types {
+        if !matches!(
+            type_node,
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_)
+        ) {
+            return false;
+        }
+        let written = token_text(type_node);
+        let written = written.trim();
+        match written.strip_prefix('\\').unwrap_or(written).to_lowercase().as_str() {
+            "callable" | "closure" | "mixed" | "object" => return false,
+            "array" | "iterable" => is_array = true,
+            _ => {}
+        }
+    }
+    is_array
+}
+
+/// The arrays whose place rules out a Closure: inside an attribute, a class
+/// constant, a property default or a parameter default, an unpacked argument,
+/// a `callback`, `factory` or `validation_groups` config value, the first
+/// argument of `setFactory()`, and the arguments of
+/// register_shutdown_function() and forward_static_call().
+fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
+    let mut skipped = HashSet::new();
+    let skip_all = |scope: Option<&Node<'_>>, skipped: &mut HashSet<usize>| {
+        if let Some(scope) = scope {
+            inspect(scope, &mut |node| {
+                if matches!(node, Node::ExprArray(_)) {
+                    skipped.insert(node_id(node));
+                }
+                true
+            });
+        }
+    };
+    let skip_argument = |argument: &Node<'_>, skipped: &mut HashSet<usize>| {
+        if let Node::Argument(argument) = argument
+            && let Some(array @ Node::ExprArray(_)) = &argument.expr
+        {
+            skipped.insert(node_id(array));
+        }
+    };
+
+    inspect(root, &mut |node| {
+        match node {
+            Node::AttributeGroup(_) | Node::StmtClassConstList(_) => skip_all(Some(node), &mut skipped),
+            Node::StmtProperty(typed) => skip_all(typed.expr.as_ref(), &mut skipped),
+            Node::Parameter(typed) => skip_all(typed.default_value.as_ref(), &mut skipped),
+            Node::Argument(typed) => {
+                if typed.variadic_tkn.is_some() {
+                    skip_argument(node, &mut skipped);
+                }
+            }
+            Node::ExprArrayItem(typed) => {
+                if let Some(Node::ScalarString(key)) = &typed.key
+                    && matches!(
+                        text(key.value).trim_matches(['\'', '"']),
+                        "callback" | "factory" | "validation_groups"
+                    )
+                    && let Some(array @ Node::ExprArray(_)) = &typed.val
+                {
+                    skipped.insert(node_id(array));
+                }
+            }
+            Node::ExprMethodCall(typed) => {
+                if identifier_name(typed.method.as_ref()) == Some("setFactory")
+                    && let Some(first) = typed.args.as_deref().and_then(<[_]>::first)
+                {
+                    skip_argument(first, &mut skipped);
+                }
+            }
+            Node::ExprFunctionCall(typed) => {
+                let name = typed.function.as_ref().map(token_text).unwrap_or_default();
+                let name = name.strip_prefix('\\').unwrap_or(&name).to_lowercase();
+                let name = name.trim();
+                if name == "register_shutdown_function" || name == "forward_static_call" {
+                    for argument in typed.args.iter().flatten() {
+                        skip_argument(argument, &mut skipped);
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    skipped
+}
+
+/// The `$this` reads inside a static method, closure or arrow function.
+fn static_this(root: &Node<'_>) -> HashSet<usize> {
+    let mut reads = HashSet::new();
+    inspect(root, &mut |node| {
+        let is_static = match node {
+            Node::StmtClassMethod(typed) => has_modifier(typed, "static"),
+            Node::ExprClosure(typed) => typed.static_tkn.is_some(),
+            Node::ExprArrowFunction(typed) => typed.static_tkn.is_some(),
+            _ => false,
+        };
+        if is_static {
+            inspect(node, &mut |child| {
+                if is_this(Some(child)) {
+                    reads.insert(node_id(child));
+                }
+                true
+            });
+        }
+        true
+    });
+    reads
+}
+
+/// Splits `[caller, 'method']` into its caller and method name.
+fn callable_parts<'t, 'a>(items: &'t [Node<'a>]) -> Option<(&'t Node<'a>, String)> {
+    let [first, second] = items else {
+        return None;
+    };
+    let mut values = [first, second].into_iter().map(|item| {
+        let Node::ExprArrayItem(item) = item else {
+            return None;
+        };
+        if item.key.is_some() || item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+            return None;
+        }
+        item.val.as_ref()
+    });
+    let (caller, method) = (values.next()??, values.next()??);
+
+    let Node::ScalarString(literal) = method else {
+        return None;
+    };
+    if literal.minus_tkn.is_some() {
+        return None;
+    }
+    let value = text(literal.value);
+    let bytes = value.as_bytes();
+    if bytes.len() < 2 || (bytes[0] != b'\'' && bytes[0] != b'"') || bytes[bytes.len() - 1] != bytes[0] {
+        return None;
+    }
+    let name = &value[1..value.len() - 1];
+    if bytes[0] == b'"' && name.contains(['\\', '$']) {
+        return None;
+    }
+    Some((caller, name.to_string()))
+}
+
+/// Whether a class is named as written, as opposed to self, static or parent.
+fn is_named_class(class: &Node<'_>) -> bool {
+    match class {
+        Node::Name(name) => match name.parts.as_deref().unwrap_or_default() {
+            [part] => !matches!(token_text(part).to_lowercase().as_str(), "self" | "static" | "parent"),
+            _ => true,
+        },
+        Node::NameFullyQualified(_) | Node::NameRelative(_) => true,
+        _ => false,
+    }
+}
+
+/// The `...` argument of a first-class callable.
+fn placeholder<'a>(arena: &'a Arena) -> Vec<'a, Node<'a>> {
+    let mut arguments = Vec::new_in(arena);
+    arguments.push(
+        Argument {
+            variadic_tkn: Some(tokens::token(arena, TokenId::T_ELLIPSIS, "...")),
+            ..Default::default()
+        }
+        .node(arena),
+    );
+    arguments
+}
+
+fn node_id(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{assert_rule, with_root};
+
+    fn check(source: &str, expected: &str) {
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &ArrayToFirstClassCallable::with_collector(None, Arc::new(collector)),
+            source,
+            expected,
+        );
+    }
+
+    fn keeps(source: &str) {
+        check(source, source);
+    }
+
+    #[test]
+    fn converts_a_callback_of_array_map() {
+        check(
+            "<?php class A { public function run($items) { return array_map([$this, 'format'], $items); } private function format($item) {} }",
+            "<?php class A { public function run($items) { return array_map($this->format(...), $items); } private function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_callback_in_the_second_position() {
+        check(
+            "<?php class A { public function run($items) { usort($items, [$this, 'compare']); } public function compare($a, $b) {} }",
+            "<?php class A { public function run($items) { usort($items, $this->compare(...)); } public function compare($a, $b) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_the_long_array_syntax() {
+        check(
+            "<?php class A { public function run($items) { return array_filter($items, array($this, 'keep')); } private function keep($item) {} }",
+            "<?php class A { public function run($items) { return array_filter($items, $this->keep(...)); } private function keep($item) {} }",
+        );
+    }
+
+    #[test]
+    fn keeps_the_spacing_before_the_callback() {
+        check(
+            "<?php class A { public function run($items) { return array_map(\n    [$this, 'format'],\n    $items\n); } private function format($item) {} }",
+            "<?php class A { public function run($items) { return array_map(\n    $this->format(...),\n    $items\n); } private function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_inside_a_non_static_closure() {
+        check(
+            "<?php class A { public function run($items) { return function () use ($items) { return array_map([$this, 'format'], $items); }; } private function format($item) {} }",
+            "<?php class A { public function run($items) { return function () use ($items) { return array_map($this->format(...), $items); }; } private function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_static_method_of_a_final_class_through_self() {
+        check(
+            "<?php final class A { public function run($items) { return array_map([self::class, 'format'], $items); } private static function format($item) {} }",
+            "<?php final class A { public function run($items) { return array_map(self::format(...), $items); } private static function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_public_static_method_through_static() {
+        check(
+            "<?php class A { public static function run($items) { return array_map([static::class, 'format'], $items); } protected static function format($item) {} }",
+            "<?php class A { public static function run($items) { return array_map(static::format(...), $items); } protected static function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_an_assigned_array() {
+        check(
+            "<?php class A { public function run() { $callback = [$this, 'format']; } private function format() {} }",
+            "<?php class A { public function run() { $callback = $this->format(...); } private function format() {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_returned_array() {
+        check(
+            "<?php class A { public function run() { return [$this, 'format']; } private function format() {} }",
+            "<?php class A { public function run() { return $this->format(...); } private function format() {} }",
+        );
+    }
+
+    #[test]
+    fn converts_an_argument_to_a_function_not_declaring_its_parameter() {
+        check(
+            "<?php class A { public function run() { spl_autoload_register([$this, 'load']); } public function load($class) {} }",
+            "<?php class A { public function run() { spl_autoload_register($this->load(...)); } public function load($class) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_an_argument_to_a_method_of_an_unknown_object() {
+        check(
+            "<?php class A { public function run($container) { $container->call([$this, 'format']); } private function format() {} }",
+            "<?php class A { public function run($container) { $container->call($this->format(...)); } private function format() {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_method_the_class_does_not_declare_untouched() {
+        keeps(
+            "<?php class A extends B { public function run($items) { return array_map([$this, 'format'], $items); } }",
+        );
+    }
+
+    #[test]
+    fn leaves_another_object_untouched() {
+        keeps(
+            "<?php class A { public function run($items) { return array_map([$this->formatter, 'format'], $items); } private function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_self_of_a_non_final_class() {
+        check(
+            "<?php class A { public function run($items) { return array_map([self::class, 'format'], $items); } public static function format($item) {} }",
+            "<?php class A { public function run($items) { return array_map(self::format(...), $items); } public static function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_self_naming_a_non_static_method() {
+        check(
+            "<?php final class A { public function run($items) { return array_map([self::class, 'format'], $items); } public function format($item) {} }",
+            "<?php final class A { public function run($items) { return array_map(self::format(...), $items); } public function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_static_naming_a_private_method() {
+        check(
+            "<?php class A { public function run($items) { return array_map([static::class, 'format'], $items); } private static function format($item) {} }",
+            "<?php class A { public function run($items) { return array_map(static::format(...), $items); } private static function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_this_in_a_static_method_untouched() {
+        keeps(
+            "<?php class A { public static function run($items) { return array_map([$this, 'format'], $items); } private function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_this_in_a_static_closure_untouched() {
+        keeps(
+            "<?php class A { public function run($items) { return static fn () => array_map([$this, 'format'], $items); } private function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_named_argument() {
+        check(
+            "<?php class A { public function run($items) { return array_filter($items, callback: [$this, 'keep']); } private function keep($item) {} }",
+            "<?php class A { public function run($items) { return array_filter($items, callback: $this->keep(...)); } private function keep($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_callable_with_a_comment_dropping_it_as_rector_does() {
+        check(
+            "<?php class A { public function run($items) { return array_map([$this, /* format */ 'format'], $items); } private function format($item) {} }",
+            "<?php class A { public function run($items) { return array_map($this->format(...), $items); } private function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_parent_method_string_untouched() {
+        keeps(
+            "<?php class A { public function run($items) { return array_map([$this, 'parent::format'], $items); } private function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_code_outside_a_class_untouched() {
+        keeps("<?php array_map([$object, 'format'], $items);");
+    }
+
+    #[test]
+    fn leaves_an_argument_whose_parameter_type_rejects_a_closure() {
+        keeps(
+            "<?php class B { public function take(array $value) {} } class A { public function run(B $other) { $other->take([$this, 'name']); } public function name() {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_array_returned_from_a_method_returning_array() {
+        keeps("<?php class A { public function run(): array { return [$this, 'name']; } public function name() {} }");
+    }
+
+    #[test]
+    fn leaves_a_callback_keyed_config_value() {
+        keeps(
+            "<?php class A { public function run() { return ['callback' => [$this, 'name']]; } public function name() {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_private_method_of_another_object() {
+        keeps(
+            "<?php class B { private function name() {} } class A { public function run() { $other = new B(); return [$other, 'name']; } }",
+        );
+    }
+
+    #[test]
+    fn converts_a_public_static_method_of_another_class() {
+        check(
+            "<?php class B { public static function name() {} public function other() {} } class A { public function run() { $first = [B::class, 'name']; $second = [B::class, 'other']; } }",
+            "<?php class B { public static function name() {} public function other() {} } class A { public function run() { $first = B::name(...); $second = [B::class, 'other']; } }",
+        );
+    }
+
+    #[test]
+    fn skips_old_version() {
+        let source = "<?php class A { public function run($items) { return array_map([$this, 'format'], $items); } private function format($item) {} }";
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &ArrayToFirstClassCallable::with_collector(Some(Version::new(8, 0)), Arc::new(collector)),
+            source,
+            source,
+        );
+    }
+}
