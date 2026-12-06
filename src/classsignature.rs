@@ -56,6 +56,9 @@ pub struct Parameter {
     pub variadic: bool,
     pub has_default: bool,
     pub default: Literal,
+    /// The default as written, when it is a literal, a float or an array of such, so it reads the same in any
+    /// file; empty otherwise.
+    pub default_source: String,
 }
 
 /// A declared type as normalised text. A type naming self or parent means a
@@ -479,9 +482,11 @@ fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
             variadic: parameter.variadic_tkn.is_some(),
             has_default: parameter.default_value.is_some(),
             default: Literal::default(),
+            default_source: String::new(),
         };
         if let Some(default) = &parameter.default_value {
             declared.default = literal_of(default);
+            declared.default_source = default_source(default);
         }
         declared_params.push(declared);
     }
@@ -1105,6 +1110,70 @@ fn trait_touched_properties(node: &php_parser::ast::StmtTrait<'_>) -> Option<Has
         });
     }
     (!computed).then_some(properties)
+}
+
+/// The default as written when it is portable - a literal, a float or an array of such - and holds no comment;
+/// empty otherwise.
+fn default_source(expr: &Node<'_>) -> String {
+    if !is_portable_value(expr) {
+        return String::new();
+    }
+    let mut printer = php_parser::visitor::printer::Printer::new(Vec::new())
+        .with_state(php_parser::visitor::printer::PrinterState::Php);
+    if printer.print(expr).is_err() {
+        return String::new();
+    }
+    let printed = String::from_utf8_lossy(&printer.into_inner()).trim().to_string();
+    // a comment inside the default would travel along with it
+    if printed.contains("/*") || printed.contains("//") || printed.contains('#') {
+        return String::new();
+    }
+    printed
+}
+
+fn is_portable_value(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarDnumber(_) => true,
+        Node::ExprUnaryMinus(minus) => {
+            matches!(minus.expr, Some(Node::ScalarDnumber(_))) || literal_of(expr).kind != LiteralKind::NotLiteral
+        }
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| {
+            let Node::ExprArrayItem(item) = item else {
+                return false;
+            };
+            if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+                return false;
+            }
+            // the empty item a trailing comma leaves
+            if item.val.is_none() && item.key.is_none() {
+                return true;
+            }
+            item.key.as_ref().is_none_or(is_portable_value) && item.val.as_ref().is_some_and(is_portable_value)
+        }),
+        _ => literal_of(expr).kind != LiteralKind::NotLiteral,
+    }
+}
+
+impl Collector {
+    /// Whether a call to the method on the class fails for want of a declaration: the class and all its ancestors
+    /// are known, use no trait, and none declares the method or `__call`.
+    pub fn proves_method_missing(&self, class_fqn: &str, method_name: &str) -> bool {
+        match self.classes.get(&normalize(class_fqn)) {
+            Some(current) if !current.ambiguous && !current.is_interface => {}
+            _ => return false,
+        }
+        let Some(ancestry) = self.ancestry(class_fqn) else {
+            return false;
+        };
+        let method_key = method_name.to_lowercase();
+        ancestry.iter().all(|name| {
+            self.classes.get(name).is_some_and(|declaration| {
+                !declaration.uses_traits
+                    && !declaration.methods.contains_key(&method_key)
+                    && !declaration.methods.contains_key("__call")
+            })
+        })
+    }
 }
 
 #[cfg(test)]
