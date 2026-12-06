@@ -97,6 +97,9 @@ struct Class {
     uses_traits: bool,
     ambiguous: bool,
     methods: HashMap<String, Method>,
+    /// Normalized names of the implemented, or for an interface extended,
+    /// interfaces.
+    interfaces: Vec<String>,
 }
 
 /// The declarations of every collected file.
@@ -221,6 +224,7 @@ impl Collector {
                 None => declared.ambiguous = true,
             }
         }
+        declared.interfaces = resolved_list(node.implements.as_deref());
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
@@ -241,6 +245,7 @@ impl Collector {
         };
         let mut declared = Class {
             is_interface: true,
+            interfaces: resolved_list(node.extends.as_deref()),
             ..Class::default()
         };
         for statement in node.stmts.iter().flatten() {
@@ -684,6 +689,96 @@ fn unescape_single_quoted(content: &str) -> String {
         result.push(character);
     }
     result
+}
+
+impl Collector {
+    /// Whether a class or interface above the class declares the method. None
+    /// when any of them is unknown, declared twice or uses a trait, which may
+    /// bring the method in.
+    pub fn ancestor_declares_method(&self, class_fqn: &str, method_name: &str) -> Option<bool> {
+        let ancestry = self.ancestry(class_fqn)?;
+        let own = normalize(class_fqn);
+        let method_key = method_name.to_lowercase();
+        let mut declared = false;
+        for name in ancestry {
+            if name == own {
+                continue;
+            }
+            let declaration = self.classes.get(&name)?;
+            if declaration.uses_traits {
+                return None;
+            }
+            declared |= declaration.methods.contains_key(&method_key);
+        }
+        Some(declared)
+    }
+
+    /// The normalized names of the class or interface itself and every class
+    /// and interface above it. None when any of them is unknown or declared
+    /// twice.
+    fn ancestry(&self, class_fqn: &str) -> Option<HashSet<String>> {
+        let mut ancestry = HashSet::new();
+        let mut pending = vec![normalize(class_fqn)];
+        while let Some(name) = pending.pop() {
+            if !ancestry.insert(name.clone()) {
+                continue;
+            }
+            if let Some(declaration) = self.classes.get(&name) {
+                if declaration.ambiguous {
+                    return None;
+                }
+                if !declaration.parent.is_empty() {
+                    pending.push(declaration.parent.clone());
+                }
+                pending.extend(declaration.interfaces.iter().cloned());
+                continue;
+            }
+            pending.extend(
+                builtin_throwable_parents(&name)?
+                    .iter()
+                    .map(|parent| parent.to_string()),
+            );
+        }
+        Some(ancestry)
+    }
+}
+
+/// The normalized names of a list of class names; an unresolvable one keeps a
+/// placeholder no lookup finds, so the ancestry stays unknown.
+fn resolved_list(names: Option<&[Node<'_>]>) -> Vec<String> {
+    names
+        .unwrap_or_default()
+        .iter()
+        .map(|name| normalize(resolved_name(name).unwrap_or("\0unresolved")))
+        .collect()
+}
+
+/// The parents of one of PHP's own throwable classes and interfaces.
+fn builtin_throwable_parents(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "stringable" => &[],
+        "throwable" => &["stringable"],
+        "exception" | "error" => &["throwable"],
+        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => &["exception"],
+        "badfunctioncallexception"
+        | "domainexception"
+        | "invalidargumentexception"
+        | "lengthexception"
+        | "outofrangeexception" => &["logicexception"],
+        "badmethodcallexception" => &["badfunctioncallexception"],
+        "outofboundsexception"
+        | "overflowexception"
+        | "rangeexception"
+        | "underflowexception"
+        | "unexpectedvalueexception" => &["runtimeexception"],
+        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
+            &["error"]
+        }
+        "argumentcounterror" => &["typeerror"],
+        "divisionbyzeroerror" => &["arithmeticerror"],
+        "parseerror" => &["compileerror"],
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
