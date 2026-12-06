@@ -257,6 +257,7 @@ pub mod remove_overridden_assign_before_if_else;
 pub mod remove_param_description_duplicate_name;
 pub mod remove_parent_call_without_parent;
 pub mod remove_parent_delegating_class_method;
+pub mod remove_placeholder_docblock_tags;
 pub mod remove_redundant_tags;
 pub mod remove_redundant_type_check;
 pub mod remove_refactor_duplicated_node_instance_check;
