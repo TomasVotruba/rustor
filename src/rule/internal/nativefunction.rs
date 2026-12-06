@@ -156,6 +156,35 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
     Some(type_name)
 }
 
+/// The union a known native function's PHP 8.0+ signature declares, members
+/// in the order Rector prints them, by lowercased name.
+fn union_return_type_of(name: &str) -> Option<&'static str> {
+    let type_name = match name {
+        "abs" => "float|int",
+        "file_get_contents" | "json_encode" | "ob_get_clean" | "ob_get_contents" | "realpath" => "string|false",
+        "pathinfo" => "string|array",
+        "strpos" | "strrpos" => "int|false",
+        "time_nanosleep" => "bool|array",
+        _ => return None,
+    };
+    Some(type_name)
+}
+
+/// Like [`return_type`], for the functions declaring a union instead.
+pub fn union_return_type(expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    let part = single_name_part(call.function.as_ref())?;
+    let type_name = union_return_type_of(&text(part.value).to_ascii_lowercase())?;
+    // `strpos(...)` is a first-class callable and `strpos(?)` a partial application
+    let closure = call.args.iter().flatten().any(|argument| {
+        matches!(argument, Node::Argument(argument)
+            if argument.placeholder_tkn.is_some() || (argument.variadic_tkn.is_some() && argument.expr.is_none()))
+    });
+    (!closure).then_some(type_name)
+}
+
 /// The return types native classes' PHP 8.0+ methods declare, by lowercased
 /// fully qualified class name and lowercased method name. An override may only
 /// narrow its return type, so the declared one holds for any object of the class.
