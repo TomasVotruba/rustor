@@ -21,6 +21,8 @@ pub struct ProjectCollector {
     constants: ConstantCollector,
     providers: DataProviderCollector,
     registry: Registry,
+    method_call_names: remove_empty_class_method::CallCollector,
+    method_call_arguments: remove_unused_public_method_param::CallCollector,
 }
 
 impl ProjectCollector {
@@ -31,6 +33,8 @@ impl ProjectCollector {
         self.constants.collect(root);
         self.providers.collect(root);
         self.registry.collect(root);
+        self.method_call_names.collect(root);
+        self.method_call_arguments.collect(root);
     }
 
     pub fn finish(self) -> ProjectData {
@@ -40,6 +44,8 @@ impl ProjectCollector {
             constants: Arc::new(self.constants),
             providers: Arc::new(self.providers),
             registry: Arc::new(self.registry),
+            method_call_names: Arc::new(self.method_call_names),
+            method_call_arguments: Arc::new(self.method_call_arguments),
         }
     }
 }
@@ -51,6 +57,8 @@ pub struct ProjectData {
     constants: Arc<ConstantCollector>,
     providers: Arc<DataProviderCollector>,
     registry: Arc<Registry>,
+    method_call_names: Arc<remove_empty_class_method::CallCollector>,
+    method_call_arguments: Arc<remove_unused_public_method_param::CallCollector>,
 }
 
 /// All phpunit rules, PHP version unrestricted. `annotation-with-value-to-attribute` is left out, as it does nothing
@@ -207,6 +215,99 @@ pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_method_strict_numeric_return_type::AddMethodStrictNumericReturnType::with_registry(
                 None,
                 Some(registry()),
+            ),
+        ),
+    ]
+}
+
+/// The rules of the dead-code set, PHP version unrestricted.
+pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    let registry = || Arc::clone(&data.registry);
+    let signatures = || Arc::clone(&data.signatures);
+    vec![
+        Box::new(remove_unused_method_call_args::RemoveUnusedMethodCallArgs::with_registry(registry(), signatures())),
+        Box::new(remove_unused_imports::RemoveUnusedImports),
+        Box::new(inline_property_fetch_variable::InlinePropertyFetchVariable::new()),
+        Box::new(remove_dead_initial_assign::RemoveDeadInitialAssign::new()),
+        Box::new(remove_unused_foreach_key::RemoveUnusedForeachKey),
+        Box::new(remove_self_assign::RemoveSelfAssign),
+        Box::new(remove_unused_private_method::RemoveUnusedPrivateMethod),
+        Box::new(remove_unused_private_class_constant::RemoveUnusedPrivateClassConstant),
+        Box::new(remove_unused_private_property::RemoveUnusedPrivateProperty),
+        Box::new(remove_empty_class_method::RemoveEmptyClassMethod::with_collectors(
+            signatures(),
+            Arc::clone(&data.method_call_names),
+        )),
+        Box::new(remove_construct_return_value::RemoveConstructReturnValue::new()),
+        Box::new(remove_dead_loop::RemoveDeadLoop::new()),
+        Box::new(remove_dead_if_block::RemoveDeadIfBlock::new()),
+        Box::new(remove_unused_private_method_param::RemoveUnusedPrivateMethodParam),
+        Box::new(
+            remove_tests_overridden_private_method_param::RemoveTestsOverriddenPrivateMethodParam::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(
+            remove_unused_public_method_param::RemoveUnusedPublicMethodParam::with_collector(Arc::clone(
+                &data.method_call_arguments,
+            )),
+        ),
+        Box::new(remove_unused_promoted_property::RemoveUnusedPromotedProperty),
+        Box::new(remove_unused_variable_assign::RemoveUnusedVariableAssign),
+        Box::new(remove_unused_closure_use::RemoveUnusedClosureUse),
+        Box::new(remove_duplicated_array_key::RemoveDuplicatedArrayKey::new()),
+        Box::new(simplify_if_else_with_same_content::SimplifyIfElseWithSameContent),
+        Box::new(remove_null_property_initialization::RemoveNullPropertyInitialization::new()),
+        Box::new(remove_dead_statement::RemoveDeadStatement::new()),
+        Box::new(remove_dead_try_catch::RemoveDeadTryCatch::new()),
+        Box::new(remove_and_true::RemoveAndTrue::new()),
+        Box::new(direct_return::DirectReturn::new()),
+        Box::new(remove_unreachable_statement::RemoveUnreachableStatement),
+        Box::new(remove_dead_continue::RemoveDeadContinue),
+        Box::new(remove_duplicated_case_in_switch::RemoveDuplicatedCaseInSwitch),
+        Box::new(remove_double_assign::RemoveDoubleAssign::new()),
+        Box::new(remove_null_arg_on_null_default_param::RemoveNullArgOnNullDefaultParam::with_collector(signatures())),
+        Box::new(remove_parent_call_without_parent::RemoveParentCallWithoutParent::new()),
+        Box::new(remove_unused_constructor_param::RemoveUnusedConstructorParam),
+        Box::new(remove_unused_non_empty_array_before_foreach::RemoveUnusedNonEmptyArrayBeforeForeach),
+        Box::new(remove_dead_condition_above_return::RemoveDeadConditionAboveReturn::new()),
+        Box::new(remove_next_same_value_condition::RemoveNextSameValueCondition::new()),
+        Box::new(remove_overridden_assign_before_if_else::RemoveOverriddenAssignBeforeIfElse::new()),
+        Box::new(remove_concat_autocast::RemoveConcatAutocast::new()),
+        Box::new(remove_useless_ternary::RemoveUselessTernary),
+        Box::new(ternary_to_boolean_and::TernaryToBooleanAnd),
+        Box::new(remove_dead_zero_and_one_operation::RemoveDeadZeroAndOneOperation::new()),
+        Box::new(replace_block_to_its_stmts::ReplaceBlockToItsStmts),
+        Box::new(remove_php_version_check::RemovePhpVersionCheck::with_version(None)),
+        Box::new(remove_condition_exact_return::RemoveConditionExactReturn::new()),
+        Box::new(remove_recasting::RemoveRecasting::with_collector(None, signatures())),
+        Box::new(reduce_always_false_if_or::ReduceAlwaysFalseIfOr),
+        Box::new(remove_always_true_if_condition::RemoveAlwaysTrueIfCondition),
+        Box::new(remove_double_self_assign::RemoveDoubleSelfAssign),
+        Box::new(remove_dead_instance_of::RemoveDeadInstanceOf::with_registry(registry())),
+        Box::new(remove_typed_property_dead_instance_of::RemoveTypedPropertyDeadInstanceOf::with_registry(registry())),
+        Box::new(
+            remove_default_value_from_assigned_property::RemoveDefaultValueFromAssignedProperty::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(remove_useless_assign_from_property_promotion::RemoveUselessAssignFromPropertyPromotion),
+        Box::new(
+            remove_argument_from_default_parent_call::RemoveArgumentFromDefaultParentCall::with_collector(signatures()),
+        ),
+        Box::new(
+            remove_parent_delegating_class_method::RemoveParentDelegatingClassMethod::with_collector(signatures()),
+        ),
+        Box::new(remove_dead_catch::RemoveDeadCatch::with_collector(signatures())),
+        Box::new(
+            remove_null_arg_on_null_default_param::RemoveNullArgOnNullDefaultParam::named_with_collector(signatures()),
+        ),
+        Box::new(remove_redundant_type_check::RemoveRedundantTypeCheck::new()),
+        Box::new(remove_filter_var_on_exact_type::RemoveFilterVarOnExactType::new()),
+        Box::new(remove_dead_instance_of_assert::RemoveDeadInstanceOfAssert::with_registry(registry())),
+        Box::new(
+            remove_refactor_duplicated_node_instance_check::RemoveRefactorDuplicatedNodeInstanceCheck::with_registry(
+                registry(),
             ),
         ),
     ]
