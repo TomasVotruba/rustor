@@ -6,6 +6,8 @@ use super::callarg::is_first_class_callable;
 use super::funccall::single_name_part;
 use super::nodeutil::text;
 
+mod signatures;
+
 /// The single non-bool return type a known native function's PHP 8.0+
 /// signature declares, by lowercased name.
 fn return_type_of(name: &str) -> Option<&'static str> {
@@ -220,9 +222,33 @@ pub fn method_array_item_type(class_name: &str, method_name: &str) -> Option<&'s
     (class_name == "simplexmlelement" && method_name.eq_ignore_ascii_case("xpath")).then_some("SimpleXMLElement")
 }
 
+/// What reco knows of a native function's parameters.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Function {
+    /// Set when a parameter is passed by reference.
+    pub takes_by_reference: bool,
+    /// Set when a parameter is a plain callable, which PHPStan reads as one
+    /// taking any number of arguments.
+    pub takes_variadic_callable: bool,
+}
+
+/// The native function of a name, matched case-insensitively with any leading
+/// backslash dropped.
+pub fn lookup(name: &str) -> Option<Function> {
+    let name = name.strip_prefix('\\').unwrap_or(name).to_lowercase();
+    let index = signatures::FUNCTION_SIGNATURES
+        .binary_search_by(|(known, _)| known.as_bytes().cmp(name.as_bytes()))
+        .ok()?;
+    let flags = signatures::FUNCTION_SIGNATURES[index].1;
+    Some(Function {
+        takes_by_reference: flags & 1 != 0,
+        takes_variadic_callable: flags & 2 != 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::return_type;
+    use super::{Function, lookup, return_type};
     use crate::testing::with_expression;
 
     #[test]
@@ -242,5 +268,26 @@ mod tests {
         ] {
             assert_eq!(with_expression(expression, return_type), expected, "{expression}");
         }
+    }
+
+    #[test]
+    fn looks_up_native_functions() {
+        assert_eq!(lookup("strlen"), Some(Function::default()));
+        assert_eq!(lookup(r"\STRLEN"), Some(Function::default()));
+        assert_eq!(
+            lookup("reset"),
+            Some(Function {
+                takes_by_reference: true,
+                ..Function::default()
+            })
+        );
+        assert_eq!(
+            lookup("call_user_func"),
+            Some(Function {
+                takes_variadic_callable: true,
+                ..Function::default()
+            })
+        );
+        assert_eq!(lookup("unknown_function"), None);
     }
 }
