@@ -209,6 +209,12 @@ pub fn contains_yield(method_body: &Node<'_>) -> bool {
 /// body: any assignment, increment, destructuring, foreach or catch target,
 /// reference binding, unset, global or static. Closures count too.
 pub fn is_written(body: &Node<'_>, name: &str) -> bool {
+    write_count_in(body, name) > 0
+}
+
+/// Counts the writes [`is_written`] looks for; a variable-variable write
+/// counts as one, since it may write any variable.
+pub fn write_count_in(body: &Node<'_>, name: &str) -> usize {
     let mut count = 0;
     inspect(body, &mut |node| {
         let mut mark = |target: Option<&Node<'_>>| count += write_count(target, name);
@@ -249,7 +255,7 @@ pub fn is_written(body: &Node<'_>, name: &str) -> bool {
         }
         true
     });
-    count > 0
+    count
 }
 
 /// Writes of the named variable a write target holds; a variable-variable
@@ -972,6 +978,46 @@ pub fn parameter_class<'a>(method: &StmtClassMethod<'a>, expr: &Node<'_>) -> Opt
         return php_parser::visitor::nsresolver::resolved_name(parameter_type);
     }
     None
+}
+
+/// Like [`always_returns`], with `exit` and `die` ending a path too.
+pub fn always_terminates(stmt: &Node<'_>) -> bool {
+    match stmt {
+        Node::StmtExpression(node) => matches!(node.expr, Some(Node::ExprExit(_))),
+        Node::StmtStmtList(node) => last_always_terminates(node.stmts.as_deref()),
+        Node::StmtIf(node) => {
+            let (Some(body), Some(otherwise)) = (&node.stmt, &node.r#else) else {
+                return false;
+            };
+            always_terminates(body)
+                && always_terminates(otherwise)
+                && node.else_if.iter().flatten().all(always_terminates)
+        }
+        Node::StmtElseIf(node) => node.stmt.as_ref().is_some_and(always_terminates),
+        Node::StmtElse(node) => node.stmt.as_ref().is_some_and(always_terminates),
+        Node::StmtTry(node) => {
+            last_always_terminates(node.stmts.as_deref()) && node.catches.iter().flatten().all(always_terminates)
+        }
+        Node::StmtCatch(node) => last_always_terminates(node.stmts.as_deref()),
+        Node::StmtSwitch(node) => {
+            let cases = node.cases.as_deref().unwrap_or_default();
+            if !cases.iter().any(|case| matches!(case, Node::StmtDefault(_))) || contains_jump(stmt) {
+                return false;
+            }
+            match cases.last() {
+                Some(Node::StmtCase(case)) => last_always_terminates(case.stmts.as_deref()),
+                Some(Node::StmtDefault(case)) => last_always_terminates(case.stmts.as_deref()),
+                _ => false,
+            }
+        }
+        _ => always_returns(stmt),
+    }
+}
+
+/// Whether the last statement of a list always terminates, as
+/// [`always_terminates`] judges it.
+pub fn last_always_terminates(statements: Option<&[Node<'_>]>) -> bool {
+    statements.and_then(<[Node<'_>]>::last).is_some_and(always_terminates)
 }
 
 #[cfg(test)]
