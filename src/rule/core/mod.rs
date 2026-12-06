@@ -171,6 +171,7 @@ pub mod ternary_implode_to_implode;
 pub mod ternary_to_boolean_and;
 pub mod this_call_on_static_method_to_static_call;
 pub mod this_class_to_static_class;
+pub mod throw_with_previous_exception;
 pub mod time_func_call_to_carbon;
 pub mod unset_cast_to_null;
 pub mod unwrap_sprintf_one_argument;
