@@ -103,6 +103,9 @@ struct Class {
     uses_traits: bool,
     ambiguous: bool,
     methods: HashMap<String, Method>,
+    /// Declared type of each property without hooks, keyed by name without
+    /// `$`, a static one prefixed with `::`.
+    properties: HashMap<String, Type>,
 }
 
 /// The declarations of every collected file.
@@ -111,6 +114,8 @@ pub struct Collector {
     classes: HashMap<String, Class>,
     /// trait name -> declaration count
     traits: HashMap<String, usize>,
+    /// trait name -> the properties it declares or writes, None when unknown
+    trait_properties: HashMap<String, Option<HashSet<String>>>,
 }
 
 impl Collector {
@@ -128,6 +133,8 @@ impl Collector {
                 Node::StmtTrait(declaration) => {
                     if let Some(name) = attributes_resolved_name(&declaration.attributes) {
                         *self.traits.entry(normalize(name)).or_default() += 1;
+                        self.trait_properties
+                            .insert(normalize(name), trait_touched_properties(declaration));
                     }
                 }
                 _ => {}
@@ -259,9 +266,15 @@ impl Collector {
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
+                Node::StmtPropertyList(member) => record_properties(&mut declared, member),
                 Node::StmtClassMethod(member) => {
                     if let Some(method) = method(member) {
                         declared.methods.insert(method.name.to_lowercase(), method);
+                    }
+                    if identifier_name(member.name.as_ref())
+                        .is_some_and(|name| name.eq_ignore_ascii_case("__construct"))
+                    {
+                        record_promoted_properties(&mut declared, member.params.as_deref().unwrap_or_default());
                     }
                 }
                 _ => {}
@@ -797,6 +810,33 @@ impl Collector {
         None
     }
 
+    /// The declared type of a property of a class or its parents, static ones
+    /// apart. None when a class on the way is unknown, declared twice, an
+    /// interface or uses a trait, or when no class declares it.
+    pub fn property_type(&self, class_fqn: &str, property_name: &str, is_static: bool) -> Option<&Type> {
+        let key = if is_static {
+            format!("::{property_name}")
+        } else {
+            property_name.to_string()
+        };
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let current = self.classes.get(&name)?;
+            if current.ambiguous || current.is_interface {
+                return None;
+            }
+            if let Some(declared_type) = current.properties.get(&key) {
+                return Some(declared_type);
+            }
+            if current.uses_traits {
+                return None;
+            }
+            name = current.parent.clone();
+        }
+        None
+    }
+
     /// The native return type the interfaces above the class give the method,
     /// when every one of them declaring it agrees on one. None when any class
     /// or interface above is unknown or declared twice.
@@ -913,6 +953,158 @@ fn builtin_throwable_parents(name: &str) -> Option<&'static [&'static str]> {
         "parseerror" => &["compileerror"],
         _ => return None,
     })
+}
+
+impl Collector {
+    /// `(touches, known)`: whether a trait declares or writes the property
+    /// (without `$`); unknown for a trait not collected once, one using
+    /// another trait or writing a computed property name.
+    pub fn trait_touches_property(&self, trait_fqn: &str, property_name: &str) -> (bool, bool) {
+        if !self.is_trait(trait_fqn) {
+            return (false, false);
+        }
+        match self.trait_properties.get(&normalize(trait_fqn)) {
+            Some(Some(properties)) => (properties.contains(property_name), true),
+            _ => (false, false),
+        }
+    }
+}
+
+/// Records the declared type of each property of a list without hooks.
+fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyList<'_>) {
+    if list.hooks.is_some() {
+        return;
+    }
+    let is_static = list
+        .modifiers
+        .iter()
+        .flatten()
+        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
+    let prefix = if is_static { "::" } else { "" };
+    for property in list.props.iter().flatten() {
+        if let Node::StmtProperty(property) = property
+            && let Some(name) = property_name(property.var.as_ref())
+        {
+            declared
+                .properties
+                .insert(format!("{prefix}{name}"), type_of(list.r#type.as_ref()));
+        }
+    }
+}
+
+/// Records the constructor parameters promoted to properties, those with a
+/// modifier and no hooks.
+fn record_promoted_properties(declared: &mut Class, params: &[Node<'_>]) {
+    for parameter in params {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if parameter
+            .modifiers
+            .as_ref()
+            .is_none_or(|modifiers| modifiers.is_empty())
+            || parameter.hooks.is_some()
+        {
+            continue;
+        }
+        if let Some(name) = property_name(parameter.var.as_ref()) {
+            declared
+                .properties
+                .insert(name.to_string(), type_of(parameter.r#type.as_ref()));
+        }
+    }
+}
+
+fn property_name<'a>(variable: Option<&Node<'a>>) -> Option<&'a str> {
+    let Some(Node::ExprVariable(variable)) = variable else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    Some(name.strip_prefix('$').unwrap_or(name))
+}
+
+/// The properties a trait declares and those it writes through `$this`; None
+/// when the trait uses another trait or writes a computed name.
+fn trait_touched_properties(node: &php_parser::ast::StmtTrait<'_>) -> Option<HashSet<String>> {
+    let mut properties = HashSet::new();
+    for statement in node.stmts.iter().flatten() {
+        match statement {
+            Node::StmtTraitUse(_) => return None,
+            Node::StmtPropertyList(member) => {
+                for property in member.props.iter().flatten() {
+                    if let Node::StmtProperty(property) = property
+                        && let Some(Node::ExprVariable(variable)) = &property.var
+                        && let Some(Node::Identifier(identifier)) = &variable.name
+                    {
+                        let name = text(identifier.value);
+                        properties.insert(name.strip_prefix('$').unwrap_or(name).to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut computed = false;
+    let mut record = |target: Option<&Node<'_>>| {
+        let mut target = target;
+        while let Some(Node::ExprArrayDimFetch(dimension)) = target {
+            target = dimension.var.as_ref();
+        }
+        let Some(Node::ExprPropertyFetch(fetch)) = target else {
+            return;
+        };
+        let is_this = matches!(&fetch.var, Some(Node::ExprVariable(variable))
+            if matches!(&variable.name, Some(Node::Identifier(identifier)) if text(identifier.value) == "$this"));
+        if !is_this {
+            return;
+        }
+        match &fetch.prop {
+            Some(Node::Identifier(identifier)) => {
+                properties.insert(text(identifier.value).to_string());
+            }
+            _ => computed = true,
+        }
+    };
+    for statement in node.stmts.iter().flatten() {
+        inspect(statement, &mut |child| {
+            match child {
+                Node::ExprAssign(n) => record(n.var.as_ref()),
+                Node::ExprAssignReference(n) => {
+                    record(n.var.as_ref());
+                    record(n.expr.as_ref());
+                }
+                Node::ExprAssignCoalesce(n) => record(n.var.as_ref()),
+                Node::ExprAssignConcat(n) => record(n.var.as_ref()),
+                Node::ExprAssignPlus(n) => record(n.var.as_ref()),
+                Node::ExprAssignMinus(n) => record(n.var.as_ref()),
+                Node::ExprAssignMul(n) => record(n.var.as_ref()),
+                Node::ExprAssignDiv(n) => record(n.var.as_ref()),
+                Node::ExprAssignMod(n) => record(n.var.as_ref()),
+                Node::ExprAssignPow(n) => record(n.var.as_ref()),
+                Node::ExprAssignBitwiseAnd(n) => record(n.var.as_ref()),
+                Node::ExprAssignBitwiseOr(n) => record(n.var.as_ref()),
+                Node::ExprAssignBitwiseXor(n) => record(n.var.as_ref()),
+                Node::ExprAssignShiftLeft(n) => record(n.var.as_ref()),
+                Node::ExprAssignShiftRight(n) => record(n.var.as_ref()),
+                Node::ExprPreInc(n) => record(n.var.as_ref()),
+                Node::ExprPreDec(n) => record(n.var.as_ref()),
+                Node::ExprPostInc(n) => record(n.var.as_ref()),
+                Node::ExprPostDec(n) => record(n.var.as_ref()),
+                Node::StmtUnset(n) => {
+                    for variable in n.vars.iter().flatten() {
+                        record(Some(variable));
+                    }
+                }
+                Node::StmtForeach(n) => {
+                    record(n.key.as_ref());
+                    record(n.var.as_ref());
+                }
+                _ => {}
+            }
+            true
+        });
+    }
+    (!computed).then_some(properties)
 }
 
 #[cfg(test)]
