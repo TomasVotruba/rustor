@@ -11,6 +11,7 @@ pub mod add_closure_never_return_type;
 pub mod add_closure_return_type;
 pub mod add_closure_variable_call_param_type;
 pub mod add_closure_void_return_type;
+pub mod add_csv_escape_argument;
 pub mod add_data_provider_iterator_return_type;
 pub mod add_data_provider_param_type;
 pub mod add_doctrine_repository_return_type;
