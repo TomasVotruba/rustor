@@ -32,6 +32,7 @@ pub mod mockpropertyvar;
 pub mod narrowreturn;
 pub mod nativefunction;
 pub mod nativetype;
+pub mod nearmatch;
 pub mod nodeutil;
 pub mod nodewalk;
 pub mod objecttype;

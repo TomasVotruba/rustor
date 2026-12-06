@@ -128,6 +128,7 @@ pub mod constructor_property_promotion;
 pub mod constructor_readonly_assign_to_default;
 pub mod continue_to_break_in_switch;
 pub mod convert_static_to_self;
+pub mod correct_near_match_param_tag_name;
 pub mod correct_param_tag_name;
 pub mod curly_offset_to_square_bracket;
 pub mod date_time_instance_to_carbon;
