@@ -152,6 +152,7 @@ pub mod sensitive_here_now_doc;
 pub mod short_scalar_cast;
 pub mod simplify_empty_array_check;
 pub mod simplify_func_get_args_count;
+pub mod simplify_if_else_with_same_content;
 pub mod simplify_in_array_values;
 pub mod simplify_quote_escape;
 pub mod simplify_tautology_ternary;
