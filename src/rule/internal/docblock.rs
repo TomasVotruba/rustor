@@ -649,6 +649,24 @@ pub fn parameter_leading_token<'a>(node: &php_parser::ast::Parameter<'a>) -> Opt
     first_modifier(&node.modifiers)
 }
 
+/// Like [`interface_leading_token`], as a slot to replace the token in.
+pub fn interface_leading_token_mut<'t, 'a>(
+    node: &'t mut php_parser::ast::StmtInterface<'a>,
+) -> Option<&'t mut &'a Token<'a>> {
+    if let Some(token) = first_attribute_mut(&mut node.attr_groups) {
+        return Some(token);
+    }
+    node.interface_tkn.as_mut()
+}
+
+/// Like [`trait_leading_token`], as a slot to replace the token in.
+pub fn trait_leading_token_mut<'t, 'a>(node: &'t mut php_parser::ast::StmtTrait<'a>) -> Option<&'t mut &'a Token<'a>> {
+    if let Some(token) = first_attribute_mut(&mut node.attr_groups) {
+        return Some(token);
+    }
+    node.trait_tkn.as_mut()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

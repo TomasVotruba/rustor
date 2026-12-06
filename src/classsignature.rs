@@ -109,6 +109,7 @@ struct Class {
     interfaces: Vec<String>,
     is_interface: bool,
     is_final: bool,
+    is_readonly: bool,
     is_attribute: bool,
     uses_traits: bool,
     ambiguous: bool,
@@ -116,8 +117,12 @@ struct Class {
     /// Declared type of each property without hooks, keyed by name without
     /// `$`, a static one prefixed with `::`.
     properties: HashMap<String, Type>,
+    /// The properties set from the start: by a default value or by constructor promotion
+    initialized: HashSet<String>,
     /// The names of the constants declared final here
     final_constants: HashSet<String>,
+    /// The names of the constants declared here
+    constants: HashSet<String>,
 }
 
 /// The declarations of every collected file.
@@ -255,6 +260,13 @@ impl Collector {
             .is_some_and(|declaration| !declaration.ambiguous && declaration.is_final)
     }
 
+    /// Whether the class is declared once, as readonly.
+    pub fn is_readonly_class(&self, class_fqn: &str) -> bool {
+        self.classes
+            .get(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous && declaration.is_readonly)
+    }
+
     /// Whether the class, declared once, declares the constant itself as final.
     pub fn is_final_constant(&self, class_fqn: &str, constant_name: &str) -> bool {
         self.classes
@@ -359,6 +371,9 @@ impl Collector {
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
         declared.is_final = has_final(node.modifiers.as_deref());
+        declared.is_readonly = node.modifiers.iter().flatten().any(|modifier| {
+            matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("readonly"))
+        });
         declared.is_attribute = node.attr_groups.iter().flatten().any(|group| {
             matches!(group, Node::AttributeGroup(group) if group.attrs.iter().flatten().any(|attribute| {
                 matches!(attribute, Node::Attribute(attribute)
@@ -371,7 +386,10 @@ impl Collector {
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
-                Node::StmtClassConstList(member) => record_final_constants(&mut declared, member),
+                Node::StmtClassConstList(member) => {
+                    record_final_constants(&mut declared, member);
+                    record_constants(&mut declared, member);
+                }
                 Node::StmtPropertyList(member) => record_properties(&mut declared, member),
                 Node::StmtClassMethod(member) => {
                     if let Some(mut method) = method(member) {
@@ -952,6 +970,55 @@ impl Collector {
         None
     }
 
+    /// Whether a non-static property of a class or its parents is set from the
+    /// start, by a default value or by constructor promotion. False when a class
+    /// on the way is unknown, declared twice, an interface or uses a trait.
+    pub fn property_initialized(&self, class_fqn: &str, property_name: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let Some(current) = self.classes.get(&name) else {
+                return false;
+            };
+            if current.ambiguous || current.is_interface {
+                return false;
+            }
+            if current.properties.contains_key(property_name) {
+                return current.initialized.contains(property_name);
+            }
+            if current.uses_traits {
+                return false;
+            }
+            name = current.parent.clone();
+        }
+        false
+    }
+
+    /// Looks a non-static property up in the class and its parents: Some(Some(type)) when one declares it,
+    /// Some(None) when none does. None when a class on the way is unknown, declared twice, an interface or
+    /// uses a trait, which may declare the property unseen.
+    pub fn find_property(&self, class_fqn: &str, property_name: &str) -> Option<Option<&Type>> {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() {
+            if !seen.insert(name.clone()) {
+                return None;
+            }
+            let current = self.classes.get(&name)?;
+            if current.ambiguous || current.is_interface {
+                return None;
+            }
+            if let Some(declared_type) = current.properties.get(property_name) {
+                return Some(Some(declared_type));
+            }
+            if current.uses_traits {
+                return None;
+            }
+            name = current.parent.clone();
+        }
+        Some(None)
+    }
+
     /// The native return type the interfaces above the class give the method,
     /// when every one of them declaring it agrees on one. None when any class
     /// or interface above is unknown or declared twice.
@@ -1103,6 +1170,9 @@ fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyL
             declared
                 .properties
                 .insert(format!("{prefix}{name}"), type_of(list.r#type.as_ref()));
+            if property.expr.is_some() {
+                declared.initialized.insert(format!("{prefix}{name}"));
+            }
         }
     }
 }
@@ -1126,6 +1196,7 @@ fn record_promoted_properties(declared: &mut Class, params: &[Node<'_>]) {
             declared
                 .properties
                 .insert(name.to_string(), type_of(parameter.r#type.as_ref()));
+            declared.initialized.insert(name.to_string());
         }
     }
 }
@@ -1340,6 +1411,127 @@ impl Collector {
             })
         })
     }
+
+    /// The method the interfaces of a parentless class declare. None when the
+    /// class has a parent, an interface above it is unknown or declared twice,
+    /// or not exactly one interface declares the method.
+    pub fn interface_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
+        let current = self.classes.get(&normalize(class_fqn))?;
+        if current.ambiguous || current.is_interface || !current.parent.is_empty() {
+            return None;
+        }
+        let ancestry = self.ancestry(class_fqn)?;
+        let method_key = method_name.to_lowercase();
+        let mut found = None;
+        for name in &ancestry {
+            let Some(declaration) = self.classes.get(name).filter(|declaration| declaration.is_interface) else {
+                continue;
+            };
+            if let Some(method) = declaration.methods.get(&method_key) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(method);
+            }
+        }
+        found
+    }
+
+    /// Like [`Collector::ancestor_declares_method`], with every unknown
+    /// ancestor missing picks taken for a class that does not exist, which
+    /// declares nothing.
+    pub fn ancestor_declares_method_without(
+        &self,
+        class_fqn: &str,
+        method_name: &str,
+        missing: &dyn Fn(&str) -> bool,
+    ) -> Option<bool> {
+        let ancestry = self.ancestry_without(class_fqn, missing)?;
+        let own = normalize(class_fqn);
+        let method_key = method_name.to_lowercase();
+        let mut declared = false;
+        for name in ancestry {
+            if name == own {
+                continue;
+            }
+            let Some(declaration) = self.classes.get(&name) else {
+                if missing(&name) {
+                    continue;
+                }
+                return None;
+            };
+            if declaration.uses_traits {
+                return None;
+            }
+            declared |= declaration.methods.contains_key(&method_key);
+        }
+        Some(declared)
+    }
+
+    /// Like [`Collector::ancestry`], with the unknown names missing picks as leaves.
+    fn ancestry_without(&self, class_fqn: &str, missing: &dyn Fn(&str) -> bool) -> Option<HashSet<String>> {
+        let mut ancestry = HashSet::new();
+        let mut pending = vec![normalize(class_fqn)];
+        while let Some(name) = pending.pop() {
+            if ancestry.contains(&name) {
+                continue;
+            }
+            if let Some(declaration) = self.classes.get(&name) {
+                if declaration.ambiguous {
+                    return None;
+                }
+                if !declaration.parent.is_empty() {
+                    pending.push(declaration.parent.clone());
+                }
+                pending.extend(declaration.interfaces.iter().cloned());
+            } else if let Some(parents) = builtin_throwable_parents(&name) {
+                pending.extend(parents.iter().map(|parent| parent.to_string()));
+            } else if !missing(&name) {
+                return None;
+            }
+            ancestry.insert(name);
+        }
+        Some(ancestry)
+    }
+}
+
+/// Records the names of the constants a class declares.
+fn record_constants(declared: &mut Class, constant_list: &php_parser::ast::StmtClassConstList<'_>) {
+    for constant in constant_list.consts.iter().flatten() {
+        if let Node::StmtConstant(constant) = constant
+            && let Some(name) = identifier_name(constant.name.as_ref())
+        {
+            declared.constants.insert(name.to_string());
+        }
+    }
+}
+
+impl Collector {
+    /// Whether the class, or a parent up its chain, is proven to declare the
+    /// constant. A trait use, an interface or an unknown class proves nothing.
+    pub fn declares_class_constant(&self, class_fqn: &str, constant_name: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() {
+            if !seen.insert(name.clone()) {
+                return false;
+            }
+            let Some(declaration) = self.classes.get(&name) else {
+                return false;
+            };
+            if declaration.ambiguous || declaration.is_interface {
+                return false;
+            }
+            if declaration.constants.contains(constant_name) {
+                return true;
+            }
+            if declaration.uses_traits {
+                return false;
+            }
+            name.clone_from(&declaration.parent);
+        }
+        false
+    }
 }
 
 #[cfg(test)]
@@ -1512,6 +1704,15 @@ class Mixed extends Base { use Helps; }"#]);
         assert!(!collector.is_trait(r"App\Service"));
         assert!(!collector.is_trait(r"App\Twice"));
         assert!(!collector.is_trait(r"App\Missing"));
+    }
+
+    #[test]
+    fn is_readonly_class() {
+        let collector = collect(&["<?php\nnamespace App;\nreadonly abstract class Frozen {}\nclass Open {}"]);
+
+        assert!(collector.is_readonly_class(r"App\Frozen"));
+        assert!(!collector.is_readonly_class(r"App\Open"));
+        assert!(!collector.is_readonly_class(r"App\Missing"));
     }
 
     #[test]
