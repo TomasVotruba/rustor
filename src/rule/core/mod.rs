@@ -9,6 +9,7 @@ pub mod add_private_method_array_literal_return_type;
 pub mod add_private_method_array_param_type;
 pub mod add_private_method_bool_param_type;
 pub mod add_private_method_cast_return_type;
+pub mod add_private_method_dim_fetch_key_param_type;
 pub mod add_private_method_exact_class_param_type;
 pub mod add_private_method_inferred_array_param_type;
 pub mod add_private_method_inferred_bool_param_type;
