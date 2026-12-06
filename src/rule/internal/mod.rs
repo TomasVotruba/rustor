@@ -1,5 +1,6 @@
 //! Checks and edits shared by the rules.
 
+pub mod alwaysbool;
 pub mod arraycallable;
 pub mod arraydoc;
 pub mod arrayorinstance;
@@ -13,6 +14,7 @@ pub mod classmember;
 pub mod classscope;
 pub mod commentwalk;
 pub mod configtype;
+pub mod deadinstanceof;
 pub mod dimfetchparam;
 pub mod docblock;
 pub mod docclass;
@@ -21,7 +23,9 @@ pub mod doctrineannotation;
 pub mod enumcollector;
 pub mod foreachcallback;
 pub mod funccall;
+pub mod funcname;
 pub mod groupsplit;
+pub mod ifunwrap;
 pub mod inferparam;
 pub mod jmspropertytype;
 pub mod literalvalue;
