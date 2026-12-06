@@ -39,7 +39,10 @@ impl Rule for RemoveUnusedVariableInCatch {
             return;
         }
         inspect_mut(root, &mut |node| {
-            if matches!(node, Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_)) {
+            if matches!(
+                node,
+                Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_)
+            ) {
                 process_scope(node);
             }
             true
@@ -210,6 +213,10 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = "<?php function run() { try { work(); } catch (E $exception) {} }";
-        assert_rule(&RemoveUnusedVariableInCatch::new(Some(Version::new(7, 4))), source, source);
+        assert_rule(
+            &RemoveUnusedVariableInCatch::new(Some(Version::new(7, 4))),
+            source,
+            source,
+        );
     }
 }

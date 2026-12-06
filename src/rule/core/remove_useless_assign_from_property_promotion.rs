@@ -60,7 +60,10 @@ fn is_refactorable(class: &StmtClass<'_>) -> bool {
         let Node::Parameter(parameter) = parameter else {
             continue;
         };
-        if parameter.modifiers.as_ref().is_none_or(|modifiers| modifiers.is_empty())
+        if parameter
+            .modifiers
+            .as_ref()
+            .is_none_or(|modifiers| modifiers.is_empty())
             || parameter.ampersand_tkn.is_some()
             || has_modifier(parameter.modifiers.as_deref(), "readonly")
         {
