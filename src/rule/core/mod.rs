@@ -171,6 +171,7 @@ pub mod list_each_to_key_current;
 pub mod list_long_to_short;
 pub mod list_split_string;
 pub mod locally_called_static_method_to_non_static;
+pub mod logical_to_boolean;
 pub mod lowercase_cast;
 pub mod lowercase_constants;
 pub mod lowercase_logical_operator;
