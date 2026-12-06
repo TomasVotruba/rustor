@@ -209,6 +209,12 @@ pub fn contains_yield(method_body: &Node<'_>) -> bool {
 /// body: any assignment, increment, destructuring, foreach or catch target,
 /// reference binding, unset, global or static. Closures count too.
 pub fn is_written(body: &Node<'_>, name: &str) -> bool {
+    write_count_in(body, name) > 0
+}
+
+/// Counts the writes [`is_written`] looks for; a variable-variable write
+/// counts as one, since it may write any variable.
+pub fn write_count_in(body: &Node<'_>, name: &str) -> usize {
     let mut count = 0;
     inspect(body, &mut |node| {
         let mut mark = |target: Option<&Node<'_>>| count += write_count(target, name);
@@ -249,7 +255,7 @@ pub fn is_written(body: &Node<'_>, name: &str) -> bool {
         }
         true
     });
-    count > 0
+    count
 }
 
 /// Writes of the named variable a write target holds; a variable-variable

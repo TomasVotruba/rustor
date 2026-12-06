@@ -15,6 +15,7 @@ pub mod add_private_method_object_param_type;
 pub mod add_private_method_object_return_type;
 pub mod add_private_method_string_param_type;
 pub mod add_private_method_string_return_type;
+pub mod add_private_method_ternary_return_type;
 pub mod add_return_type_declaration;
 pub mod add_var_param_tag_variable_name;
 pub mod alternative_if_to_bracket;

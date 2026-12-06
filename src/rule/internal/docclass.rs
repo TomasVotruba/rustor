@@ -187,6 +187,45 @@ fn join_parts<'t, 'a: 't>(parts: impl IntoIterator<Item = &'t Node<'a>>) -> Stri
 }
 
 impl Imports {
+    /// Rewrites every class name in a type declaration text - a plain,
+    /// nullable, union or intersection type - to its fully qualified
+    /// `\\Vendor\\Name` form, the way Rector prints a type it adds. Keywords
+    /// stay. When a name cannot be resolved the text is returned unchanged.
+    pub fn qualify_type(&self, type_text: &str) -> String {
+        let mut qualified = String::new();
+        let mut start: Option<usize> = None;
+        let flush = |qualified: &mut String, start: &mut Option<usize>, end: usize| -> bool {
+            let Some(begin) = start.take() else {
+                return true;
+            };
+            let name = &type_text[begin..end];
+            if NON_CLASS_TYPES.contains(&name.to_lowercase().as_str()) {
+                qualified.push_str(name);
+                return true;
+            }
+            let Some(fully_qualified) = self.resolve(name) else {
+                return false;
+            };
+            qualified.push('\\');
+            qualified.push_str(&fully_qualified);
+            true
+        };
+        for (index, character) in type_text.char_indices() {
+            if matches!(character, '?' | '|' | '&' | '(' | ')' | ' ') {
+                if !flush(&mut qualified, &mut start, index) {
+                    return type_text.to_string();
+                }
+                qualified.push(character);
+            } else if start.is_none() {
+                start = Some(index);
+            }
+        }
+        if !flush(&mut qualified, &mut start, type_text.len()) {
+            return type_text.to_string();
+        }
+        qualified
+    }
+
     /// Rewrites every class name in a docblock type - a member, a generic
     /// argument - to its fully qualified `\\Vendor\\Name` form, the way Rector
     /// reprints a tag it changes. Keywords (`int`, `class-string`) stay. A type

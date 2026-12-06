@@ -28,6 +28,7 @@ pub mod paramremove;
 pub mod phpstring;
 pub mod phpunit;
 pub mod propertywrite;
+pub mod returnscope;
 pub mod samefile;
 pub mod sideeffect;
 pub mod strictdeclare;
