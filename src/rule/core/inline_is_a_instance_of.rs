@@ -44,7 +44,11 @@ impl Rule for InlineIsAInstanceOf {
             };
             let wrap = calls.remove(&address(call))?;
             let instance_of = to_instance_of(arena, call)?;
-            Some(if wrap { precedence::wrap(arena, instance_of) } else { instance_of })
+            Some(if wrap {
+                precedence::wrap(arena, instance_of)
+            } else {
+                instance_of
+            })
         });
     }
 }
@@ -140,7 +144,11 @@ fn to_instance_of<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) -> Opti
     Some(
         ExprInstanceOf {
             expr: Some(object),
-            instance_of_tkn: Some(tokens::with_trivia(arena, instance_of_tkn, tokens::whitespace(arena, " "))),
+            instance_of_tkn: Some(tokens::with_trivia(
+                arena,
+                instance_of_tkn,
+                tokens::whitespace(arena, " "),
+            )),
             class: Some(class),
             ..Default::default()
         }

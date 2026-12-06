@@ -139,7 +139,9 @@ impl Rule for ConsecutiveNullCompareReturnsToCoalesce {
             return;
         }
         let by_reference = notnullreturn::by_reference_ifs(root);
-        nodewalk::rewrite_statements(root, &mut |statements| self.fold(context.arena, statements, &by_reference));
+        nodewalk::rewrite_statements(root, &mut |statements| {
+            self.fold(context.arena, statements, &by_reference)
+        });
     }
 }
 
@@ -159,11 +161,7 @@ fn guarded_expr(if_node: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// Builds `($a ?? $b) ?? $c`, bracketing the left operand the way Rector prints it; the fallback joins last.
-fn chain<'a>(
-    arena: &'a Arena,
-    operands: std::vec::Vec<Node<'a>>,
-    fallback: Option<Node<'a>>,
-) -> Option<Node<'a>> {
+fn chain<'a>(arena: &'a Arena, operands: std::vec::Vec<Node<'a>>, fallback: Option<Node<'a>>) -> Option<Node<'a>> {
     let mut operands = operands.into_iter().map(|mut operand| {
         single_space(arena, &mut operand);
         operand

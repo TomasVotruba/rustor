@@ -952,6 +952,31 @@ impl Collector {
         None
     }
 
+    /// Looks a non-static property up in the class and its parents: Some(Some(type)) when one declares it,
+    /// Some(None) when none does. None when a class on the way is unknown, declared twice, an interface or
+    /// uses a trait, which may declare the property unseen.
+    pub fn find_property(&self, class_fqn: &str, property_name: &str) -> Option<Option<&Type>> {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() {
+            if !seen.insert(name.clone()) {
+                return None;
+            }
+            let current = self.classes.get(&name)?;
+            if current.ambiguous || current.is_interface {
+                return None;
+            }
+            if let Some(declared_type) = current.properties.get(property_name) {
+                return Some(Some(declared_type));
+            }
+            if current.uses_traits {
+                return None;
+            }
+            name = current.parent.clone();
+        }
+        Some(None)
+    }
+
     /// The native return type the interfaces above the class give the method,
     /// when every one of them declaring it agrees on one. None when any class
     /// or interface above is unknown or declared twice.

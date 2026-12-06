@@ -41,11 +41,10 @@ impl Rule for ChrArgModulo {
         {
             return;
         }
-        let known_variables: HashMap<usize, i64> =
-            literalvariable::arguments(root, "chr", 1, 0, &is_out_of_range)
-                .into_iter()
-                .filter_map(|(address, literal)| Some((address, integer_value(literal)?)))
-                .collect();
+        let known_variables: HashMap<usize, i64> = literalvariable::arguments(root, "chr", 1, 0, &is_out_of_range)
+            .into_iter()
+            .filter_map(|(address, literal)| Some((address, integer_value(literal)?)))
+            .collect();
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             if funccall::named(node, "chr", 1).is_none() {
@@ -193,7 +192,10 @@ mod tests {
 
     #[test]
     fn wraps_a_variable_assigned_an_out_of_range_literal() {
-        check("<?php $code = 400; echo chr($code);", "<?php $code = 400; echo chr($code % 256);");
+        check(
+            "<?php $code = 400; echo chr($code);",
+            "<?php $code = 400; echo chr($code % 256);",
+        );
     }
 
     #[test]

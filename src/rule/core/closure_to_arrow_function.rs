@@ -17,7 +17,15 @@ use crate::rule::internal::tokens::{self, Trivia};
 
 /// Readable in any scope without being captured.
 const SUPERGLOBALS: [&str; 9] = [
-    "$GLOBALS", "$_SERVER", "$_GET", "$_POST", "$_FILES", "$_COOKIE", "$_SESSION", "$_REQUEST", "$_ENV",
+    "$GLOBALS",
+    "$_SERVER",
+    "$_GET",
+    "$_POST",
+    "$_FILES",
+    "$_COOKIE",
+    "$_SESSION",
+    "$_REQUEST",
+    "$_ENV",
 ];
 
 /// Read or write variables by name at run time, which an arrow function does not capture.
@@ -140,7 +148,10 @@ fn as_arrow_function<'a>(arena: &'a Arena, closure: &mut ExprClosure<'a>) -> Opt
         {
             return None;
         }
-        (return_stmt.return_tkn, nodewalk::indentation(&closure.stmts.as_deref()?[0]))
+        (
+            return_stmt.return_tkn,
+            nodewalk::indentation(&closure.stmts.as_deref()?[0]),
+        )
     };
     let Some([Node::StmtReturn(return_stmt)]) = closure.stmts.as_deref_mut() else {
         return None;
@@ -204,7 +215,10 @@ fn closing_brace_indentation(closure: &ExprClosure<'_>) -> Option<String> {
     let text = String::from_utf8_lossy(&bytes);
     let newline = text.rfind('\n')?;
     let indent = &text[newline + 1..];
-    indent.trim_start_matches([' ', '\t']).is_empty().then(|| indent.to_string())
+    indent
+        .trim_start_matches([' ', '\t'])
+        .is_empty()
+        .then(|| indent.to_string())
 }
 
 /// Whether every `use` entry captures a named variable.
@@ -251,8 +265,8 @@ fn reads_only(body: &Node<'_>, bound: &HashSet<String>) -> bool {
         }
         match node {
             Node::ExprVariable(_) => {
-                let readable = variable_name(Some(node))
-                    .is_some_and(|name| bound.contains(name) || SUPERGLOBALS.contains(&name));
+                let readable =
+                    variable_name(Some(node)).is_some_and(|name| bound.contains(name) || SUPERGLOBALS.contains(&name));
                 if !readable {
                     ok = false;
                 }
@@ -415,7 +429,10 @@ mod tests {
 
     #[test]
     fn converts_a_closure_with_no_parameters() {
-        check("<?php $now = function () { return time(); };", "<?php $now = (fn() => time());");
+        check(
+            "<?php $now = function () { return time(); };",
+            "<?php $now = (fn() => time());",
+        );
     }
 
     #[test]
@@ -542,7 +559,10 @@ mod tests {
 
     #[test]
     fn drops_a_by_reference_capture_the_body_never_reads() {
-        check("<?php $wrap = function () use (&$total) { return 1; };", "<?php $wrap = (fn() => 1);");
+        check(
+            "<?php $wrap = function () use (&$total) { return 1; };",
+            "<?php $wrap = (fn() => 1);",
+        );
     }
 
     #[test]

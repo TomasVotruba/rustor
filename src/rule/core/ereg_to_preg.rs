@@ -10,8 +10,8 @@
 use std::collections::HashSet;
 
 use php_parser::ast::{
-    Arena, ExprArrayDimFetch, ExprAssign, ExprBinaryConcat, ExprConstFetch, ExprFunctionCall, ExprTernary,
-    IntoNode, Name, Node, ScalarLnumber, ScalarString, Vec as ArenaVec,
+    Arena, ExprArrayDimFetch, ExprAssign, ExprBinaryConcat, ExprConstFetch, ExprFunctionCall, ExprTernary, IntoNode,
+    Name, Node, ScalarLnumber, ScalarString, Vec as ArenaVec,
 };
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
@@ -60,8 +60,9 @@ impl Rule for EregToPreg {
         let mut literal_patterns = HashSet::new();
         for (function, _) in PREG_BY_EREG {
             for argument_count in 2..=4 {
-                literal_patterns
-                    .extend(literalvariable::arguments(root, function, argument_count, 0, &is_plain_literal).into_keys());
+                literal_patterns.extend(
+                    literalvariable::arguments(root, function, argument_count, 0, &is_plain_literal).into_keys(),
+                );
             }
         }
         let arena = context.arena;
@@ -127,9 +128,17 @@ fn convert_match_length_assign<'a>(arena: &'a Arena, assign: &mut ExprAssign<'a>
     assign.expr = Some(
         ExprTernary {
             cond: Some(call),
-            question_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b'?'), spaced(arena))),
+            question_tkn: Some(tokens::with_trivia(
+                arena,
+                tokens::char_token(arena, b'?'),
+                spaced(arena),
+            )),
             if_true: Some(strlen),
-            colon_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b':'), spaced(arena))),
+            colon_tkn: Some(tokens::with_trivia(
+                arena,
+                tokens::char_token(arena, b':'),
+                spaced(arena),
+            )),
             if_false: Some(false_fetch),
             ..Default::default()
         }
@@ -233,7 +242,11 @@ fn quoted_pattern<'a>(arena: &'a Arena, mut variable: Node<'a>, ignore_case: boo
     let concat = |left: Node<'a>, right: Node<'a>| {
         ExprBinaryConcat {
             left: Some(left),
-            op_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b'.'), spaced(arena))),
+            op_tkn: Some(tokens::with_trivia(
+                arena,
+                tokens::char_token(arena, b'.'),
+                spaced(arena),
+            )),
             right: Some(right),
             ..Default::default()
         }
@@ -504,7 +517,9 @@ fn bound_number(digits: &[u8]) -> Option<u32> {
     if digits.len() > 1 && digits[0] == b'0' {
         return None;
     }
-    let value = digits.iter().fold(0, |value, digit| value * 10 + u32::from(digit - b'0'));
+    let value = digits
+        .iter()
+        .fold(0, |value, digit| value * 10 + u32::from(digit - b'0'));
     (value <= 255).then_some(value)
 }
 
@@ -538,7 +553,10 @@ mod tests {
 
     #[test]
     fn converts_split_and_raises_a_zero_limit() {
-        check("<?php\nsplit(',', $text, 0);\n", "<?php\npreg_split('#,#m', $text, 1);\n");
+        check(
+            "<?php\nsplit(',', $text, 0);\n",
+            "<?php\npreg_split('#,#m', $text, 1);\n",
+        );
     }
 
     #[test]
@@ -622,7 +640,18 @@ mod tests {
 
     #[test]
     fn rejects_invalid_ere() {
-        for ere in [r"*a", r"(a", r"a)", r"[a", r"a|", r"a{300}", r"a{5,2}", r"[[:nope:]]", r"[z-a]", r"a\"] {
+        for ere in [
+            r"*a",
+            r"(a",
+            r"a)",
+            r"[a",
+            r"a|",
+            r"a{300}",
+            r"a{5,2}",
+            r"[[:nope:]]",
+            r"[z-a]",
+            r"a\",
+        ] {
             assert_eq!(to_pcre(ere.as_bytes(), false), None, "{ere}");
         }
     }

@@ -45,11 +45,22 @@ enum Plan {
     /// The loop condition becomes an instanceof.
     Loop { name: String },
     /// The plain `&&`/`||` operands become instanceofs.
-    Operands { left: Option<String>, right: Option<String> },
+    Operands {
+        left: Option<String>,
+        right: Option<String>,
+    },
     /// The operands of the negated `||` operands become instanceofs.
-    NegatedOperands { left: Option<String>, right: Option<String> },
+    NegatedOperands {
+        left: Option<String>,
+        right: Option<String>,
+    },
     /// A null compare becomes an instanceof.
-    NullCompare { name: String, negated: bool, expr_on_left: bool, wrap: bool },
+    NullCompare {
+        name: String,
+        negated: bool,
+        expr_on_left: bool,
+        wrap: bool,
+    },
     /// An empty(), or its negation, becomes an instanceof.
     Empty { name: String, negated: bool, wrap: bool },
 }
@@ -130,12 +141,22 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
             Node::ExprTernary(typed) if typed.if_true.is_some() => self.explicit_bool(typed.cond.as_ref()?, scope),
             Node::StmtWhile(typed) => self.loop_condition(typed.cond.as_ref()?, scope),
             Node::StmtDo(typed) => self.loop_condition(typed.cond.as_ref()?, scope),
-            Node::ExprBinaryIdentical(typed) => {
-                self.null_compare(typed.left.as_ref()?, typed.op_tkn, typed.right.as_ref()?, true, parent, scope)
-            }
-            Node::ExprBinaryNotIdentical(typed) => {
-                self.null_compare(typed.left.as_ref()?, typed.op_tkn, typed.right.as_ref()?, false, parent, scope)
-            }
+            Node::ExprBinaryIdentical(typed) => self.null_compare(
+                typed.left.as_ref()?,
+                typed.op_tkn,
+                typed.right.as_ref()?,
+                true,
+                parent,
+                scope,
+            ),
+            Node::ExprBinaryNotIdentical(typed) => self.null_compare(
+                typed.left.as_ref()?,
+                typed.op_tkn,
+                typed.right.as_ref()?,
+                false,
+                parent,
+                scope,
+            ),
             Node::ExprEmpty(_) => self.empty(node, false, parent, scope),
             Node::ExprBooleanNot(typed) => match typed.expr.as_ref()? {
                 empty @ Node::ExprEmpty(_) => self.empty(empty, true, parent, scope),
@@ -223,9 +244,7 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
         } else {
             (left, right, true)
         };
-        if !is_null(null)
-            || !nodewalk::token_comments(operator).is_empty()
-            || !nodewalk::comment_text(null).is_empty()
+        if !is_null(null) || !nodewalk::token_comments(operator).is_empty() || !nodewalk::comment_text(null).is_empty()
         {
             return None;
         }
@@ -333,7 +352,11 @@ fn apply_plan<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: &Plan) -> Option<
                 _ => return None,
             };
             let expr = if *expr_on_left { left.take() } else { right.take() }?;
-            Some(wrap_for(arena, *wrap, instance_of(arena, expr, name, *negated, leading)))
+            Some(wrap_for(
+                arena,
+                *wrap,
+                instance_of(arena, expr, name, *negated, leading),
+            ))
         }
         (node @ (Node::ExprEmpty(_) | Node::ExprBooleanNot(_)), Plan::Empty { name, negated, wrap }) => {
             let leading = leading_trivia(node);
@@ -346,7 +369,11 @@ fn apply_plan<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: &Plan) -> Option<
                 _ => return None,
             };
             let expr = empty.expr.take()?;
-            Some(wrap_for(arena, *wrap, instance_of(arena, expr, name, *negated, leading)))
+            Some(wrap_for(
+                arena,
+                *wrap,
+                instance_of(arena, expr, name, *negated, leading),
+            ))
         }
         _ => None,
     }
@@ -395,8 +422,16 @@ fn instance_of<'a>(arena: &'a Arena, mut expr: Node<'a>, name: &str, negated: bo
     let instance_of_tkn = tokens::token(arena, TokenId::T_INSTANCEOF, "instanceof");
     let mut result = ExprInstanceOf {
         expr: Some(expr),
-        instance_of_tkn: Some(tokens::with_trivia(arena, instance_of_tkn, tokens::whitespace(arena, " "))),
-        class: Some(nodeutil::fully_qualified_name(arena, name, tokens::whitespace(arena, " "))),
+        instance_of_tkn: Some(tokens::with_trivia(
+            arena,
+            instance_of_tkn,
+            tokens::whitespace(arena, " "),
+        )),
+        class: Some(nodeutil::fully_qualified_name(
+            arena,
+            name,
+            tokens::whitespace(arena, " "),
+        )),
         ..Default::default()
     }
     .node(arena);
@@ -514,7 +549,8 @@ mod tests {
 
     #[test]
     fn keeps_a_coalesce_assign_of_another_class() {
-        let source = "<?php\nfunction run(?\\stdClass $item, ?\\DateTime $fallback) {\n    if (! ($item ??= $fallback)) {}\n}";
+        let source =
+            "<?php\nfunction run(?\\stdClass $item, ?\\DateTime $fallback) {\n    if (! ($item ??= $fallback)) {}\n}";
         check(source, source);
     }
 

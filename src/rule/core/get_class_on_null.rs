@@ -71,7 +71,11 @@ impl Rule for GetClassOnNull {
             let mut call_node = std::mem::replace(node, ExprVariable::default().node(arena));
             nodewalk::set_leading_trivia(arena, &mut call_node, spaced(arena));
             let ternary = guard(arena, checked, call_node);
-            Some(if wrap { precedence::wrap(arena, ternary) } else { ternary })
+            Some(if wrap {
+                precedence::wrap(arena, ternary)
+            } else {
+                ternary
+            })
         });
     }
 }
@@ -153,9 +157,17 @@ fn guard<'a>(arena: &'a Arena, checked: Node<'a>, call: Node<'a>) -> Node<'a> {
     .node(arena);
     ExprTernary {
         cond: Some(condition),
-        question_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b'?'), spaced(arena))),
+        question_tkn: Some(tokens::with_trivia(
+            arena,
+            tokens::char_token(arena, b'?'),
+            spaced(arena),
+        )),
         if_true: Some(call),
-        colon_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b':'), spaced(arena))),
+        colon_tkn: Some(tokens::with_trivia(
+            arena,
+            tokens::char_token(arena, b':'),
+            spaced(arena),
+        )),
         if_false: Some(self_class),
         ..Default::default()
     }
@@ -227,7 +239,9 @@ fn nullable_assignment<'a>(statement: &Node<'a>) -> Option<&'a str> {
         .any(|tag| {
             tag.name == "@var"
                 && tag.variable_name() == name
-                && docblock::type_members(&tag.r#type).iter().any(|member| member == "null")
+                && docblock::type_members(&tag.r#type)
+                    .iter()
+                    .any(|member| member == "null")
         })
         .then_some(name)
 }
@@ -304,8 +318,7 @@ mod tests {
 
     #[test]
     fn keeps_a_reassigned_variable() {
-        let source =
-            "<?php class Some { public function run() { $value = null; $value = new Foo(); return get_class($value); } }";
+        let source = "<?php class Some { public function run() { $value = null; $value = new Foo(); return get_class($value); } }";
         check(source, source);
     }
 

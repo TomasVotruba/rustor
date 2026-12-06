@@ -36,8 +36,9 @@ impl Rule for ArrayKeyExistsNullToEmptyString {
         {
             return;
         }
-        let null_variables: HashSet<usize> =
-            nullargument::variables(root, "array_key_exists", 2, 0).into_keys().collect();
+        let null_variables: HashSet<usize> = nullargument::variables(root, "array_key_exists", 2, 0)
+            .into_keys()
+            .collect();
         nodewalk::inspect_mut(root, &mut |node| {
             let matches = nullargument::called(node, "array_key_exists").is_some_and(|call| {
                 call.args.as_ref().is_some_and(|args| args.len() == 2)
@@ -71,12 +72,18 @@ mod tests {
 
     #[test]
     fn replaces_a_null_key() {
-        check("<?php array_key_exists(null, $array);", "<?php array_key_exists('', $array);");
+        check(
+            "<?php array_key_exists(null, $array);",
+            "<?php array_key_exists('', $array);",
+        );
     }
 
     #[test]
     fn replaces_an_uppercase_null_key() {
-        check("<?php array_key_exists( NULL, $array);", "<?php array_key_exists( '', $array);");
+        check(
+            "<?php array_key_exists( NULL, $array);",
+            "<?php array_key_exists( '', $array);",
+        );
     }
 
     #[test]
@@ -103,7 +110,10 @@ mod tests {
 
     #[test]
     fn keeps_an_integer_key() {
-        check("<?php array_key_exists(0, $array);", "<?php array_key_exists(0, $array);");
+        check(
+            "<?php array_key_exists(0, $array);",
+            "<?php array_key_exists(0, $array);",
+        );
     }
 
     #[test]
@@ -114,12 +124,19 @@ mod tests {
 
     #[test]
     fn keeps_a_null_array() {
-        check("<?php array_key_exists('a', null);", "<?php array_key_exists('a', null);");
+        check(
+            "<?php array_key_exists('a', null);",
+            "<?php array_key_exists('a', null);",
+        );
     }
 
     #[test]
     fn skips_old_version() {
         let source = "<?php array_key_exists(null, $array);";
-        assert_rule(&ArrayKeyExistsNullToEmptyString::new(Some(Version::new(8, 4))), source, source);
+        assert_rule(
+            &ArrayKeyExistsNullToEmptyString::new(Some(Version::new(8, 4))),
+            source,
+            source,
+        );
     }
 }

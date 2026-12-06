@@ -119,7 +119,9 @@ mod tests {
 
     /// Wraps statements in a method of a class declaring a typed property.
     fn in_class(body: &str) -> String {
-        format!("<?php\nclass LeadChecker\n{{\n    private Lead $lead;\n\n    public function run()\n    {{\n{body}\n    }}\n}}")
+        format!(
+            "<?php\nclass LeadChecker\n{{\n    private Lead $lead;\n\n    public function run()\n    {{\n{body}\n    }}\n}}"
+        )
     }
 
     #[test]
@@ -165,8 +167,14 @@ mod tests {
     #[test]
     fn keeps_the_layout_of_a_multiline_call() {
         check(
-            &in_function("Lead $lead", "    array_key_exists(\n        'name',\n        $lead\n    );"),
-            &in_function("Lead $lead", "    property_exists(\n        $lead,\n        'name'\n    );"),
+            &in_function(
+                "Lead $lead",
+                "    array_key_exists(\n        'name',\n        $lead\n    );",
+            ),
+            &in_function(
+                "Lead $lead",
+                "    property_exists(\n        $lead,\n        'name'\n    );",
+            ),
         );
     }
 
@@ -177,7 +185,10 @@ mod tests {
             in_function("array $row", "    array_key_exists('name', $row);"),
             in_function("iterable $rows", "    array_key_exists('name', $rows);"),
             in_function("", "    $row = ['name' => 1];\n    array_key_exists('name', $row);"),
-            in_function("Lead $lead", "    $lead = new Lead();\n    array_key_exists('name', $lead);"),
+            in_function(
+                "Lead $lead",
+                "    $lead = new Lead();\n    array_key_exists('name', $lead);",
+            ),
             in_function("", "    array_key_exists('name', $lead);"),
             in_class("    array_key_exists('name', $this->lead);"),
             "<?php\n$lead = new Lead();\nrefresh();\narray_key_exists('name', $lead);".to_string(),
@@ -203,7 +214,11 @@ mod tests {
     #[test]
     fn skips_before_php_80() {
         let source = in_function("Lead $lead", "    array_key_exists('name', $lead);");
-        assert_rule(&ArrayKeyExistsOnPropertyToPropertyExists::new(Some(Version::new(7, 4))), &source, &source);
+        assert_rule(
+            &ArrayKeyExistsOnPropertyToPropertyExists::new(Some(Version::new(7, 4))),
+            &source,
+            &source,
+        );
     }
 
     #[test]

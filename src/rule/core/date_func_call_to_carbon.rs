@@ -64,10 +64,13 @@ impl Rule for DateFuncCallToCarbon {
                 return None;
             };
             let [format_expr, timestamp] = <[Node<'a>; 2]>::try_from(funccall::take_argument_expressions(call)).ok()?;
-            let created =
-                carboncall::static_call_with_trivia(arena, carboncall::CARBON, "createFromTimestamp", trivia, vec![
-                    timestamp,
-                ]);
+            let created = carboncall::static_call_with_trivia(
+                arena,
+                carboncall::CARBON,
+                "createFromTimestamp",
+                trivia,
+                vec![timestamp],
+            );
             Some(format(arena, created, format_expr))
         });
     }
@@ -121,8 +124,9 @@ fn rewrite_call<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
 
 /// The `date()` calls whose second argument is proven an integer timestamp.
 fn timestamp_dates(root: &Node<'_>) -> HashSet<usize> {
-    let held_timestamps: HashSet<usize> =
-        literalvariable::arguments(root, "date", 2, 1, &is_timestamp).into_keys().collect();
+    let held_timestamps: HashSet<usize> = literalvariable::arguments(root, "date", 2, 1, &is_timestamp)
+        .into_keys()
+        .collect();
     let int_params = int_param_reads(root);
     let mut dates = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
@@ -152,10 +156,16 @@ fn int_param_reads(root: &Node<'_>) -> HashSet<usize> {
                 Some(stmt) => (method.params.as_deref(), stmt, std::slice::from_ref(stmt)),
                 None => return true,
             },
-            Node::StmtFunction(function) => {
-                (function.params.as_deref(), node, function.stmts.as_deref().unwrap_or_default())
-            }
-            Node::ExprClosure(closure) => (closure.params.as_deref(), node, closure.stmts.as_deref().unwrap_or_default()),
+            Node::StmtFunction(function) => (
+                function.params.as_deref(),
+                node,
+                function.stmts.as_deref().unwrap_or_default(),
+            ),
+            Node::ExprClosure(closure) => (
+                closure.params.as_deref(),
+                node,
+                closure.stmts.as_deref().unwrap_or_default(),
+            ),
             _ => return true,
         };
         for (name, type_name) in methodreturn::scalar_parameter_types(params) {
@@ -197,8 +207,12 @@ fn subtracted_time<'a>(
     let seconds = product(minus.right.as_ref()?)?;
     let (unit, size) = TIME_UNITS.iter().find(|(_, size)| seconds % size == 0)?;
     let now = carboncall::static_call_with_trivia(arena, carboncall::CARBON, "now", trivia, Vec::new());
-    let subtracted =
-        carboncall::method_call(arena, now, &format!("sub{unit}"), vec![carboncall::int(arena, seconds / size)]);
+    let subtracted = carboncall::method_call(
+        arena,
+        now,
+        &format!("sub{unit}"),
+        vec![carboncall::int(arena, seconds / size)],
+    );
     Some(carboncall::method_call(arena, subtracted, "getTimestamp", Vec::new()))
 }
 
