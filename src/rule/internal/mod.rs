@@ -51,3 +51,4 @@ pub mod sideeffect;
 pub mod strictdeclare;
 pub mod tokens;
 pub mod variablescope;
+pub mod zerovariable;
