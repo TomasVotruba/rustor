@@ -20,7 +20,7 @@ use crate::rule::internal::funccall::{is_constant, single_name_part};
 use crate::rule::internal::nodeutil::{identifier_name, text};
 use crate::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_text};
 use crate::rule::internal::objecttype;
-use crate::rule::internal::paramremove::remove_items;
+use crate::rule::internal::paramremove::{has_comment_after, remove_items};
 
 /// Functions that tell a passed null from a defaulted one.
 const ARGUMENT_READERS: &[&str] = &[
@@ -152,7 +152,7 @@ impl Rule for RemoveNullArgOnNullDefaultParam {
                 let drop = if self.named {
                     trim_named_null_arguments(arguments, target)
                 } else {
-                    trim_null_arguments(arguments, target)
+                    trim_null_arguments(call, arguments, target)
                 };
                 if let Some(drop) = drop {
                     drops.entry(address(call)).or_insert(drop);
@@ -229,6 +229,17 @@ fn call_arguments<'t, 'a>(call: &'t Node<'a>) -> Option<&'t [Node<'a>]> {
         _ => return None,
     };
     Some(arguments.as_deref().unwrap_or_default())
+}
+
+fn has_comment_after_argument(call: &Node<'_>, arguments: &[Node<'_>], index: usize) -> bool {
+    let (separators, close) = match call {
+        Node::ExprFunctionCall(call) => (&call.separator_tkns, call.close_parenthesis_tkn),
+        Node::ExprMethodCall(call) => (&call.separator_tkns, call.close_parenthesis_tkn),
+        Node::ExprStaticCall(call) => (&call.separator_tkns, call.close_parenthesis_tkn),
+        Node::ExprNew(call) => (&call.separator_tkns, call.close_parenthesis_tkn),
+        _ => return false,
+    };
+    has_comment_after(arguments, separators.as_deref(), close, index)
 }
 
 /// Trims `$object->method(...)` when the object's native type names one class
@@ -478,7 +489,7 @@ fn process_class(class: &StmtClass<'_>, trim: &mut Trim<'_>) {
 
 /// The indexes of the trailing null arguments whose parameter defaults to
 /// null, none when the call or callee is unsure.
-fn trim_null_arguments(arguments: &[Node<'_>], target: &Callee) -> Option<Vec<usize>> {
+fn trim_null_arguments(call: &Node<'_>, arguments: &[Node<'_>], target: &Callee) -> Option<Vec<usize>> {
     for argument in arguments {
         let Node::Argument(argument) = argument else {
             return None;
@@ -499,6 +510,7 @@ fn trim_null_arguments(arguments: &[Node<'_>], target: &Callee) -> Option<Vec<us
         };
         if !argument.expr.as_ref().is_some_and(is_null)
             || !comment_text(node).is_empty()
+            || has_comment_after_argument(call, arguments, index)
             || !target.has_null_default(index)
         {
             break;
@@ -888,6 +900,65 @@ class Open
         );
         let source = "<?php\nuse Source\\External;\nuse Source\\Open;\nfunction run(External $external, Open $open) {\n    new External('John', null);\n    External::make(null, 1, null);\n    $external->call(null);\n    $open->call(null);\n}";
         let expected = "<?php\nuse Source\\External;\nuse Source\\Open;\nfunction run(External $external, Open $open) {\n    new External('John');\n    External::make(null, 1);\n    $external->call();\n    $open->call(null);\n}";
+        assert_rule(
+            &RemoveNullArgOnNullDefaultParam::with_collector(collector),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn keeps_a_null_argument_with_a_comment() {
+        let collector = collector(
+            "<?php
+final class Route
+{
+    public function __construct($key, $webspace = null, $parent = null) {}
+}",
+        );
+        let source = "<?php
+$routes[] = new Route(
+    'key',
+    $webspace,
+    null, // history never has parents
+);
+new Route(
+    'key',
+    null,
+    null /* no parent */
+);
+new Route(
+    'key',
+    null,
+    // no parent
+    null,
+);
+new Route(
+    'key',
+    $webspace,
+    null,
+);";
+        let expected = "<?php
+$routes[] = new Route(
+    'key',
+    $webspace,
+    null, // history never has parents
+);
+new Route(
+    'key',
+    null,
+    null /* no parent */
+);
+new Route(
+    'key',
+    null,
+    // no parent
+    null,
+);
+new Route(
+    'key',
+    $webspace,
+);";
         assert_rule(
             &RemoveNullArgOnNullDefaultParam::with_collector(collector),
             source,
