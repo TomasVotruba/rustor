@@ -334,11 +334,13 @@ const SYMFONY: &[&str] = &[
     "service-tags-to-defaults-autoconfigure",
     "service-args-to-service-named-arg",
     "service-set-string-name-to-class-name",
+    "url-generator-reference-type",
     "command-get-by-type-to-constructor-injection",
     "controller-get-by-type-to-constructor-injection",
     "get-by-symfony-string-to-constructor-injection",
     "container-get-name-to-type-in-tests",
     "load-validator-metadata-to-attribute",
+    "yaml-flags-to-constant",
 ];
 
 /// Upgrades to the API of newer Symfony versions.
@@ -382,6 +384,7 @@ const SYMFONY_UPGRADE: &[&str] = &[
     "property-path-mapper-to-data-mapper",
     "email-mode-to-constant",
     "form-builder-set-data-mapper",
+    "validator-builder-enable-annotation-mapping",
     "binary-file-response-create-to-new-instance",
     "kernel-test-case-container-property-deprecation",
     "container-interface-service-to-service-container",
@@ -432,7 +435,9 @@ const SYMFONY_UPGRADE: &[&str] = &[
     "group-sequence-value-key-to-list",
     "import-map-config-reader-split-to-import-map-entry",
     "masterminds-parser-to-native-parser",
+    "twig-simple-function-and-filter",
     "tagged-locator-to-autowire-locator",
+    "translatable-message-string-cast-to-get-message",
     "command-set-code-closure-types",
     "narrow-event-dispatcher-autowiring-type",
     "narrow-json-streamer-autowiring-type",
