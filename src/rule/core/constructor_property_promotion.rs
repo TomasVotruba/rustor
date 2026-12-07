@@ -385,15 +385,17 @@ fn movable_var_type(comments: &[(TokenId, String)]) -> Option<String> {
         if *id != TokenId::T_DOC_COMMENT {
             continue;
         }
-        for line in comment.split('\n') {
-            let trimmed = line.trim();
-            let Some((tag_type, rest)) = var_tag(trimmed.strip_suffix("*/").unwrap_or(trimmed)) else {
-                continue;
-            };
-            if !var_type.is_empty() || !rest.trim().is_empty() || is_class_name(tag_type) || names_callable(tag_type) {
+        let lines: std::vec::Vec<&str> = comment.split('\n').collect();
+        for tag in var_tags(&lines) {
+            let tag_type = tag.type_text.as_str();
+            if !var_type.is_empty()
+                || !tag.rest.trim().is_empty()
+                || is_class_name(tag_type)
+                || names_callable(tag_type)
+            {
                 return None;
             }
-            var_type = tag_type.to_string();
+            var_type = tag.type_text;
         }
     }
     Some(var_type)
@@ -526,9 +528,28 @@ fn param_tag_variable(docblock: &str, tag: usize, name: &str) -> Option<usize> {
     if bytes.get(after_tag).is_some_and(|&byte| is_word_byte(byte)) {
         return None;
     }
-    let line_end = docblock[after_tag..]
-        .find('\n')
-        .map_or(docblock.len(), |offset| after_tag + offset);
+    // the tag runs to its line's end, or further while its type's brackets
+    // stay open, as in a multi-line `@param array{...} $name`
+    let mut line_end = after_tag;
+    let mut depth = 0;
+    loop {
+        let next = docblock[line_end..]
+            .find('\n')
+            .map_or(docblock.len(), |offset| line_end + offset);
+        depth += docblock[line_end..next]
+            .chars()
+            .map(|character| match character {
+                '{' | '[' | '(' | '<' => 1,
+                '}' | ']' | ')' | '>' => -1,
+                _ => 0,
+            })
+            .sum::<i32>();
+        line_end = next;
+        if depth <= 0 || line_end >= docblock.len() {
+            break;
+        }
+        line_end += 1;
+    }
     let needle = format!("${name}");
     let mut from = after_tag;
     while let Some(offset) = docblock[from..line_end].find(&needle) {
@@ -1014,8 +1035,9 @@ fn kept_comments(
     Some(kept)
 }
 
-/// Matches `@var\s+(\S+)(.*)$` on one line: the tag's type and the rest.
-fn var_tag(line: &str) -> Option<(&str, &str)> {
+/// Matches `@var\s+(\S+)(.*)$` on one line: the tag's type and the rest,
+/// and the bracket depth the type leaves open at the line's end.
+fn var_tag(line: &str) -> Option<(&str, &str, i32)> {
     let is_space = |character: char| matches!(character, ' ' | '\t' | '\n' | '\x0c' | '\r');
     for (start, _) in line.match_indices("@var") {
         let after = &line[start + 4..];
@@ -1023,10 +1045,85 @@ fn var_tag(line: &str) -> Option<(&str, &str)> {
         if type_start.len() == after.len() || type_start.is_empty() {
             continue;
         }
-        let type_end = type_start.find(is_space).unwrap_or(type_start.len());
-        return Some((&type_start[..type_end], &type_start[type_end..]));
+        return Some(split_type(type_start, 0));
     }
     None
+}
+
+/// Splits text at the end of its leading type: the first whitespace outside
+/// brackets, so a shape like `array{a: int}` stays whole. Returns the type,
+/// the rest and the bracket depth still open when the text ends.
+fn split_type(text: &str, mut depth: i32) -> (&str, &str, i32) {
+    for (index, character) in text.char_indices() {
+        match character {
+            '{' | '[' | '(' | '<' => depth += 1,
+            '}' | ']' | ')' | '>' => depth -= 1,
+            _ if character.is_whitespace() && depth <= 0 => return (&text[..index], &text[index..], 0),
+            _ => {}
+        }
+    }
+    (text, "", depth.max(0))
+}
+
+/// A `@var` tag of a docblock: its type on one line, as Rector prints it, the
+/// text after the type, and the first and last line it spans.
+struct VarTag {
+    type_text: String,
+    rest: String,
+    first: usize,
+    last: usize,
+}
+
+/// The `@var` tags of a docblock's lines, each followed across the lines its
+/// type spans while its brackets stay open.
+fn var_tags(lines: &[&str]) -> std::vec::Vec<VarTag> {
+    let mut tags = std::vec::Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let trimmed = lines[index].trim();
+        let Some((tag_type, rest, mut depth)) = var_tag(trimmed.strip_suffix("*/").unwrap_or(trimmed)) else {
+            index += 1;
+            continue;
+        };
+        let first = index;
+        let mut parts = vec![tag_type];
+        let mut rest = rest;
+        while depth > 0 && index + 1 < lines.len() {
+            index += 1;
+            let line = lines[index].trim();
+            let line = line.strip_suffix("*/").unwrap_or(line).trim_end();
+            let line = line.strip_prefix('*').unwrap_or(line).trim();
+            let (part, after, open) = split_type(line, depth);
+            parts.push(part);
+            rest = after;
+            depth = open;
+        }
+        tags.push(VarTag {
+            type_text: one_line_type(&parts),
+            rest: rest.to_string(),
+            first,
+            last: index,
+        });
+        index += 1;
+    }
+    tags
+}
+
+/// Joins the lines of a type spanning several, the way Rector prints it:
+/// `array{a: int, b: string}`, without a trailing comma.
+fn one_line_type(parts: &[&str]) -> String {
+    let mut joined = String::new();
+    for part in parts.iter().map(|part| part.trim()).filter(|part| !part.is_empty()) {
+        if part.starts_with(['}', ']', ')', '>']) {
+            if joined.ends_with(',') {
+                joined.pop();
+            }
+        } else if !joined.is_empty() && !joined.ends_with(['{', '[', '(', '<']) {
+            joined.push(' ');
+        }
+        joined.push_str(part);
+    }
+    joined
 }
 
 /// A docblock without the `@var` lines a promoted parameter no longer needs,
@@ -1038,19 +1135,17 @@ fn without_redundant_var_tags(
     has_parameter_tag: bool,
 ) -> Option<String> {
     let lines: std::vec::Vec<&str> = docblock.split('\n').collect();
-    let mut kept = std::vec::Vec::new();
-    for line in &lines {
-        let trimmed = line.trim();
-        // only a whole tag line can go; one sharing a line with the
+    let mut dropped = vec![false; lines.len()];
+    for tag in var_tags(&lines) {
+        let (first, last) = (lines[tag.first].trim(), lines[tag.last].trim());
+        // only whole tag lines can go; one sharing a line with the
         // docblock's opening or closing stays
-        let own_line = trimmed.starts_with('*') && !trimmed.contains("*/");
-        let tag = var_tag(trimmed.strip_suffix("*/").unwrap_or(trimmed));
-        let Some((tag_type, rest)) = tag.filter(|_| own_line || lines.len() <= 1) else {
-            kept.push(*line);
+        let own_lines = first.starts_with('*') && !first.contains("*/") && !last.contains("*/");
+        if !own_lines && lines.len() > 1 {
             continue;
-        };
+        }
 
-        let mut description = rest.trim();
+        let mut description = tag.rest.trim();
         if let Some(variable) = description.strip_prefix('$') {
             if variable.split_whitespace().next() != Some(name) {
                 return None;
@@ -1058,6 +1153,7 @@ fn without_redundant_var_tags(
             description = variable.strip_prefix(name).unwrap_or(variable).trim();
         }
 
+        let tag_type = tag.type_text.as_str();
         let redundant = has_parameter_tag || (tag_type == native_type && description.is_empty());
         // a bare class @var narrower than the native type is what a reader
         // relies on, and Rector leaves such a property alone too
@@ -1065,14 +1161,20 @@ fn without_redundant_var_tags(
             return None;
         }
         if !redundant {
-            kept.push(*line);
             continue;
         }
         // a one-line docblock holds nothing but the tag
         if lines.len() == 1 {
             return Some(String::new());
         }
+        dropped[tag.first..=tag.last].fill(true);
     }
+    let kept: std::vec::Vec<&str> = lines
+        .iter()
+        .zip(&dropped)
+        .filter(|(_, dropped)| !**dropped)
+        .map(|(line, _)| *line)
+        .collect();
     let has_content = kept
         .iter()
         .any(|line| !line.trim().trim_matches(['/', '*']).trim().is_empty());
@@ -2781,6 +2883,45 @@ final class Article
         #[ORM\Column(type: 'text')]
         private string $content
     )
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_multiline_var_covered_by_a_multiline_param_tag() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class CopyLocaleMessage
+{
+    /**
+     * @var array{
+     *     uuid?: string
+     * }
+     */
+    private array $identifier;
+
+    /**
+     * @param array{
+     *     uuid?: string
+     * } $identifier
+     */
+    public function __construct(array $identifier)
+    {
+        $this->identifier = $identifier;
+    }
+}"#,
+            r#"<?php
+class CopyLocaleMessage
+{
+    /**
+     * @param array{
+     *     uuid?: string
+     * } $identifier
+     */
+    public function __construct(private array $identifier)
     {
     }
 }"#,
