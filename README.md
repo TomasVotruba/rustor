@@ -41,8 +41,10 @@ Directories are walked for `*.php` files, `vendor` directories are skipped. The 
 to stderr: changed files, per-rule counts and files that do not parse.
 
 Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations), `phpunit-upgrade` (migrations to
-newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other). Repeat `--set` or `--rule` to
-combine them. There is no config file yet and the PHP version is not restricted.
+newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other), `dead-code`, `return-type`,
+`symfony`, `symfony-upgrade`, `doctrine`, `doctrine-upgrade`, `pest-upgrade` and the opt-in `downgrade-php86` down to
+`downgrade-php73`. Repeat `--set` or `--rule` to combine them. There is no config file yet and the PHP version is not
+restricted.
 
 `dead-doc` removes docblock tags the native types already say: `remove-redundant-tags` (`@param` and `@return`) and
 `remove-useless-var-tag`. For one tag at a time, `--rule remove-useless-param-tag` and `--rule
@@ -68,9 +70,23 @@ Every rule refuses to guess, exactly like reco:
 Rector parity
 -------------
 
-177 rustor rules are ports of Rector rules: 69 of the 405 non-deprecated rules in Rector core (88 reco rules, as
-reco merges some Rector rules into one), and all 108 non-deprecated rules in rector-phpunit (100%). Two of the
-phpunit ones reco skips:
+Rustor ports 697 of reco's 878 rules (79%), see [PARITY.md](PARITY.md) for the rules and sets still to port. Counted
+against Rector, the ported rules cover 660 of the 842 non-deprecated Rector rules (78%):
+
+| Rector package | Ported | Rules |
+|---|---:|---:|
+| core | 405 (100%) | 405 |
+| symfony | 35 (24%) | 144 |
+| doctrine | 83 (100%) | 83 |
+| phpunit | 108 (100%) | 108 |
+| downgrade-php | 24 (25%) | 97 |
+| pest | 5 (100%) | 5 |
+| **total** | **660 (78%)** | **842** |
+
+Rules counts only non-deprecated Rector rules, as reco counts them. The symfony, doctrine, phpunit, downgrade-php and
+pest counts are the rule sets bundled with Rector dev-main.
+
+Two phpunit rules differ from Rector on purpose, as in reco:
 
 - `TestListenerToHooksRector` is ported with the hook signatures fixed: the listener's `Test $test` becomes the hook's
   `string $test`, and a listener whose methods read a parameter the hook no longer passes is left alone.
@@ -78,25 +94,10 @@ phpunit ones reco skips:
   ([rector-phpunit#862](https://github.com/rectorphp/rector-phpunit/pull/862)): `at($index)` is a call index, so all
   `at()` expectations of a mock collapse into one `exactly(n)` expectation, or none changes.
 
-`EntityDocumentCreateMockToDirectNewRector` is deprecated in rector-phpunit, so it is not ported.
-The other Rector packages are not ported yet.
-
-| Rector package | Ported | Rules |
-|---|---:|---:|
-| core | 69 (17%) | 405 |
-| symfony | 0 (0%) | 108 |
-| doctrine | 0 (0%) | 58 |
-| phpunit | 108 (100%) | 108 |
-| downgrade-php | 0 (0%) | 97 |
-| **total** | **177 (23%)** | **776** |
-
-Rules counts only non-deprecated Rector rules, as reco counts them. The symfony, doctrine, phpunit and downgrade-php
-counts are the rule sets bundled with Rector dev-main.
+`entity-document-create-mock-to-direct-new` is ported from reco, but its Rector rule is deprecated, so it does not count
+above.
 
 Every ported rule keeps the name of its reco rule and passes all of reco's test cases for it.
-
-Known gap: reco rules can take a project-wide class registry. Rustor rules see only the classes of the current file for
-now, so a parent or child class declared in another file is not taken into account.
 
 Layout
 ------
