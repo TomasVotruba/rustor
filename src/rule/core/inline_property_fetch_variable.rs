@@ -108,6 +108,9 @@ fn inline_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, escapi
         if property_by_variable.contains_key(variable)
             || SUPERGLOBALS.contains(&variable)
             || escaping.contains(variable)
+            // a docblock or `@var` above the alias narrows the property's type
+            // for static analysis; inlining would drop it and orphan the doc
+            || has_type_doc(statement)
             || !is_inlinable(statements, index, variable, property)
         {
             continue;
@@ -124,9 +127,11 @@ fn inline_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, escapi
     for (index, mut statement) in all.into_iter().enumerate() {
         if dropped.contains(&index) {
             // a comment above the dropped assignment documents the code that
-            // follows, so it moves onto the next kept statement
+            // follows, so it moves onto the next kept statement; an alias opening
+            // the body hands its line break on, so no blank line is left after
+            // the opening brace
             if let Some(trivia) = leading_token(&statement).and_then(|leading| leading.free_floating)
-                && has_comment(trivia)
+                && (has_comment(trivia) || (statements.is_empty() && pending_leading.is_empty()))
             {
                 pending_leading.extend_from_slice(trivia);
             }
@@ -149,6 +154,18 @@ fn has_comment(trivia: &[Token<'_>]) -> bool {
     trivia
         .iter()
         .any(|item| item.id == TokenId::T_COMMENT || item.id == TokenId::T_DOC_COMMENT)
+}
+
+/// Whether a statement's leading trivia carries a docblock or a comment with
+/// an `@var` tag.
+fn has_type_doc(statement: &Node<'_>) -> bool {
+    let Some(trivia) = leading_token(statement).and_then(|leading| leading.free_floating) else {
+        return false;
+    };
+    trivia.iter().any(|item| {
+        item.id == TokenId::T_DOC_COMMENT
+            || (item.id == TokenId::T_COMMENT && item.bytes().windows(4).any(|window| window == b"@var"))
+    })
 }
 
 /// Replaces the leading whitespace of a kept statement with the trivia of a
@@ -593,6 +610,28 @@ mod tests {
         check(
             "<?php class A {\n    function run() {\n        /* important */\n\n        $email = $this->email;\n        return $email->getSubject();\n    }\n}",
             "<?php class A {\n    function run() {\n        /* important */\n\n        return $this->email->getSubject();\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_no_blank_line_after_the_brace_when_the_first_statement_is_dropped() {
+        check(
+            "<?php class A {\n    function run() {\n        $classes = $this->types;\n\n        if ($classes === []) {\n            return [];\n        }\n        return $classes;\n    }\n}",
+            "<?php class A {\n    function run() {\n        if ($this->types === []) {\n            return [];\n        }\n        return $this->types;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_an_alias_narrowed_by_a_var_docblock() {
+        unchanged(
+            "<?php class A {\n    function run() {\n        /** @var YiiQuery $query */\n        $query = $this->query;\n\n        $this->totalResults = $query->count('*', $this->db);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_an_alias_narrowed_by_a_var_comment() {
+        unchanged(
+            "<?php class A {\n    function run() {\n        /* @var Logger $logger */\n        $logger = $this->logger;\n        $logger->setTimezone($zone);\n    }\n}",
         );
     }
 }
