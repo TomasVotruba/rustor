@@ -387,10 +387,11 @@ const SYMFONY_UPGRADE: &[&str] = &[
 
 const DOWNGRADE_PHP86: &[&str] = &["downgrade-clamp"];
 
-const DOWNGRADE_PHP85: &[&str] = &["downgrade-array-first-last"];
+const DOWNGRADE_PHP85: &[&str] = &["downgrade-array-first-last", "downgrade-void-cast"];
 
 const DOWNGRADE_PHP84: &[&str] = &[
     "downgrade-exit-named-argument",
+    "downgrade-rounding-mode-enum",
     "downgrade-deprecated-attribute",
     "downgrade-array-all",
     "downgrade-array-any",
@@ -398,17 +399,38 @@ const DOWNGRADE_PHP84: &[&str] = &[
     "downgrade-array-find-key",
 ];
 
-const DOWNGRADE_PHP83: &[&str] = &["downgrade-dynamic-class-const-fetch"];
+const DOWNGRADE_PHP83: &[&str] = &["downgrade-typed-class-const", "downgrade-dynamic-class-const-fetch"];
 
-const DOWNGRADE_PHP82: &[&str] = &["downgrade-arrow-function-never-return-type"];
+const DOWNGRADE_PHP82: &[&str] = &[
+    "downgrade-arrow-function-never-return-type",
+    "downgrade-reflection-method-has-prototype",
+    "downgrade-standalone-null-true-false-return-type",
+    "downgrade-union-intersection",
+];
 
-const DOWNGRADE_PHP81: &[&str] = &["add-return-type-will-change-attribute", "downgrade-array-is-list"];
+const DOWNGRADE_PHP81: &[&str] = &[
+    "add-return-type-will-change-attribute",
+    "downgrade-array-is-list",
+    "downgrade-set-accessible-reflection-property",
+];
 
 const DOWNGRADE_PHP80: &[&str] = &[
     "downgrade-class-on-object-to-get-class",
+    "downgrade-remove-return-type-from-clone",
     "downgrade-abstract-private-method-in-trait",
+    "downgrade-string-return-type-on-to-string",
+    "downgrade-trailing-commas-in-param-use",
     "downgrade-dom-node-child-nodes-foreach",
+    "downgrade-static-type-declaration",
+    "downgrade-throw-expr",
+    "downgrade-str-contains",
+    "downgrade-str-starts-with",
+    "downgrade-str-ends-with",
     "downgrade-array-filter-nullable-callback",
+    "downgrade-reflection-property-get-default-value",
+    "downgrade-substr-falsy",
+    "downgrade-union-type-declaration",
+    "downgrade-union-type-typed-property",
     "downgrade-arbitrary-expressions-support",
 ];
 
@@ -416,11 +438,20 @@ const DOWNGRADE_PHP74: &[&str] = &[
     "arrow-function-to-anonymous-function",
     "downgrade-array-spread",
     "downgrade-array-merge-call-without-arguments",
+    "downgrade-strip-tags-call-with-array",
+    "downgrade-typed-property",
     "downgrade-contravariant-argument-type",
     "downgrade-covariant-return-type",
 ];
 
-const DOWNGRADE_PHP73: &[&str] = &["downgrade-array-key-first-last"];
+const DOWNGRADE_PHP73: &[&str] = &[
+    "downgrade-trailing-commas-in-function-calls",
+    "downgrade-trailing-commas-in-unset",
+    "set-cookie-options-array-to-arguments",
+    "downgrade-array-key-first-last",
+];
+
+const DOWNGRADE_PHP72: &[&str] = &["downgrade-stream-isatty"];
 
 const DEAD_DOC: &[&str] = &["remove-redundant-tags", "remove-useless-var-tag"];
 
@@ -444,6 +475,7 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("downgrade-php80", DOWNGRADE_PHP80),
     ("downgrade-php74", DOWNGRADE_PHP74),
     ("downgrade-php73", DOWNGRADE_PHP73),
+    ("downgrade-php72", DOWNGRADE_PHP72),
     ("dead-doc", DEAD_DOC),
 ];
 
