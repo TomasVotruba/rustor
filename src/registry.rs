@@ -11,6 +11,7 @@ use crate::rule::core::*;
 use crate::rule::doctrine;
 use crate::rule::internal::doctrine::ColumnCollector;
 use crate::rule::internal::phpunit::DataProviderCollector;
+use crate::rule::pest::*;
 use crate::rule::phpunit::add_does_not_perform_assertion_to_non_asserting_test::ParentCollector;
 use crate::rule::phpunit::assert_equals_to_same::ConstantCollector;
 use crate::rule::phpunit::*;
@@ -412,5 +413,20 @@ pub fn doctrine_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(doctrine::typed_property_from_to_many_relation_type::TypedPropertyFromToManyRelationType::with_version(None)),
         Box::new(doctrine::typed_property_from_to_one_relation_type::TypedPropertyFromToOneRelationType::with_registry(None, Some(registry()))),
         Box::new(doctrine::use_result_cache_to_enable_result_cache::UseResultCacheToEnableResultCache::with_registry(registry())),
+    ]
+}
+
+/// The Pest upgrade rules.
+pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    vec![
+        Box::new(pest_tap_to_defer::PestTapToDefer),
+        Box::new(
+            pest_expect_object_to_have_method_to_class::PestExpectObjectToHaveMethodToClass::with_registry(Arc::clone(
+                &data.registry,
+            )),
+        ),
+        Box::new(pest_theme_to_printer::PestThemeToPrinter),
+        Box::new(pest_uses_compact_to_printer_compact::PestUsesCompactToPrinterCompact),
+        Box::new(pest_remove_covers_nothing::PestRemoveCoversNothing),
     ]
 }

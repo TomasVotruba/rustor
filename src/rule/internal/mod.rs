@@ -59,6 +59,7 @@ pub mod objecttype;
 pub mod paramremove;
 pub mod paramtypeguard;
 pub mod parentmethod;
+pub mod pest;
 pub mod phpstring;
 pub mod phpunit;
 pub mod precedence;
