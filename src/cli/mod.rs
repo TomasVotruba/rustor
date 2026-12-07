@@ -37,7 +37,7 @@ enum Command {
         /// Set to apply, repeat for more: phpunit, phpunit-upgrade, phpunit-style, return-type, dead-code, dead-doc,
         /// doctrine, doctrine-upgrade, pest-upgrade, symfony, symfony-upgrade, downgrade-php86, downgrade-php85,
         /// downgrade-php84, downgrade-php83, downgrade-php82, downgrade-php81, downgrade-php80, downgrade-php74,
-        /// downgrade-php73
+        /// downgrade-php73, downgrade-php72
         #[arg(long = "set", required_unless_present = "rules")]
         sets: Vec<String>,
         /// Single rule to apply, repeat for more.
