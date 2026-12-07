@@ -55,6 +55,7 @@ pub mod get_nested_exceptions_to_get_wrapped_exceptions;
 pub mod get_to_constructor_injection;
 pub mod group_sequence_value_key_to_list;
 pub mod import_map_config_reader_split_to_import_map_entry;
+pub mod invokable_command_input_attribute;
 pub mod kernel_test_case_container_property_deprecation;
 pub mod lint_null_names_to_ignore_unknown_variables_flag;
 pub mod load_validator_metadata_to_attribute;
