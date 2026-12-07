@@ -122,6 +122,75 @@ pub fn writes_only_collections(class: &StmtClass<'_>, name: &str) -> bool {
     safe
 }
 
+/// Whether a native Collection type fits the one property a list declares: it
+/// is private, so only its class writes it, and the class never writes it an
+/// array or null.
+pub fn can_type_as_collection(class: &php_parser::ast::StmtClass<'_>, list: &StmtPropertyList<'_>) -> bool {
+    use crate::rule::internal::funccall::is_constant;
+    use crate::rule::internal::nodewalk::inspect;
+    use crate::rule::internal::propertyinit::{has_modifier, this_property_name};
+
+    let [Node::StmtProperty(property)] = list.props.as_deref().unwrap_or_default() else {
+        return false;
+    };
+    let modifiers = list.modifiers.as_deref();
+    if !has_modifier(modifiers, "private") || has_modifier(modifiers, "static") {
+        return false;
+    }
+    let property_name = variable_name(property.var.as_ref());
+    let is_own = |expr: Option<&Node<'_>>| property_name.is_some() && this_property_name(expr) == property_name;
+    let mut safe = true;
+    for statement in class.stmts.iter().flatten() {
+        inspect(statement, &mut |node| {
+            match node {
+                Node::ExprAssign(assign) => {
+                    let array_or_null = match &assign.expr {
+                        Some(Node::ExprArray(_)) => true,
+                        Some(expr) => is_constant(expr, "null"),
+                        None => false,
+                    };
+                    if is_own(assign.var.as_ref()) && array_or_null {
+                        safe = false;
+                    }
+                }
+                Node::ExprArrayDimFetch(fetch) if is_own(fetch.var.as_ref()) && fetch.dim.is_none() => safe = false,
+                Node::ExprAssignReference(assign) if is_own(assign.var.as_ref()) => safe = false,
+                _ => {}
+            }
+            safe
+        });
+    }
+    safe
+}
+
+/// Drops the default value of the one property a list declares.
+pub fn remove_default(list: &mut StmtPropertyList<'_>) {
+    if let Some(Node::StmtProperty(property)) = list.props.as_deref_mut().and_then(<[_]>::first_mut) {
+        property.equal_tkn = None;
+        property.expr = None;
+    }
+}
+
+/// Types the property list as `\Doctrine\Common\Collections\Collection`, taking
+/// over the spacing of the type it replaces.
+pub fn set_collection_type<'a>(arena: &'a php_parser::ast::Arena, list: &mut StmtPropertyList<'a>) {
+    use crate::rule::internal::nodeutil::fully_qualified_name;
+    use crate::rule::internal::nodewalk::set_leading_trivia;
+    use crate::rule::internal::tokens;
+
+    if let Some(old_type) = &list.r#type {
+        let trivia = leading_token(old_type).and_then(|token| token.free_floating);
+        list.r#type = Some(fully_qualified_name(arena, super::COLLECTION_CLASS, trivia));
+        return;
+    }
+    let Some(property) = list.props.as_deref_mut().and_then(<[_]>::first_mut) else {
+        return;
+    };
+    let trivia = leading_token(property).and_then(|token| token.free_floating);
+    set_leading_trivia(arena, property, tokens::whitespace(arena, " "));
+    list.r#type = Some(fully_qualified_name(arena, super::COLLECTION_CLASS, trivia));
+}
+
 fn is_new_collection(expr: &Node<'_>) -> bool {
     matches!(expr, Node::ExprNew(new) if is_name(new.class.as_ref(), ARRAY_COLLECTION_CLASS))
 }

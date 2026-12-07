@@ -1,27 +1,35 @@
 //! Tells a Doctrine-mapped class or property, whose values Doctrine hydrates
 //! through reflection rather than through the class's own code.
 
+use std::collections::HashMap;
+
 use php_parser::ast::{Arena, Argument, ExprFunctionCall, ExprMethodCall, IntoNode, Node, StmtClass, Vec as ArenaVec};
 use php_parser::token::{Token, TokenId};
 
 use super::callarg::positional_arguments;
 use super::funccall::single_name_part;
 use super::nodeutil::{identifier, identifier_name, text};
-use super::nodewalk::{comment_text, leading_token, set_leading_trivia, token_comments};
+use super::nodewalk::{comment_text, inspect_mut, leading_token, set_leading_trivia, token_comments};
 use super::objecttype::{Resolver, Scope};
 use super::precedence;
 use super::tokens;
 
 mod class_like;
 mod collection_types;
+mod configuration;
 mod doc_type;
 mod mapping;
+mod narrow_collection;
 mod property;
 mod signature;
+mod sort_direction;
 mod type_node;
 
-pub use class_like::{each_method, is_doc_class, is_doc_class_spelled, is_doc_collection, set_parameter_type};
+pub use class_like::{
+    each_method, each_method_mut, is_doc_class, is_doc_class_spelled, is_doc_collection, set_parameter_type,
+};
 pub use collection_types::{CollectionTypes, CollectionValue};
+pub use configuration::remove_configuration_calls;
 pub use doc_type::{
     DocTag, DocType, DocTypeKind, doc_comment, rewrite_doc_tags, split_type, tag_type, unwrap_parentheses, var_tag_type,
 };
@@ -29,9 +37,14 @@ pub use mapping::{
     COLUMN_CLASS, ENTITY_LIKE_CLASSES, TO_MANY_CLASSES, attribute, is_attribute, is_entity_like, is_one_of, is_to_many,
     named_argument, qualified_generic_collection,
 };
-pub use property::{DeclaredProperty, find_property, writes_only_collections};
-pub use signature::{return_locked, signature_locked};
-pub use type_node::{is_name, is_null_type, name_of};
+pub use narrow_collection::narrow_collection_union;
+pub use property::{
+    DeclaredProperty, can_type_as_collection, find_property, remove_default, set_collection_type,
+    writes_only_collections,
+};
+pub use signature::{property_locked, return_locked, signature_locked};
+pub use sort_direction::{sort_direction_case, sort_direction_fetch};
+pub use type_node::{is_identifier_type, is_name, is_null_type, keep_union_members, name_of};
 
 const MAPPING_MARKERS: [&str; 3] = ["Entity", "MappedSuperclass", "Embeddable"];
 
@@ -117,6 +130,12 @@ pub const ARRAY_COLLECTION_CLASS: &str = "Doctrine\\Common\\Collections\\ArrayCo
 pub const ABSTRACT_QUERY_CLASS: &str = "Doctrine\\ORM\\AbstractQuery";
 pub const QUERY_BUILDER_CLASS: &str = "Doctrine\\ORM\\QueryBuilder";
 pub const QUERY_EXPR_CLASS: &str = "Doctrine\\ORM\\Query\\Expr";
+pub const QUERY_ORDER_BY_CLASS: &str = "Doctrine\\ORM\\Query\\Expr\\OrderBy";
+pub const QUERY_PARAMETER_CLASS: &str = "Doctrine\\ORM\\Query\\Parameter";
+pub const DBAL_QUERY_BUILDER_CLASS: &str = "Doctrine\\DBAL\\Query\\QueryBuilder";
+pub const DBAL_CONNECTION_CLASS: &str = "Doctrine\\DBAL\\Connection";
+pub const DBAL_STATEMENT_CLASS: &str = "Doctrine\\DBAL\\Statement";
+pub const CONFIGURATION_CLASS: &str = "Doctrine\\ORM\\Configuration";
 pub const ENTITY_REPOSITORY_CLASS: &str = "Doctrine\\ORM\\EntityRepository";
 pub const ENTITY_MANAGER_INTERFACE_CLASS: &str = "Doctrine\\ORM\\EntityManagerInterface";
 
@@ -197,6 +216,33 @@ pub fn rename_method<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>, name: 
     if let Some(token) = identifier.identifier_tkn {
         identifier.identifier_tkn = Some(tokens::with_value(arena, token, name));
     }
+}
+
+/// Renames the method calls at the addresses to their new names.
+pub fn rename_method_calls<'a>(arena: &'a Arena, root: &mut Node<'a>, renamed: &HashMap<usize, &str>) {
+    if renamed.is_empty() {
+        return;
+    }
+    inspect_mut(root, &mut |node| {
+        let address = node_address(node);
+        if let Node::ExprMethodCall(call) = node
+            && let Some(name) = renamed.get(&address)
+        {
+            rename_method(arena, call, name);
+        }
+        true
+    });
+}
+
+/// Empties a call's argument list.
+pub fn remove_arguments(call: &mut ExprMethodCall<'_>) {
+    call.args = None;
+    call.separator_tkns = None;
+}
+
+/// The address identifying a node while the tree is not changed.
+pub fn node_address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// A call's arguments, unless it is a first-class callable `name(...)` or one of them is not a plain argument.

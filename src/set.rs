@@ -216,22 +216,43 @@ const DOCTRINE: &[&str] = &[
     "doctrine-collection-docblock-generic-type",
     "doctrine-complete-param-docblock-from-setter-to-collection",
     "doctrine-collection-setter-param-native-type",
+    "doctrine-narrow-array-collection-to-collection",
+    "doctrine-narrow-param-union-to-collection",
+    "doctrine-narrow-return-union-to-collection",
+    "doctrine-remove-assert-not-null-on-collection",
+    "doctrine-remove-coalesce-assign-on-collection",
     "doctrine-array-map-on-collection-to-array",
     "doctrine-array-merge-on-collection-to-array",
+    "doctrine-remove-if-collection-identical-to-null",
+    "doctrine-remove-if-instanceof-collection",
+    "doctrine-remove-is-array-on-collection",
     "doctrine-assert-null-on-collection-to-assert-empty",
     "doctrine-assert-same-count-on-collection-to-assert-count",
+    "doctrine-remove-new-array-collection-wrap",
+    "doctrine-remove-new-array-collection-outside-constructor",
+    "doctrine-narrow-property-union-to-collection",
 ];
 
 /// Migrations of Doctrine ORM, DBAL and bundle code to the API of a newer version.
 const DOCTRINE_UPGRADE: &[&str] = &[
+    "doctrine-migrate-query-builder-reset-query-part",
+    "doctrine-query-builder-execute-to-execute-query-or-statement",
     "doctrine-composite-expression-add-multiple-to-with",
+    "doctrine-platform-get-name-to-instanceof",
     "doctrine-add-annotation-to-repository",
     "doctrine-cast-expr-to-string",
+    "doctrine-order-by-attribute-sort-direction",
+    "doctrine-query-builder-sort-direction",
+    "doctrine-one-to-one-and-index-positional-args-to-named-args",
+    "doctrine-pdo-param-type-to-parameter-type",
+    "doctrine-remove-collection-per-class-inheritance-type",
     "doctrine-add-dependent-fixture-interface",
     "doctrine-aggregation-builder-execute-to-get-aggregation",
     "doctrine-arbitrary-join-with-to-on",
     "doctrine-column-default-string-to-default-expression",
     "doctrine-column-type-instance-to-type-name",
+    "doctrine-remove-no-op-configuration-method-call",
+    "doctrine-remove-nullable-from-primary-key-join-column",
 ];
 
 pub const SETS: &[(&str, &[&str])] = &[
