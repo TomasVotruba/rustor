@@ -1203,12 +1203,16 @@ fn without_redundant_var_tags(
         }
         dropped[tag.first..=tag.last].fill(true);
     }
-    let kept: std::vec::Vec<&str> = lines
+    let mut kept: std::vec::Vec<&str> = lines
         .iter()
         .zip(&dropped)
         .filter(|(_, dropped)| !**dropped)
         .map(|(line, _)| *line)
         .collect();
+    // a blank line that separated the dropped tag goes along
+    while dropped.contains(&true) && kept.len() > 2 && kept[kept.len() - 2].trim() == "*" {
+        kept.remove(kept.len() - 2);
+    }
     let has_content = kept
         .iter()
         .any(|line| !line.trim().trim_matches(['/', '*']).trim().is_empty());
@@ -2975,6 +2979,46 @@ class CopyLocaleMessage
      * } $identifier
      */
     public function __construct(private array $identifier)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_the_blank_line_before_a_dropped_var() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class NavigationItem
+{
+    /**
+     * The name being displayed in the navigation.
+     *
+     * @var string
+     */
+    protected $name;
+
+    /**
+     * @param string $name
+     */
+    public function __construct($name)
+    {
+        $this->name = $name;
+    }
+}"#,
+            r#"<?php
+class NavigationItem
+{
+    /**
+     * @param string $name
+     */
+    public function __construct(
+        /**
+         * The name being displayed in the navigation.
+         */
+        protected $name
+    )
     {
     }
 }"#,
