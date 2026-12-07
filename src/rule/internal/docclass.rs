@@ -289,6 +289,21 @@ impl Imports {
     pub fn known_in(&self, fully_qualified: &str, class_registry: Option<&crate::classresolver::Registry>) -> bool {
         self.known(fully_qualified, None) || class_registry.is_some_and(|registry| registry.is_unique(fully_qualified))
     }
+
+    /// Whether a docblock name starts with an alias the file imports.
+    pub fn is_alias(&self, name: &str) -> bool {
+        let first = name.split('\\').next().unwrap_or(name);
+        !name.starts_with('\\') && self.aliases.contains_key(&first.to_lowercase())
+    }
+
+    /// The imports with alias standing for fully_qualified, unless the file
+    /// already imports the alias.
+    pub fn with_default_alias(mut self, alias: &str, fully_qualified: &str) -> Self {
+        self.aliases
+            .entry(alias.to_lowercase())
+            .or_insert_with(|| fully_qualified.to_string());
+        self
+    }
 }
 
 /// The docblock-only type keywords, lowercased.

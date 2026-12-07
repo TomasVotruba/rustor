@@ -5,9 +5,14 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use super::COLLECTION_CLASS;
 use super::doc_type::{doc_comment, split_type};
+use crate::classresolver::Registry;
 use crate::rule::internal::docclass::Imports;
 use crate::rule::internal::doctrineannotation::{self, Item, Kind};
-use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodewalk::inspect;
+use crate::rule::internal::phpstring::decode;
+
+use super::column_collector::ColumnCollector;
 
 pub const COLUMN_CLASS: &str = "Doctrine\\ORM\\Mapping\\Column";
 
@@ -95,11 +100,11 @@ pub const ENTITY_LIKE_CLASSES: [&str; 3] = [
 /// Whether a class carries an entity, embeddable or document mapping, as an attribute or an annotation.
 pub fn is_entity_like(class_node: &Node<'_>, class: &StmtClass<'_>, imports: &Imports) -> bool {
     attribute(class.attr_groups.as_deref(), &ENTITY_LIKE_CLASSES).is_some()
-        || has_annotation(doc_comment(class_node), imports, &ENTITY_LIKE_CLASSES)
+        || has_mapping_annotation(doc_comment(class_node), imports, &ENTITY_LIKE_CLASSES)
 }
 
 /// Whether a docblock line opens an annotation naming one of classes.
-fn has_annotation(comment: &str, imports: &Imports, classes: &[&str]) -> bool {
+pub fn has_mapping_annotation(comment: &str, imports: &Imports, classes: &[&str]) -> bool {
     comment.split('\n').any(|line| {
         let text = line.trim();
         let text = text.strip_prefix("/**").unwrap_or(text);
@@ -161,4 +166,244 @@ pub fn qualified_generic_collection(type_text: &str, imports: &Imports) -> Optio
 pub fn is_one_of(name: &str, classes: &[&str]) -> bool {
     let name = name.strip_prefix('\\').unwrap_or(name);
     classes.iter().any(|class| name.eq_ignore_ascii_case(class))
+}
+
+/// The first annotation with arguments in the node's docblock whose name
+/// resolves to one of classes.
+pub fn doc_annotation(node: &Node<'_>, imports: &Imports, classes: &[&str]) -> Option<doctrineannotation::Annotation> {
+    let (_, comment) = doctrineannotation::doc_comment(node)?;
+    let docblock = doctrineannotation::parse(comment)?;
+    docblock.tags().into_iter().find_map(|tag| {
+        let annotation = tag.annotation?;
+        let resolved = imports.resolve(&tag.name)?;
+        is_one_of(&resolved, classes).then_some(annotation)
+    })
+}
+
+/// The annotation argument under key.
+pub fn annotation_value<'v>(
+    annotation: &'v doctrineannotation::Annotation,
+    key: &str,
+) -> Option<&'v doctrineannotation::Value> {
+    annotation
+        .items
+        .iter()
+        .find(|item| item.key_name() == Some(key))
+        .map(|item| &item.value)
+}
+
+/// The Doctrine type a property's Column mapping declares: the `type` string
+/// of a `#[Column]` attribute, else the `type` of a `@Column` annotation.
+pub fn column_type(list_node: &Node<'_>, imports: &Imports) -> Option<String> {
+    let Node::StmtPropertyList(list) = list_node else {
+        return None;
+    };
+    if let Some(argument) = named_argument(attribute(list.attr_groups.as_deref(), &[COLUMN_CLASS]), "type")
+        && let Some(Node::ScalarString(literal)) = argument.expr.as_ref()
+    {
+        return decoded(literal.value);
+    }
+    let annotation = doc_annotation(list_node, imports, &[COLUMN_CLASS])?;
+    let value = annotation_value(&annotation, "type")?;
+    if !matches!(value.kind, Kind::String | Kind::Identifier) || value.text.contains("::") {
+        return None;
+    }
+    Some(value.text.clone())
+}
+
+/// The value of a string literal's raw bytes.
+pub(super) fn decoded(raw: Option<&[u8]>) -> Option<String> {
+    decode(raw.unwrap_or_default()).map(|(value, _)| String::from_utf8_lossy(&value).into_owned())
+}
+
+/// Whether a to-many mapping keys its collection by a field, whose type the
+/// target class decides.
+pub fn has_index_by(list_node: &Node<'_>) -> bool {
+    let Node::StmtPropertyList(list) = list_node else {
+        return false;
+    };
+    if doc_comment(list_node).contains("indexBy") {
+        return true;
+    }
+    let mut found = false;
+    for group in list.attr_groups.iter().flatten() {
+        inspect(group, &mut |node| {
+            if let Node::Argument(argument) = node
+                && argument.name.is_some()
+                && identifier_name(argument.name.as_ref()) == Some("indexBy")
+            {
+                found = true;
+            }
+            !found
+        });
+    }
+    found
+}
+
+/// Prints the generic Collection of item_class keyed by key_type.
+pub fn keyed_generic_collection(key_type: &str, item_class: &str) -> String {
+    format!(
+        "\\{COLLECTION_CLASS}<{key_type}, \\{}>",
+        item_class.strip_prefix('\\').unwrap_or(item_class)
+    )
+}
+
+/// Reads the to-many targets and docblock collection types of a file,
+/// resolving names against its imports.
+pub struct Mapping {
+    pub imports: Imports,
+}
+
+impl Mapping {
+    /// The target class of a to-many docblock annotation, none when the
+    /// property has no such annotation. A target that is not a known class is
+    /// expanded as Rector's ShortClassExpander does: a known class, else a
+    /// known class in the file's namespace, else a `use` import, else a short
+    /// name in the file's namespace, else the name as written.
+    pub fn to_many_annotation_target(&self, comment: &str, registry: Option<&Registry>) -> Option<String> {
+        let docblock = doctrineannotation::parse(comment)?;
+        for tag in docblock.tags() {
+            let Some(name) = self.imports.resolve(&tag.name) else {
+                continue;
+            };
+            if !is_one_of(&name, &TO_MANY_CLASSES) {
+                continue;
+            }
+            let Some(annotation) = tag.annotation else {
+                continue;
+            };
+            for item in &annotation.items {
+                if !item.key_name().is_some_and(|key| is_one_of(key, &TARGET_KEYS)) {
+                    continue;
+                }
+                if matches!(item.value.kind, Kind::String | Kind::Identifier) {
+                    let text = &item.value.text;
+                    return self.expanded_class(text.strip_suffix("::class").unwrap_or(text), registry);
+                }
+            }
+        }
+        None
+    }
+
+    /// The target class of a to-many attribute, a `Foo::class` or a string,
+    /// when it is a known class.
+    pub fn to_many_attribute_target(&self, groups: Option<&[Node<'_>]>, registry: Option<&Registry>) -> Option<String> {
+        let attribute = attribute(groups, &TO_MANY_CLASSES)?;
+        for argument in attribute.args.iter().flatten() {
+            let Node::Argument(argument) = argument else {
+                continue;
+            };
+            if argument.name.is_none()
+                || !identifier_name(argument.name.as_ref()).is_some_and(|name| is_one_of(name, &TARGET_KEYS))
+            {
+                continue;
+            }
+            return match argument.expr.as_ref() {
+                Some(Node::ExprClassConstFetch(fetch)) => {
+                    let constant = identifier_name(fetch.r#const.as_ref())?;
+                    let class_name = fetch.class.as_ref().and_then(resolved_name)?;
+                    if !constant.eq_ignore_ascii_case("class") {
+                        return None;
+                    }
+                    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+                    self.known_class(&format!("\\{class_name}"), registry)
+                }
+                Some(Node::ScalarString(literal)) => {
+                    let unescaped = text(literal.value).trim_matches(['\'', '"']).replace("\\\\", "\\");
+                    let class_name = unescaped.strip_prefix('\\').unwrap_or(&unescaped);
+                    self.known_class(&format!("\\{class_name}"), registry)
+                }
+                _ => None,
+            };
+        }
+        None
+    }
+
+    fn expanded_class(&self, name: &str, registry: Option<&Registry>) -> Option<String> {
+        let resolved = self.imports.resolve(name)?;
+        if name.starts_with('\\') {
+            return Some(resolved);
+        }
+        if self.imports.known_in(name, registry) {
+            return Some(name.to_string());
+        }
+        // an unknown short name resolves relative to the current namespace, as PHP and Doctrine do
+        if self.imports.known_in(&resolved, registry) || self.imports.is_alias(name) || !name.contains('\\') {
+            return Some(resolved);
+        }
+        Some(name.to_string())
+    }
+
+    fn known_class(&self, name: &str, registry: Option<&Registry>) -> Option<String> {
+        let resolved = self.imports.resolve(name)?;
+        self.imports.known_in(&resolved, registry).then_some(resolved)
+    }
+
+    /// The field a to-many mapping keys its collection by, from the
+    /// annotation, else the attribute.
+    pub fn index_by_field(&self, list_node: &Node<'_>) -> Option<String> {
+        if let Some(annotation) = doc_annotation(list_node, &self.imports, &TO_MANY_CLASSES)
+            && let Some(value) = annotation_value(&annotation, "indexBy")
+        {
+            return (value.kind == Kind::String).then(|| value.text.clone());
+        }
+        let Node::StmtPropertyList(list) = list_node else {
+            return None;
+        };
+        let argument = named_argument(attribute(list.attr_groups.as_deref(), &TO_MANY_CLASSES), "indexBy")?;
+        let Some(Node::ScalarString(literal)) = argument.expr.as_ref() else {
+            return None;
+        };
+        decoded(literal.value)
+    }
+
+    /// Whether a docblock type already spells the collection
+    /// [`keyed_generic_collection`] would, an imported short name included.
+    pub fn is_generic_collection(&self, type_text: &str, key_type: &str, item_class: &str) -> bool {
+        let Some((base, arguments)) = type_text.split_once('<') else {
+            return false;
+        };
+        let Some(arguments) = arguments.strip_suffix('>') else {
+            return false;
+        };
+        let parts = split_type(arguments, b',');
+        if parts.len() != 2 || parts[0] != key_type {
+            return false;
+        }
+        match (self.imports.resolve(base), self.imports.resolve(&parts[1])) {
+            (Some(base_name), Some(item_name)) => {
+                base_name.eq_ignore_ascii_case(COLLECTION_CLASS)
+                    && item_name.eq_ignore_ascii_case(item_class.strip_prefix('\\').unwrap_or(item_class))
+            }
+            _ => false,
+        }
+    }
+
+    /// The class of a `Foo[]` member of a docblock type.
+    pub fn array_item_class(&self, type_text: &str, registry: Option<&Registry>) -> Option<String> {
+        split_type(type_text, b'|')
+            .iter()
+            .find_map(|member| member.strip_suffix("[]").map(str::to_string))
+            .and_then(|item| self.known_class(&item, registry))
+    }
+
+    /// The key type of a to-many collection: int, or for one indexed by a
+    /// field, int for an integer column of the target class and string for a
+    /// string one. Any other or unknown column fails.
+    pub fn index_key_type(
+        &self,
+        list_node: &Node<'_>,
+        columns: Option<&ColumnCollector>,
+        target: &str,
+    ) -> Option<&'static str> {
+        if !has_index_by(list_node) {
+            return Some("int");
+        }
+        let field = self.index_by_field(list_node)?;
+        match columns?.column_type(target, &field)?.as_str() {
+            "integer" | "smallint" => Some("int"),
+            "string" | "ascii_string" | "guid" | "text" => Some("string"),
+            _ => None,
+        }
+    }
 }
