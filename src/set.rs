@@ -1,7 +1,7 @@
 //! Named groups of rules, mirroring reco's sets. Rules run in the order listed.
 
 use crate::rector::Rule;
-use crate::registry::{ProjectData, dead_code_rules, doctrine_rules, phpunit_rules, return_type_rules};
+use crate::registry::{ProjectData, dead_code_rules, doctrine_rules, pest_rules, phpunit_rules, return_type_rules};
 
 /// Stricter assertions, attributes over annotations.
 const PHPUNIT: &[&str] = &[
@@ -297,6 +297,15 @@ const DOCTRINE_UPGRADE: &[&str] = &[
     "doctrine-use-result-cache-to-enable-result-cache",
 ];
 
+/// Migrations of Pest tests to the API of a newer Pest version.
+const PEST_UPGRADE: &[&str] = &[
+    "pest-tap-to-defer",
+    "pest-expect-object-to-have-method-to-class",
+    "pest-theme-to-printer",
+    "pest-uses-compact-to-printer-compact",
+    "pest-remove-covers-nothing",
+];
+
 pub const SETS: &[(&str, &[&str])] = &[
     ("phpunit", PHPUNIT),
     ("phpunit-upgrade", PHPUNIT_UPGRADE),
@@ -305,6 +314,7 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("dead-code", DEAD_CODE),
     ("doctrine", DOCTRINE),
     ("doctrine-upgrade", DOCTRINE_UPGRADE),
+    ("pest-upgrade", PEST_UPGRADE),
 ];
 
 /// The rules of the named sets in set order, then the single rules in the given order, each rule once.
@@ -314,6 +324,7 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
         .chain(return_type_rules(data))
         .chain(dead_code_rules(data))
         .chain(doctrine_rules(data))
+        .chain(pest_rules(data))
         .map(Some)
         .collect();
     let mut rules = Vec::new();
@@ -357,6 +368,7 @@ mod tests {
             .chain(return_type_rules(&data))
             .chain(dead_code_rules(&data))
             .chain(doctrine_rules(&data))
+            .chain(pest_rules(&data))
             .collect();
         let registered: Vec<&str> = all.iter().map(|rule| rule.name()).collect();
         for (set_name, rule_names) in SETS {
