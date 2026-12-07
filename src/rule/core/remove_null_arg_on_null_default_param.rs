@@ -150,7 +150,7 @@ impl Rule for RemoveNullArgOnNullDefaultParam {
                     return;
                 };
                 let drop = if self.named {
-                    trim_named_null_arguments(arguments, target)
+                    trim_named_null_arguments(call, arguments, target)
                 } else {
                     trim_null_arguments(call, arguments, target)
                 };
@@ -522,7 +522,7 @@ fn trim_null_arguments(call: &Node<'_>, arguments: &[Node<'_>], target: &Callee)
 
 /// The indexes of each `name: null` argument whose parameter defaults to
 /// null; the arguments left still bind by position or by name.
-fn trim_named_null_arguments(arguments: &[Node<'_>], target: &Callee) -> Option<Vec<usize>> {
+fn trim_named_null_arguments(call: &Node<'_>, arguments: &[Node<'_>], target: &Callee) -> Option<Vec<usize>> {
     let mut drop = Vec::new();
     for (index, node) in arguments.iter().enumerate() {
         let Node::Argument(argument) = node else {
@@ -534,7 +534,10 @@ fn trim_named_null_arguments(arguments: &[Node<'_>], target: &Callee) -> Option<
         let Some(name) = identifier_name(argument.name.as_ref()) else {
             continue;
         };
-        if !argument.expr.as_ref().is_some_and(is_null) || !comment_text(node).is_empty() {
+        if !argument.expr.as_ref().is_some_and(is_null)
+            || !comment_text(node).is_empty()
+            || has_comment_after_argument(call, arguments, index)
+        {
             continue;
         }
         if target
@@ -847,6 +850,24 @@ function run($id = null)
 }
 
 run(null);";
+        check_named(source, source);
+    }
+
+    #[test]
+    fn named_keeps_a_named_null_argument_followed_by_a_comment() {
+        let source = "<?php
+function run($id = null, $other = null)
+{
+}
+
+run(
+    id: null, // no id yet
+    other: 5,
+);
+run(
+    other: 5,
+    id: null, // no id yet
+);";
         check_named(source, source);
     }
 
