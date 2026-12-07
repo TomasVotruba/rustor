@@ -837,6 +837,14 @@ fn collect_assigned<'t, 'a>(
             });
             return;
         }
+        // a parameter of the same name shadows the variable in the whole arrow function
+        Node::ExprArrowFunction(arrow)
+            if arrow.params.iter().flatten().any(
+                |parameter| matches!(parameter, Node::Parameter(declared) if variable_name_of(declared.var.as_ref()) == name),
+            ) =>
+        {
+            return;
+        }
         Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some(name) => match parent {
             Some(Node::ExprAssign(assign)) if holds(&assign.var, node) => values.extend(assign.expr.as_ref()),
             Some(Node::ExprAssignCoalesce(assign)) if with_coalesce && holds(&assign.var, node) => {
