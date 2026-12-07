@@ -11,6 +11,7 @@ mod assert_methods;
 mod assign_count;
 mod by_value;
 mod call;
+mod codeception;
 mod data_provider;
 mod data_provider_collector;
 mod doc_attribute;
@@ -35,6 +36,7 @@ pub use call::{
     CallParts, call_arguments, call_name, call_of, call_positional_arguments, new_static_assert_call, new_this_call,
     rename_call, reprint_arguments, rewrite_call, rewrite_call_in_place, wrap_arguments,
 };
+pub use codeception::{CODECEPTION_ATTRIBUTES_NAMESPACE, runs_codeception};
 pub use data_provider::{data_provider_methods, data_provider_names};
 pub use data_provider_collector::DataProviderCollector;
 pub use doc_attribute::{

@@ -137,7 +137,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(covers_annotation_to_attribute::CoversAnnotationToAttribute::with_collector(None, Arc::clone(&data.signatures))),
         Box::new(create_stub_in_coalesce_arg::CreateStubInCoalesceArg::with_signatures(Arc::clone(&data.signatures))),
         Box::new(create_stub_over_create_mock_arg::CreateStubOverCreateMockArg::with_collector(Arc::clone(&data.signatures))),
-        Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: None }),
+        Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: None, codeception: false }),
         Box::new(data_provider_array_items_newlined::DataProviderArrayItemsNewlined),
         Box::new(declare_strict_types_tests::DeclareStrictTypesTests { php_version: None }),
         Box::new(decorate_will_return_map_with_expects_mock::DecorateWillReturnMapWithExpectsMock),
