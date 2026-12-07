@@ -482,6 +482,11 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::cookie_constructor_defaults::CookieConstructorDefaults::with_registry(registry())),
         Box::new(symfony::cookie_same_site_constant::CookieSameSiteConstant::with_registry(registry())),
         Box::new(symfony::definition_alias_set_private_to_set_public::DefinitionAliasSetPrivateToSetPublic::with_registry(registry())),
+        Box::new(symfony::from_service_public_to_defaults_public::FromServicePublicToDefaultsPublic),
+        Box::new(symfony::get_by_symfony_string_to_constructor_injection::GetBySymfonyStringToConstructorInjection::with_version(registry(), None)),
+        Box::new(symfony::get_helper_controller_to_service::GetHelperControllerToService::with_version(None)),
+        // rustor reads no container dump yet, so only `SomeService::class` lookups resolve
+        Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(None, Some(registry()), None)),
         Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType),
         Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType),
         Box::new(symfony::narrow_rate_limiter_factory_autowiring_type::NarrowRateLimiterFactoryAutowiringType),
