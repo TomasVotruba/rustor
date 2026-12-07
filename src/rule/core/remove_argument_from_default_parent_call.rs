@@ -14,7 +14,7 @@ use crate::classsignature::{Collector, literal_of};
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use crate::rule::internal::nodewalk::{comment_text, inspect_mut};
-use crate::rule::internal::paramremove::remove_items;
+use crate::rule::internal::paramremove::{has_comment_after, remove_items};
 
 /// Removes parent call arguments equal to the parent default.
 pub struct RemoveArgumentFromDefaultParentCall {
@@ -102,7 +102,15 @@ impl RemoveArgumentFromDefaultParentCall {
         }
         let mut drop = Vec::new();
         for (index, argument) in arguments.iter().enumerate().rev() {
-            if index >= parent_method.params.len() || !comment_text(argument).is_empty() {
+            if index >= parent_method.params.len()
+                || !comment_text(argument).is_empty()
+                || has_comment_after(
+                    arguments,
+                    call.separator_tkns.as_deref(),
+                    call.close_parenthesis_tkn,
+                    index,
+                )
+            {
                 break;
             }
             let Node::Argument(argument) = argument else {
@@ -228,6 +236,12 @@ class SomeParent
     #[test]
     fn keeps_calls_to_an_unknown_parent() {
         let source = "<?php\nclass Child extends \\Vendor\\Unknown\n{\n    public function __construct()\n    {\n        parent::__construct([]);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_an_argument_followed_by_a_comment() {
+        let source = "<?php\nclass Child extends SomeParent\n{\n    public function __construct()\n    {\n        parent::__construct(\n            [1],\n            0, // no count yet\n        );\n    }\n}";
         check(source, source);
     }
 }

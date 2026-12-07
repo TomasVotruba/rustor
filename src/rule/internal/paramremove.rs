@@ -10,7 +10,7 @@ use super::blankline;
 use super::docblock;
 use super::doctrine::last_name_part;
 use super::nodeutil::identifier_name;
-use super::nodewalk::{comment_text, inspect, leading_token, set_leading_trivia};
+use super::nodewalk::{comment_text, inspect, leading_token, set_leading_trivia, token_comments};
 use super::tokens::{self, whitespace_only};
 
 /// Drops the items at the given indexes. A dropped first item hands its
@@ -60,6 +60,22 @@ pub fn remove_items<'a>(
             *close = tokens::with_trivia(arena, close, None);
         }
     }
+}
+
+/// Whether a comment follows the item at the index, before the next item or
+/// the closing token.
+pub fn has_comment_after(
+    items: &[Node<'_>],
+    separators: Option<&[&Token<'_>]>,
+    close: Option<&Token<'_>>,
+    index: usize,
+) -> bool {
+    let separator = separators.and_then(|separators| separators.get(index)).copied();
+    let next = match items.get(index + 1) {
+        Some(item) => leading_token(item),
+        None => close,
+    };
+    !token_comments(separator).is_empty() || !token_comments(next).is_empty()
 }
 
 /// Whether the `@param` tags of the named parameters (each with its leading
