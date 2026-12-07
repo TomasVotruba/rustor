@@ -43,7 +43,7 @@ to stderr: changed files, per-rule counts and files that do not parse.
 Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations), `phpunit-upgrade` (migrations to
 newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other), `dead-code`, `return-type`,
 `symfony`, `symfony-upgrade`, `doctrine`, `doctrine-upgrade`, `pest-upgrade` and the opt-in `downgrade-php86` down to
-`downgrade-php73`. Repeat `--set` or `--rule` to combine them. There is no config file yet and the PHP version is not
+`downgrade-php72`. Repeat `--set` or `--rule` to combine them. There is no config file yet and the PHP version is not
 restricted.
 
 `dead-doc` removes docblock tags the native types already say: `remove-redundant-tags` (`@param` and `@return`) and
@@ -70,18 +70,18 @@ Every rule refuses to guess, exactly like reco:
 Rector parity
 -------------
 
-Rustor ports 697 of reco's 878 rules (79%), see [PARITY.md](PARITY.md) for the rules and sets still to port. Counted
-against Rector, the ported rules cover 660 of the 842 non-deprecated Rector rules (78%):
+Rustor ports 875 of reco's 878 rules (99%), see [PARITY.md](PARITY.md) for the rules and sets still to port. Counted
+against Rector, the ported rules cover 839 of the 842 non-deprecated Rector rules (99%):
 
 | Rector package | Ported | Rules |
 |---|---:|---:|
-| core | 405 (100%) | 405 |
-| symfony | 35 (24%) | 144 |
+| core | 404 (99%) | 405 |
+| symfony | 143 (99%) | 144 |
 | doctrine | 83 (100%) | 83 |
 | phpunit | 108 (100%) | 108 |
-| downgrade-php | 24 (25%) | 97 |
+| downgrade-php | 96 (99%) | 97 |
 | pest | 5 (100%) | 5 |
-| **total** | **660 (78%)** | **842** |
+| **total** | **839 (99%)** | **842** |
 
 Rules counts only non-deprecated Rector rules, as reco counts them. The symfony, doctrine, phpunit, downgrade-php and
 pest counts are the rule sets bundled with Rector dev-main.
