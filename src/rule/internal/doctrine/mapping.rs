@@ -15,6 +15,8 @@ use crate::rule::internal::phpstring::decode;
 use super::column_collector::ColumnCollector;
 
 pub const COLUMN_CLASS: &str = "Doctrine\\ORM\\Mapping\\Column";
+pub const MANY_TO_ONE_CLASS: &str = "Doctrine\\ORM\\Mapping\\ManyToOne";
+pub const ONE_TO_ONE_CLASS: &str = "Doctrine\\ORM\\Mapping\\OneToOne";
 
 /// Map a property as a to-many association.
 pub const TO_MANY_CLASSES: [&str; 4] = [
@@ -406,4 +408,23 @@ impl Mapping {
             _ => None,
         }
     }
+}
+
+/// Whether a property's Column mapping admits null, as Rector reads it: the `nullable` of a `#[Column]`
+/// attribute, else of a `@Column` annotation; a column mapped without saying so counts as nullable.
+pub fn is_nullable_column(list_node: &Node<'_>, imports: &Imports) -> bool {
+    let Node::StmtPropertyList(list) = list_node else {
+        return true;
+    };
+    if let Some(argument) = named_argument(attribute(list.attr_groups.as_deref(), &[COLUMN_CLASS]), "nullable") {
+        return argument
+            .expr
+            .as_ref()
+            .is_some_and(|expr| crate::rule::internal::funccall::is_constant(expr, "true"));
+    }
+    let Some(annotation) = doc_annotation(list_node, imports, &[COLUMN_CLASS]) else {
+        return true;
+    };
+    annotation_value(&annotation, "nullable")
+        .is_none_or(|value| value.kind == Kind::Bool && value.text.eq_ignore_ascii_case("true"))
 }

@@ -804,6 +804,11 @@ pub fn assigned_values<'t, 'a>(body: &'t Node<'a>, name: &str) -> (Vec<&'t Node<
     Body::Node(body).assigned_values(name)
 }
 
+/// Like [`assigned_values`], over a function's statement list.
+pub fn assigned_values_in<'t, 'a>(statements: &'t [Node<'a>], name: &str) -> (Vec<&'t Node<'a>>, bool) {
+    Body::Statements(statements).assigned_values(name)
+}
+
 /// Nested functions, closures and classes are their own scopes and are skipped,
 /// except that a closure importing the variable by reference writes it.
 fn collect_assigned<'t, 'a>(

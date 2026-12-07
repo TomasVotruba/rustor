@@ -128,6 +128,28 @@ impl DocType {
         self.kind == DocTypeKind::Identifier && self.name == name
     }
 
+    /// The type as PHPStan prints it back after reading it: every class name fully qualified with a leading
+    /// separator. Lowercase names are taken as builtin types and kept. None when a class name does not resolve.
+    pub fn fully_qualify(&self, imports: &crate::rule::internal::docclass::Imports) -> Option<DocType> {
+        let mut name = self.name.clone();
+        if matches!(self.kind, DocTypeKind::Identifier | DocTypeKind::Generic)
+            && (name.starts_with('\\') || name.starts_with(|first: char| first.is_ascii_uppercase()))
+        {
+            name = format!("\\{}", imports.resolve(&self.name)?);
+        }
+        let types = self
+            .types
+            .iter()
+            .map(|member| member.fully_qualify(imports))
+            .collect::<Option<Vec<_>>>()?;
+        Some(DocType {
+            kind: self.kind,
+            name,
+            types,
+            raw: String::new(),
+        })
+    }
+
     fn is_pristine(&self) -> bool {
         !self.raw.is_empty() && self.types.iter().all(DocType::is_pristine)
     }
@@ -358,6 +380,18 @@ pub fn rewrite_doc_tags<'a>(
     let Some((doc_index, comment)) = docblock::doc_comment(Some(carrier)) else {
         return false;
     };
+    let Some(new_comment) = rewrite_doc_comment(comment, rewrite) else {
+        return false;
+    };
+    let mut trivia = carrier.free_floating.unwrap_or_default().to_vec();
+    trivia[doc_index] = *tokens::with_value(arena, &trivia[doc_index], &new_comment);
+    *carrier = tokens::with_trivia(arena, carrier, Some(arena.alloc_slice_copy(&trivia)));
+    true
+}
+
+/// [`rewrite_doc_tags`] over the text of a doc comment, giving the comment with the changed types written back; none
+/// when nothing changed.
+pub fn rewrite_doc_comment(comment: &str, rewrite: &mut dyn FnMut(&mut DocTag) -> bool) -> Option<String> {
     let mut lines: Vec<String> = comment.split('\n').map(str::to_string).collect();
     let mut seen = HashSet::new();
     let mut changed = false;
@@ -391,12 +425,7 @@ pub fn rewrite_doc_tags<'a>(
             changed = true;
         }
     }
-    if changed {
-        let mut trivia = carrier.free_floating.unwrap_or_default().to_vec();
-        trivia[doc_index] = *tokens::with_value(arena, &trivia[doc_index], &lines.join("\n"));
-        *carrier = tokens::with_trivia(arena, carrier, Some(arena.alloc_slice_copy(&trivia)));
-    }
-    changed
+    changed.then(|| lines.join("\n"))
 }
 
 fn replace_type_text(line: &str, tag_name: &str, old_type: &str, new_type: &str) -> Option<String> {

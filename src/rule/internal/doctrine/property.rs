@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use php_parser::ast::{Node, StmtClass, StmtPropertyList};
+use php_parser::ast::{Arena, IntoNode, Node, StmtClass, StmtPropertyList};
 
 use super::type_node::is_name;
 use super::{ARRAY_COLLECTION_CLASS, COLLECTION_CLASS};
@@ -193,4 +193,134 @@ pub fn set_collection_type<'a>(arena: &'a php_parser::ast::Arena, list: &mut Stm
 
 fn is_new_collection(expr: &Node<'_>) -> bool {
     matches!(expr, Node::ExprNew(new) if is_name(new.class.as_ref(), ARRAY_COLLECTION_CLASS))
+}
+
+/// One untyped property a mapping rule may add a native type to.
+pub struct TypeableProperty<'t, 'a> {
+    /// The property list statement.
+    pub list_node: &'t Node<'a>,
+    pub property: &'t php_parser::ast::StmtProperty<'a>,
+}
+
+impl TypeableProperty<'_, '_> {
+    /// Whether the property defaults to null.
+    pub fn has_null_default(&self) -> bool {
+        self.property
+            .expr
+            .as_ref()
+            .is_some_and(|expr| crate::rule::internal::funccall::is_constant(expr, "null"))
+    }
+}
+
+/// The class's properties a native type can be added to without breaking the hierarchy: a lone untyped,
+/// non-static property, private or in a concrete class nothing extends, that no ancestor or used trait declares
+/// as well.
+pub fn typeable_properties<'t, 'a>(
+    class: &'t StmtClass<'a>,
+    registry: &crate::classresolver::Registry,
+) -> std::vec::Vec<TypeableProperty<'t, 'a>> {
+    use crate::rule::internal::propertyinit::has_modifier;
+    let class_name = php_parser::visitor::nsresolver::attributes_resolved_name(&class.attributes);
+    let mut parent_name = String::new();
+    if let Some(extends) = class.extends.as_ref() {
+        let Some(resolved) = php_parser::visitor::nsresolver::resolved_name(extends) else {
+            return std::vec::Vec::new();
+        };
+        parent_name = resolved.strip_prefix('\\').unwrap_or(resolved).to_string();
+    }
+    if let Some(class_name) = class_name
+        && (registry.uses_unresolved_trait(class_name)
+            || (!parent_name.is_empty() && registry.uses_unresolved_trait(&parent_name)))
+    {
+        return std::vec::Vec::new();
+    }
+    let unextended = crate::rule::internal::propertyinit::is_unextended_concrete(class, Some(registry));
+    let mut properties = std::vec::Vec::new();
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtPropertyList(list) = statement else {
+            continue;
+        };
+        let Some([Node::StmtProperty(property)]) = list.props.as_deref() else {
+            continue;
+        };
+        if list.r#type.is_some() || list.hooks.is_some() {
+            continue;
+        }
+        let modifiers = list.modifiers.as_deref();
+        if has_modifier(modifiers, "static")
+            || has_modifier(modifiers, "readonly")
+            || (!unextended && !has_modifier(modifiers, "private"))
+        {
+            continue;
+        }
+        let Some(name) = variable_name(property.var.as_ref()).filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        if class_name.is_some_and(|class_name| registry.trait_declares_property(class_name, name)) {
+            continue;
+        }
+        if !parent_name.is_empty() {
+            let (found, resolvable) = registry.inherits_visible_property(&parent_name, name);
+            if found || !resolvable || registry.trait_declares_property(&parent_name, name) {
+                continue;
+            }
+        }
+        properties.push(TypeableProperty {
+            list_node: statement,
+            property,
+        });
+    }
+    properties
+}
+
+/// Declares type_text on the one property a list declares, moving the variable's leading space ahead of the new
+/// type, and defaults a property without a default to null when null_default is set.
+pub fn add_property_type<'a>(arena: &'a Arena, list: &mut StmtPropertyList<'a>, type_text: &str, null_default: bool) {
+    let Some(Node::StmtProperty(property)) = list.props.as_mut().and_then(|props| props.first_mut()) else {
+        return;
+    };
+    let Some(Node::ExprVariable(variable)) = property.var.as_mut() else {
+        return;
+    };
+    let Some(Node::Identifier(identifier)) = variable.name.as_mut() else {
+        return;
+    };
+    let Some(identifier_token) = identifier.identifier_tkn else {
+        return;
+    };
+    let type_token = crate::rule::internal::tokens::with_trivia(
+        arena,
+        crate::rule::internal::tokens::token(arena, php_parser::token::TokenId::T_STRING, type_text),
+        identifier_token.free_floating,
+    );
+    identifier.identifier_tkn = Some(crate::rule::internal::tokens::with_trivia(
+        arena,
+        identifier_token,
+        crate::rule::internal::tokens::whitespace(arena, " "),
+    ));
+    list.r#type = Some(
+        php_parser::ast::Identifier {
+            identifier_tkn: Some(type_token),
+            value: type_token.value,
+            ..Default::default()
+        }
+        .node(arena),
+    );
+    if !null_default || property.expr.is_some() {
+        return;
+    }
+    let Some(mut null) = crate::rule::internal::snippet::parse_expression(arena, "null") else {
+        return;
+    };
+    crate::rule::internal::nodewalk::set_leading_trivia(
+        arena,
+        &mut null,
+        crate::rule::internal::tokens::whitespace(arena, " "),
+    );
+    property.equal_tkn = Some(crate::rule::internal::tokens::with_trivia(
+        arena,
+        crate::rule::internal::tokens::char_token(arena, b'='),
+        crate::rule::internal::tokens::whitespace(arena, " "),
+    ));
+    property.expr = Some(null);
 }
