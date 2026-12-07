@@ -6,51 +6,16 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 |---|---:|---:|---:|---:|
 | core | 356 | 356 | 0 | 100 |
 | types | 84 | 84 | 0 | 100 |
-| phpunit | 109 | 108 | 1 | 99 |
-| symfony | 144 | 0 | 144 | 0 |
-| doctrine | 83 | 0 | 83 | 0 |
-| downgrade | 97 | 0 | 97 | 0 |
-| pest | 5 | 0 | 5 | 0 |
-| **all** | 878 | 548 | 330 | 62 |
+| phpunit | 109 | 109 | 0 | 100 |
+| symfony | 144 | 36 | 108 | 25 |
+| doctrine | 83 | 83 | 0 | 100 |
+| downgrade | 97 | 24 | 73 | 24 |
+| pest | 5 | 5 | 0 | 100 |
+| **all** | 878 | 697 | 181 | 79 |
 
-## Todo: phpunit (1)
+## Todo: symfony (108)
 
-- entity-document-create-mock-to-direct-new
-
-## Todo: symfony (144)
-
-- add-admin-recipients-provider-interface
-- add-default-protocol-to-url-type
-- add-format-argument-to-ulid-is-valid
-- add-get-supported-types-to-normalizer
-- add-require-tld-to-url-constraint
-- add-violation-to-build-violation
-- add-vote-argument-to-vote-on-attribute
-- application-add-to-add-command
-- argument-value-resolver-to-value-resolver
-- assert-same-response-code-with-debug-contents
-- authorization-checker-to-access-decision-manager-in-voter
-- binary-file-response-create-to-new-instance
-- cacheable-supports-method-to-get-supported-types
-- change-collection-type-option-name-from-type-to-entry-type
 - change-string-collection-option-to-constant
-- choice-list-to-choices-named-argument
-- command-configure-to-attribute
-- command-constant-return-code
-- command-default-name-to-as-command-attribute
-- command-get-by-type-to-constructor-injection
-- command-help-to-attribute
-- command-property-to-attribute
-- command-set-code-closure-types
-- console-exception-to-error-event-constant
-- constraint-options-to-named-arguments
-- constraint-validator-validate-to-validate-in-context
-- container-get-name-to-type-in-tests
-- container-interface-service-to-service-container
-- controller-get-by-type-to-constructor-injection
-- cookie-constructor-defaults
-- cookie-same-site-constant
-- definition-alias-set-private-to-set-public
 - email-mode-to-constant
 - empty-base-path-to-root
 - enable-validation-attributes
@@ -139,11 +104,6 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 - split-and-security-attribute-to-is-granted
 - string-cast-debug-response
 - string-form-type-to-class
-- symfony-authorization-checker-is-granted-extractor
-- symfony-console-execute-return-int
-- symfony-constraint-url-option
-- symfony-container-builder-compile-env-argument
-- symfony-convert-render-template-short-notation-to-bundle-syntax
 - symfony-event-dispatcher-parent-construct
 - symfony-form-is-valid
 - symfony-get-currency-bundle-method-calls-to-intl
@@ -164,120 +124,10 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 - validator-builder-enable-annotation-mapping
 - yaml-flags-to-constant
 
-## Todo: doctrine (83)
+## Todo: downgrade (73)
 
-- doctrine-add-annotation-to-repository
-- doctrine-add-dependent-fixture-interface
-- doctrine-add-get-reference-type
-- doctrine-aggregation-builder-execute-to-get-aggregation
-- doctrine-arbitrary-join-with-to-on
-- doctrine-array-dim-fetch-assign-to-add-collection-call
-- doctrine-array-map-on-collection-to-array
-- doctrine-array-merge-on-collection-to-array
-- doctrine-array-offset-set-to-set-collection-call
-- doctrine-assert-null-on-collection-to-assert-empty
-- doctrine-assert-same-count-on-collection-to-assert-count
-- doctrine-cast-expr-to-string
-- doctrine-collection-docblock-generic-type
-- doctrine-collection-getter-native-type
-- doctrine-collection-param-type-setter-to-collection-property
-- doctrine-collection-setter-param-native-type
-- doctrine-column-default-string-to-default-expression
-- doctrine-column-type-instance-to-type-name
-- doctrine-column-type-to-types-constant
-- doctrine-complete-param-docblock-from-setter-to-collection
-- doctrine-complete-property-docblock-from-to-many
-- doctrine-complete-return-docblock-from-to-many
-- doctrine-composite-expression-add-multiple-to-with
-- doctrine-correct-default-types-on-entity-property
-- doctrine-criteria-first-result-null-to-zero
-- doctrine-criteria-order-to-sort-direction
-- doctrine-criteria-ordering-constants-deprecation
-- doctrine-current-on-collection-to-array
-- doctrine-date-interval-int-to-numeric-string
-- doctrine-default-collection-key
-- doctrine-empty-on-collection-to-is-empty-call
-- doctrine-entity-manager-create-to-constructor
-- doctrine-event-subscriber-interface-to-attribute
-- doctrine-execute-query-params-to-bind-value
-- doctrine-extract-array-arg-on-query-builder-select
-- doctrine-get-listeners-to-get-all-listeners
-- doctrine-id-generator-parent-to-interface
-- doctrine-in-array-on-collection-to-contains-call
-- doctrine-initialize-collection-in-constructor
-- doctrine-iterate-to-to-iterable
-- doctrine-mapping-array-access-to-property-fetch
-- doctrine-mapping-type-deprecated-name
-- doctrine-migrate-query-builder-reset-query-part
-- doctrine-narrow-array-collection-to-collection
-- doctrine-narrow-param-union-to-collection
-- doctrine-narrow-property-union-to-collection
-- doctrine-narrow-return-union-to-collection
-- doctrine-one-to-one-and-index-positional-args-to-named-args
-- doctrine-order-by-attribute-sort-direction
-- doctrine-pdo-param-type-to-parameter-type
-- doctrine-platform-get-name-to-instanceof
-- doctrine-query-builder-execute-to-execute-query-or-statement
-- doctrine-query-builder-sort-direction
-- doctrine-remove-assert-not-null-on-collection
-- doctrine-remove-coalesce-assign-on-collection
-- doctrine-remove-collection-per-class-inheritance-type
-- doctrine-remove-if-collection-identical-to-null
-- doctrine-remove-if-instanceof-collection
-- doctrine-remove-is-array-on-collection
-- doctrine-remove-new-array-collection-outside-constructor
-- doctrine-remove-new-array-collection-wrap
-- doctrine-remove-no-op-configuration-method-call
-- doctrine-remove-null-from-instantiated-array-collection-property
-- doctrine-remove-null-from-nullable-collection-type
-- doctrine-remove-null-lock-mode-from-repository-find
-- doctrine-remove-nullable-from-primary-key-join-column
-- doctrine-remove-nullsafe-on-collection
-- doctrine-remove-proxy-configuration-method-call
-- doctrine-remove-useless-is-empty-assign
-- doctrine-replace-fetch-all-method-call
-- doctrine-replace-lifecycle-event-args
-- doctrine-return-array-to-new-array-collection
-- doctrine-return-collection-docblock
-- doctrine-set-array-to-new-collection
-- doctrine-set-parameters-array-to-collection
-- doctrine-split-delete-update-alias-arg
-- doctrine-statement-execute-to-execute-query-or-execute-statement
-- doctrine-transactional-to-wrap-in-transaction
-- doctrine-typed-expression-to-expression-with-return-type
-- doctrine-typed-property-from-column-type
-- doctrine-typed-property-from-to-many-relation-type
-- doctrine-typed-property-from-to-one-relation-type
-- doctrine-use-result-cache-to-enable-result-cache
-
-## Todo: downgrade (97)
-
-- add-return-type-will-change-attribute
-- arrow-function-to-anonymous-function
-- downgrade-abstract-private-method-in-trait
-- downgrade-arbitrary-expressions-support
-- downgrade-array-all
-- downgrade-array-any
-- downgrade-array-filter-nullable-callback
-- downgrade-array-find
-- downgrade-array-find-key
-- downgrade-array-first-last
-- downgrade-array-is-list
-- downgrade-array-key-first-last
-- downgrade-array-merge-call-without-arguments
-- downgrade-array-spread
-- downgrade-arrow-function-never-return-type
-- downgrade-attribute-to-annotation
-- downgrade-clamp
-- downgrade-class-on-object-to-get-class
-- downgrade-contravariant-argument-type
-- downgrade-covariant-return-type
-- downgrade-deprecated-attribute
 - downgrade-dereferenceable-operation
-- downgrade-dom-node-child-nodes-foreach
-- downgrade-dynamic-class-const-fetch
 - downgrade-enum-to-constant-list-class
-- downgrade-exit-named-argument
 - downgrade-final-property
 - downgrade-final-property-promotion
 - downgrade-finalize-public-class-constant
@@ -350,10 +200,9 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 - downgrade-void-cast
 - set-cookie-options-array-to-arguments
 
-## Todo: pest (5)
+## Sets
 
-- pest-expect-object-to-have-method-to-class
-- pest-remove-covers-nothing
-- pest-tap-to-defer
-- pest-theme-to-printer
-- pest-uses-compact-to-printer-compact
+19 of reco's 29 sets exist in rustor. Rules of a missing set still run with `--rule`.
+The `rector-<set>` mirrors of Rector's own sets are not ported either.
+
+Missing: `carbon`, `code-quality`, `coding-style`, `downgrade-php72`, `early-return`, `enum-migration`, `php`, `psr-12`, `solid`, `types`.
