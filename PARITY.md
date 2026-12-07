@@ -4,18 +4,14 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 
 | Set | reco | ported | todo | % |
 |---|---:|---:|---:|---:|
-| core | 356 | 356 | 0 | 100 |
-| types | 84 | 83 | 1 | 98 |
+| core | 355 | 355 | 0 | 100 |
+| types | 83 | 83 | 0 | 100 |
 | phpunit | 109 | 109 | 0 | 100 |
 | symfony | 144 | 144 | 0 | 100 |
 | doctrine | 83 | 83 | 0 | 100 |
 | downgrade | 97 | 97 | 0 | 100 |
 | pest | 5 | 5 | 0 | 100 |
-| **all** | 878 | 877 | 1 | 99 |
-
-## Todo: types (1)
-
-- add-mock-object-property-type
+| **all** | 876 | 876 | 0 | 100 |
 
 ## Sets
 
