@@ -565,6 +565,7 @@ const SYMFONY: &[&str] = &[
     "service-tags-to-defaults-autoconfigure",
     "service-args-to-service-named-arg",
     "service-set-string-name-to-class-name",
+    "service-setters-to-setters-autodiscovery",
     "url-generator-reference-type",
     "command-get-by-type-to-constructor-injection",
     "controller-get-by-type-to-constructor-injection",

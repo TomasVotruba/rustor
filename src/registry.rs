@@ -1,5 +1,6 @@
 //! Every rule a set can name, built with the project-wide data some rules need.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use php_parser::ast::Node;
@@ -39,9 +40,9 @@ pub struct ProjectCollector {
 }
 
 impl ProjectCollector {
-    /// Records one file, names resolved.
-    pub fn collect(&mut self, root: &Node<'_>) {
-        self.signatures.collect(root);
+    /// Records the file at path, names resolved.
+    pub fn collect(&mut self, path: &Path, root: &Node<'_>) {
+        self.signatures.collect_file(path, root);
         self.parents.collect(root);
         self.constants.collect(root);
         self.providers.collect(root);
@@ -539,6 +540,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::service_args_to_service_named_arg::ServiceArgsToServiceNamedArg::with_collector(signatures())),
         // rustor reads no container dump yet, so the rule has no service map and changes nothing
         Box::new(symfony::service_set_string_name_to_class_name::ServiceSetStringNameToClassName::new(None)),
+        Box::new(symfony::service_setters_to_setters_autodiscovery::ServiceSettersToSettersAutodiscovery::with_collector(signatures())),
         Box::new(symfony::service_tags_to_defaults_autoconfigure::ServiceTagsToDefaultsAutoconfigure),
         Box::new(symfony::signalable_command_interface_return_type::SignalableCommandInterfaceReturnType),
         Box::new(symfony::single_condition_security_attribute_to_is_granted::SingleConditionSecurityAttributeToIsGranted),
