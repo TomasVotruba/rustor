@@ -67,6 +67,32 @@ Every rule refuses to guess, exactly like reco:
 - **Respects your PHP version.** A rule that needs PHP 8.0 attributes does nothing on an older target.
 - **Preserves formatting.** Nodes are rewritten in place. Comments, whitespace and indentation survive.
 
+Speed
+-----
+
+[laravel/framework](https://github.com/laravel/framework) `src/` (1761 files, commit `344efc0`), type declarations,
+dead code and PHP upgrades, dry run, median of 3 runs on a 24-thread AMD Ryzen AI 9 HX 370:
+
+| Tool | Time | Peak memory | Files changed |
+|---|---:|---:|---:|
+| Rector 2.9.3 | 23.2 s | 389 MB per process | 1082 |
+| reco (`4feeef77f`) | 7.4 s | 3.99 GB | 844 |
+| **rustor** | **2.1 s** | **111 MB** | 894 |
+
+Rustor is ~11x faster than Rector and ~3.5x faster than reco. Rector runs parallel worker processes, and its memory is
+the largest one of them, not their sum. Rector runs its own `typeDeclarations`, `deadCode` and PHP 8.3 sets, which hold
+different rules than reco's, so its file count is not comparable. Rustor and reco run the same 282 rules, the
+difference in changed files is yet to be closed.
+
+```bash
+# rector.php: ->withPhpSets()->withPreparedSets(deadCode: true, typeDeclarations: true)
+vendor/bin/rector process --dry-run --clear-cache
+
+reco run --dry-run --set types,dead-code,php src
+
+rustor run --dry-run --set types --set dead-code --set php src
+```
+
 Rector parity
 -------------
 
