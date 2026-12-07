@@ -10,12 +10,8 @@ env:
 
 jobs:
   build-and-test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-
-    runs-on: ${{ matrix.os }}
+    # rustor runs only locally on Linux
+    runs-on: ubuntu-latest
 
     permissions:
       contents: read
@@ -49,7 +45,6 @@ jobs:
         run: cargo check --all-targets --locked
 
       - name: cargo fmt
-        if: matrix.os == 'ubuntu-latest'
         working-directory: rustor
         run: cargo fmt --all -- --check
 

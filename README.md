@@ -22,6 +22,8 @@ It is written in Rust on top of its own PHP parser. No PHP runtime, no Composer 
 Usage
 -----
 
+Rustor is built and run only locally, on Linux. The release build keeps Cargo defaults, no LTO, so it compiles fast.
+
 ```bash
 cargo build --release
 
