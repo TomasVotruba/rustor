@@ -36,10 +36,22 @@ impl TestClasses {
         }
     }
 
+    /// Like [`TestClasses::new`], with the project-wide class hierarchy answering.
+    pub fn with_class_registry(root: &Node<'_>, class_registry: Option<&crate::classresolver::Registry>) -> Self {
+        match class_registry {
+            Some(registry) => Self::collect(root, &|class_fqn| registry.is_subtype_of(class_fqn, TEST_CASE_CLASS)),
+            None => Self::new(root, None),
+        }
+    }
+
     fn with_registry(root: &Node<'_>, registry: &Registry<'_, '_>) -> Self {
+        Self::collect(root, &|class_fqn| registry.is_subtype_of(class_fqn, TEST_CASE_CLASS))
+    }
+
+    fn collect(root: &Node<'_>, is_test_case_subclass: &dyn Fn(&str) -> bool) -> Self {
         let mut test_case_subclasses = HashSet::new();
         let mut check = |class_fqn: &str| {
-            if registry.is_subtype_of(class_fqn, TEST_CASE_CLASS) {
+            if is_test_case_subclass(class_fqn) {
                 test_case_subclasses.insert(class_fqn.to_string());
             }
         };

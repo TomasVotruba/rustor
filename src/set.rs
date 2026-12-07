@@ -1,7 +1,7 @@
 //! Named groups of rules, mirroring reco's sets. Rules run in the order listed.
 
 use crate::rector::Rule;
-use crate::registry::{ProjectData, dead_code_rules, phpunit_rules, return_type_rules};
+use crate::registry::{ProjectData, dead_code_rules, doctrine_rules, phpunit_rules, return_type_rules};
 
 /// Stricter assertions, attributes over annotations.
 const PHPUNIT: &[&str] = &[
@@ -205,12 +205,43 @@ const DEAD_CODE: &[&str] = &[
     "remove-refactor-duplicated-node-instance-check",
 ];
 
+/// Doctrine code improvements: typed collections, attribute mapping.
+const DOCTRINE: &[&str] = &[
+    "doctrine-column-type-to-types-constant",
+    "doctrine-add-get-reference-type",
+    "doctrine-array-dim-fetch-assign-to-add-collection-call",
+    "doctrine-array-offset-set-to-set-collection-call",
+    "doctrine-collection-getter-native-type",
+    "doctrine-collection-param-type-setter-to-collection-property",
+    "doctrine-collection-docblock-generic-type",
+    "doctrine-complete-param-docblock-from-setter-to-collection",
+    "doctrine-collection-setter-param-native-type",
+    "doctrine-array-map-on-collection-to-array",
+    "doctrine-array-merge-on-collection-to-array",
+    "doctrine-assert-null-on-collection-to-assert-empty",
+    "doctrine-assert-same-count-on-collection-to-assert-count",
+];
+
+/// Migrations of Doctrine ORM, DBAL and bundle code to the API of a newer version.
+const DOCTRINE_UPGRADE: &[&str] = &[
+    "doctrine-composite-expression-add-multiple-to-with",
+    "doctrine-add-annotation-to-repository",
+    "doctrine-cast-expr-to-string",
+    "doctrine-add-dependent-fixture-interface",
+    "doctrine-aggregation-builder-execute-to-get-aggregation",
+    "doctrine-arbitrary-join-with-to-on",
+    "doctrine-column-default-string-to-default-expression",
+    "doctrine-column-type-instance-to-type-name",
+];
+
 pub const SETS: &[(&str, &[&str])] = &[
     ("phpunit", PHPUNIT),
     ("phpunit-upgrade", PHPUNIT_UPGRADE),
     ("phpunit-style", PHPUNIT_STYLE),
     ("return-type", RETURN_TYPE),
     ("dead-code", DEAD_CODE),
+    ("doctrine", DOCTRINE),
+    ("doctrine-upgrade", DOCTRINE_UPGRADE),
 ];
 
 /// The rules of the named sets in set order, then the single rules in the given order, each rule once.
@@ -219,6 +250,7 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
         .into_iter()
         .chain(return_type_rules(data))
         .chain(dead_code_rules(data))
+        .chain(doctrine_rules(data))
         .map(Some)
         .collect();
     let mut rules = Vec::new();
@@ -261,6 +293,7 @@ mod tests {
             .into_iter()
             .chain(return_type_rules(&data))
             .chain(dead_code_rules(&data))
+            .chain(doctrine_rules(&data))
             .collect();
         let registered: Vec<&str> = all.iter().map(|rule| rule.name()).collect();
         for (set_name, rule_names) in SETS {

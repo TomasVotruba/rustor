@@ -1,9 +1,37 @@
 //! Tells a Doctrine-mapped class or property, whose values Doctrine hydrates
 //! through reflection rather than through the class's own code.
 
-use php_parser::ast::{Node, StmtClass};
+use php_parser::ast::{Arena, Argument, ExprFunctionCall, ExprMethodCall, IntoNode, Node, StmtClass, Vec as ArenaVec};
+use php_parser::token::{Token, TokenId};
 
-use super::nodeutil::{identifier_name, text};
+use super::callarg::positional_arguments;
+use super::funccall::single_name_part;
+use super::nodeutil::{identifier, identifier_name, text};
+use super::nodewalk::{comment_text, leading_token, set_leading_trivia, token_comments};
+use super::objecttype::{Resolver, Scope};
+use super::precedence;
+use super::tokens;
+
+mod class_like;
+mod collection_types;
+mod doc_type;
+mod mapping;
+mod property;
+mod signature;
+mod type_node;
+
+pub use class_like::{each_method, is_doc_class, is_doc_class_spelled, is_doc_collection, set_parameter_type};
+pub use collection_types::{CollectionTypes, CollectionValue};
+pub use doc_type::{
+    DocTag, DocType, DocTypeKind, doc_comment, rewrite_doc_tags, split_type, tag_type, unwrap_parentheses, var_tag_type,
+};
+pub use mapping::{
+    COLUMN_CLASS, ENTITY_LIKE_CLASSES, TO_MANY_CLASSES, attribute, is_attribute, is_entity_like, is_one_of, is_to_many,
+    named_argument, qualified_generic_collection,
+};
+pub use property::{DeclaredProperty, find_property, writes_only_collections};
+pub use signature::{return_locked, signature_locked};
+pub use type_node::{is_name, is_null_type, name_of};
 
 const MAPPING_MARKERS: [&str; 3] = ["Entity", "MappedSuperclass", "Embeddable"];
 
@@ -81,6 +109,203 @@ pub fn last_name_part<'a>(node: Option<&Node<'a>>) -> &'a str {
         Some(Node::NamePart(part)) => text(part.value),
         _ => "",
     }
+}
+
+/// The Collection interface every Doctrine collection implements.
+pub const COLLECTION_CLASS: &str = "Doctrine\\Common\\Collections\\Collection";
+pub const ARRAY_COLLECTION_CLASS: &str = "Doctrine\\Common\\Collections\\ArrayCollection";
+pub const ABSTRACT_QUERY_CLASS: &str = "Doctrine\\ORM\\AbstractQuery";
+pub const QUERY_BUILDER_CLASS: &str = "Doctrine\\ORM\\QueryBuilder";
+pub const QUERY_EXPR_CLASS: &str = "Doctrine\\ORM\\Query\\Expr";
+pub const ENTITY_REPOSITORY_CLASS: &str = "Doctrine\\ORM\\EntityRepository";
+pub const ENTITY_MANAGER_INTERFACE_CLASS: &str = "Doctrine\\ORM\\EntityManagerInterface";
+
+/// Vendor Doctrine classes extending or implementing another one a rule targets, lowercased, with every such
+/// supertype: vendor/ is never scanned, so the project registry does not see them.
+const KNOWN_SUPERTYPES: [(&str, &str); 10] = [
+    ("doctrine\\common\\collections\\arraycollection", COLLECTION_CLASS),
+    (
+        "doctrine\\common\\collections\\abstractlazycollection",
+        COLLECTION_CLASS,
+    ),
+    ("doctrine\\orm\\persistentcollection", COLLECTION_CLASS),
+    ("doctrine\\odm\\mongodb\\persistentcollection", COLLECTION_CLASS),
+    ("doctrine\\orm\\query", ABSTRACT_QUERY_CLASS),
+    ("doctrine\\orm\\nativequery", ABSTRACT_QUERY_CLASS),
+    ("doctrine\\orm\\entitymanager", ENTITY_MANAGER_INTERFACE_CLASS),
+    (
+        "doctrine\\orm\\decorator\\entitymanagerdecorator",
+        ENTITY_MANAGER_INTERFACE_CLASS,
+    ),
+    (
+        "doctrine\\bundle\\doctrinebundle\\repository\\serviceentityrepository",
+        ENTITY_REPOSITORY_CLASS,
+    ),
+    (
+        "doctrine\\bundle\\doctrinebundle\\repository\\lazyserviceentityrepository",
+        ENTITY_REPOSITORY_CLASS,
+    ),
+];
+
+/// Whether name is target or proven to extend or implement it, through the project's classes or Doctrine's own
+/// hierarchy.
+pub fn is_subtype(resolver: &Resolver<'_, '_, '_>, name: &str, target: &str) -> bool {
+    resolver.is_subtype(name, target)
+        || KNOWN_SUPERTYPES
+            .iter()
+            .any(|(known, supertype)| supertype.eq_ignore_ascii_case(target) && resolver.is_subtype(name, known))
+}
+
+/// Whether names is not empty and every one is a subtype of target.
+pub fn all_subtypes(resolver: &Resolver<'_, '_, '_>, names: &[String], target: &str) -> bool {
+    !names.is_empty() && names.iter().all(|name| is_subtype(resolver, name, target))
+}
+
+/// Whether expr is proven an instance of target: a typed parameter or property, `new`, a single assignment, or a
+/// `$this->method()` declaring a non-nullable return type.
+pub fn is_instance<'t, 'a>(
+    resolver: &Resolver<'t, 'a, '_>,
+    expr: &Node<'_>,
+    scope: &Scope<'t, 'a>,
+    target: &str,
+) -> bool {
+    if let Some(names) = resolver.object_types(expr, scope) {
+        return all_subtypes(resolver, &names, target);
+    }
+    resolver
+        .nullable_object_type(expr, scope)
+        .is_some_and(|(name, nullable)| !nullable && is_subtype(resolver, &name, target))
+}
+
+/// The name a method call spells, when it is an identifier.
+pub fn method_name<'a>(call: &ExprMethodCall<'a>) -> Option<&'a str> {
+    identifier_name(call.method.as_ref())
+}
+
+/// Whether a method call names one of methods, in any casing.
+pub fn is_method(call: &ExprMethodCall<'_>, methods: &[&str]) -> bool {
+    method_name(call).is_some_and(|name| methods.iter().any(|method| name.eq_ignore_ascii_case(method)))
+}
+
+/// Changes the name a method call spells.
+pub fn rename_method<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>, name: &str) {
+    let Some(Node::Identifier(identifier)) = call.method.as_mut() else {
+        return;
+    };
+    let value: &'a str = arena.alloc_str(name);
+    identifier.value = Some(value.as_bytes());
+    if let Some(token) = identifier.identifier_tkn {
+        identifier.identifier_tkn = Some(tokens::with_value(arena, token, name));
+    }
+}
+
+/// A call's arguments, unless it is a first-class callable `name(...)` or one of them is not a plain argument.
+pub fn arguments<'t, 'a>(arguments: Option<&'t [Node<'a>]>) -> Option<std::vec::Vec<&'t Argument<'a>>> {
+    arguments
+        .unwrap_or_default()
+        .iter()
+        .map(|argument| match argument {
+            Node::Argument(argument) if argument.expr.is_some() => Some(&**argument),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The node as a call to the named global function with only plain positional arguments.
+pub fn function_call<'t, 'a>(
+    node: &'t Node<'a>,
+    name: &str,
+) -> Option<(&'t ExprFunctionCall<'a>, std::vec::Vec<&'t Argument<'a>>)> {
+    let Node::ExprFunctionCall(call) = node else {
+        return None;
+    };
+    let part = single_name_part(call.function.as_ref())?;
+    if !text(part.value).eq_ignore_ascii_case(name) {
+        return None;
+    }
+    let arguments = positional_arguments(call.args.as_deref().unwrap_or_default())?;
+    Some((call, arguments))
+}
+
+/// Builds `receiver->name(arguments)`, keeping the argument nodes and separators as given; the receiver keeps its
+/// leading trivia.
+pub fn new_method_call<'a>(
+    arena: &'a Arena,
+    receiver: Node<'a>,
+    name: &str,
+    arguments: Option<ArenaVec<'a, Node<'a>>>,
+    separators: Option<ArenaVec<'a, &'a Token<'a>>>,
+) -> Node<'a> {
+    let receiver = if is_dereferencable(&receiver) {
+        receiver
+    } else {
+        precedence::wrap(arena, receiver)
+    };
+    ExprMethodCall {
+        var: Some(receiver),
+        object_operator_tkn: Some(tokens::token(arena, TokenId::T_OBJECT_OPERATOR, "->")),
+        method: Some(identifier(arena, TokenId::T_STRING, name)),
+        open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+        args: arguments,
+        separator_tkns: separators,
+        close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Builds `receiver->name(expressions)`, the expressions separated by `, ` and stripped of their leading
+/// whitespace.
+pub fn method_call<'a>(
+    arena: &'a Arena,
+    receiver: Node<'a>,
+    name: &str,
+    expressions: std::vec::Vec<Node<'a>>,
+) -> Node<'a> {
+    let mut arguments = ArenaVec::new_in(arena);
+    let mut separators = ArenaVec::new_in(arena);
+    for (index, mut expression) in expressions.into_iter().enumerate() {
+        let trivia = if index > 0 {
+            separators.push(tokens::char_token(arena, b','));
+            tokens::whitespace(arena, " ")
+        } else {
+            None
+        };
+        set_leading_trivia(arena, &mut expression, trivia);
+        arguments.push(
+            Argument {
+                expr: Some(expression),
+                ..Default::default()
+            }
+            .node(arena),
+        );
+    }
+    let separators = (!separators.is_empty()).then_some(separators);
+    new_method_call(arena, receiver, name, Some(arguments), separators)
+}
+
+/// Whether replacing node by kept, which takes over node's leading trivia, loses a comment.
+pub fn drops_comment(node: &Node<'_>, kept: &Node<'_>) -> bool {
+    let kept_text = comment_text(kept);
+    let leading_comments = token_comments(leading_token(kept));
+    let kept_comments = kept_text.strip_prefix(&leading_comments).unwrap_or(&kept_text);
+    comment_text(node) != token_comments(leading_token(node)) + kept_comments
+}
+
+fn is_dereferencable(expr: &Node<'_>) -> bool {
+    matches!(
+        expr,
+        Node::ExprVariable(_)
+            | Node::ExprPropertyFetch(_)
+            | Node::ExprNullsafePropertyFetch(_)
+            | Node::ExprStaticPropertyFetch(_)
+            | Node::ExprMethodCall(_)
+            | Node::ExprNullsafeMethodCall(_)
+            | Node::ExprStaticCall(_)
+            | Node::ExprFunctionCall(_)
+            | Node::ExprArrayDimFetch(_)
+            | Node::ExprBrackets(_)
+    )
 }
 
 #[cfg(test)]

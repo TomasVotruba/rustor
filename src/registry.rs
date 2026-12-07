@@ -8,6 +8,7 @@ use crate::classresolver::Registry;
 use crate::classsignature::Collector;
 use crate::rector::Rule;
 use crate::rule::core::*;
+use crate::rule::doctrine;
 use crate::rule::internal::phpunit::DataProviderCollector;
 use crate::rule::phpunit::add_does_not_perform_assertion_to_non_asserting_test::ParentCollector;
 use crate::rule::phpunit::assert_equals_to_same::ConstantCollector;
@@ -311,5 +312,36 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 registry(),
             ),
         ),
+    ]
+}
+
+/// The Doctrine rules, PHP version unrestricted.
+pub fn doctrine_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    let registry = || Arc::clone(&data.registry);
+    vec![
+        Box::new(doctrine::add_annotation_to_repository::AddAnnotationToRepository),
+        Box::new(doctrine::add_dependent_fixture_interface::AddDependentFixtureInterface::with_registry(registry())),
+        Box::new(doctrine::add_get_reference_type::AddGetReferenceType::with_collector(
+            Some(registry()),
+            Some(Arc::clone(&data.signatures)),
+        )),
+        Box::new(doctrine::aggregation_builder_execute_to_get_aggregation::AggregationBuilderExecuteToGetAggregation::with_registry(registry())),
+        Box::new(doctrine::arbitrary_join_with_to_on::ArbitraryJoinWithToOn::with_registry(registry())),
+        Box::new(doctrine::array_dim_fetch_assign_to_add_collection_call::ArrayDimFetchAssignToAddCollectionCall::with_registry(registry())),
+        Box::new(doctrine::array_map_on_collection_to_array::ArrayMapOnCollectionToArray::with_registry(registry())),
+        Box::new(doctrine::array_merge_on_collection_to_array::ArrayMergeOnCollectionToArray::with_registry(registry())),
+        Box::new(doctrine::array_offset_set_to_set_collection_call::ArrayOffsetSetToSetCollectionCall::with_registry(registry())),
+        Box::new(doctrine::assert_null_on_collection_to_assert_empty::AssertNullOnCollectionToAssertEmpty::with_registry(registry())),
+        Box::new(doctrine::assert_same_count_on_collection_to_assert_count::AssertSameCountOnCollectionToAssertCount::with_registry(registry())),
+        Box::new(doctrine::cast_expr_to_string::CastExprToString::with_registry(registry())),
+        Box::new(doctrine::change_composite_expression_add_multiple_with_with::ChangeCompositeExpressionAddMultipleWithWith::with_registry(registry())),
+        Box::new(doctrine::collection_docblock_generic_type::CollectionDocblockGenericType::with_registry(registry())),
+        Box::new(doctrine::collection_getter_native_type::CollectionGetterNativeType::with_registry(registry())),
+        Box::new(doctrine::collection_param_type_setter_to_collection_property::CollectionParamTypeSetterToCollectionProperty::with_registry(registry())),
+        Box::new(doctrine::collection_setter_param_native_type::CollectionSetterParamNativeType::with_registry(registry())),
+        Box::new(doctrine::column_default_string_to_default_expression::ColumnDefaultStringToDefaultExpression),
+        Box::new(doctrine::column_type_instance_to_type_name::ColumnTypeInstanceToTypeName),
+        Box::new(doctrine::column_type_to_types_constant::ColumnTypeToTypesConstant),
+        Box::new(doctrine::complete_param_docblock_from_setter_to_collection::CompleteParamDocblockFromSetterToCollection),
     ]
 }
