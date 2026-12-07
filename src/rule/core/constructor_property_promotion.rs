@@ -1154,7 +1154,7 @@ fn without_redundant_var_tags(
         }
 
         let tag_type = tag.type_text.as_str();
-        let redundant = has_parameter_tag || (tag_type == native_type && description.is_empty());
+        let redundant = has_parameter_tag || (same_type(tag_type, native_type) && description.is_empty());
         // a bare class @var narrower than the native type is what a reader
         // relies on, and Rector leaves such a property alone too
         if !redundant && description.is_empty() && is_class_name(tag_type) {
@@ -1179,6 +1179,25 @@ fn without_redundant_var_tags(
         .iter()
         .any(|line| !line.trim().trim_matches(['/', '*']).trim().is_empty());
     Some(if has_content { kept.join("\n") } else { String::new() })
+}
+
+/// Whether two type texts name the same type, `?int` and `int|null` alike.
+fn same_type(left: &str, right: &str) -> bool {
+    let members = |type_text: &str| {
+        let (inner, nullable) = match type_text.strip_prefix('?') {
+            Some(inner) => (inner, true),
+            None => (type_text, false),
+        };
+        let mut members: std::vec::Vec<String> = inner
+            .split('|')
+            .map(|member| member.trim().trim_start_matches('\\').to_lowercase())
+            .chain(nullable.then(|| "null".to_string()))
+            .collect();
+        members.sort();
+        members.dedup();
+        members
+    };
+    members(left) == members(right)
 }
 
 /// Whether no parameter carries a comment on the signature's line, which the
@@ -2922,6 +2941,33 @@ class CopyLocaleMessage
      * } $identifier
      */
     public function __construct(private array $identifier)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_nullable_var_matching_the_native_type() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class ArrayMetadata
+{
+    /**
+     * @var int|null
+     */
+    private ?int $minItems;
+
+    public function __construct(?int $minItems)
+    {
+        $this->minItems = $minItems;
+    }
+}"#,
+            r#"<?php
+class ArrayMetadata
+{
+    public function __construct(private ?int $minItems)
     {
     }
 }"#,
