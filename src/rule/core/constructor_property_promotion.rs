@@ -5,8 +5,8 @@
 //! tag, unless `rename_property: false` is configured. A property with
 //! attributes stays, as they would crowd the signature. The property's
 //! docblock and modifiers move onto the parameter; the changed signature is
-//! reprinted as Rector prints it: one line, or one parameter per line once
-//! any carries a comment or an attribute.
+//! reprinted as Rector prints it: one parameter per line, with a trailing
+//! comma.
 
 use std::collections::{HashMap, HashSet};
 
@@ -125,15 +125,6 @@ struct Promotion {
     parameter_tag: String,
     /// The parameter's name before it takes the property's
     renamed_from: String,
-    has_attributes: bool,
-}
-
-impl Promotion {
-    /// Whether the promoted parameter gains lines of its own - a comment or an
-    /// attribute - that call for one parameter per line.
-    fn decorated(&self) -> bool {
-        !self.comment_texts.is_empty() || self.has_attributes
-    }
 }
 
 /// Everything decided about one class before it changes.
@@ -267,7 +258,6 @@ impl ConstructorPropertyPromotion {
                 comment_texts,
                 parameter_tag,
                 renamed_from: parameter_name.clone(),
-                has_attributes: !slice(&property_list.attr_groups).is_empty(),
             });
         }
         if promotions.iter().any(|promotion| !promotion.parameter_tag.is_empty())
@@ -291,15 +281,6 @@ fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
         return;
     };
 
-    let multiline = plan.promotions.iter().any(Promotion::decorated) || {
-        let Node::StmtClassMethod(constructor) = &statements[plan.constructor] else {
-            return;
-        };
-        slice(&constructor.params).iter().any(|parameter| {
-            matches!(parameter, Node::Parameter(typed) if !slice(&typed.attr_groups).is_empty())
-                || !token_comments(leading_token(parameter)).is_empty()
-        })
-    };
     let constructor_indent = indentation(&statements[plan.constructor]);
     let mut indent_unit = constructor_indent
         .strip_prefix(plan.class_indent.as_str())
@@ -309,7 +290,7 @@ fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
         indent_unit = "    ".to_string();
     }
     if let Node::StmtClassMethod(constructor) = &mut statements[plan.constructor] {
-        lay_out_parameters(arena, constructor, multiline, &constructor_indent, &indent_unit);
+        lay_out_parameters(arena, constructor, &constructor_indent, &indent_unit);
     }
 
     let property_lists: std::vec::Vec<Node<'a>> = plan
@@ -1255,54 +1236,46 @@ fn can_lay_out(constructor: &StmtClassMethod<'_>) -> bool {
     })
 }
 
-/// Reprints the constructor signature the way Rector's printer does: every
-/// parameter on one line, or each on its own line one level deeper than the
-/// constructor. Either way the trailing comma goes and the opening brace
-/// moves onto its own line.
+/// Reprints the constructor signature the way Rector's printer does: each
+/// parameter on its own line one level deeper than the constructor, with a
+/// trailing comma, and the opening brace on its own line.
 fn lay_out_parameters<'a>(
     arena: &'a Arena,
     constructor: &mut StmtClassMethod<'a>,
-    multiline: bool,
     constructor_indent: &str,
     indent_unit: &str,
 ) {
     let line = format!("\n{constructor_indent}{indent_unit}");
     let count = slice(&constructor.params).len();
-    for (index, parameter) in constructor.params.iter_mut().flatten().enumerate() {
+    for parameter in constructor.params.iter_mut().flatten() {
         let trivia = leading_token(parameter)
             .and_then(|token| token.free_floating)
             .unwrap_or_default();
-        let rewritten: tokens::Trivia<'a> = if multiline {
-            let rest = match trivia.first() {
-                Some(first) if first.id == TokenId::T_WHITESPACE => &trivia[1..],
-                _ => trivia,
-            };
-            let mut rewritten = tokens::whitespace(arena, &line).unwrap_or_default().to_vec();
-            rewritten.extend_from_slice(rest);
-            Some(arena.alloc_slice_copy(&rewritten))
-        } else if index == 0 {
-            None
-        } else {
-            tokens::whitespace(arena, " ")
+        let rest = match trivia.first() {
+            Some(first) if first.id == TokenId::T_WHITESPACE => &trivia[1..],
+            _ => trivia,
         };
-        set_leading_trivia(arena, parameter, rewritten);
+        let mut rewritten = tokens::whitespace(arena, &line).unwrap_or_default().to_vec();
+        rewritten.extend_from_slice(rest);
+        set_leading_trivia(arena, parameter, Some(arena.alloc_slice_copy(&rewritten)));
     }
 
-    if let Some(separators) = constructor.separator_tkns.as_mut() {
-        if separators.len() >= count && count > 0 {
-            separators.truncate(count - 1);
-        }
+    if count > 0 {
+        let separators = constructor.separator_tkns.get_or_insert_with(|| Vec::new_in(arena));
+        separators.truncate(count);
         for separator in separators.iter_mut() {
             *separator = tokens::with_trivia(arena, separator, None);
         }
+        while separators.len() < count {
+            separators.push(tokens::char_token(arena, b','));
+        }
     }
     if let Some(close) = constructor.close_parenthesis_tkn {
-        let trivia = if multiline {
-            tokens::whitespace(arena, &format!("\n{constructor_indent}"))
-        } else {
-            None
-        };
-        constructor.close_parenthesis_tkn = Some(tokens::with_trivia(arena, close, trivia));
+        constructor.close_parenthesis_tkn = Some(tokens::with_trivia(
+            arena,
+            close,
+            tokens::whitespace(arena, &format!("\n{constructor_indent}")),
+        ));
     }
     if let Some(Node::StmtStmtList(body)) = &mut constructor.stmt
         && let Some(open) = body.open_curly_bracket_tkn
@@ -1713,7 +1686,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -1740,7 +1715,10 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name, protected int $limit)
+    public function __construct(
+        private string $name,
+        protected int $limit,
+    )
     {
     }
 }"#,
@@ -1765,7 +1743,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -1790,7 +1770,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
         // name is set
     }
@@ -1799,7 +1781,7 @@ class Repository
     }
 
     #[test]
-    fn promotes_a_multiline_signature_onto_one_line() {
+    fn promotes_a_multiline_signature_with_a_trailing_comma() {
         assert_rule(
             &ConstructorPropertyPromotion::default(),
             r#"<?php
@@ -1816,7 +1798,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -1845,7 +1829,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 
@@ -1878,7 +1864,9 @@ class Repository
 {
     private array $cache = [];
 
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -1902,7 +1890,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private $name)
+    public function __construct(
+        private $name,
+    )
     {
     }
 }"#,
@@ -1937,7 +1927,7 @@ class Repository
         /**
          * @Id
          */
-        public $name
+        public $name,
     )
     {
     }
@@ -1970,7 +1960,9 @@ class Repository
      * Builds it.
      * @param int[] $ids
      */
-    public function __construct(private $ids)
+    public function __construct(
+        private $ids,
+    )
     {
     }
 }"#,
@@ -2071,7 +2063,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2129,7 +2123,9 @@ class Repository
     /**
      * @param non-empty-string $name
      */
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2167,7 +2163,7 @@ class Repository
         /**
          * @Assert\NotBlank()
          */
-        private array $names
+        private array $names,
     )
     {
     }
@@ -2195,7 +2191,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2241,7 +2239,7 @@ class Repository
     public function __construct(
         /** The repository name */
         private string $name,
-        int $limit
+        int $limit,
     )
     {
     }
@@ -2299,7 +2297,9 @@ class Article
 #[ORM\Entity]
 class Article
 {
-    public function __construct(private string $content)
+    public function __construct(
+        private string $content,
+    )
     {
     }
 }"#,
@@ -2355,7 +2355,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private readonly string $name)
+    public function __construct(
+        private readonly string $name,
+    )
     {
     }
 }"#,
@@ -2379,7 +2381,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private ?string $name = null)
+    public function __construct(
+        private ?string $name = null,
+    )
     {
     }
 }"#,
@@ -2403,7 +2407,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private object $entity)
+    public function __construct(
+        private object $entity,
+    )
     {
     }
 }"#,
@@ -2442,7 +2448,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2466,7 +2474,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private(set) object $entity)
+    public function __construct(
+        private(set) object $entity,
+    )
     {
     }
 }"#,
@@ -2582,7 +2592,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private FileStorage $storage)
+    public function __construct(
+        private FileStorage $storage,
+    )
     {
     }
 }"#,
@@ -2606,7 +2618,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private \FileStorage $storage)
+    public function __construct(
+        private \FileStorage $storage,
+    )
     {
     }
 }"#,
@@ -2630,7 +2644,10 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private ?\FileStorage $storage = null)
+    public function __construct(
+        private ?
+        \FileStorage $storage = null,
+    )
     {
     }
 }"#,
@@ -2689,7 +2706,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private ?string $name = null)
+    public function __construct(
+        private ?string $name = null,
+    )
     {
     }
 }"#,
@@ -2716,7 +2735,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(protected object $entity)
+    public function __construct(
+        protected object $entity,
+    )
     {
     }
 }"#,
@@ -2755,7 +2776,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2809,7 +2832,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private string|false $name = false)
+    public function __construct(
+        private string|false $name = false,
+    )
     {
     }
 }"#,
@@ -2833,7 +2858,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private string|false|null $name = null)
+    public function __construct(
+        private string|false|null $name = null,
+    )
     {
     }
 }"#,
@@ -2872,7 +2899,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private array $names = [])
+    public function __construct(
+        private array $names = [],
+    )
     {
     }
 }"#,
@@ -2969,7 +2998,9 @@ class CopyLocaleMessage
      *     uuid?: string
      * } $identifier
      */
-    public function __construct(private array $identifier)
+    public function __construct(
+        private array $identifier,
+    )
     {
     }
 }"#,
@@ -3008,7 +3039,7 @@ class NavigationItem
         /**
          * The name being displayed in the navigation.
          */
-        protected $name
+        protected $name,
     )
     {
     }
@@ -3036,7 +3067,9 @@ class ArrayMetadata
             r#"<?php
 class ArrayMetadata
 {
-    public function __construct(private ?int $minItems)
+    public function __construct(
+        private ?int $minItems,
+    )
     {
     }
 }"#,
@@ -3076,7 +3109,10 @@ class SingleSelection
      * @param string[] $displayProperties
      * @param array{uuid?: string, locale: string} $identifier
      */
-    public function __construct(private array $displayProperties, private array $identifier)
+    public function __construct(
+        private array $displayProperties,
+        private array $identifier,
+    )
     {
     }
 }"#,
@@ -3107,7 +3143,7 @@ class SingleSelection
         /**
          * @var string[] The listed columns
          */
-        private array $displayProperties
+        private array $displayProperties,
     )
     {
     }
@@ -3152,11 +3188,13 @@ final class Setting
             r#"<?php
 final class Setting
 {
-    public function __construct(public mixed $value {
+    public function __construct(
+        public mixed $value {
         set {
             $this->value = $value;
         }
-    })
+    },
+    )
     {
     }
 }"#,
@@ -3234,7 +3272,9 @@ final class Article
             r#"<?php
 final class Article
 {
-    public function __construct(public string $content = '')
+    public function __construct(
+        public string $content = '',
+    )
     {
     }
 }"#,
