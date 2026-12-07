@@ -1,7 +1,9 @@
 //! Named groups of rules, mirroring reco's sets. Rules run in the order listed.
 
 use crate::rector::Rule;
-use crate::registry::{ProjectData, dead_code_rules, doctrine_rules, pest_rules, phpunit_rules, return_type_rules};
+use crate::registry::{
+    ProjectData, dead_code_rules, doctrine_rules, pest_rules, phpunit_rules, return_type_rules, symfony_rules,
+};
 
 /// Stricter assertions, attributes over annotations.
 const PHPUNIT: &[&str] = &[
@@ -306,6 +308,50 @@ const PEST_UPGRADE: &[&str] = &[
     "pest-remove-covers-nothing",
 ];
 
+/// Symfony code improvements: constructor injection, attributes, typed config.
+const SYMFONY: &[&str] = &[
+    "assert-same-response-code-with-debug-contents",
+    "cookie-constructor-defaults",
+    "cookie-same-site-constant",
+    "command-get-by-type-to-constructor-injection",
+    "controller-get-by-type-to-constructor-injection",
+    "container-get-name-to-type-in-tests",
+];
+
+/// Upgrades to the API of newer Symfony versions.
+const SYMFONY_UPGRADE: &[&str] = &[
+    "add-violation-to-build-violation",
+    "change-collection-type-option-name-from-type-to-entry-type",
+    "console-exception-to-error-event-constant",
+    "symfony-constraint-url-option",
+    "symfony-container-builder-compile-env-argument",
+    "symfony-convert-render-template-short-notation-to-bundle-syntax",
+    "symfony-console-execute-return-int",
+    "symfony-authorization-checker-is-granted-extractor",
+    "command-constant-return-code",
+    "definition-alias-set-private-to-set-public",
+    "binary-file-response-create-to-new-instance",
+    "container-interface-service-to-service-container",
+    "command-property-to-attribute",
+    "command-configure-to-attribute",
+    "argument-value-resolver-to-value-resolver",
+    "add-vote-argument-to-vote-on-attribute",
+    "add-format-argument-to-ulid-is-valid",
+    "command-default-name-to-as-command-attribute",
+    "command-help-to-attribute",
+    "authorization-checker-to-access-decision-manager-in-voter",
+    "constraint-options-to-named-arguments",
+    "constraint-validator-validate-to-validate-in-context",
+    "command-set-code-closure-types",
+    "add-admin-recipients-provider-interface",
+    "add-default-protocol-to-url-type",
+    "add-require-tld-to-url-constraint",
+    "choice-list-to-choices-named-argument",
+    "cacheable-supports-method-to-get-supported-types",
+    "add-get-supported-types-to-normalizer",
+    "application-add-to-add-command",
+];
+
 pub const SETS: &[(&str, &[&str])] = &[
     ("phpunit", PHPUNIT),
     ("phpunit-upgrade", PHPUNIT_UPGRADE),
@@ -315,6 +361,8 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("doctrine", DOCTRINE),
     ("doctrine-upgrade", DOCTRINE_UPGRADE),
     ("pest-upgrade", PEST_UPGRADE),
+    ("symfony", SYMFONY),
+    ("symfony-upgrade", SYMFONY_UPGRADE),
 ];
 
 /// The rules of the named sets in set order, then the single rules in the given order, each rule once.
@@ -325,6 +373,7 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
         .chain(dead_code_rules(data))
         .chain(doctrine_rules(data))
         .chain(pest_rules(data))
+        .chain(symfony_rules(data))
         .map(Some)
         .collect();
     let mut rules = Vec::new();
@@ -369,6 +418,7 @@ mod tests {
             .chain(dead_code_rules(&data))
             .chain(doctrine_rules(&data))
             .chain(pest_rules(&data))
+            .chain(symfony_rules(&data))
             .collect();
         let registered: Vec<&str> = all.iter().map(|rule| rule.name()).collect();
         for (set_name, rule_names) in SETS {

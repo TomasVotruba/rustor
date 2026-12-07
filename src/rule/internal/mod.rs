@@ -75,6 +75,7 @@ pub mod snippet;
 pub mod spaceship;
 pub mod strictdeclare;
 pub mod stringparam;
+pub mod symfony;
 pub mod tokens;
 pub mod variablescope;
 pub mod visibility;

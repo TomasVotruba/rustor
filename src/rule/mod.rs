@@ -6,3 +6,4 @@ pub mod doctrine;
 pub mod internal;
 pub mod pest;
 pub mod phpunit;
+pub mod symfony;

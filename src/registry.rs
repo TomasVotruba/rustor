@@ -15,6 +15,7 @@ use crate::rule::pest::*;
 use crate::rule::phpunit::add_does_not_perform_assertion_to_non_asserting_test::ParentCollector;
 use crate::rule::phpunit::assert_equals_to_same::ConstantCollector;
 use crate::rule::phpunit::*;
+use crate::rule::symfony;
 
 /// Project-wide data, collected from every file before the rules run.
 #[derive(Default)]
@@ -428,5 +429,52 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(pest_theme_to_printer::PestThemeToPrinter),
         Box::new(pest_uses_compact_to_printer_compact::PestUsesCompactToPrinterCompact),
         Box::new(pest_remove_covers_nothing::PestRemoveCoversNothing),
+    ]
+}
+
+/// The Symfony rules, PHP version unrestricted, package-gated rules off.
+pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    let registry = || Arc::clone(&data.registry);
+    let signatures = || Arc::clone(&data.signatures);
+    vec![
+        Box::new(symfony::add_admin_recipients_provider_interface::AddAdminRecipientsProviderInterface::with_registry(registry())),
+        Box::new(symfony::add_default_protocol_to_url_type::AddDefaultProtocolToUrlType::with_registry(registry())),
+        Box::new(symfony::add_format_argument_to_ulid_is_valid::AddFormatArgumentToUlidIsValid),
+        Box::new(symfony::add_get_supported_types_to_normalizer::AddGetSupportedTypesToNormalizer::with_registry(registry(), signatures())),
+        // reco enables it only for a project proven on symfony/validator 7.1 up to 8.0, rustor reads no composer data
+        Box::new(symfony::add_require_tld_to_url_constraint::AddRequireTldToUrlConstraint::for_validator(false)),
+        Box::new(symfony::add_violation_to_build_violation::AddViolationToBuildViolation::with_registry(registry())),
+        Box::new(symfony::add_vote_argument_to_vote_on_attribute::AddVoteArgumentToVoteOnAttribute),
+        // reco adds the command only for a project proven on symfony/framework-bundle 7.4 or later
+        Box::new(symfony::application_add_to_add_command::ApplicationAddToAddCommand::with_registry(registry(), signatures(), false)),
+        Box::new(symfony::argument_value_resolver_to_value_resolver::ArgumentValueResolverToValueResolver),
+        Box::new(symfony::assert_same_response_code_with_debug_contents::AssertSameResponseCodeWithDebugContents::with_registry(registry(), signatures())),
+        Box::new(symfony::authorization_checker_is_granted_extractor::AuthorizationCheckerIsGrantedExtractor::with_registry(registry())),
+        Box::new(symfony::authorization_checker_to_access_decision_manager_in_voter::AuthorizationCheckerToAccessDecisionManagerInVoter::new()),
+        Box::new(symfony::binary_file_response_create_to_new_instance::BinaryFileResponseCreateToNewInstance),
+        Box::new(symfony::cacheable_supports_method_to_get_supported_types::CacheableSupportsMethodToGetSupportedTypes::new()),
+        Box::new(symfony::change_collection_type_option_name_from_type_to_entry_type::ChangeCollectionTypeOptionNameFromTypeToEntryType::with_registry(registry())),
+        Box::new(symfony::choice_list_to_choices_named_argument::ChoiceListToChoicesNamedArgument::new()),
+        Box::new(symfony::command_configure_to_attribute::CommandConfigureToAttribute::with_registry(registry())),
+        Box::new(symfony::command_constant_return_code::CommandConstantReturnCode::with_registry(registry())),
+        Box::new(symfony::command_default_name_to_as_command_attribute::CommandDefaultNameToAsCommandAttribute::with_registry(registry())),
+        Box::new(symfony::command_get_by_type_to_constructor_injection::CommandGetByTypeToConstructorInjection::with_version(registry(), None)),
+        Box::new(symfony::command_help_to_attribute::CommandHelpToAttribute::with_registry(registry())),
+        Box::new(symfony::command_property_to_attribute::CommandPropertyToAttribute::with_registry(registry())),
+        Box::new(symfony::command_set_code_closure_types::CommandSetCodeClosureTypes::with_registry(registry())),
+        Box::new(symfony::console_exception_to_error_event_constant::ConsoleExceptionToErrorEventConstant),
+        Box::new(symfony::console_execute_return_int::ConsoleExecuteReturnInt::with_registry(registry())),
+        Box::new(symfony::constraint_options_to_named_arguments::ConstraintOptionsToNamedArguments),
+        Box::new(symfony::constraint_url_option::ConstraintUrlOption::with_registry(registry())),
+        Box::new(symfony::constraint_validator_validate_to_validate_in_context::ConstraintValidatorValidateToValidateInContext::with_registry(registry())),
+        Box::new(symfony::container_builder_compile_env_argument::ContainerBuilderCompileEnvArgument::with_registry(registry())),
+        // rustor reads no container dump yet, so the rule has no service map and changes nothing
+        Box::new(symfony::container_get_name_to_type_in_tests::ContainerGetNameToTypeInTests::new(Some(registry()), None)),
+        Box::new(symfony::container_interface_service_to_service_container::ContainerInterfaceServiceToServiceContainer),
+        Box::new(symfony::controller_get_by_type_to_constructor_injection::ControllerGetByTypeToConstructorInjection::with_version(registry(), None)),
+        Box::new(symfony::convert_render_template_short_notation_to_bundle_syntax::ConvertRenderTemplateShortNotationToBundleSyntax::with_registry(registry())),
+        Box::new(symfony::cookie_constructor_defaults::CookieConstructorDefaults::with_registry(registry())),
+        Box::new(symfony::cookie_same_site_constant::CookieSameSiteConstant::with_registry(registry())),
+        Box::new(symfony::definition_alias_set_private_to_set_public::DefinitionAliasSetPrivateToSetPublic::with_registry(registry())),
     ]
 }
