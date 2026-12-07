@@ -2,7 +2,8 @@
 
 use crate::rector::Rule;
 use crate::registry::{
-    ProjectData, dead_code_rules, doctrine_rules, pest_rules, phpunit_rules, return_type_rules, symfony_rules,
+    ProjectData, dead_code_rules, doctrine_rules, downgrade_rules, pest_rules, phpunit_rules, return_type_rules,
+    symfony_rules,
 };
 
 /// Stricter assertions, attributes over annotations.
@@ -352,6 +353,43 @@ const SYMFONY_UPGRADE: &[&str] = &[
     "application-add-to-add-command",
 ];
 
+const DOWNGRADE_PHP86: &[&str] = &["downgrade-clamp"];
+
+const DOWNGRADE_PHP85: &[&str] = &["downgrade-array-first-last"];
+
+const DOWNGRADE_PHP84: &[&str] = &[
+    "downgrade-exit-named-argument",
+    "downgrade-deprecated-attribute",
+    "downgrade-array-all",
+    "downgrade-array-any",
+    "downgrade-array-find",
+    "downgrade-array-find-key",
+];
+
+const DOWNGRADE_PHP83: &[&str] = &["downgrade-dynamic-class-const-fetch"];
+
+const DOWNGRADE_PHP82: &[&str] = &["downgrade-arrow-function-never-return-type"];
+
+const DOWNGRADE_PHP81: &[&str] = &["add-return-type-will-change-attribute", "downgrade-array-is-list"];
+
+const DOWNGRADE_PHP80: &[&str] = &[
+    "downgrade-class-on-object-to-get-class",
+    "downgrade-abstract-private-method-in-trait",
+    "downgrade-dom-node-child-nodes-foreach",
+    "downgrade-array-filter-nullable-callback",
+    "downgrade-arbitrary-expressions-support",
+];
+
+const DOWNGRADE_PHP74: &[&str] = &[
+    "arrow-function-to-anonymous-function",
+    "downgrade-array-spread",
+    "downgrade-array-merge-call-without-arguments",
+    "downgrade-contravariant-argument-type",
+    "downgrade-covariant-return-type",
+];
+
+const DOWNGRADE_PHP73: &[&str] = &["downgrade-array-key-first-last"];
+
 pub const SETS: &[(&str, &[&str])] = &[
     ("phpunit", PHPUNIT),
     ("phpunit-upgrade", PHPUNIT_UPGRADE),
@@ -363,6 +401,15 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("pest-upgrade", PEST_UPGRADE),
     ("symfony", SYMFONY),
     ("symfony-upgrade", SYMFONY_UPGRADE),
+    ("downgrade-php86", DOWNGRADE_PHP86),
+    ("downgrade-php85", DOWNGRADE_PHP85),
+    ("downgrade-php84", DOWNGRADE_PHP84),
+    ("downgrade-php83", DOWNGRADE_PHP83),
+    ("downgrade-php82", DOWNGRADE_PHP82),
+    ("downgrade-php81", DOWNGRADE_PHP81),
+    ("downgrade-php80", DOWNGRADE_PHP80),
+    ("downgrade-php74", DOWNGRADE_PHP74),
+    ("downgrade-php73", DOWNGRADE_PHP73),
 ];
 
 /// The rules of the named sets in set order, then the single rules in the given order, each rule once.
@@ -374,6 +421,7 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
         .chain(doctrine_rules(data))
         .chain(pest_rules(data))
         .chain(symfony_rules(data))
+        .chain(downgrade_rules(data))
         .map(Some)
         .collect();
     let mut rules = Vec::new();
@@ -419,6 +467,7 @@ mod tests {
             .chain(doctrine_rules(&data))
             .chain(pest_rules(&data))
             .chain(symfony_rules(&data))
+            .chain(downgrade_rules(&data))
             .collect();
         let registered: Vec<&str> = all.iter().map(|rule| rule.name()).collect();
         for (set_name, rule_names) in SETS {

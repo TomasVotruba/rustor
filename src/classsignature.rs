@@ -10,7 +10,7 @@ use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterf
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::rule::internal::docclass::Imports;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
 use crate::rule::internal::nodewalk::inspect;
 
 mod doctypes;
@@ -115,6 +115,14 @@ pub struct Method {
     pub doc_return_type: String,
 }
 
+/// A method as an ancestor declares it, with the lowercased fully qualified
+/// name of that ancestor.
+#[derive(Debug)]
+pub struct AncestorMethod<'c> {
+    pub class_name: String,
+    pub method: &'c Method,
+}
+
 #[derive(Debug, Default)]
 struct Class {
     parent: String,
@@ -142,6 +150,25 @@ struct Class {
     final_constants: HashSet<String>,
     /// The names of the constants declared here
     constants: HashSet<String>,
+    /// What each constant declared here holds, by name
+    class_constants: HashMap<String, ClassConstant>,
+}
+
+/// What a class constant declares, for a rule that writes its value out
+/// elsewhere.
+#[derive(Debug, Clone, Default)]
+pub struct ClassConstant {
+    pub visibility: String,
+    /// When the value is a list of plain unkeyed values, each one printed to
+    /// read the same from any namespace: a literal, a constant fetch as
+    /// written, or a class constant fetch with its class fully qualified.
+    /// Empty for any other value.
+    pub items: Vec<String>,
+    /// The class constants the items fetch, as (class, constant) pairs.
+    pub class_references: Vec<(String, String)>,
+    /// For each constant an item fetches by a bare name, the namespaced
+    /// constant the name reaches first.
+    pub unqualified_constants: Vec<String>,
 }
 
 /// The declarations of every collected file.
@@ -156,6 +183,8 @@ pub struct Collector {
     functions: HashMap<String, Option<Method>>,
     /// trait name -> its methods, None for a trait declared twice
     trait_methods: HashMap<String, Option<HashMap<String, Method>>>,
+    /// The namespaced constants declared with `const`, normalized
+    namespaced_constants: HashSet<String>,
 }
 
 impl Collector {
@@ -172,6 +201,15 @@ impl Collector {
                 Node::StmtClass(class) => self.collect_class(class, &imports),
                 Node::StmtInterface(interface) => self.collect_interface(interface, &imports),
                 Node::StmtFunction(function) => self.collect_function(function),
+                Node::StmtConstList(list) => {
+                    for constant in list.consts.iter().flatten() {
+                        if let Node::StmtConstant(constant) = constant
+                            && let Some(name) = attributes_resolved_name(&constant.attributes)
+                        {
+                            self.namespaced_constants.insert(normalize(name));
+                        }
+                    }
+                }
                 Node::StmtTrait(declaration) => {
                     if let Some(name) = attributes_resolved_name(&declaration.attributes) {
                         *self.traits.entry(normalize(name)).or_default() += 1;
@@ -474,6 +512,63 @@ impl Collector {
         false
     }
 
+    /// The declarations of the method in the ancestors of a class or interface:
+    /// its parent classes nearest first, then every interface above it. The
+    /// flag is false when an ancestor is unknown, declared twice or uses a
+    /// trait, so a declaration may be missing from the list.
+    pub fn ancestor_methods(&self, class_fqn: &str, method_name: &str) -> (Vec<AncestorMethod<'_>>, bool) {
+        let mut methods = Vec::new();
+        let Some(current) = self.classes.get(&normalize(class_fqn)) else {
+            return (methods, false);
+        };
+        if current.ambiguous {
+            return (methods, false);
+        }
+        let method_key = method_name.to_lowercase();
+        let mut complete = true;
+        let mut seen = HashSet::from([normalize(class_fqn)]);
+
+        let mut interface_names: std::collections::VecDeque<String> = current.interfaces.iter().cloned().collect();
+        let mut name = current.parent.clone();
+        while !name.is_empty() {
+            if !seen.insert(name.clone()) {
+                return (methods, false);
+            }
+            let Some(declaration) = self.classes.get(&name).filter(|declaration| !declaration.ambiguous) else {
+                return (methods, false);
+            };
+            if declaration.uses_traits {
+                complete = false;
+            }
+            if let Some(method) = declaration.methods.get(&method_key) {
+                methods.push(AncestorMethod {
+                    class_name: name.clone(),
+                    method,
+                });
+            }
+            interface_names.extend(declaration.interfaces.iter().cloned());
+            name = declaration.parent.clone();
+        }
+
+        while let Some(name) = interface_names.pop_front() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let Some(declaration) = self.classes.get(&name).filter(|declaration| !declaration.ambiguous) else {
+                complete = false;
+                continue;
+            };
+            if let Some(method) = declaration.methods.get(&method_key) {
+                methods.push(AncestorMethod {
+                    class_name: name.clone(),
+                    method,
+                });
+            }
+            interface_names.extend(declaration.interfaces.iter().cloned());
+        }
+        (methods, complete)
+    }
+
     fn collect_class(&mut self, node: &StmtClass<'_>, imports: &Imports) {
         // an anonymous class has no name to look up
         let Some(name) = attributes_resolved_name(&node.attributes) else {
@@ -515,6 +610,7 @@ impl Collector {
                 Node::StmtClassConstList(member) => {
                     record_final_constants(&mut declared, member);
                     record_constants(&mut declared, member);
+                    record_class_constants(&mut declared, member, name);
                 }
                 Node::StmtPropertyList(member) => {
                     record_properties(&mut declared, member);
@@ -1746,7 +1842,137 @@ fn record_constants(declared: &mut Class, constant_list: &php_parser::ast::StmtC
     }
 }
 
+/// Records what each constant of the list holds, for a class of the given
+/// fully qualified name.
+fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClassConstList<'_>, class_fqn: &str) {
+    let namespace = class_fqn
+        .strip_prefix('\\')
+        .unwrap_or(class_fqn)
+        .rsplit_once('\\')
+        .map_or("", |(namespace, _)| namespace);
+    let mut visibility = "public".to_string();
+    for modifier in list.modifiers.iter().flatten() {
+        if let Node::Identifier(identifier) = modifier {
+            let value = text(identifier.value).to_lowercase();
+            if matches!(value.as_str(), "public" | "protected" | "private") {
+                visibility = value;
+            }
+        }
+    }
+    for constant in list.consts.iter().flatten() {
+        let Node::StmtConstant(constant) = constant else {
+            continue;
+        };
+        let Some(name) = identifier_name(constant.name.as_ref()) else {
+            continue;
+        };
+        let mut recorded = ClassConstant {
+            visibility: visibility.clone(),
+            ..ClassConstant::default()
+        };
+        if let Some(Node::ExprArray(array)) = &constant.expr {
+            record_items(&mut recorded, array, namespace);
+        }
+        declared.class_constants.insert(name.to_string(), recorded);
+    }
+}
+
+/// Prints the items of a list of plain values, leaving the items empty when
+/// any item is keyed, spread, by reference or anything but a literal or a
+/// constant fetch that reads the same from another class.
+fn record_items(recorded: &mut ClassConstant, array: &php_parser::ast::ExprArray<'_>, namespace: &str) {
+    let mut items = Vec::new();
+    for item in array.items.iter().flatten() {
+        let Node::ExprArrayItem(item) = item else {
+            continue;
+        };
+        let Some(value) = &item.val else {
+            continue;
+        };
+        if item.key.is_some() || item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+            return;
+        }
+        let Some(printed) = portable_value(recorded, value, namespace) else {
+            recorded.class_references.clear();
+            recorded.unqualified_constants.clear();
+            return;
+        };
+        items.push(printed);
+    }
+    recorded.items = items;
+}
+
+fn portable_value(recorded: &mut ClassConstant, value: &Node<'_>, namespace: &str) -> Option<String> {
+    match value {
+        Node::ScalarString(literal) => literal.minus_tkn.is_none().then(|| text(literal.value).to_string()),
+        Node::ScalarLnumber(literal) => Some(text(literal.value).to_string()),
+        Node::ScalarDnumber(literal) => Some(text(literal.value).to_string()),
+        Node::ExprConstFetch(fetch) => match &fetch.r#const {
+            Some(name @ Node::NameFullyQualified(_)) => Some(format!("\\{}", name_text(name))),
+            Some(name @ Node::Name(_)) => {
+                let text = name_text(name);
+                if text.contains('\\') {
+                    return None;
+                }
+                if !namespace.is_empty() {
+                    recorded.unqualified_constants.push(format!("{namespace}\\{text}"));
+                }
+                Some(text)
+            }
+            _ => None,
+        },
+        Node::ExprClassConstFetch(fetch) => {
+            let constant = identifier_name(fetch.r#const.as_ref())?;
+            let class = fetch.class.as_ref()?;
+            if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+                return None;
+            }
+            let class_fqn = resolved_name(class)?;
+            let class_fqn = class_fqn.strip_prefix('\\').unwrap_or(class_fqn);
+            if matches!(class_fqn.to_lowercase().as_str(), "" | "self" | "static" | "parent") {
+                return None;
+            }
+            recorded
+                .class_references
+                .push((class_fqn.to_string(), constant.to_string()));
+            Some(format!("\\{class_fqn}::{constant}"))
+        }
+        _ => None,
+    }
+}
+
 impl Collector {
+    /// The constant an object of the class reads by the name: its own
+    /// declaration, else the first one walking up its parents. None when a
+    /// class on the way is unknown, declared twice or uses a trait, or when
+    /// nothing declares the constant.
+    pub fn class_constant(&self, class_fqn: &str, constant_name: &str) -> Option<&ClassConstant> {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() {
+            if !seen.insert(name.clone()) {
+                return None;
+            }
+            let declaration = self.classes.get(&name)?;
+            if declaration.ambiguous || declaration.is_interface {
+                return None;
+            }
+            if let Some(constant) = declaration.class_constants.get(constant_name) {
+                return Some(constant);
+            }
+            if declaration.uses_traits {
+                return None;
+            }
+            name.clone_from(&declaration.parent);
+        }
+        None
+    }
+
+    /// Whether a collected file declares the namespaced constant with `const`.
+    pub fn declares_constant(&self, constant_fqn: &str) -> bool {
+        self.namespaced_constants.contains(&normalize(constant_fqn))
+    }
+
     /// Whether the class, or a parent up its chain, is proven to declare the
     /// constant. A trait use, an interface or an unknown class proves nothing.
     pub fn declares_class_constant(&self, class_fqn: &str, constant_name: &str) -> bool {
