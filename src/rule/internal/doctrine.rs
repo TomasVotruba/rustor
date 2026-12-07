@@ -3,12 +3,14 @@
 
 use std::collections::HashMap;
 
-use php_parser::ast::{Arena, Argument, ExprFunctionCall, ExprMethodCall, IntoNode, Node, StmtClass, Vec as ArenaVec};
+use php_parser::ast::{
+    Arena, Argument, ExprFunctionCall, ExprMethodCall, ExprNew, IntoNode, Node, StmtClass, Vec as ArenaVec,
+};
 use php_parser::token::{Token, TokenId};
 
 use super::callarg::positional_arguments;
 use super::funccall::single_name_part;
-use super::nodeutil::{identifier, identifier_name, text};
+use super::nodeutil::{fully_qualified_name, identifier, identifier_name, text};
 use super::nodewalk::{comment_text, inspect_mut, leading_token, set_leading_trivia, token_comments};
 use super::objecttype::{Resolver, Scope};
 use super::precedence;
@@ -33,17 +35,18 @@ pub use collection_types::{CollectionTypes, CollectionValue};
 pub use column_collector::ColumnCollector;
 pub use configuration::remove_configuration_calls;
 pub use doc_type::{
-    DocTag, DocType, DocTypeKind, doc_comment, rewrite_doc_tags, split_type, tag_type, unwrap_parentheses, var_tag_type,
+    DocTag, DocType, DocTypeKind, doc_comment, rewrite_doc_comment, rewrite_doc_tags, split_type, tag_type,
+    unwrap_parentheses, var_tag_type,
 };
 pub use mapping::{
-    COLUMN_CLASS, ENTITY_LIKE_CLASSES, Mapping, TO_MANY_CLASSES, annotation_value, attribute, column_type,
-    doc_annotation, has_index_by, has_mapping_annotation, is_attribute, is_entity_like, is_one_of, is_to_many,
-    keyed_generic_collection, named_argument, qualified_generic_collection,
+    COLUMN_CLASS, ENTITY_LIKE_CLASSES, MANY_TO_ONE_CLASS, Mapping, ONE_TO_ONE_CLASS, TO_MANY_CLASSES, annotation_value,
+    attribute, column_type, doc_annotation, has_index_by, has_mapping_annotation, is_attribute, is_entity_like,
+    is_nullable_column, is_one_of, is_to_many, keyed_generic_collection, named_argument, qualified_generic_collection,
 };
 pub use narrow_collection::narrow_collection_union;
 pub use property::{
-    DeclaredProperty, can_type_as_collection, find_property, remove_default, set_collection_type,
-    writes_only_collections,
+    DeclaredProperty, TypeableProperty, add_property_type, can_type_as_collection, find_property, remove_default,
+    set_collection_type, typeable_properties, writes_only_collections,
 };
 pub use signature::{property_locked, return_locked, signature_locked};
 pub use sort_direction::{sort_direction_case, sort_direction_fetch};
@@ -310,6 +313,39 @@ pub fn function_call<'t, 'a>(
     }
     let arguments = positional_arguments(call.args.as_deref().unwrap_or_default())?;
     Some((call, arguments))
+}
+
+/// Builds `new \Doctrine\Common\Collections\ArrayCollection(expr)`, taking over the leading trivia of expr.
+pub fn new_array_collection<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
+    let trivia = leading_token(&expr).and_then(|token| token.free_floating);
+    if trivia.is_some() {
+        set_leading_trivia(arena, &mut expr, None);
+    }
+    let mut arguments = ArenaVec::new_in(arena);
+    arguments.push(
+        Argument {
+            expr: Some(expr),
+            ..Default::default()
+        }
+        .node(arena),
+    );
+    ExprNew {
+        new_tkn: Some(tokens::with_trivia(
+            arena,
+            tokens::token(arena, TokenId::T_NEW, "new"),
+            trivia,
+        )),
+        class: Some(fully_qualified_name(
+            arena,
+            ARRAY_COLLECTION_CLASS,
+            tokens::whitespace(arena, " "),
+        )),
+        open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+        args: Some(arguments),
+        close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena)
 }
 
 /// Builds `receiver->name(arguments)`, keeping the argument nodes and separators as given; the receiver keeps its

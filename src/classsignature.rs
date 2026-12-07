@@ -59,6 +59,9 @@ pub struct Parameter {
     /// The default as written, when it is a literal, a float or an array of such, so it reads the same in any
     /// file; empty otherwise.
     pub default_source: String,
+    /// The `@param` type of a parameter without a native type, union members fully qualified and generics
+    /// dropped; empty otherwise.
+    pub doc_type: String,
 }
 
 /// A declared type as normalised text. A type naming self or parent means a
@@ -161,6 +164,55 @@ impl Collector {
                     }
                 }
                 _ => {}
+            }
+            true
+        });
+        self.collect_param_doc_types(root);
+    }
+
+    /// Fills the `@param` types of the method parameters without a native type, for the classes and interfaces
+    /// declared under root.
+    fn collect_param_doc_types(&mut self, root: &Node<'_>) {
+        let mut imports = None;
+        inspect(root, &mut |node| {
+            let (attributes, statements) = match node {
+                Node::StmtClass(class) => (&class.attributes, &class.stmts),
+                Node::StmtInterface(interface) => (&interface.attributes, &interface.stmts),
+                _ => return true,
+            };
+            let Some(declared) =
+                attributes_resolved_name(attributes).and_then(|name| self.classes.get_mut(&normalize(name)))
+            else {
+                return true;
+            };
+            for statement in statements.iter().flatten() {
+                let Node::StmtClassMethod(method) = statement else {
+                    continue;
+                };
+                let Some(signature) = identifier_name(method.name.as_ref())
+                    .and_then(|name| declared.methods.get_mut(&name.to_lowercase()))
+                else {
+                    continue;
+                };
+                if signature
+                    .params
+                    .iter()
+                    .all(|parameter| !parameter.r#type.text.is_empty())
+                {
+                    continue;
+                }
+                let Some((_, doc)) = crate::rule::internal::docblock::doc_comment(
+                    crate::rule::internal::docblock::method_leading_token(method),
+                ) else {
+                    continue;
+                };
+                let imports = imports.get_or_insert_with(|| crate::rule::internal::docclass::collect(root));
+                let doc_types = param_doc_types(doc, imports);
+                for parameter in signature.params.iter_mut() {
+                    if parameter.r#type.text.is_empty() {
+                        parameter.doc_type = doc_types.get(&parameter.name).cloned().unwrap_or_default();
+                    }
+                }
             }
             true
         });
@@ -608,6 +660,106 @@ fn callable_doc(node: &StmtClassMethod<'_>) -> String {
     String::new()
 }
 
+/// The docblock types that are never a class name.
+const DOC_KEYWORDS: [&str; 20] = [
+    "null", "mixed", "array", "iterable", "callable", "object", "bool", "boolean", "int", "integer", "float", "double",
+    "string", "void", "false", "true", "self", "static", "never", "resource",
+];
+
+/// Reads the `@param` types of a doc comment by parameter name, each union member with generics dropped and class
+/// names fully qualified, as in `Doctrine\Common\Collections\Collection|null`. A type it cannot read is left out.
+fn param_doc_types(doc: &str, imports: &crate::rule::internal::docclass::Imports) -> HashMap<String, String> {
+    let mut types = HashMap::new();
+    let mut text = doc;
+    while let Some(index) = text.find("@param") {
+        text = text[index + "@param".len()..].trim_start_matches([' ', '\t']);
+        let (type_text, rest) = cut_doc_type(text);
+        let rest = rest.trim_start_matches([' ', '\t']);
+        let rest = rest.strip_prefix('&').unwrap_or(rest);
+        let rest = rest.strip_prefix("...").unwrap_or(rest);
+        let Some(after) = rest.strip_prefix('$') else {
+            continue;
+        };
+        let end = after
+            .bytes()
+            .position(|byte| !(byte == b'_' || byte >= 0x80 || byte.is_ascii_alphanumeric()))
+            .unwrap_or(after.len());
+        if let Some(resolved) = resolve_doc_type(type_text, imports) {
+            types.insert(after[..end].to_string(), resolved);
+        }
+    }
+    types
+}
+
+/// Splits a docblock type, generics and shapes included, from the text after it.
+fn cut_doc_type(text: &str) -> (&str, &str) {
+    let mut depth = 0i32;
+    for (index, character) in text.char_indices() {
+        match character {
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => depth -= 1,
+            ' ' | '\t' | '\n' | '\r' | '*' if depth <= 0 => return (&text[..index], &text[index..]),
+            _ => {}
+        }
+    }
+    (text, "")
+}
+
+fn resolve_doc_type(type_text: &str, imports: &crate::rule::internal::docclass::Imports) -> Option<String> {
+    let mut members = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (index, character) in type_text.char_indices().chain(std::iter::once((type_text.len(), '|'))) {
+        match character {
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => depth -= 1,
+            '|' if depth == 0 => {
+                members.push(&type_text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    let mut resolved = Vec::with_capacity(members.len());
+    for member in members {
+        let member = match member.strip_prefix('?') {
+            Some(nullable) => {
+                resolved.push("null".to_string());
+                nullable
+            }
+            None => member,
+        };
+        let member = member.split_once('<').map_or(member, |(base, _)| base);
+        if member.ends_with("[]") || !is_doc_class_name(member) {
+            return None;
+        }
+        let lowered = member.to_lowercase();
+        if DOC_KEYWORDS.contains(&lowered.as_str()) {
+            resolved.push(lowered);
+            continue;
+        }
+        resolved.push(match member.strip_prefix('\\') {
+            Some(rest) => rest.to_string(),
+            None => imports.resolve(member).unwrap_or_else(|| member.to_string()),
+        });
+    }
+    Some(resolved.join("|"))
+}
+
+/// Matches `^\\?[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*(\\[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*)*$`.
+fn is_doc_class_name(name: &str) -> bool {
+    let name = name.strip_prefix('\\').unwrap_or(name);
+    name.split('\\').all(|segment| {
+        let bytes = segment.as_bytes();
+        bytes
+            .first()
+            .is_some_and(|&first| first.is_ascii_alphabetic() || first == b'_' || first >= 0x80)
+            && bytes
+                .iter()
+                .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80)
+    })
+}
+
 fn normalize(name: &str) -> String {
     name.strip_prefix('\\').unwrap_or(name).to_lowercase()
 }
@@ -665,6 +817,7 @@ fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
             has_default: parameter.default_value.is_some(),
             default: Literal::default(),
             default_source: String::new(),
+            doc_type: String::new(),
         };
         if let Some(default) = &parameter.default_value {
             declared.default = literal_of(default);
