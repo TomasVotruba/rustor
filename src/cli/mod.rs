@@ -119,12 +119,12 @@ fn run_sets(
 
     // first pass: the project-wide data some rules need
     let collector = Mutex::new((ProjectCollector::default(), Convention::default()));
-    sources.par_iter().for_each(|(_, source)| {
+    sources.par_iter().for_each(|(path, source)| {
         let arena = Arena::new();
         if let Some(mut root) = parse_source(&arena, source) {
             resolve_names(&arena, &mut root);
             let mut collectors = collector.lock().unwrap_or_else(PoisonError::into_inner);
-            collectors.0.collect(&root);
+            collectors.0.collect(path, &root);
             collectors.1.collect(&root);
         }
     });
@@ -136,7 +136,7 @@ fn run_sets(
     // second pass: apply the rules, results stay in path order
     let outcomes: Vec<Outcome> = sources
         .par_iter()
-        .map(|(_, source)| process(&rector, source, &decision))
+        .map(|(path, source)| process(&rector, path, source, &decision))
         .collect();
 
     let mut changed_files = 0;
@@ -254,8 +254,8 @@ fn print(node: &Node<'_>) -> Vec<u8> {
     }
 }
 
-/// Applies the rules to one file's source, then imports the names they added as decided.
-pub fn process(rector: &Rector, source: &[u8], decision: &ImportNames) -> Outcome {
+/// Applies the rules to the source of the file at path, then imports the names they added as decided.
+pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNames) -> Outcome {
     let arena = Arena::new();
     let Some(mut root) = parse_source(&arena, source) else {
         return Outcome::Skipped("parse error");
@@ -263,7 +263,7 @@ pub fn process(rector: &Rector, source: &[u8], decision: &ImportNames) -> Outcom
     if print(&root) != source {
         return Outcome::Skipped("printer does not round-trip");
     }
-    let rules = rector.process_tracked(&arena, &mut root, &print);
+    let rules = rector.process_tracked(&arena, &mut root, path, &print);
     if rules.is_empty() {
         return Outcome::Unchanged;
     }
@@ -300,7 +300,9 @@ mod tests {
     #[test]
     fn changes_file_and_names_rule() {
         let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
-        let Outcome::Changed { output, rules, .. } = process(&rector, SOURCE.as_bytes(), &never()) else {
+        let Outcome::Changed { output, rules, .. } =
+            process(&rector, Path::new("test.php"), SOURCE.as_bytes(), &never())
+        else {
             panic!("expected a change");
         };
         assert_eq!(rules, vec!["assert-not-operator"]);
@@ -315,9 +317,12 @@ mod tests {
     #[test]
     fn leaves_unchanged_and_broken_files() {
         let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
-        assert_eq!(process(&rector, b"<?php echo 1;\n", &never()), Outcome::Unchanged);
         assert_eq!(
-            process(&rector, b"<?php function (\n", &never()),
+            process(&rector, Path::new("test.php"), b"<?php echo 1;\n", &never()),
+            Outcome::Unchanged
+        );
+        assert_eq!(
+            process(&rector, Path::new("test.php"), b"<?php function (\n", &never()),
             Outcome::Skipped("parse error")
         );
     }

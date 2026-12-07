@@ -4,6 +4,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
@@ -128,6 +129,9 @@ pub struct AncestorMethod<'c> {
 
 #[derive(Debug, Default)]
 struct Class {
+    /// The name as declared, and the file of a class collected with one.
+    name: String,
+    file: Option<PathBuf>,
     parent: String,
     interfaces: Vec<String>,
     is_interface: bool,
@@ -203,10 +207,19 @@ impl Collector {
     /// Records every class, interface and trait declared under root, reading
     /// the fully qualified names the namespace resolver stored on the nodes.
     pub fn collect(&mut self, root: &Node<'_>) {
+        self.collect_from(None, root);
+    }
+
+    /// Like [`Collector::collect`], recording the file each class is declared in.
+    pub fn collect_file(&mut self, path: &Path, root: &Node<'_>) {
+        self.collect_from(Some(path), root);
+    }
+
+    fn collect_from(&mut self, path: Option<&Path>, root: &Node<'_>) {
         let imports = crate::rule::internal::docclass::collect(root);
         inspect(root, &mut |node| {
             match node {
-                Node::StmtClass(class) => self.collect_class(class, &imports),
+                Node::StmtClass(class) => self.collect_class(class, &imports, path),
                 Node::StmtInterface(interface) => self.collect_interface(interface, &imports),
                 Node::StmtFunction(function) => self.collect_function(function),
                 Node::StmtConstList(list) => {
@@ -279,6 +292,16 @@ impl Collector {
             }
             true
         });
+    }
+
+    /// The name a class is declared with and the file it was collected from; None when the class is not
+    /// collected, declared twice or collected without a file.
+    pub fn class_file(&self, class_fqn: &str) -> Option<(&str, &Path)> {
+        let declared = self.classes.get(&normalize(class_fqn))?;
+        if declared.ambiguous {
+            return None;
+        }
+        Some((&declared.name, declared.file.as_deref()?))
     }
 
     /// The signature of a function declared once, by fully qualified name.
@@ -598,12 +621,15 @@ impl Collector {
         (methods, complete)
     }
 
-    fn collect_class(&mut self, node: &StmtClass<'_>, imports: &Imports) {
+    fn collect_class(&mut self, node: &StmtClass<'_>, imports: &Imports, path: Option<&Path>) {
         // an anonymous class has no name to look up
         let Some(name) = attributes_resolved_name(&node.attributes) else {
             return;
         };
-        let mut declared = Class::default();
+        let mut declared = Class {
+            file: path.map(Path::to_path_buf),
+            ..Class::default()
+        };
         if let Some(extends) = &node.extends {
             match resolved_name(extends) {
                 Some(parent) => declared.parent = normalize(parent),
@@ -684,7 +710,8 @@ impl Collector {
         self.add(name, declared);
     }
 
-    fn add(&mut self, name: &str, declared: Class) {
+    fn add(&mut self, name: &str, mut declared: Class) {
+        declared.name = name.strip_prefix('\\').unwrap_or(name).to_string();
         match self.classes.entry(normalize(name)) {
             Entry::Occupied(mut existing) => {
                 existing.insert(Class {

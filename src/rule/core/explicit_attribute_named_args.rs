@@ -185,7 +185,7 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         let actual = with_root(source, |arena, root| {
-            let context = FileContext { arena };
+            let context = FileContext { arena, path: None };
             let mut signatures = Collector::new();
             signatures.collect(root);
             ExplicitAttributeNamedArgs::with_signatures(None, None, Some(Arc::new(signatures))).apply(root, &context);

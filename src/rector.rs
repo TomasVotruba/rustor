@@ -1,5 +1,7 @@
 //! Applies AST refactoring rules to parsed PHP source.
 
+use std::path::Path;
+
 use php_parser::ast::{Arena, Node};
 use php_parser::visitor::nsresolver::resolve_names;
 
@@ -13,15 +15,25 @@ pub trait Rule: Send + Sync {
 }
 
 /// What every rule applied to one file shares: the arena new nodes and tokens
-/// go to. Building it resolves the names of the file, stored on the nodes.
+/// go to and the file path. Building it resolves the names of the file, stored on the nodes.
 pub struct FileContext<'a> {
     pub arena: &'a Arena,
+    /// The file the root was parsed from; None when unknown.
+    pub path: Option<&'a Path>,
 }
 
 impl<'a> FileContext<'a> {
     pub fn new(arena: &'a Arena, root: &mut Node<'a>) -> Self {
         resolve_names(arena, root);
-        FileContext { arena }
+        FileContext { arena, path: None }
+    }
+
+    /// A context for the root of the file at path.
+    pub fn for_path(arena: &'a Arena, root: &mut Node<'a>, path: &'a Path) -> Self {
+        FileContext {
+            path: Some(path),
+            ..FileContext::new(arena, root)
+        }
     }
 }
 
@@ -47,16 +59,17 @@ impl Rector {
         }
     }
 
-    /// Applies every rule and returns the names of those that changed the
+    /// Applies every rule to the file at path and returns the names of those that changed the
     /// tree, in the order they fired, judged by comparing the printed tree
     /// before and after each rule.
     pub fn process_tracked<'a>(
         &self,
         arena: &'a Arena,
         root: &mut Node<'a>,
+        path: &'a Path,
         print_root: &dyn Fn(&Node<'a>) -> Vec<u8>,
     ) -> Vec<&'static str> {
-        let context = FileContext::new(arena, root);
+        let context = FileContext::for_path(arena, root, path);
         let mut previous = print_root(root);
         let mut changed_by_rules = Vec::new();
         for rule in &self.rules {

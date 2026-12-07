@@ -127,6 +127,7 @@ pub mod security_attribute_to_is_granted_attribute;
 pub mod serializer_attribute_getter_to_property;
 pub mod service_args_to_service_named_arg;
 pub mod service_set_string_name_to_class_name;
+pub mod service_setters_to_setters_autodiscovery;
 pub mod service_tags_to_defaults_autoconfigure;
 pub mod signalable_command_interface_return_type;
 pub mod single_condition_security_attribute_to_is_granted;
