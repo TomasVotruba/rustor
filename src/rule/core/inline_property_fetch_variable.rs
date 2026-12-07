@@ -127,9 +127,11 @@ fn inline_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, escapi
     for (index, mut statement) in all.into_iter().enumerate() {
         if dropped.contains(&index) {
             // a comment above the dropped assignment documents the code that
-            // follows, so it moves onto the next kept statement
+            // follows, so it moves onto the next kept statement; an alias opening
+            // the body hands its line break on, so no blank line is left after
+            // the opening brace
             if let Some(trivia) = leading_token(&statement).and_then(|leading| leading.free_floating)
-                && has_comment(trivia)
+                && (has_comment(trivia) || (statements.is_empty() && pending_leading.is_empty()))
             {
                 pending_leading.extend_from_slice(trivia);
             }
@@ -608,6 +610,14 @@ mod tests {
         check(
             "<?php class A {\n    function run() {\n        /* important */\n\n        $email = $this->email;\n        return $email->getSubject();\n    }\n}",
             "<?php class A {\n    function run() {\n        /* important */\n\n        return $this->email->getSubject();\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_no_blank_line_after_the_brace_when_the_first_statement_is_dropped() {
+        check(
+            "<?php class A {\n    function run() {\n        $classes = $this->types;\n\n        if ($classes === []) {\n            return [];\n        }\n        return $classes;\n    }\n}",
+            "<?php class A {\n    function run() {\n        if ($this->types === []) {\n            return [];\n        }\n        return $this->types;\n    }\n}",
         );
     }
 
