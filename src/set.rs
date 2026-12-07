@@ -23,6 +23,7 @@ const PHPUNIT: &[&str] = &[
     "add-keys-exists-assert-for-key-use",
     "add-instanceof-assert-for-nullable-instance",
     "bare-create-mock-assign-to-direct-use",
+    "entity-document-create-mock-to-direct-new",
     "remove-standalone-create-mock",
     "replace-test-annotation-with-prefixed-function",
     "prefer-phpunit-this-call",

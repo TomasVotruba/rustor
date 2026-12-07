@@ -49,6 +49,7 @@ pub mod decorate_will_return_map_with_expects_mock;
 pub mod delegate_exception_arguments;
 pub mod depends_annotation_to_attribute;
 pub mod direct_instance_over_mock_arg;
+pub mod entity_document_create_mock_to_direct_new;
 pub mod exception_annotation_to_expect_exception;
 pub mod expects_param_to_mock_object;
 pub mod explicit_mock_expects_call;

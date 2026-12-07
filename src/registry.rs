@@ -114,6 +114,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(delegate_exception_arguments::DelegateExceptionArguments),
         Box::new(depends_annotation_to_attribute::DependsAnnotationToAttribute::new(None)),
         Box::new(direct_instance_over_mock_arg::DirectInstanceOverMockArg),
+        Box::new(entity_document_create_mock_to_direct_new::EntityDocumentCreateMockToDirectNew::with_collector(Arc::clone(&data.signatures))),
         Box::new(exception_annotation_to_expect_exception::ExceptionAnnotationToExpectException),
         Box::new(expects_param_to_mock_object::ExpectsParamToMockObject),
         Box::new(explicit_mock_expects_call::ExplicitMockExpectsCall),

@@ -111,6 +111,9 @@ struct Class {
     is_final: bool,
     is_readonly: bool,
     is_attribute: bool,
+    is_abstract: bool,
+    /// Set when the docblock maps the class as a Doctrine entity or document.
+    entity_document: bool,
     uses_traits: bool,
     ambiguous: bool,
     methods: HashMap<String, Method>,
@@ -253,6 +256,52 @@ impl Collector {
         self.parent_method(class_fqn, method_name)
     }
 
+    /// Whether the class is declared once and its docblock maps it as a
+    /// Doctrine entity or document.
+    pub fn is_entity_document(&self, class_fqn: &str) -> bool {
+        self.classes.get(&normalize(class_fqn)).is_some_and(|declaration| {
+            !declaration.ambiguous && !declaration.is_interface && declaration.entity_document
+        })
+    }
+
+    /// Whether `new Class()` is proven to work: the class is declared once, not
+    /// abstract, and the constructor it declares or inherits, if any, is public
+    /// and needs no argument. Not when a class on the way is unknown, declared
+    /// twice or uses a trait, which may bring a constructor in.
+    pub fn is_instantiable_without_arguments(&self, class_fqn: &str) -> bool {
+        let Some(current) = self.classes.get(&normalize(class_fqn)) else {
+            return false;
+        };
+        if current.ambiguous || current.is_interface || current.is_abstract {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        let mut declaration = current;
+        loop {
+            if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
+                return false;
+            }
+            if let Some(constructor) = declaration.methods.get("__construct") {
+                return constructor.visibility == "public"
+                    && !constructor.is_abstract
+                    && constructor
+                        .params
+                        .iter()
+                        .all(|param| param.has_default || param.variadic);
+            }
+            if declaration.parent.is_empty() {
+                return true;
+            }
+            if !seen.insert(declaration.parent.as_str()) {
+                return false;
+            }
+            let Some(parent) = self.classes.get(&declaration.parent) else {
+                return false;
+            };
+            declaration = parent;
+        }
+    }
+
     /// Whether the class is declared once, as final.
     pub fn is_final_class(&self, class_fqn: &str) -> bool {
         self.classes
@@ -380,9 +429,14 @@ impl Collector {
                     if attribute.name.as_ref().and_then(resolved_name).is_some_and(|name| normalize(name) == "attribute"))
             }))
         });
-        let class_no_named_arguments =
+        declared.is_abstract = node.modifiers.iter().flatten().any(|modifier| {
+            matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
+        });
+        let class_doc =
             crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::class_leading_token(node))
-                .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
+                .map(|(_, comment)| comment);
+        declared.entity_document = class_doc.is_some_and(is_entity_document);
+        let class_no_named_arguments = class_doc.is_some_and(|comment| comment.contains("@no-named-arguments"));
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(_) => declared.uses_traits = true,
@@ -1324,6 +1378,14 @@ fn reads_arguments(body: &Node<'_>) -> bool {
     found
 }
 
+/// The docblock tags that map a Doctrine entity or document, the ones
+/// Rector's DoctrineEntityDocumentAnalyser looks for.
+const ENTITY_DOCUMENT_MARKERS: [&str; 4] = ["@Document", "@ORM\\Document", "@Entity", "@ORM\\Entity"];
+
+fn is_entity_document(doc: &str) -> bool {
+    ENTITY_DOCUMENT_MARKERS.iter().any(|marker| doc.contains(marker))
+}
+
 fn has_final(modifiers: Option<&[Node<'_>]>) -> bool {
     modifiers.unwrap_or_default().iter().any(|modifier| {
         matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
@@ -1721,5 +1783,68 @@ class Mixed extends Base { use Helps; }"#]);
         assert_eq!(int_literal("010", true), Literal::new(LiteralKind::Int, "-8"));
         assert_eq!(int_literal("1_000", false), Literal::new(LiteralKind::Int, "1000"));
         assert_eq!(int_literal("9223372036854775808", false).kind, LiteralKind::NotLiteral);
+    }
+
+    #[test]
+    fn is_instantiable_without_arguments() {
+        let collector = collect(&[r#"<?php
+namespace App;
+/**
+ * @ORM\Entity
+ */
+class Plain {}
+class OptionalConstructor { public function __construct(int $count = 1, string ...$names) {} }
+class RequiredConstructor { public function __construct(int $count) {} }
+class PrivateConstructor { private function __construct() {} }
+abstract class AbstractBase {}
+class ChildOfRequired extends RequiredConstructor {}
+class ChildOfVendor extends \Vendor\Base {}
+class WithTrait { use SomeTrait; }
+interface SomeInterface {}"#]);
+        let expected = [
+            (r"App\Plain", true),
+            (r"\App\OptionalConstructor", true),
+            (r"App\RequiredConstructor", false),
+            (r"App\PrivateConstructor", false),
+            (r"App\AbstractBase", false),
+            (r"App\ChildOfRequired", false),
+            (r"App\ChildOfVendor", false),
+            (r"App\WithTrait", false),
+            (r"App\SomeInterface", false),
+        ];
+        for (class_name, instantiable) in expected {
+            assert_eq!(
+                collector.is_instantiable_without_arguments(class_name),
+                instantiable,
+                "{class_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn is_entity_document() {
+        let collector = collect(&[r#"<?php
+namespace App;
+/**
+ * @ORM\Entity
+ */
+class Entity {}
+/**
+ * @Document
+ */
+class Document {}
+/**
+ * A plain service.
+ */
+class Service {}"#]);
+        let expected = [
+            (r"App\Entity", true),
+            (r"App\Document", true),
+            (r"App\Service", false),
+            (r"App\Missing", false),
+        ];
+        for (class_name, entity) in expected {
+            assert_eq!(collector.is_entity_document(class_name), entity, "{class_name}");
+        }
     }
 }
