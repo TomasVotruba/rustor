@@ -2,5 +2,6 @@
 //! they share.
 
 pub mod core;
+pub mod doctrine;
 pub mod internal;
 pub mod phpunit;
