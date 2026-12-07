@@ -5,15 +5,17 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use php_parser::ast::{ExprMethodCall, Node, StmtClassMethod};
+use php_parser::ast::{ExprMethodCall, Node, StmtClass, StmtClassMethod};
 
 use crate::classsignature::Collector;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::classmember::methods;
+use crate::rule::internal::localcallee;
 use crate::rule::internal::nodeutil::text;
 use crate::rule::internal::nodewalk::{inspect, inspect_mut};
 use crate::rule::internal::phpunit::{
-    MockUsage, class_has_expects_call, create_mock_call, each_test_case, is_test_method, rename_call, variable_name,
+    MockUsage, call_name, class_has_expects_call, create_mock_call, each_test_case, is_test_method, rename_call,
+    variable_name,
 };
 
 /// Renames unconfigured createMock() calls in a test class to createStub().
@@ -48,7 +50,8 @@ impl Rule for CreateStubOverCreateMockArg {
     /// item only in a test method of a class that configures no mock with
     /// expects(); and a test method's `$mock = $this->createMock(...)` when the
     /// variable is never called on, passed on to a MockObject or unknown
-    /// parameter, nor aliased while mocks are configured.
+    /// parameter, nor aliased while mocks are configured, nor handed to the
+    /// test's own method that calls on it.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
         let mut renames = Renames::new();
         let tree: &Node<'a> = root;
@@ -88,7 +91,7 @@ impl Rule for CreateStubOverCreateMockArg {
                     true
                 });
                 if is_test {
-                    rename_assigned(&usage, method, &mut renames);
+                    rename_assigned(&usage, class, method, &mut renames);
                 }
             }
         });
@@ -146,7 +149,12 @@ fn rename_arguments(usage: &MockUsage<'_, '_>, call: &Node<'_>, arguments: Optio
     }
 }
 
-fn rename_assigned(usage: &MockUsage<'_, '_>, method: &StmtClassMethod<'_>, renames: &mut Renames) {
+fn rename_assigned(
+    usage: &MockUsage<'_, '_>,
+    class: &StmtClass<'_>,
+    method: &StmtClassMethod<'_>,
+    renames: &mut Renames,
+) {
     let Some(Node::StmtStmtList(body)) = &method.stmt else {
         return;
     };
@@ -166,14 +174,178 @@ fn rename_assigned(usage: &MockUsage<'_, '_>, method: &StmtClassMethod<'_>, rena
         if usage.is_variable_used_for_mocking(method, name) || usage.is_variable_escaping_to_alias(method, name) {
             continue;
         }
+        // the mock can be configured in a helper method, e.g. $this->expectSomething($mock)
+        if is_configured_in_own_method(class, method, name) {
+            continue;
+        }
         renames.insert(address(create_mock));
     }
+}
+
+/// Whether the variable is passed to a method of the test itself that calls a
+/// method on the matching parameter; an unresolved method, a named or a
+/// variadic argument counts, to be safe.
+fn is_configured_in_own_method(class: &StmtClass<'_>, method: &StmtClassMethod<'_>, variable: &str) -> bool {
+    let Some(body) = &method.stmt else {
+        return false;
+    };
+    let mut configured = false;
+    inspect(body, &mut |node| {
+        if configured {
+            return false;
+        }
+        let (target, arguments) = match node {
+            Node::StmtClass(_) => return false,
+            Node::ExprMethodCall(call) => (call.var.as_ref(), call.args.as_deref()),
+            Node::ExprStaticCall(call) => (call.class.as_ref(), call.args.as_deref()),
+            _ => return true,
+        };
+        if !is_own_call(target) {
+            return true;
+        }
+        for (index, argument) in arguments.unwrap_or_default().iter().enumerate() {
+            let Node::Argument(argument) = argument else {
+                continue;
+            };
+            if argument.expr.as_ref().and_then(variable_name) != Some(variable) {
+                continue;
+            }
+            if argument.name.is_some() || argument.variadic_tkn.is_some() || is_parameter_called_on(class, node, index)
+            {
+                configured = true;
+                break;
+            }
+        }
+        !configured
+    });
+    configured
+}
+
+fn is_parameter_called_on(class: &StmtClass<'_>, call: &Node<'_>, index: usize) -> bool {
+    let Some(callee) = call_name(call).and_then(|name| localcallee::method(class, name)) else {
+        return true;
+    };
+    let Some(Node::Parameter(parameter)) = callee.params.as_deref().and_then(|params| params.get(index)) else {
+        return true;
+    };
+    if parameter.variadic_tkn.is_some() {
+        return true;
+    }
+    let Some(parameter_name) = parameter.var.as_ref().and_then(variable_name) else {
+        return true;
+    };
+    let Some(body) = &callee.stmt else {
+        return false;
+    };
+    let mut called_on = false;
+    inspect(body, &mut |node| {
+        if let Node::ExprMethodCall(call) = node
+            && call.var.as_ref().and_then(variable_name) == Some(parameter_name)
+        {
+            called_on = true;
+        }
+        !called_on
+    });
+    called_on
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::assert_rule;
+
+    #[test]
+    fn keeps_a_variable_mock_the_test_s_own_helper_method_configures() {
+        assert_rule(
+            &CreateStubOverCreateMockArg::new(),
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SkipVariableConfiguredInHelperMethod extends TestCase
+{
+    public function test()
+    {
+        $item = $this->createMock(\stdClass::class);
+        $wrapper = new \ArrayObject($item);
+
+        $this->expectSomeMethod($item);
+    }
+
+    public function testStatic()
+    {
+        $item = $this->createMock(\stdClass::class);
+        $wrapper = new \ArrayObject($item);
+
+        self::expectSomeMethodStatic($item);
+    }
+
+    public function testNotConfigured()
+    {
+        $item = $this->createMock(\stdClass::class);
+
+        $this->useItem($item);
+    }
+
+    private function expectSomeMethod(\stdClass $item): void
+    {
+        $item->expects($this->once())->method('someMethod');
+    }
+
+    private static function expectSomeMethodStatic(\stdClass $item): void
+    {
+        $item->method('someMethod')->willReturn(true);
+    }
+
+    private function useItem(\stdClass $item): void
+    {
+        $wrapper = new \ArrayObject($item);
+    }
+}"#,
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SkipVariableConfiguredInHelperMethod extends TestCase
+{
+    public function test()
+    {
+        $item = $this->createMock(\stdClass::class);
+        $wrapper = new \ArrayObject($item);
+
+        $this->expectSomeMethod($item);
+    }
+
+    public function testStatic()
+    {
+        $item = $this->createMock(\stdClass::class);
+        $wrapper = new \ArrayObject($item);
+
+        self::expectSomeMethodStatic($item);
+    }
+
+    public function testNotConfigured()
+    {
+        $item = $this->createStub(\stdClass::class);
+
+        $this->useItem($item);
+    }
+
+    private function expectSomeMethod(\stdClass $item): void
+    {
+        $item->expects($this->once())->method('someMethod');
+    }
+
+    private static function expectSomeMethodStatic(\stdClass $item): void
+    {
+        $item->method('someMethod')->willReturn(true);
+    }
+
+    private function useItem(\stdClass $item): void
+    {
+        $wrapper = new \ArrayObject($item);
+    }
+}"#,
+        );
+    }
 
     #[test]
     fn keeps_a_mock_passed_to_the_test_s_own_method_while_the_class_configures_mocks() {
