@@ -5,10 +5,11 @@
 //! PHP 7.4+. The property is typed only when `setUp()` assigns it up front,
 //! nothing else writes it and no subclass can replace `setUp()`.
 //!
-//! It also ports TypedPropertyFromCreateMockAssignRector: a property of any
-//! visibility the class only ever writes a `$this->createMock()` or null to
-//! becomes `MockObject`, nullable with `= null` when a write stores null or
-//! nothing assigns it up front.
+//! The add-mock-object-property-type variant ports
+//! TypedPropertyFromCreateMockAssignRector: a property of any visibility the
+//! class only ever writes a `$this->createMock()` or null to becomes
+//! `MockObject`, nullable with `= null` when a write stores null or nothing
+//! assigns it up front.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -40,6 +41,7 @@ const MOCK_OBJECT_CLASS: &str = "PHPUnit\\Framework\\MockObject\\MockObject";
 pub struct AddPrivatePropertySetupType {
     php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
+    mock_object: bool,
 }
 
 impl AddPrivatePropertySetupType {
@@ -47,6 +49,7 @@ impl AddPrivatePropertySetupType {
         AddPrivatePropertySetupType {
             php_version,
             class_registry: None,
+            mock_object: false,
         }
     }
 
@@ -56,12 +59,36 @@ impl AddPrivatePropertySetupType {
         AddPrivatePropertySetupType {
             php_version,
             class_registry: Some(class_registry),
+            mock_object: false,
+        }
+    }
+
+    /// Types only the properties the class only ever writes a
+    /// `$this->createMock()` or null to, as `MockObject`. A plain MockObject
+    /// type loses the mocked class, so it belongs to the phpunit set.
+    pub fn mock_object(php_version: Option<Version>) -> Self {
+        AddPrivatePropertySetupType {
+            php_version,
+            class_registry: None,
+            mock_object: true,
+        }
+    }
+
+    /// [`Self::mock_object`] with project-wide subclasses.
+    pub fn mock_object_with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
+        AddPrivatePropertySetupType {
+            php_version,
+            class_registry: Some(class_registry),
+            mock_object: true,
         }
     }
 }
 
 impl Rule for AddPrivatePropertySetupType {
     fn name(&self) -> &'static str {
+        if self.mock_object {
+            return "add-mock-object-property-type";
+        }
         "add-private-property-setup-type"
     }
 
@@ -81,10 +108,14 @@ impl Rule for AddPrivatePropertySetupType {
             }
         };
         let arena = context.arena;
+        let mock_object = self.mock_object;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(class) if class.name.is_some() && extends_test_case(class)) {
-                type_set_up_properties(arena, node, class_registry);
-                type_mock_properties(arena, node);
+                if mock_object {
+                    type_mock_properties(arena, node);
+                } else {
+                    type_set_up_properties(arena, node, class_registry);
+                }
             }
             true
         });
@@ -695,7 +726,7 @@ mod tests {
 
     use super::AddPrivatePropertySetupType;
     use crate::rector::{FileContext, Rule};
-    use crate::testing::{assert_rule, print};
+    use crate::testing::{apply_and_print, print};
 
     fn test_case(modifier: &str, property: &str, set_up_body: &str) -> String {
         let modifier = if modifier.is_empty() {
@@ -718,8 +749,36 @@ use PHPUnit\\Framework\\TestCase;
         )
     }
 
+    /// Both rules together, as the types and phpunit sets run them.
     fn check(source: &str, expected: &str) {
-        assert_rule(&AddPrivatePropertySetupType::default(), source, expected);
+        let set_up = apply_and_print(&AddPrivatePropertySetupType::default(), source);
+        let actual = apply_and_print(&AddPrivatePropertySetupType::mock_object(None), &set_up);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn mock_object_only_in_its_own_rule() {
+        let mock_source = "<?php
+use PHPUnit\\Framework\\TestCase;
+final class CalculatorTest extends TestCase
+{
+    private $value;
+
+    public function testValue(): void
+    {
+        $this->value = $this->createMock(\\stdClass::class);
+    }
+}";
+        let literal_source = test_case("final", "    private $value;", "$this->value = 1000;");
+
+        assert_eq!(
+            apply_and_print(&AddPrivatePropertySetupType::default(), mock_source),
+            mock_source
+        );
+        assert_eq!(
+            apply_and_print(&AddPrivatePropertySetupType::mock_object(None), &literal_source),
+            literal_source
+        );
     }
 
     #[test]
@@ -902,6 +961,7 @@ final class SpecialCalculatorTest extends CalculatorTest
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
         AddPrivatePropertySetupType::new(Some(Version::new(7, 3))).apply(&mut root, &context);
+        AddPrivatePropertySetupType::mock_object(Some(Version::new(7, 3))).apply(&mut root, &context);
         assert_eq!(print(&root), source);
     }
 }

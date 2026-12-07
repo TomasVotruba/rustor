@@ -9,6 +9,8 @@ use crate::registry::{
 /// Stricter assertions, attributes over annotations.
 const PHPUNIT: &[&str] = &[
     "direct-instance-over-mock-arg",
+    "add-method-mock-object-return-type",
+    "add-mock-object-property-type",
     "add-intersection-param-to-mock-object-param",
     "add-intersection-var-to-mock-object-property",
     "add-stub-intersection-var-to-stub-property",
@@ -31,7 +33,6 @@ const PHPUNIT: &[&str] = &[
     "replace-test-annotation-with-prefixed-function",
     "prefer-phpunit-this-call",
     "single-mock-property-type",
-    "add-method-mock-object-return-type",
     "remove-never-used-mock-property",
     "narrow-unused-set-up-defined-property",
     "test-with-to-data-provider",

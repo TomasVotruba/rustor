@@ -80,6 +80,7 @@ pub struct ProjectData {
 pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(add_method_mock_object_return_type::AddMethodMockObjectReturnType::with_registry(None, Arc::clone(&data.registry))),
+        Box::new(add_private_property_setup_type::AddPrivatePropertySetupType::mock_object_with_registry(None, Arc::clone(&data.registry))),
         Box::new(add_does_not_perform_assertion_to_non_asserting_test::AddDoesNotPerformAssertionToNonAssertingTest::with_parents(None, Arc::clone(&data.parents))),
         Box::new(add_instanceof_assert_for_nullable_argument::AddInstanceofAssertForNullableArgument),
         Box::new(add_instanceof_assert_for_nullable_instance::AddInstanceofAssertForNullableInstance::with_collector(Arc::clone(&data.signatures))),
