@@ -400,6 +400,7 @@ const SYMFONY_UPGRADE: &[&str] = &[
     "get-filters-and-functions-to-as-twig-attribute",
     "empty-base-path-to-root",
     "get-nested-exceptions-to-get-wrapped-exceptions",
+    "invokable-command-input-attribute",
     "group-sequence-value-key-to-list",
     "import-map-config-reader-split-to-import-map-entry",
     "masterminds-parser-to-native-parser",

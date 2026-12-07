@@ -485,6 +485,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::definition_alias_set_private_to_set_public::DefinitionAliasSetPrivateToSetPublic::with_registry(registry())),
         Box::new(symfony::group_sequence_value_key_to_list::GroupSequenceValueKeyToList),
         Box::new(symfony::import_map_config_reader_split_to_import_map_entry::ImportMapConfigReaderSplitToImportMapEntry),
+        Box::new(symfony::invokable_command_input_attribute::InvokableCommandInputAttribute),
         Box::new(symfony::kernel_test_case_container_property_deprecation::KernelTestCaseContainerPropertyDeprecation::with_registry(registry())),
         Box::new(symfony::lint_null_names_to_ignore_unknown_variables_flag::LintNullNamesToIgnoreUnknownVariablesFlag::with_collector(registry(), signatures())),
         // reco also loads the vendor validator constraints into the collector, rustor reads only project classes
