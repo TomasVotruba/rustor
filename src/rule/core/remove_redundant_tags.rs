@@ -15,8 +15,9 @@ use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::classscope::has_final_modifier;
 use crate::rule::internal::docblock::{
-    canonical_type, comment_index, function_leading_token_mut, is_empty, leading_token_mut, parse,
-    parse_nameless_param_line, parse_param_line, parse_return_line, remove_comment, tidy, type_to_string,
+    canonical_type, comment_index, function_leading_token_mut, is_empty, leading_token_mut, method_leading_token_mut,
+    parse, parse_nameless_param_line, parse_param_line, parse_return_line, rector_remove_lines, remove_comment, tidy,
+    type_to_string,
 };
 use crate::rule::internal::nodeutil::text;
 use crate::rule::internal::nodewalk::{inspect, inspect_mut};
@@ -76,6 +77,7 @@ impl Rule for RemoveRedundantTags {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
         let final_class_methods = final_class_methods(root);
+        let method_classes = method_classes(root);
         let local_registry;
         let class_registry = match &self.class_registry {
             Some(class_registry) => class_registry.as_ref(),
@@ -91,15 +93,24 @@ impl Rule for RemoveRedundantTags {
             class_registry,
             params: self.tags != Tags::Return,
             returns: self.tags != Tags::Param,
+            rector: self.tags != Tags::All,
         };
         let arena = context.arena;
 
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
-                    let in_final_class = final_class_methods.contains(&(&**method as *const _ as usize));
-                    let signature = Signature::read(method.params.as_deref(), method.return_type.as_ref());
-                    if let Some(carrier) = leading_token_mut(method) {
+                    let address = &**method as *const _ as usize;
+                    let in_final_class = final_class_methods.contains(&address);
+                    let mut signature = Signature::read(method.params.as_deref(), method.return_type.as_ref());
+                    signature.self_class = method_classes.get(&address).map(|name| pruner.imports.resolve(name));
+                    signature.in_final_class = in_final_class;
+                    // reco leaves an attributed method alone, Rector reads its docblock
+                    let carrier = match pruner.rector {
+                        true => method_leading_token_mut(method),
+                        false => leading_token_mut(method),
+                    };
+                    if let Some(carrier) = carrier {
                         pruner.prune(arena, carrier, &signature, in_final_class);
                     }
                 }
@@ -135,6 +146,24 @@ fn final_class_methods(root: &Node<'_>) -> HashSet<usize> {
     methods
 }
 
+/// The short name of the class declaring each method, by method address.
+fn method_classes(root: &Node<'_>) -> HashMap<usize, String> {
+    let mut classes = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && let Some(Node::Identifier(name)) = &class.name
+        {
+            for statement in class.stmts.iter().flatten() {
+                if let Node::StmtClassMethod(method) = statement {
+                    classes.insert(&**method as *const _ as usize, text(name.value).to_string());
+                }
+            }
+        }
+        true
+    });
+    classes
+}
+
 /// The native types of a signature, read before its docblock is rewritten.
 struct Signature {
     /// Canonical declared type by parameter name, untyped parameters omitted.
@@ -144,6 +173,9 @@ struct Signature {
     /// Declared parameter types as written, in order.
     native_types: Vec<String>,
     native_return: Option<String>,
+    /// Fully qualified name of the declaring class, which `self` and `static` name.
+    self_class: Option<String>,
+    in_final_class: bool,
 }
 
 impl Signature {
@@ -153,6 +185,8 @@ impl Signature {
             native_spellings: HashMap::new(),
             native_types: Vec::new(),
             native_return: return_type.map(type_to_string),
+            self_class: None,
+            in_final_class: false,
         };
         for param in params.unwrap_or_default() {
             let Node::Parameter(parameter) = param else {
@@ -180,6 +214,9 @@ struct Pruner<'r> {
     class_registry: &'r Registry,
     params: bool,
     returns: bool,
+    /// Follows Rector rather than reco: resolves names, reads attributed
+    /// methods and prints as Rector's format-preserving printer does.
+    rector: bool,
 }
 
 impl Pruner<'_> {
@@ -204,7 +241,9 @@ impl Pruner<'_> {
 
         if self.returns
             && let Some(native_return) = &signature.native_return
-            && let Some(pruned) = prune_return_lines(&new_value, native_return, in_final_class, &self.imports)
+            && let Some(pruned) = prune_return_lines(&new_value, native_return, in_final_class, &self.imports, &|doc| {
+                self.same_type(native_return, doc, signature)
+            })
         {
             new_value = pruned;
             changed = true;
@@ -221,7 +260,12 @@ impl Pruner<'_> {
         // drop nameless `@param <type>` lines restating a declared native type
         if self.params
             && !signature.native_types.is_empty()
-            && let Some(pruned) = prune_nameless_param_lines(&new_value, &signature.native_types, &self.imports)
+            && let Some(pruned) = prune_nameless_param_lines(
+                &new_value,
+                &signature.native_types,
+                &self.imports,
+                self.rector_registry(),
+            )
         {
             new_value = pruned;
             changed = true;
@@ -231,7 +275,14 @@ impl Pruner<'_> {
             return;
         }
 
-        let new_value = tidy(&new_value);
+        let new_value = match self.rector {
+            true => {
+                let original = String::from_utf8_lossy(free_floating[doc_index].bytes());
+                rector_remove_lines(&original, &removed_lines(&original, &new_value))
+                    .unwrap_or_else(|| tidy(&new_value))
+            }
+            false => tidy(&new_value),
+        };
         let trivia = if is_empty(&new_value) {
             remove_comment(free_floating, doc_index)
         } else {
@@ -248,6 +299,48 @@ impl Pruner<'_> {
         *carrier = with_trivia(arena, carrier, trivia);
     }
 
+    /// The registry for Rector's name resolution, None for reco's rule.
+    fn rector_registry(&self) -> Option<&Registry> {
+        self.rector.then_some(self.class_registry)
+    }
+
+    /// Reads `@param string ...$values` as naming `$values` for Rector's rules,
+    /// the native type of a variadic being the element type too.
+    fn variadic_as_named(&self, text: &str) -> String {
+        match self.rector {
+            true => text.replace(" ...$", " $"),
+            false => text.to_string(),
+        }
+    }
+
+    /// Whether a documented type names what the native one does once names are
+    /// resolved, as Rector compares them: `self`, `static` and the class name
+    /// are the declaring class, a lone `$this` only matches the class name, and
+    /// `static` over a native `self` only in a final class.
+    fn same_type(&self, native_spelling: &str, docblock_spelling: &str, signature: &Signature) -> bool {
+        if !self.rector {
+            return false;
+        }
+        let Some(self_class) = signature.self_class.as_deref() else {
+            return self
+                .imports
+                .resolves_same(native_spelling, docblock_spelling, self.class_registry);
+        };
+        if docblock_spelling.trim() == "$this" {
+            let native_spelling = native_spelling.trim();
+            return is_plain_class_name(native_spelling)
+                && self.imports.resolve(native_spelling).eq_ignore_ascii_case(self_class);
+        }
+        if !signature.in_final_class && has_member(docblock_spelling, "static") && has_member(native_spelling, "self") {
+            return false;
+        }
+        self.imports.resolves_same(
+            &as_class(native_spelling, self_class),
+            &as_class(docblock_spelling, self_class),
+            self.class_registry,
+        )
+    }
+
     /// Removes `@param` lines whose type restates the declared type of the
     /// same-named parameter. A tag with a description stays.
     fn prune_param_lines(&self, comment: &str, signature: &Signature) -> Option<String> {
@@ -259,7 +352,7 @@ impl Pruner<'_> {
         let kept: Vec<&str> = comment
             .split('\n')
             .filter(|line| {
-                if let Some(param) = parse_param_line(line)
+                if let Some(param) = parse_param_line(&self.variadic_as_named(line))
                     && drop_names.remove(&param.name)
                 {
                     changed = true;
@@ -275,7 +368,7 @@ impl Pruner<'_> {
     /// native type and carries no description.
     fn redundant_param_names(&self, comment: &str, signature: &Signature) -> HashSet<String> {
         let mut drop_names = HashSet::new();
-        for param in parse(comment).params {
+        for param in parse(&self.variadic_as_named(comment)).params {
             if param.r#type.is_empty() || !param.description.is_empty() {
                 continue;
             }
@@ -288,9 +381,10 @@ impl Pruner<'_> {
                 .map(String::as_str)
                 .unwrap_or_default();
             if *declared_type != canonical_type(&param.r#type) {
-                if self
-                    .imports
-                    .collapses_to_class(&param.r#type, native_spelling, self.class_registry)
+                if self.same_type(native_spelling, &param.r#type, signature)
+                    || self
+                        .imports
+                        .collapses_to_class(&param.r#type, native_spelling, self.class_registry)
                 {
                     drop_names.insert(param.name);
                 }
@@ -305,6 +399,21 @@ impl Pruner<'_> {
     }
 }
 
+/// The indexes of the original lines pruning dropped; pruning only removes
+/// whole lines, so the kept ones match in order.
+fn removed_lines(original: &str, pruned: &str) -> HashSet<usize> {
+    let mut kept = pruned.split('\n').peekable();
+    let mut removed = HashSet::new();
+    for (index, line) in original.split('\n').enumerate() {
+        if kept.peek() == Some(&line) {
+            kept.next();
+        } else {
+            removed.insert(index);
+        }
+    }
+    removed
+}
+
 /// Removes a `@return` line that tells nothing past the declared return type.
 /// A tag with a description stays.
 fn prune_return_lines(
@@ -312,10 +421,12 @@ fn prune_return_lines(
     native_return: &str,
     in_final_class: bool,
     imports: &FileImports,
+    same_type: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
     let return_tag = parse(comment).return_tag?;
     if !return_tag.description.is_empty()
-        || !is_useless_return_type(&return_tag.r#type, native_return, in_final_class, imports)
+        || !(is_useless_return_type(&return_tag.r#type, native_return, in_final_class, imports)
+            || same_type(&return_tag.r#type))
     {
         return None;
     }
@@ -440,13 +551,18 @@ fn is_word(byte: u8) -> bool {
 
 /// Removes each nameless `@param <type>` line whose type restates a declared
 /// native type the imports do not tell apart.
-fn prune_nameless_param_lines(comment: &str, native_types: &[String], imports: &FileImports) -> Option<String> {
+fn prune_nameless_param_lines(
+    comment: &str,
+    native_types: &[String],
+    imports: &FileImports,
+    class_registry: Option<&Registry>,
+) -> Option<String> {
     let mut changed = false;
     let kept: Vec<&str> = comment
         .split('\n')
         .filter(|line| {
             if let Some(param_type) = parse_nameless_param_line(line)
-                && restates_native_type(&param_type, native_types, imports)
+                && restates_native_type(&param_type, native_types, imports, class_registry)
             {
                 changed = true;
                 return false;
@@ -457,10 +573,17 @@ fn prune_nameless_param_lines(comment: &str, native_types: &[String], imports: &
     changed.then(|| kept.join("\n"))
 }
 
-fn restates_native_type(docblock_type: &str, native_types: &[String], imports: &FileImports) -> bool {
+fn restates_native_type(
+    docblock_type: &str,
+    native_types: &[String],
+    imports: &FileImports,
+    class_registry: Option<&Registry>,
+) -> bool {
     let canonical_docblock = canonical_type(docblock_type);
     native_types.iter().any(|native_spelling| {
-        canonical_type(native_spelling) == canonical_docblock && !imports.types_conflict(native_spelling, docblock_type)
+        (canonical_type(native_spelling) == canonical_docblock
+            && !imports.types_conflict(native_spelling, docblock_type))
+            || class_registry.is_some_and(|registry| imports.resolves_same(native_spelling, docblock_type, registry))
     })
 }
 
@@ -591,6 +714,56 @@ impl FileImports {
         resolved
     }
 
+    /// Whether two types name the same members once class names are resolved
+    /// through the file's imports and namespace, and a member that is a subtype
+    /// of another member is left out.
+    fn resolves_same(&self, native_spelling: &str, docblock_spelling: &str, class_registry: &Registry) -> bool {
+        match (
+            self.resolved_members(native_spelling, class_registry),
+            self.resolved_members(docblock_spelling, class_registry),
+        ) {
+            (Some(native), Some(docblock)) => native == docblock,
+            _ => false,
+        }
+    }
+
+    /// The members of a plain union, class names fully qualified, lowercased
+    /// and sorted. None for generics, shapes and intersections.
+    fn resolved_members(&self, type_text: &str, class_registry: &Registry) -> Option<Vec<String>> {
+        let joined: String = type_text.split_whitespace().collect();
+        let (bare, nullable) = match joined.strip_prefix('?') {
+            Some(bare) => (bare, true),
+            None => (joined.as_str(), false),
+        };
+        let mut keywords = Vec::new();
+        let mut classes = Vec::new();
+        for member in bare.split('|') {
+            if is_reserved_type_name(member) {
+                keywords.push(member.to_lowercase());
+            } else if is_plain_class_name(member) {
+                classes.push(self.resolve(member));
+            } else {
+                return None;
+            }
+        }
+        if nullable {
+            keywords.push("null".to_string());
+        }
+        let mut members: Vec<String> = classes
+            .iter()
+            .filter(|class| {
+                !classes
+                    .iter()
+                    .any(|other| !other.eq_ignore_ascii_case(class) && is_subtype(class, other, class_registry))
+            })
+            .map(|class| class.to_lowercase())
+            .chain(keywords)
+            .collect();
+        members.sort_unstable();
+        members.dedup();
+        Some(members)
+    }
+
     /// Whether a docblock union of class names names the native class and
     /// otherwise only its subtypes.
     fn collapses_to_class(&self, docblock_type: &str, native_spelling: &str, class_registry: &Registry) -> bool {
@@ -619,6 +792,39 @@ impl FileImports {
         }
         names_native
     }
+}
+
+/// Whether a class extends or implements another, PHP's own enum interfaces
+/// included.
+fn is_subtype(class: &str, ancestor: &str, class_registry: &Registry) -> bool {
+    (class.eq_ignore_ascii_case("BackedEnum") && ancestor.eq_ignore_ascii_case("UnitEnum"))
+        || class_registry.is_subtype_of(class, ancestor)
+}
+
+/// Whether a union spells the given keyword as one of its members.
+fn has_member(type_text: &str, keyword: &str) -> bool {
+    let joined: String = type_text.split_whitespace().collect();
+    let bare = joined.strip_prefix('?').unwrap_or(&joined);
+    bare.split('|').any(|member| member.eq_ignore_ascii_case(keyword))
+}
+
+/// The type with `self` and `static` spelled as the declaring class.
+fn as_class(type_text: &str, self_class: &str) -> String {
+    let joined: String = type_text.split_whitespace().collect();
+    let (bare, nullable) = match joined.strip_prefix('?') {
+        Some(bare) => (bare, "?"),
+        None => (joined.as_str(), ""),
+    };
+    let members: Vec<String> = bare
+        .split('|')
+        .map(
+            |member| match member.eq_ignore_ascii_case("self") || member.eq_ignore_ascii_case("static") {
+                true => format!("\\{self_class}"),
+                false => member.to_string(),
+            },
+        )
+        .collect();
+    format!("{nullable}{}", members.join("|"))
 }
 
 /// Whether a spelling is a single class name, no keyword: matches
@@ -788,6 +994,272 @@ final class SomeClass
         return 1;
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn rector_removes_param_tags_over_aliased_imports_and_attributed_methods() {
+        assert_rule(
+            &RemoveRedundantTags::new().param_only(),
+            r##"<?php
+namespace App;
+
+use Illuminate\Contracts\Cache\Repository as Cache;
+
+class Limiter
+{
+    /**
+     * Create a new rate limiter instance.
+     *
+     * @param  \Illuminate\Contracts\Cache\Repository  $cache
+     */
+    public function __construct(Cache $cache)
+    {
+    }
+
+    /**
+     * Broadcast the given event.
+     *
+     * @param  array  $channels
+     * @return void
+     *
+     * @throws \RuntimeException
+     */
+    #[\Override]
+    public function broadcast(array $channels)
+    {
+    }
+
+    /**
+     * Compile an insert statement.
+     *
+     * @param  array  $values
+     * @param  array  $returning
+     * @return string
+     *
+     * @throws \RuntimeException
+     */
+    public function insert(array $values, array $returning)
+    {
+    }
+}"##,
+            r##"<?php
+namespace App;
+
+use Illuminate\Contracts\Cache\Repository as Cache;
+
+class Limiter
+{
+    /**
+     * Create a new rate limiter instance.
+     */
+    public function __construct(Cache $cache)
+    {
+    }
+
+    /**
+     * Broadcast the given event.
+     *
+     * @return void
+     * @throws \RuntimeException
+     */
+    #[\Override]
+    public function broadcast(array $channels)
+    {
+    }
+
+    /**
+     * Compile an insert statement.
+     *
+     * @return string
+     *
+     * @throws \RuntimeException
+     */
+    public function insert(array $values, array $returning)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn rector_removes_param_tags_over_self_variadics_and_subtype_unions() {
+        assert_rule(
+            &RemoveRedundantTags::new().param_only(),
+            r##"<?php
+namespace App;
+
+use BackedEnum;
+use UnitEnum;
+
+interface Base
+{
+}
+
+class Child implements Base
+{
+}
+
+class Request
+{
+    /**
+     * @param  \App\Request  $from
+     */
+    public static function createFrom(self $from)
+    {
+    }
+
+    /**
+     * @param  string  ...$values
+     */
+    public function endsWith(string ...$values)
+    {
+    }
+
+    /**
+     * @param  \UnitEnum|string  $key
+     */
+    public function flash(BackedEnum|UnitEnum|string $key)
+    {
+    }
+
+    /**
+     * @param  Child|Base|string  $key
+     */
+    public function put(Base|string $key)
+    {
+    }
+
+    /**
+     * @param  \App\Child  $child
+     */
+    public function other(Base $child)
+    {
+    }
+}"##,
+            r##"<?php
+namespace App;
+
+use BackedEnum;
+use UnitEnum;
+
+interface Base
+{
+}
+
+class Child implements Base
+{
+}
+
+class Request
+{
+    public static function createFrom(self $from)
+    {
+    }
+
+    public function endsWith(string ...$values)
+    {
+    }
+
+    public function flash(BackedEnum|UnitEnum|string $key)
+    {
+    }
+
+    public function put(Base|string $key)
+    {
+    }
+
+    /**
+     * @param  \App\Child  $child
+     */
+    public function other(Base $child)
+    {
+    }
+}"##,
+        );
+    }
+
+    #[test]
+    fn rector_removes_return_tags_naming_the_declaring_class() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            r##"<?php
+namespace App;
+
+class Numeric
+{
+    /**
+     * Between.
+     *
+     * @return $this
+     */
+    public function between(): Numeric
+    {
+    }
+
+    /**
+     * @return $this
+     */
+    public function keep(): static
+    {
+    }
+
+    /**
+     * @return static
+     */
+    public function keepToo(): self
+    {
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     * @return static
+     *
+     * @throws \InvalidArgumentException
+     */
+    #[\Override]
+    public function setData(): static
+    {
+    }
+}"##,
+            r##"<?php
+namespace App;
+
+class Numeric
+{
+    /**
+     * Between.
+     */
+    public function between(): Numeric
+    {
+    }
+
+    /**
+     * @return $this
+     */
+    public function keep(): static
+    {
+    }
+
+    /**
+     * @return static
+     */
+    public function keepToo(): self
+    {
+    }
+
+    /**
+     * {@inheritdoc}
+     *
+     *
+     * @throws \InvalidArgumentException
+     */
+    #[\Override]
+    public function setData(): static
+    {
+    }
+}"##,
         );
     }
 

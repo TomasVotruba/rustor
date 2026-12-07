@@ -463,6 +463,89 @@ fn is_closer_line(line: &str) -> bool {
     line.trim() == "*/"
 }
 
+/// Removes the given lines of a multi-line docblock the way Rector's
+/// format-preserving printer does: each removed tag goes with its line, and
+/// the node at index `remaining - 1` of the original node list loses one blank
+/// line right above it. Returns an empty string when only blank nodes stay,
+/// and None for a docblock not opened by a bare `/**` line and closed by a bare
+/// `*/` line. A removed tag continued on the next lines stays.
+pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<usize>) -> Option<String> {
+    let lines: std::vec::Vec<&str> = comment.split('\n').collect();
+    let closer = lines.len().checked_sub(1)?;
+    if closer < 1 || lines[0].trim() != "/**" || lines[closer].trim() != "*/" {
+        return None;
+    }
+
+    // the nodes phpdoc-parser reads: a text or tag line with the lines that
+    // continue it, or a blank line of its own
+    let mut nodes: std::vec::Vec<(usize, usize)> = std::vec::Vec::new();
+    let mut index = 1;
+    while index < closer {
+        let start = index;
+        index += 1;
+        if !is_rector_blank(lines[start]) {
+            loop {
+                let mut next = index;
+                while next < closer && is_rector_blank(lines[next]) {
+                    next += 1;
+                }
+                if next >= closer || rector_content(lines[next]).starts_with('@') {
+                    break;
+                }
+                index = next + 1;
+            }
+        }
+        nodes.push((start, index - 1));
+    }
+
+    // a tag continued on the next lines has a description, Rector keeps it
+    let kept: std::vec::Vec<(usize, usize, usize)> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, (start, end))| !removed.contains(start) || end != start)
+        .map(|(original, &(start, end))| (original, start, end))
+        .collect();
+    if kept.iter().all(|&(_, start, _)| is_rector_blank(lines[start])) {
+        return Some(String::new());
+    }
+
+    let last_key = kept.len() - 1;
+    let mut output: std::vec::Vec<&str> = vec![lines[0]];
+    let mut previous_end: Option<usize> = None;
+    for &(original, start, end) in &kept {
+        let skips_blank_above = original == last_key
+            && is_rector_blank(lines[start])
+            && match previous_end {
+                Some(previous_end) => {
+                    previous_end + 1 == start
+                        && (is_rector_blank(lines[previous_end]) || !lines[previous_end].ends_with([' ', '\t']))
+                }
+                None => original != 0,
+            };
+        if !skips_blank_above {
+            output.extend_from_slice(&lines[start..=end]);
+        }
+        previous_end = Some(end);
+    }
+    output.push(lines[closer]);
+    Some(output.join("\n").replace(" \n", "\n"))
+}
+
+/// A docblock line holding nothing past its leading `*` and one space, as
+/// phpdoc-parser's end-of-line token reads it.
+fn is_rector_blank(line: &str) -> bool {
+    rector_content(line).is_empty()
+}
+
+fn rector_content(line: &str) -> &str {
+    let rest = line.trim_start_matches([' ', '\t']);
+    let rest = match rest.strip_prefix('*') {
+        Some(after) if !after.starts_with('/') => after,
+        _ => rest,
+    };
+    rest.strip_prefix(' ').unwrap_or(rest)
+}
+
 /// Writes a rewritten docblock back onto its carrier, removing the comment
 /// with one adjoining blank when nothing but scaffolding is left.
 pub fn update<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>, doc_index: usize, new_value: &str) {
