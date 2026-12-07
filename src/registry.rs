@@ -583,6 +583,46 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             downgrade::downgrade_never_type_declaration::DowngradeNeverTypeDeclaration::with_collector(signatures()),
         ),
         Box::new(downgrade::downgrade_new_in_initializer::DowngradeNewInInitializer),
+        Box::new(downgrade::downgrade_new_method_call_without_parentheses::DowngradeNewMethodCallWithoutParentheses),
+        Box::new(downgrade::downgrade_non_capturing_catches::DowngradeNonCapturingCatches),
+        Box::new(downgrade::downgrade_null_coalescing_operator::DowngradeNullCoalescingOperator),
+        Box::new(downgrade::downgrade_nullsafe_to_ternary_operator::DowngradeNullsafeToTernaryOperator),
+        Box::new(downgrade::downgrade_number_format_no_fourth_arg::DowngradeNumberFormatNoFourthArg),
+        Box::new(downgrade::downgrade_numeric_literal_separator::DowngradeNumericLiteralSeparator),
+        Box::new(downgrade::downgrade_object_type_declaration::DowngradeObjectTypeDeclaration),
+        Box::new(downgrade::downgrade_octal_number::DowngradeOctalNumber),
+        Box::new(downgrade::downgrade_php72_json_const::DowngradePhp72JsonConst),
+        Box::new(downgrade::downgrade_php73_json_const::DowngradePhp73JsonConst),
+        Box::new(downgrade::downgrade_php80_resource_return_to_object::DowngradePhp80ResourceReturnToObject),
+        Box::new(downgrade::downgrade_php81_resource_return_to_object::DowngradePhp81ResourceReturnToObject),
+        Box::new(downgrade::downgrade_php_token::DowngradePhpToken),
+        Box::new(downgrade::downgrade_pipe_operator::DowngradePipeOperator),
+        Box::new(downgrade::downgrade_preg_unmatched_as_null_constant::DowngradePregUnmatchedAsNullConstant),
+        Box::new(
+            downgrade::downgrade_previously_implemented_interface::DowngradePreviouslyImplementedInterface::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(downgrade::downgrade_proc_open_array_command_arg::DowngradeProcOpenArrayCommandArg),
+        Box::new(downgrade::downgrade_property_promotion::DowngradePropertyPromotion),
+        Box::new(downgrade::downgrade_pure_intersection_type::DowngradePureIntersectionType),
+        Box::new(downgrade::downgrade_readonly_anonymous_class::DowngradeReadonlyAnonymousClass),
+        Box::new(downgrade::downgrade_readonly_class::DowngradeReadonlyClass),
+        Box::new(downgrade::downgrade_readonly_property::DowngradeReadonlyProperty),
+        Box::new(
+            downgrade::downgrade_recursive_directory_iterator_has_children::DowngradeRecursiveDirectoryIteratorHasChildren::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(
+            downgrade::downgrade_reflection_class_get_constants_filter::DowngradeReflectionClassGetConstantsFilter::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(downgrade::downgrade_reflection_get_attributes::DowngradeReflectionGetAttributes::with_registry(
+            registry(),
+        )),
+        Box::new(downgrade::downgrade_reflection_get_type::DowngradeReflectionGetType::with_registry(registry())),
         Box::new(
             downgrade::downgrade_reflection_method_has_prototype::DowngradeReflectionMethodHasPrototype::with_registry(
                 registry(),
