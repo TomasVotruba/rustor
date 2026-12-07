@@ -30,10 +30,10 @@ impl Rule for ReplaceSensioRouteAnnotationWithSymfony {
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClass(_) => replace_routes(arena, node, true, &imports),
-                Node::StmtClassMethod(method) => {
-                    if !has_modifier(method, "private") && !has_modifier(method, "protected") {
-                        replace_routes(arena, node, false, &imports);
-                    }
+                Node::StmtClassMethod(method)
+                    if !has_modifier(method, "private") && !has_modifier(method, "protected") =>
+                {
+                    replace_routes(arena, node, false, &imports);
                 }
                 _ => {}
             }
