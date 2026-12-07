@@ -2,7 +2,7 @@
 //! `$value = 1; $value = 2;`. The first value must be free of side effects and
 //! the second must not read the target, a plain variable, a property fetch or
 //! a static property fetch. The second value may hold calls only when the
-//! target is a local variable no call can see.
+//! target is a local variable no call can see, never a superglobal.
 
 use std::collections::HashSet;
 
@@ -11,7 +11,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::funccall::single_name_part;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodeutil::{identifier_name, is_superglobal, text};
 use crate::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, remove_statements, token_text};
 use crate::rule::internal::sideeffect;
 
@@ -236,7 +236,8 @@ impl Scope {
         let Some(Node::ExprVariable(variable)) = target else {
             return false;
         };
-        identifier_name(variable.name.as_ref()).is_some_and(|name| name != "$this" && !unsafe_names.contains(name))
+        identifier_name(variable.name.as_ref())
+            .is_some_and(|name| name != "$this" && !is_superglobal(name) && !unsafe_names.contains(name))
     }
 
     /// Whether evaluating an expression runs no code of its own: a literal, a
@@ -706,6 +707,37 @@ class SomeClass
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_superglobal_assign_overwritten_by_a_call_that_can_read_it() {
+        let source = "<?php
+class UserTest
+{
+    public function testCookieLogin(): void
+    {
+        $_SESSION = [];
+        $_SESSION = Craft::$app->getSession()->restore();
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn drops_a_superglobal_assign_overwritten_by_a_side_effect_free_value() {
+        check(
+            "<?php
+function run()
+{
+    $_SESSION = [];
+    $_SESSION = ['id' => 1];
+}",
+            "<?php
+function run()
+{
+    $_SESSION = ['id' => 1];
+}",
+        );
     }
 
     #[test]

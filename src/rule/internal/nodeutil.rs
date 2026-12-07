@@ -141,6 +141,15 @@ pub fn is_return_type_forbidden(method: &StmtClassMethod<'_>) -> bool {
     })
 }
 
+/// Whether a variable name, `$` included, is a superglobal: global state any
+/// call can read, so a write to it is never dead.
+pub fn is_superglobal(name: &str) -> bool {
+    matches!(
+        name,
+        "$GLOBALS" | "$_SERVER" | "$_GET" | "$_POST" | "$_FILES" | "$_COOKIE" | "$_SESSION" | "$_REQUEST" | "$_ENV"
+    )
+}
+
 /// Whether a constant fetch is the unqualified literal true or false.
 pub fn is_boolean_constant(node: &ExprConstFetch<'_>) -> bool {
     let Some(Node::Name(name)) = &node.r#const else {
