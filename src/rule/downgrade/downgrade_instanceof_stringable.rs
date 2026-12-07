@@ -1,0 +1,151 @@
+//! Downgrades `instanceof \Stringable`, an interface PHP 8.0 added, to the
+//! `__toString()` check it stands for.
+
+use std::collections::HashMap;
+
+use php_parser::ast::{ExprInstanceOf, Node};
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::downgrade::{node_id, replace_expression, replace_with_parent, source};
+use crate::rule::internal::nativetype::{Kind, Resolver};
+use crate::rule::internal::nodewalk::inspect;
+use crate::rule::internal::sideeffect;
+
+/// Replaces `instanceof \Stringable` with `method_exists()`.
+#[derive(Default)]
+pub struct DowngradeInstanceofStringable;
+
+impl Rule for DowngradeInstanceofStringable {
+    fn name(&self) -> &'static str {
+        "downgrade-instanceof-stringable"
+    }
+
+    /// Rewrites every `instanceof \Stringable` into
+    /// `is_object($value) && method_exists($value, '__toString')`, dropping the
+    /// is_object() check when the value is a typed object.
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        let objects = typed_objects(root);
+        if objects.is_empty() {
+            return;
+        }
+        replace_with_parent(root, &mut |node, parent| {
+            let &is_object = objects.get(&node_id(node))?;
+            let Node::ExprInstanceOf(instance_of) = node else {
+                return None;
+            };
+            let expr = instance_of.expr.as_ref()?;
+            let value = source(expr);
+            let method_exists = format!("method_exists({value}, '__toString')");
+            if is_object {
+                return replace_expression(context.arena, &method_exists, node, parent);
+            }
+            if !sideeffect::free(expr) {
+                return None;
+            }
+            replace_expression(
+                context.arena,
+                &format!("is_object({value}) && {method_exists}"),
+                node,
+                parent,
+            )
+        });
+    }
+}
+
+/// Per `instanceof \Stringable` of the tree, by node id, whether its value is
+/// a typed object.
+fn typed_objects(root: &Node<'_>) -> HashMap<usize, bool> {
+    let mut checks = std::vec::Vec::new();
+    inspect(root, &mut |node| {
+        if let Node::ExprInstanceOf(instance_of) = node
+            && is_stringable(instance_of)
+        {
+            checks.push(node);
+        }
+        true
+    });
+    if checks.is_empty() {
+        return HashMap::new();
+    }
+    let resolver = Resolver::new(root);
+    checks
+        .into_iter()
+        .filter_map(|node| {
+            let Node::ExprInstanceOf(instance_of) = node else {
+                return None;
+            };
+            let expr = instance_of.expr.as_ref()?;
+            Some((node_id(node), resolver.kind(expr) == Kind::Object))
+        })
+        .collect()
+}
+
+fn is_stringable(instance_of: &ExprInstanceOf<'_>) -> bool {
+    let Some(class) = instance_of.class.as_ref() else {
+        return false;
+    };
+    if !matches!(
+        class,
+        Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+    ) {
+        return false;
+    }
+    resolved_name(class).is_some_and(|name| name.eq_ignore_ascii_case("Stringable"))
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::version::Version;
+
+    use super::DowngradeInstanceofStringable;
+    use crate::testing::assert_rule_as;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule_as(&DowngradeInstanceofStringable, Version::new(8, 0), source, expected);
+    }
+
+    #[test]
+    fn rewrites_an_untyped_value() {
+        check(
+            "<?php function run($obj) { return $obj instanceof \\Stringable; }",
+            "<?php function run($obj) { return is_object($obj) && method_exists($obj, '__toString'); }",
+        );
+    }
+
+    #[test]
+    fn drops_the_is_object_check_on_a_typed_object() {
+        check(
+            "<?php function run(object $obj) { return $obj instanceof \\Stringable; }",
+            "<?php function run(object $obj) { return method_exists($obj, '__toString'); }",
+        );
+    }
+
+    #[test]
+    fn resolves_an_imported_name() {
+        check(
+            "<?php namespace App; use Stringable; function run($obj) { return $obj instanceof Stringable; }",
+            "<?php namespace App; use Stringable; function run($obj) { return is_object($obj) && method_exists($obj, '__toString'); }",
+        );
+    }
+
+    #[test]
+    fn parenthesizes_under_a_negation() {
+        check(
+            "<?php if (! $obj instanceof \\Stringable) {}",
+            "<?php if (! (is_object($obj) && method_exists($obj, '__toString'))) {}",
+        );
+    }
+
+    #[test]
+    fn skips_a_namespaced_class_of_the_same_short_name() {
+        let source = "<?php namespace App; function run($obj) { return $obj instanceof Stringable; }";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_another_class() {
+        let source = "<?php function run($obj) { return $obj instanceof \\stdClass; }";
+        check(source, source);
+    }
+}

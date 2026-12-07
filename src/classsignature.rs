@@ -113,6 +113,9 @@ pub struct Method {
     /// The `@return` type, union members fully qualified and generics dropped;
     /// empty when absent or unreadable.
     pub doc_return_type: String,
+    /// By parameter position, the (class, constant) pair of each default
+    /// fetching a constant of a named class, as in `Formatter::NAME`.
+    pub default_constants: HashMap<usize, (String, String)>,
 }
 
 /// A method as an ancestor declares it, with the lowercased fully qualified
@@ -169,6 +172,9 @@ pub struct ClassConstant {
     /// For each constant an item fetches by a bare name, the namespaced
     /// constant the name reaches first.
     pub unqualified_constants: Vec<String>,
+    /// The value as written when it is a literal, as
+    /// [`Parameter::default_source`] renders it; empty otherwise.
+    pub value_source: String,
 }
 
 /// The declarations of every collected file.
@@ -910,6 +916,7 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
         method.reads_arguments = reads_arguments(body);
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
+    method.default_constants = default_constants(node.params.as_deref().unwrap_or_default());
     method.callable_doc = callable_doc(node);
     method.no_named_arguments =
         crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
@@ -947,6 +954,32 @@ fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
         declared_params.push(declared);
     }
     Some(declared_params)
+}
+
+/// By position, the (class, constant) pair of each parameter default fetching
+/// a constant of a named class, not self, static or parent.
+fn default_constants(params: &[Node<'_>]) -> HashMap<usize, (String, String)> {
+    let mut constants = HashMap::new();
+    for (index, parameter) in params.iter().enumerate() {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        let Some(Node::ExprClassConstFetch(fetch)) = &parameter.default_value else {
+            continue;
+        };
+        let Some(Node::Identifier(constant)) = &fetch.r#const else {
+            continue;
+        };
+        let Some(class_name) = fetch.class.as_ref().and_then(resolved_name) else {
+            continue;
+        };
+        if matches!(normalize(class_name).as_str(), "" | "self" | "static" | "parent") {
+            continue;
+        }
+        let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+        constants.insert(index, (class_name.to_string(), text(constant.value).to_string()));
+    }
+    constants
 }
 
 /// Renders a declared type as lowercased text with class names fully
@@ -1868,6 +1901,7 @@ fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClas
         };
         let mut recorded = ClassConstant {
             visibility: visibility.clone(),
+            value_source: constant.expr.as_ref().map(default_source).unwrap_or_default(),
             ..ClassConstant::default()
         };
         if let Some(Node::ExprArray(array)) = &constant.expr {

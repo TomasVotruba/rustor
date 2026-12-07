@@ -11,6 +11,7 @@ use crate::rule::core::*;
 use crate::rule::doctrine;
 use crate::rule::downgrade;
 use crate::rule::internal::doctrine::ColumnCollector;
+use crate::rule::internal::enumcollector::EnumCollector;
 use crate::rule::internal::phpunit::DataProviderCollector;
 use crate::rule::pest::*;
 use crate::rule::phpunit::add_does_not_perform_assertion_to_non_asserting_test::ParentCollector;
@@ -29,6 +30,7 @@ pub struct ProjectCollector {
     method_call_names: remove_empty_class_method::CallCollector,
     method_call_arguments: remove_unused_public_method_param::CallCollector,
     doctrine_columns: ColumnCollector,
+    enums: EnumCollector,
 }
 
 impl ProjectCollector {
@@ -42,6 +44,7 @@ impl ProjectCollector {
         self.method_call_names.collect(root);
         self.method_call_arguments.collect(root);
         self.doctrine_columns.collect(root);
+        self.enums.collect(root);
     }
 
     pub fn finish(self) -> ProjectData {
@@ -54,6 +57,7 @@ impl ProjectCollector {
             method_call_names: Arc::new(self.method_call_names),
             method_call_arguments: Arc::new(self.method_call_arguments),
             doctrine_columns: Arc::new(self.doctrine_columns),
+            enums: Arc::new(self.enums),
         }
     }
 }
@@ -68,6 +72,7 @@ pub struct ProjectData {
     method_call_names: Arc<remove_empty_class_method::CallCollector>,
     method_call_arguments: Arc<remove_unused_public_method_param::CallCollector>,
     doctrine_columns: Arc<ColumnCollector>,
+    enums: Arc<EnumCollector>,
 }
 
 /// All phpunit rules, PHP version unrestricted. `annotation-with-value-to-attribute` is left out, as it does nothing
@@ -549,6 +554,35 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(downgrade::downgrade_deprecated_attribute::DowngradeDeprecatedAttribute),
         Box::new(downgrade::downgrade_dynamic_class_const_fetch::DowngradeDynamicClassConstFetch),
         Box::new(downgrade::downgrade_exit_named_argument::DowngradeExitNamedArgument),
+        Box::new(
+            downgrade::downgrade_enum_to_constant_list_class::DowngradeEnumToConstantListClass::with_enums(Arc::clone(
+                &data.enums,
+            )),
+        ),
+        Box::new(downgrade::downgrade_final_property::DowngradeFinalProperty),
+        Box::new(downgrade::downgrade_final_property_promotion::DowngradeFinalPropertyPromotion),
+        Box::new(downgrade::downgrade_finalize_public_class_constant::DowngradeFinalizePublicClassConstant),
+        Box::new(downgrade::downgrade_first_class_callable_syntax::DowngradeFirstClassCallableSyntax),
+        Box::new(downgrade::downgrade_flexible_heredoc_syntax::DowngradeFlexibleHeredocSyntax),
+        Box::new(downgrade::downgrade_fread_fwrite_falsy_to_negation::DowngradeFreadFwriteFalsyToNegation),
+        Box::new(downgrade::downgrade_hash_algorithm_xx_hash::DowngradeHashAlgorithmXxHash),
+        Box::new(downgrade::downgrade_instanceof_stringable::DowngradeInstanceofStringable),
+        Box::new(downgrade::downgrade_is_countable::DowngradeIsCountable),
+        Box::new(downgrade::downgrade_is_enum::DowngradeIsEnum::with_registry(registry())),
+        Box::new(
+            downgrade::downgrade_iterator_count_to_array::DowngradeIteratorCountToArray::with_registry(registry()),
+        ),
+        Box::new(downgrade::downgrade_json_decode_null_associative_arg::DowngradeJsonDecodeNullAssociativeArg),
+        Box::new(downgrade::downgrade_json_validate::DowngradeJsonValidate),
+        Box::new(downgrade::downgrade_list_reference_assignment::DowngradeListReferenceAssignment),
+        Box::new(downgrade::downgrade_match_to_switch::DowngradeMatchToSwitch),
+        Box::new(downgrade::downgrade_mixed_type_declaration::DowngradeMixedTypeDeclaration::with_registry(registry())),
+        Box::new(downgrade::downgrade_mixed_type_typed_property::DowngradeMixedTypeTypedProperty),
+        Box::new(downgrade::downgrade_named_argument::DowngradeNamedArgument::with_registry(registry(), signatures())),
+        Box::new(
+            downgrade::downgrade_never_type_declaration::DowngradeNeverTypeDeclaration::with_collector(signatures()),
+        ),
+        Box::new(downgrade::downgrade_new_in_initializer::DowngradeNewInInitializer),
         Box::new(
             downgrade::downgrade_reflection_method_has_prototype::DowngradeReflectionMethodHasPrototype::with_registry(
                 registry(),
