@@ -26,6 +26,16 @@ use crate::rule::internal::tokens::with_trivia;
 #[derive(Default)]
 pub struct RemoveRedundantTags {
     class_registry: Option<Arc<Registry>>,
+    tags: Tags,
+}
+
+/// Which tags the rule prunes.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Tags {
+    #[default]
+    All,
+    Param,
+    Return,
 }
 
 impl RemoveRedundantTags {
@@ -38,13 +48,30 @@ impl RemoveRedundantTags {
     pub fn with_registry(class_registry: Arc<Registry>) -> Self {
         RemoveRedundantTags {
             class_registry: Some(class_registry),
+            tags: Tags::All,
         }
+    }
+
+    /// Prunes only `@param` tags, as Rector's RemoveUselessParamTagRector.
+    pub fn param_only(mut self) -> Self {
+        self.tags = Tags::Param;
+        self
+    }
+
+    /// Prunes only `@return` tags, as Rector's RemoveUselessReturnTagRector.
+    pub fn return_only(mut self) -> Self {
+        self.tags = Tags::Return;
+        self
     }
 }
 
 impl Rule for RemoveRedundantTags {
     fn name(&self) -> &'static str {
-        "remove-redundant-tags"
+        match self.tags {
+            Tags::All => "remove-redundant-tags",
+            Tags::Param => "remove-useless-param-tag",
+            Tags::Return => "remove-useless-return-tag",
+        }
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
@@ -62,6 +89,8 @@ impl Rule for RemoveRedundantTags {
         let pruner = Pruner {
             imports: FileImports::collect(root),
             class_registry,
+            params: self.tags != Tags::Return,
+            returns: self.tags != Tags::Param,
         };
         let arena = context.arena;
 
@@ -149,6 +178,8 @@ impl Signature {
 struct Pruner<'r> {
     imports: FileImports,
     class_registry: &'r Registry,
+    params: bool,
+    returns: bool,
 }
 
 impl Pruner<'_> {
@@ -163,14 +194,16 @@ impl Pruner<'_> {
         let mut changed = false;
 
         // drop `@param`/`@return` lines that only restate a declared native type
-        if !signature.declared_types.is_empty()
+        if self.params
+            && !signature.declared_types.is_empty()
             && let Some(pruned) = self.prune_param_lines(&new_value, signature)
         {
             new_value = pruned;
             changed = true;
         }
 
-        if let Some(native_return) = &signature.native_return
+        if self.returns
+            && let Some(native_return) = &signature.native_return
             && let Some(pruned) = prune_return_lines(&new_value, native_return, in_final_class, &self.imports)
         {
             new_value = pruned;
@@ -178,13 +211,16 @@ impl Pruner<'_> {
         }
 
         // drop `@param $name` lines that give neither a type nor a description
-        if let Some(pruned) = prune_typeless_param_lines(&new_value) {
+        if self.params
+            && let Some(pruned) = prune_typeless_param_lines(&new_value)
+        {
             new_value = pruned;
             changed = true;
         }
 
         // drop nameless `@param <type>` lines restating a declared native type
-        if !signature.native_types.is_empty()
+        if self.params
+            && !signature.native_types.is_empty()
             && let Some(pruned) = prune_nameless_param_lines(&new_value, &signature.native_types, &self.imports)
         {
             new_value = pruned;
@@ -536,12 +572,23 @@ impl FileImports {
     /// Whether a native and a documented type sharing a canonical spelling
     /// resolve to different classes. Only lone class names are judged.
     fn types_conflict(&self, native_spelling: &str, docblock_spelling: &str) -> bool {
-        let native_class = class_member_spelling(native_spelling);
-        let docblock_class = class_member_spelling(docblock_spelling);
-        if native_class.is_empty() || docblock_class.is_empty() {
+        let (Some(native_classes), Some(docblock_classes)) = (
+            class_member_spellings(native_spelling),
+            class_member_spellings(docblock_spelling),
+        ) else {
+            return false;
+        };
+        if native_classes.is_empty() || docblock_classes.is_empty() {
             return false;
         }
-        self.resolve(&native_class) != self.resolve(&docblock_class)
+        self.resolve_all(&native_classes) != self.resolve_all(&docblock_classes)
+    }
+
+    /// The fully qualified names, lowercased and sorted.
+    fn resolve_all(&self, names: &[&str]) -> Vec<String> {
+        let mut resolved: Vec<String> = names.iter().map(|name| self.resolve(name).to_lowercase()).collect();
+        resolved.sort_unstable();
+        resolved
     }
 
     /// Whether a docblock union of class names names the native class and
@@ -588,29 +635,22 @@ fn is_plain_class_name(spelling: &str) -> bool {
     well_formed && !is_reserved_type_name(spelling)
 }
 
-/// The lone class-name member of a type spelling, or "" for a scalar, a union
-/// of several types or an array or generic shape. A leading `?` and a `null`
-/// member are ignored.
-fn class_member_spelling(type_text: &str) -> String {
-    let joined: String = type_text.split_whitespace().collect();
-    let stripped = joined.strip_prefix('?').unwrap_or(&joined);
-    let mut class_member = "";
-    for member in stripped.split('|') {
-        if member.is_empty() || member.eq_ignore_ascii_case("null") {
+/// The class members of a type, `null` and reserved names left out; `None`
+/// for a member with generics, a shape or an intersection.
+fn class_member_spellings(type_text: &str) -> Option<Vec<&str>> {
+    let stripped = type_text.trim();
+    let stripped = stripped.strip_prefix('?').unwrap_or(stripped);
+    let mut class_members = Vec::new();
+    for member in stripped.split('|').map(str::trim) {
+        if member.is_empty() || member.eq_ignore_ascii_case("null") || is_reserved_type_name(member) {
             continue;
         }
-        if !class_member.is_empty() {
-            return String::new();
+        if member.contains(['[', ']', '<', '>', '(', ')', '{', '}', '&', ',', ' ']) {
+            return None;
         }
-        class_member = member;
+        class_members.push(member);
     }
-    if class_member.is_empty() || is_reserved_type_name(class_member) {
-        return String::new();
-    }
-    if class_member.contains(['[', ']', '<', '>', '(', ')', '{', '}', '&', ',']) {
-        return String::new();
-    }
-    class_member.to_string()
+    Some(class_members)
 }
 
 fn name_parts<'t, 'a>(name: &'t Node<'a>) -> &'t [Node<'a>] {
@@ -639,6 +679,117 @@ fn concat_parts(part_lists: &[&[Node<'_>]]) -> String {
 mod tests {
     use super::RemoveRedundantTags;
     use crate::testing::assert_rule;
+
+    #[test]
+    fn keeps_a_union_tag_naming_another_class_with_the_same_short_name() {
+        assert_rule(
+            &RemoveRedundantTags::new(),
+            r#"<?php
+namespace App;
+
+use Illuminate\Contracts\View\Factory;
+use Illuminate\View\View;
+
+final class SomeController
+{
+    /**
+     * @param Factory|View $view
+     * @return Factory|View
+     */
+    public function create(Factory|\Illuminate\Contracts\View\View $view): Factory|\Illuminate\Contracts\View\View
+    {
+    }
+
+    /**
+     * @param Factory|\Illuminate\Contracts\View\View $view
+     * @return Factory|\Illuminate\Contracts\View\View
+     */
+    public function show(Factory|\Illuminate\Contracts\View\View $view): Factory|\Illuminate\Contracts\View\View
+    {
+    }
+}"#,
+            r#"<?php
+namespace App;
+
+use Illuminate\Contracts\View\Factory;
+use Illuminate\View\View;
+
+final class SomeController
+{
+    /**
+     * @param Factory|View $view
+     * @return Factory|View
+     */
+    public function create(Factory|\Illuminate\Contracts\View\View $view): Factory|\Illuminate\Contracts\View\View
+    {
+    }
+
+    public function show(Factory|\Illuminate\Contracts\View\View $view): Factory|\Illuminate\Contracts\View\View
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn param_only_keeps_return_tags() {
+        assert_rule(
+            &RemoveRedundantTags::new().param_only(),
+            r#"<?php
+final class SomeClass
+{
+    /**
+     * @param string $name
+     * @return int
+     */
+    public function run(string $name): int
+    {
+        return 1;
+    }
+}"#,
+            r#"<?php
+final class SomeClass
+{
+    /**
+     * @return int
+     */
+    public function run(string $name): int
+    {
+        return 1;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn return_only_keeps_param_tags() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            r#"<?php
+final class SomeClass
+{
+    /**
+     * @param string $name
+     * @return int
+     */
+    public function run(string $name): int
+    {
+        return 1;
+    }
+}"#,
+            r#"<?php
+final class SomeClass
+{
+    /**
+     * @param string $name
+     */
+    public function run(string $name): int
+    {
+        return 1;
+    }
+}"#,
+        );
+    }
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveRedundantTags::new(), source, expected);

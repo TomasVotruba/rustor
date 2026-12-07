@@ -519,3 +519,14 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(downgrade::downgrade_exit_named_argument::DowngradeExitNamedArgument),
     ]
 }
+
+/// Docblock cleanups, reco's dead-doc set, plus Rector's single-tag rules.
+pub fn dead_doc_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    let registry = || Arc::clone(&data.registry);
+    vec![
+        Box::new(remove_redundant_tags::RemoveRedundantTags::with_registry(registry())),
+        Box::new(remove_useless_var_tag::RemoveUselessVarTag::with_registry(registry())),
+        Box::new(remove_redundant_tags::RemoveRedundantTags::with_registry(registry()).param_only()),
+        Box::new(remove_redundant_tags::RemoveRedundantTags::with_registry(registry()).return_only()),
+    ]
+}
