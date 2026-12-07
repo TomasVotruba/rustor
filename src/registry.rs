@@ -649,6 +649,7 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(downgrade::downgrade_arrow_function_never_return_type::DowngradeArrowFunctionNeverReturnType),
         Box::new(downgrade::downgrade_clamp::DowngradeClamp),
         Box::new(downgrade::downgrade_deprecated_attribute::DowngradeDeprecatedAttribute),
+        Box::new(downgrade::downgrade_dereferenceable_operation::DowngradeDereferenceableOperation),
         Box::new(downgrade::downgrade_dynamic_class_const_fetch::DowngradeDynamicClassConstFetch),
         Box::new(downgrade::downgrade_exit_named_argument::DowngradeExitNamedArgument),
         Box::new(

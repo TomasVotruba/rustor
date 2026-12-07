@@ -776,6 +776,7 @@ const DOWNGRADE_PHP80: &[&str] = &[
     "downgrade-reflection-class-get-constants-filter",
     "downgrade-nullsafe-to-ternary-operator",
     "downgrade-arbitrary-expressions-support",
+    "downgrade-dereferenceable-operation",
     "downgrade-php-token",
 ];
 
