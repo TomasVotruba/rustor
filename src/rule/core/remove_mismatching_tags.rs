@@ -111,7 +111,7 @@ fn prune_mismatching_param_lines(comment: &str, parameter_names: &HashSet<String
 
     let mut index = 0;
     while index < lines.len() {
-        if !strip_line_scaffolding(lines[index]).starts_with("@param") {
+        if strip_line_scaffolding(lines[index]).split_whitespace().next() != Some("@param") {
             kept.push(lines[index]);
             index += 1;
             continue;
@@ -718,5 +718,24 @@ class Service
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn keeps_a_param_closure_this_tag() {
+        let source = r#"<?php
+class Manager
+{
+    /**
+     * @param  string  $driver
+     *
+     * @param-closure-this  $this  $callback
+     *
+     * @return $this
+     */
+    public function extend($driver, Closure $callback)
+    {
+    }
+}"#;
+        assert_rule(&RemoveMismatchingTags, source, source);
     }
 }

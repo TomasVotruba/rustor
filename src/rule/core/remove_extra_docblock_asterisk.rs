@@ -23,8 +23,9 @@ impl Rule for RemoveExtraDocblockAsterisk {
 }
 
 /// The comment with its closing `**/` reduced to `*/`, or none when it is not a
-/// `/** … **/` doc block, too short for opener and closer to stand apart, or a
-/// decorative banner such as `/****/`.
+/// `/** … **/` doc block, too short for opener and closer to stand apart, or
+/// when no whitespace precedes the `**/`: a decorative banner such as `/****/`,
+/// or a marker such as Blade's compiled `/**PATH … ENDPATH**/`.
 fn collapse_close(comment: &str) -> Option<String> {
     const OPENER: &str = "/**";
     const CLOSER: &str = "**/";
@@ -35,7 +36,7 @@ fn collapse_close(comment: &str) -> Option<String> {
     if comment.len() < OPENER.len() + CLOSER.len() {
         return None;
     }
-    if comment.as_bytes()[comment.len() - CLOSER.len() - 1] == b'*' {
+    if !comment.as_bytes()[comment.len() - CLOSER.len() - 1].is_ascii_whitespace() {
         return None;
     }
     Some(format!("{}*/", &comment[..comment.len() - CLOSER.len()]))
@@ -107,5 +108,11 @@ mod tests {
             "<?php\n// @var Foo **/\n$x = 1;",
             "<?php\n// @var Foo **/\n$x = 1;",
         );
+    }
+
+    #[test]
+    fn leaves_a_blade_compiled_path_marker_alone() {
+        let source = "<?php /**PATH /app/resources/views/welcome.blade.php ENDPATH**/ ?>";
+        assert_rule(&RemoveExtraDocblockAsterisk, source, source);
     }
 }

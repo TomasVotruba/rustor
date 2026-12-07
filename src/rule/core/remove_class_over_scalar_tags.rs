@@ -177,8 +177,12 @@ fn is_class_only(type_text: &str, aliases: &HashSet<String>) -> bool {
 }
 
 /// Matches `^(\\[A-Za-z_]\w*|[A-Z]\w*)(\\[A-Za-z_]\w*)*$`: a name starting with
-/// an uppercase letter or a namespace separator.
+/// an uppercase letter or a namespace separator. A name without a lowercase
+/// letter may be a constant, like `MB_CASE_UPPER`, so it is not taken as a class.
 fn is_class_name(member: &str) -> bool {
+    if !member.bytes().any(|byte| byte.is_ascii_lowercase()) {
+        return false;
+    }
     let (rest, first_upper) = match member.strip_prefix('\\') {
         Some(rest) => (rest, false),
         None => (member, true),
@@ -595,5 +599,20 @@ class Repository
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn keeps_a_union_of_constants_over_a_native_int() {
+        let source = r#"<?php
+class Str
+{
+    /**
+     * @param  MB_CASE_UPPER|MB_CASE_LOWER|MB_CASE_FOLD  $mode
+     */
+    public static function convertCase(string $string, int $mode = MB_CASE_FOLD)
+    {
+    }
+}"#;
+        assert_rule(&RemoveClassOverScalarTags, source, source);
     }
 }
