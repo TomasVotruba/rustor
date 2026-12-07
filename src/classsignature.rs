@@ -134,6 +134,8 @@ struct Class {
     is_final: bool,
     is_readonly: bool,
     is_attribute: bool,
+    /// The flags of the #[Attribute] marker, none when they are not a literal combination of Attribute constants.
+    attribute_flags: Option<u32>,
     is_abstract: bool,
     /// Set when the docblock maps the class as a Doctrine entity or document.
     entity_document: bool,
@@ -599,6 +601,7 @@ impl Collector {
                     if attribute.name.as_ref().and_then(resolved_name).is_some_and(|name| normalize(name) == "attribute"))
             }))
         });
+        declared.attribute_flags = attribute_marker_flags(node.attr_groups.as_deref().unwrap_or_default());
         declared.is_abstract = node.modifiers.iter().flatten().any(|modifier| {
             matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
         });
@@ -889,6 +892,74 @@ fn is_doc_class_name(name: &str) -> bool {
 
 fn normalize(name: &str) -> String {
     name.strip_prefix('\\').unwrap_or(name).to_lowercase()
+}
+
+/// `Attribute::TARGET_ALL`, the flags of a bare #[Attribute].
+const ATTRIBUTE_TARGET_ALL: u32 = 63;
+
+/// Whether the name resolves to the `Attribute` class.
+fn is_attribute_name(name: Option<&Node<'_>>) -> bool {
+    name.and_then(resolved_name)
+        .is_some_and(|name| normalize(name) == "attribute")
+}
+
+/// Reads the flags of the #[Attribute] marker, none when there is none or they are not a literal combination of
+/// Attribute constants.
+fn attribute_marker_flags(groups: &[Node<'_>]) -> Option<u32> {
+    for group in groups {
+        let Node::AttributeGroup(group) = group else {
+            continue;
+        };
+        for attribute in group.attrs.iter().flatten() {
+            let Node::Attribute(attribute) = attribute else {
+                continue;
+            };
+            if !is_attribute_name(attribute.name.as_ref()) {
+                continue;
+            }
+            let arguments = attribute.args.as_deref().unwrap_or_default();
+            return match arguments {
+                [] => Some(ATTRIBUTE_TARGET_ALL),
+                [Node::Argument(argument)] => {
+                    let named_other = argument.name.as_ref().is_some_and(|name| {
+                        !identifier_name(Some(name)).is_some_and(|name| name.eq_ignore_ascii_case("flags"))
+                    });
+                    if argument.variadic_tkn.is_some() || named_other {
+                        return None;
+                    }
+                    argument.expr.as_ref().and_then(flags_value)
+                }
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+fn flags_value(expr: &Node<'_>) -> Option<u32> {
+    match expr {
+        Node::ExprBinaryBitwiseOr(typed) => {
+            Some(flags_value(typed.left.as_ref()?)? | flags_value(typed.right.as_ref()?)?)
+        }
+        Node::ExprClassConstFetch(typed) => {
+            if !is_attribute_name(typed.class.as_ref()) {
+                return None;
+            }
+            match identifier_name(typed.r#const.as_ref())?.to_lowercase().as_str() {
+                "target_class" => Some(1),
+                "target_function" => Some(2),
+                "target_method" => Some(4),
+                "target_property" => Some(8),
+                "target_class_constant" => Some(16),
+                "target_parameter" => Some(32),
+                "target_all" => Some(ATTRIBUTE_TARGET_ALL),
+                "is_repeatable" => Some(64),
+                _ => None,
+            }
+        }
+        Node::ScalarLnumber(typed) => text(typed.value).parse().ok(),
+        _ => None,
+    }
 }
 
 pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
@@ -1761,6 +1832,17 @@ impl Collector {
         (!declaration.ambiguous && !declaration.is_interface).then_some(declaration.is_attribute)
     }
 
+    /// The flags of a class marked #[Attribute], such as `Attribute::TARGET_PROPERTY | Attribute::TARGET_METHOD`;
+    /// none when the class is not collected, declared twice, not marked or its flags are not a literal combination
+    /// of Attribute constants.
+    pub fn attribute_flags(&self, class_fqn: &str) -> Option<u32> {
+        let declaration = self.classes.get(&normalize(class_fqn))?;
+        if declaration.ambiguous || declaration.is_interface || !declaration.is_attribute {
+            return None;
+        }
+        declaration.attribute_flags
+    }
+
     /// Whether a call to the method on the class fails for want of a declaration: the class and all its ancestors
     /// are known, use no trait, and none declares the method or `__call`.
     pub fn proves_method_missing(&self, class_fqn: &str, method_name: &str) -> bool {
@@ -2057,6 +2139,29 @@ mod tests {
             collector.collect(&root);
         }
         collector
+    }
+
+    #[test]
+    fn attribute_flags() {
+        let collector = collect(&[r#"<?php
+namespace App;
+use Attribute;
+#[Attribute]
+final class Bare {}
+#[\Attribute(\Attribute::TARGET_PROPERTY | Attribute::TARGET_METHOD | Attribute::IS_REPEATABLE)]
+final class Targeted {}
+#[Attribute(flags: 1)]
+final class Named {}
+#[Attribute(self::FLAGS)]
+final class Computed {}
+final class Plain {}"#]);
+
+        for (class, expected) in [(r"App\Bare", 63), (r"App\Targeted", 76), (r"App\Named", 1)] {
+            assert_eq!(collector.attribute_flags(class), Some(expected), "{class}");
+        }
+        for class in [r"App\Computed", r"App\Plain", r"App\Missing"] {
+            assert_eq!(collector.attribute_flags(class), None, "{class}");
+        }
     }
 
     #[test]
