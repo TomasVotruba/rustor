@@ -38,4 +38,30 @@ impl Collector {
         }
         Some(String::new())
     }
+
+    /// Like [`Collector::declaring_class`], stopping at stop_fqn, which counts as declaring the method; none when no
+    /// class on the way declares it.
+    pub fn declaring_class_up_to(&self, class_fqn: &str, method_name: &str, stop_fqn: &str) -> Option<String> {
+        let method_key = method_name.to_lowercase();
+        let stop = normalize(stop_fqn);
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() {
+            if name == stop {
+                return Some(stop);
+            }
+            if !seen.insert(name.clone()) {
+                return None;
+            }
+            let declaration = self.classes.get(&name)?;
+            if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
+                return None;
+            }
+            if declaration.methods.contains_key(&method_key) {
+                return Some(name);
+            }
+            name = declaration.parent.clone();
+        }
+        None
+    }
 }
