@@ -549,6 +549,48 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(downgrade::downgrade_deprecated_attribute::DowngradeDeprecatedAttribute),
         Box::new(downgrade::downgrade_dynamic_class_const_fetch::DowngradeDynamicClassConstFetch),
         Box::new(downgrade::downgrade_exit_named_argument::DowngradeExitNamedArgument),
+        Box::new(
+            downgrade::downgrade_reflection_method_has_prototype::DowngradeReflectionMethodHasPrototype::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(downgrade::downgrade_rounding_mode_enum::DowngradeRoundingModeEnum),
+        Box::new(
+            downgrade::downgrade_set_accessible_reflection_property::DowngradeSetAccessibleReflectionProperty::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(
+            downgrade::downgrade_standalone_null_true_false_return_type::DowngradeStandaloneNullTrueFalseReturnType::with_collector(
+                signatures(),
+            ),
+        ),
+        Box::new(downgrade::downgrade_stream_isatty::DowngradeStreamIsatty),
+        Box::new(downgrade::downgrade_trailing_commas_in_function_calls::DowngradeTrailingCommasInFunctionCalls),
+        Box::new(downgrade::downgrade_trailing_commas_in_unset::DowngradeTrailingCommasInUnset),
+        Box::new(downgrade::downgrade_typed_class_const::DowngradeTypedClassConst),
+        Box::new(downgrade::downgrade_union_intersection::DowngradeUnionIntersection),
+        Box::new(downgrade::downgrade_union_type_typed_property::DowngradeUnionTypeTypedProperty),
+        Box::new(downgrade::downgrade_void_cast::DowngradeVoidCast),
+        Box::new(downgrade::reflection_property_get_default_value::ReflectionPropertyGetDefaultValue::with_registry(
+            registry(),
+        )),
+        Box::new(downgrade::remove_return_type_from_clone::RemoveReturnTypeFromClone),
+        Box::new(downgrade::set_cookie_options_array_to_arguments::SetCookieOptionsArrayToArguments),
+        Box::new(downgrade::static_type_declaration::StaticTypeDeclaration::with_collector(signatures())),
+        Box::new(downgrade::str_contains::StrContains),
+        Box::new(downgrade::str_ends_with::StrEndsWith),
+        Box::new(downgrade::str_starts_with::StrStartsWith),
+        Box::new(downgrade::string_return_type_on_to_string::StringReturnTypeOnToString::with_collector(signatures())),
+        Box::new(downgrade::strip_tags_call_with_array::StripTagsCallWithArray),
+        Box::new(downgrade::substr_falsy::SubstrFalsy),
+        Box::new(downgrade::throw_expr::ThrowExpr),
+        Box::new(downgrade::trailing_commas_in_param_use::TrailingCommasInParamUse),
+        Box::new(downgrade::typed_property::TypedProperty),
+        Box::new(downgrade::union_type_declaration::UnionTypeDeclaration::with_collector(
+            registry(),
+            signatures(),
+        )),
     ]
 }
 
