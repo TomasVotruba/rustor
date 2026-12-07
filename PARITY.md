@@ -9,9 +9,9 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 | phpunit | 109 | 109 | 0 | 100 |
 | symfony | 144 | 143 | 1 | 99 |
 | doctrine | 83 | 83 | 0 | 100 |
-| downgrade | 97 | 96 | 1 | 98 |
+| downgrade | 97 | 97 | 0 | 100 |
 | pest | 5 | 5 | 0 | 100 |
-| **all** | 878 | 875 | 3 | 99 |
+| **all** | 878 | 876 | 2 | 99 |
 
 ## Todo: types (1)
 
@@ -20,10 +20,6 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 ## Todo: symfony (1)
 
 - service-setters-to-setters-autodiscovery
-
-## Todo: downgrade (1)
-
-- downgrade-dereferenceable-operation
 
 ## Sets
 

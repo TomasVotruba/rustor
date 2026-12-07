@@ -22,6 +22,7 @@ pub mod downgrade_arrow_function_never_return_type;
 pub mod downgrade_attribute_to_annotation;
 pub mod downgrade_clamp;
 pub mod downgrade_deprecated_attribute;
+pub mod downgrade_dereferenceable_operation;
 pub mod downgrade_dynamic_class_const_fetch;
 pub mod downgrade_enum_to_constant_list_class;
 pub mod downgrade_exit_named_argument;
