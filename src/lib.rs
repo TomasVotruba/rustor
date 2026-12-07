@@ -8,6 +8,7 @@ pub mod methodusage;
 pub mod rector;
 pub mod registry;
 pub mod rule;
+pub mod servicemap;
 pub mod set;
 
 #[cfg(test)]

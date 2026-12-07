@@ -9,8 +9,14 @@ use std::sync::LazyLock;
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
+use crate::rule::internal::docclass::Imports;
 use crate::rule::internal::nodeutil::{identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
+
+mod doctypes;
+mod hierarchy;
+
+use doctypes::{method_doc_return_type, record_property_doc_types};
 
 /// Which kind of constant value a literal holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,6 +110,9 @@ pub struct Method {
     pub returns_self: bool,
     /// Set when the method or its class is tagged `@no-named-arguments`.
     pub no_named_arguments: bool,
+    /// The `@return` type, union members fully qualified and generics dropped;
+    /// empty when absent or unreadable.
+    pub doc_return_type: String,
 }
 
 #[derive(Debug, Default)]
@@ -118,6 +127,10 @@ struct Class {
     /// Set when the docblock maps the class as a Doctrine entity or document.
     entity_document: bool,
     uses_traits: bool,
+    /// The traits the class uses, lowercased.
+    traits: Vec<String>,
+    /// The `@var` type of each property declared without a native type.
+    property_doc_types: HashMap<String, String>,
     ambiguous: bool,
     methods: HashMap<String, Method>,
     /// Declared type of each property without hooks, keyed by name without
@@ -141,6 +154,8 @@ pub struct Collector {
     trait_properties: HashMap<String, Option<HashSet<String>>>,
     /// function name -> its signature, None when declared twice or unreadable
     functions: HashMap<String, Option<Method>>,
+    /// trait name -> its methods, None for a trait declared twice
+    trait_methods: HashMap<String, Option<HashMap<String, Method>>>,
 }
 
 impl Collector {
@@ -151,16 +166,18 @@ impl Collector {
     /// Records every class, interface and trait declared under root, reading
     /// the fully qualified names the namespace resolver stored on the nodes.
     pub fn collect(&mut self, root: &Node<'_>) {
+        let imports = crate::rule::internal::docclass::collect(root);
         inspect(root, &mut |node| {
             match node {
-                Node::StmtClass(class) => self.collect_class(class),
-                Node::StmtInterface(interface) => self.collect_interface(interface),
+                Node::StmtClass(class) => self.collect_class(class, &imports),
+                Node::StmtInterface(interface) => self.collect_interface(interface, &imports),
                 Node::StmtFunction(function) => self.collect_function(function),
                 Node::StmtTrait(declaration) => {
                     if let Some(name) = attributes_resolved_name(&declaration.attributes) {
                         *self.traits.entry(normalize(name)).or_default() += 1;
                         self.trait_properties
                             .insert(normalize(name), trait_touched_properties(declaration));
+                        self.record_trait_methods(normalize(name), declaration, &imports);
                     }
                 }
                 _ => {}
@@ -457,7 +474,7 @@ impl Collector {
         false
     }
 
-    fn collect_class(&mut self, node: &StmtClass<'_>) {
+    fn collect_class(&mut self, node: &StmtClass<'_>, imports: &Imports) {
         // an anonymous class has no name to look up
         let Some(name) = attributes_resolved_name(&node.attributes) else {
             return;
@@ -491,15 +508,22 @@ impl Collector {
         let class_no_named_arguments = class_doc.is_some_and(|comment| comment.contains("@no-named-arguments"));
         for statement in node.stmts.iter().flatten() {
             match statement {
-                Node::StmtTraitUse(_) => declared.uses_traits = true,
+                Node::StmtTraitUse(trait_use) => {
+                    declared.uses_traits = true;
+                    declared.traits.extend(resolved_list(trait_use.traits.as_deref()));
+                }
                 Node::StmtClassConstList(member) => {
                     record_final_constants(&mut declared, member);
                     record_constants(&mut declared, member);
                 }
-                Node::StmtPropertyList(member) => record_properties(&mut declared, member),
+                Node::StmtPropertyList(member) => {
+                    record_properties(&mut declared, member);
+                    record_property_doc_types(&mut declared.property_doc_types, member, imports);
+                }
                 Node::StmtClassMethod(member) => {
                     if let Some(mut method) = method(member) {
                         method.no_named_arguments |= class_no_named_arguments;
+                        method.doc_return_type = method_doc_return_type(member, imports);
                         declared.methods.insert(method.name.to_lowercase(), method);
                     }
                     if identifier_name(member.name.as_ref())
@@ -514,7 +538,7 @@ impl Collector {
         self.add(name, declared);
     }
 
-    fn collect_interface(&mut self, node: &StmtInterface<'_>) {
+    fn collect_interface(&mut self, node: &StmtInterface<'_>, imports: &Imports) {
         let Some(name) = attributes_resolved_name(&node.attributes) else {
             return;
         };
@@ -525,8 +549,9 @@ impl Collector {
         };
         for statement in node.stmts.iter().flatten() {
             if let Node::StmtClassMethod(member) = statement
-                && let Some(method) = method(member)
+                && let Some(mut method) = method(member)
             {
+                method.doc_return_type = method_doc_return_type(member, imports);
                 declared.methods.insert(method.name.to_lowercase(), method);
             }
         }
