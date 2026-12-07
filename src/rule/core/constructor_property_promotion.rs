@@ -246,6 +246,13 @@ impl ConstructorPropertyPromotion {
             if parameter.r#type.is_none() && !has_parameter_tag {
                 parameter_tag = movable_var_type(&comments)?;
                 has_parameter_tag = !parameter_tag.is_empty();
+            } else if !has_parameter_tag
+                && let Some(var_type) = sole_var_type(&comments)
+                && !same_type(&var_type, &promoted_text)
+            {
+                // a docblock holding only a bare @var reads better as @param
+                parameter_tag = var_type;
+                has_parameter_tag = true;
             }
             let comment_texts = kept_comments(&comments, name, &promoted_text, has_parameter_tag)?;
             if !comment_texts.is_empty() && !slice(&parameter.attr_groups).is_empty() {
@@ -399,6 +406,33 @@ fn movable_var_type(comments: &[(TokenId, String)]) -> Option<String> {
         }
     }
     Some(var_type)
+}
+
+/// The type of the `@var` tag when the comments are one docblock holding
+/// nothing else: no description, no other text or tag; none for a bare class
+/// name or a callable.
+fn sole_var_type(comments: &[(TokenId, String)]) -> Option<String> {
+    let mut docblocks = comments.iter().filter(|(id, _)| *id != TokenId::T_WHITESPACE);
+    let (TokenId::T_DOC_COMMENT, docblock) = docblocks.next()? else {
+        return None;
+    };
+    if docblocks.next().is_some() {
+        return None;
+    }
+    let lines: std::vec::Vec<&str> = docblock.split('\n').collect();
+    let mut tags = var_tags(&lines).into_iter();
+    let tag = tags.next()?;
+    if tags.next().is_some() || !tag.rest.trim().trim_end_matches("*/").trim().is_empty() {
+        return None;
+    }
+    let other_text = lines.iter().enumerate().any(|(index, line)| {
+        !(tag.first..=tag.last).contains(&index) && !line.trim().trim_matches(['/', '*']).trim().is_empty()
+    });
+    let tag_type = tag.type_text.as_str();
+    if other_text || is_class_name(tag_type) || names_callable(tag_type) {
+        return None;
+    }
+    Some(tag.type_text)
 }
 
 /// Whether `@param` lines can be added to the constructor: it has no
@@ -2069,7 +2103,7 @@ class Repository
     }
 
     #[test]
-    fn moves_a_property_docblock_onto_the_parameter() {
+    fn moves_a_one_line_var_to_the_param_tag() {
         assert_rule(
             &ConstructorPropertyPromotion::default(),
             r#"<?php
@@ -2086,10 +2120,10 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(
-        /** @var non-empty-string */
-        private string $name
-    )
+    /**
+     * @param non-empty-string $name
+     */
+    public function __construct(private string $name)
     {
     }
 }"#,
@@ -2968,6 +3002,78 @@ class ArrayMetadata
 class ArrayMetadata
 {
     public function __construct(private ?int $minItems)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn moves_a_bare_var_of_a_typed_property_to_the_param_tag() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class SingleSelection
+{
+    /**
+     * @var string[]
+     */
+    private array $displayProperties;
+
+    /**
+     * @var array{
+     *     uuid?: string,
+     *     locale: string
+     * }
+     */
+    private array $identifier;
+
+    public function __construct(array $displayProperties, array $identifier)
+    {
+        $this->displayProperties = $displayProperties;
+        $this->identifier = $identifier;
+    }
+}"#,
+            r#"<?php
+class SingleSelection
+{
+    /**
+     * @param string[] $displayProperties
+     * @param array{uuid?: string, locale: string} $identifier
+     */
+    public function __construct(private array $displayProperties, private array $identifier)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_var_with_a_description_on_the_parameter() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class SingleSelection
+{
+    /**
+     * @var string[] The listed columns
+     */
+    private array $displayProperties;
+
+    public function __construct(array $displayProperties)
+    {
+        $this->displayProperties = $displayProperties;
+    }
+}"#,
+            r#"<?php
+class SingleSelection
+{
+    public function __construct(
+        /**
+         * @var string[] The listed columns
+         */
+        private array $displayProperties
+    )
     {
     }
 }"#,
