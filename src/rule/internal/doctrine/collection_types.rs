@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use php_parser::ast::{ExprPropertyFetch, Node, StmtPropertyList};
+use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use super::doc_type::{split_type, unwrap_parentheses};
@@ -18,6 +19,8 @@ use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::objecttype::{Resolver, Scope};
 use crate::rule::internal::propertyinit::{assigned_on_every_path, has_hooks, is_mapped};
 use crate::rule::internal::variablescope::has_hidden_access;
+
+const READABLE_COLLECTION_CLASS: &str = "Doctrine\\Common\\Collections\\ReadableCollection";
 
 /// Proves an expression holds a Collection from the evidence local to the class: a typed parameter, `new`, a
 /// `$this->property` typed natively or by its `@var` tag, a typed `$this->method()`, and a local whose sole
@@ -67,19 +70,45 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
         !names.is_empty() && names.iter().all(|name| self.is_collection_class(name))
     }
 
+    /// Whether the expression is `$expr instanceof Collection` on an expr
+    /// proven a Collection that is never null, so the check always holds.
+    pub fn is_collection_instanceof(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+        let mut expr = expr;
+        while let Node::ExprBrackets(brackets) = expr {
+            let Some(inner) = brackets.expr.as_ref() else {
+                return false;
+            };
+            expr = inner;
+        }
+        let Node::ExprInstanceOf(instance_of) = expr else {
+            return false;
+        };
+        let class_name = instance_of.class.as_ref().and_then(resolved_name).unwrap_or_default();
+        let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+        if !class_name.eq_ignore_ascii_case(COLLECTION_CLASS)
+            && !class_name.eq_ignore_ascii_case(READABLE_COLLECTION_CLASS)
+        {
+            return false;
+        }
+        instance_of
+            .expr
+            .as_ref()
+            .is_some_and(|inner| self.non_null_collection(inner, scope))
+    }
+
     /// Whether expr is proven a Collection, with whether it may also be null when read. A typed property counts as
     /// non-null even when it may be uninitialized, since reading it then throws instead.
-    pub fn collection(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>) -> (bool, bool) {
+    pub fn collection(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> (bool, bool) {
         self.collection_seen(expr, scope, &mut HashSet::new())
     }
 
     /// Whether expr is proven a Collection that is never null when read.
-    pub fn non_null_collection(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>) -> bool {
+    pub fn non_null_collection(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
         let (nullable, ok) = self.collection(expr, scope);
         ok && !nullable
     }
 
-    fn collection_seen(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> (bool, bool) {
+    fn collection_seen(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> (bool, bool) {
         match expr {
             Node::ExprBrackets(brackets) => {
                 return match brackets.expr.as_ref() {
@@ -134,11 +163,11 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
 
     /// Resolves the expression in its scope, telling apart a value proven set before any read, which `empty()` and
     /// `??=` need since an uninitialized property reads as null to them.
-    pub fn value(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>) -> CollectionValue {
+    pub fn value(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> CollectionValue {
         self.value_seen(expr, scope, &mut HashSet::new())
     }
 
-    fn value_seen(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> CollectionValue {
+    fn value_seen(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> CollectionValue {
         match expr {
             Node::ExprBrackets(brackets) => match brackets.expr.as_ref() {
                 Some(inner) => self.value_seen(inner, scope, seen),

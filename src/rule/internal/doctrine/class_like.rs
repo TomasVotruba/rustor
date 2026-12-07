@@ -5,7 +5,7 @@ use php_parser::ast::{Arena, Node, StmtClassMethod};
 use super::COLLECTION_CLASS;
 use crate::rule::internal::docclass::Imports;
 use crate::rule::internal::nodeutil::fully_qualified_name;
-use crate::rule::internal::nodewalk::{inspect, leading_token, set_leading_trivia};
+use crate::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use crate::rule::internal::tokens;
 
 /// Calls visit for every method of every class-like under root, with the class-like declaring it.
@@ -21,6 +21,25 @@ pub fn each_method<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t Node<'a
         for statement in statements.unwrap_or_default() {
             if let Node::StmtClassMethod(method) = statement {
                 visit(node, method);
+            }
+        }
+        true
+    });
+}
+
+/// Like [`each_method`], handing each method out to change.
+pub fn each_method_mut<'a>(root: &mut Node<'a>, visit: &mut dyn FnMut(&mut StmtClassMethod<'a>)) {
+    inspect_mut(root, &mut |node| {
+        let statements = match node {
+            Node::StmtClass(typed) => typed.stmts.as_deref_mut(),
+            Node::StmtInterface(typed) => typed.stmts.as_deref_mut(),
+            Node::StmtTrait(typed) => typed.stmts.as_deref_mut(),
+            Node::StmtEnum(typed) => typed.stmts.as_deref_mut(),
+            _ => return true,
+        };
+        for statement in statements.unwrap_or_default() {
+            if let Node::StmtClassMethod(method) = statement {
+                visit(method);
             }
         }
         true

@@ -425,3 +425,44 @@ fn balanced(text: &str) -> bool {
     }
     depth == 0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{DocType, split_type, unwrap_parentheses};
+
+    #[test]
+    fn prints_untouched_types_as_written() {
+        for text in [
+            "Collection<int,string>",
+            "ArrayCollection|string[]",
+            "?iterable<AnyEntity>",
+            "(int|string)[]",
+            "array<int, Collection<int, Foo>>|null",
+        ] {
+            let doc_type = DocType::parse(text).expect("parses");
+            assert_eq!(doc_type.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn reprints_changed_nodes() {
+        let mut doc_type = DocType::parse("Collection<string>|array<int,string>").expect("parses");
+        let generic = &mut doc_type.types[0];
+        generic.types.insert(0, DocType::identifier("int"));
+        generic.raw.clear();
+        assert_eq!(doc_type.to_string(), "Collection<int, string>|array<int,string>");
+    }
+
+    #[test]
+    fn rejects_shapes() {
+        assert!(DocType::parse("array{id: int}").is_none());
+    }
+
+    #[test]
+    fn splits_types() {
+        let parts = split_type("Collection<int, Item>|array<string, int>|null", b'|');
+        assert_eq!(parts, ["Collection<int, Item>", "array<string, int>", "null"]);
+        assert_eq!(unwrap_parentheses("(A&B)"), "A&B");
+        assert_eq!(unwrap_parentheses("(A)|(B)"), "(A)|(B)");
+    }
+}

@@ -48,6 +48,30 @@ pub fn signature_locked(
     }
 }
 
+/// Whether changing a property's native type may break a redeclaration in an
+/// ancestor or a subclass.
+pub fn property_locked(class: &StmtClass<'_>, property_name: &str, class_registry: &Registry) -> bool {
+    if let Some(extends) = &class.extends {
+        let Some(parent_name) = resolved_name(extends) else {
+            return true;
+        };
+        let (found, resolvable) =
+            class_registry.inherits_visible_property(parent_name.trim_start_matches('\\'), property_name);
+        if found || !resolvable {
+            return true;
+        }
+    }
+    if has_final_modifier(class) {
+        return false;
+    }
+    let Some(class_name) = attributes_resolved_name(&class.attributes) else {
+        return true;
+    };
+    class_registry
+        .extended_class_names()
+        .contains(class_name.trim_start_matches('\\'))
+}
+
 /// [`signature_locked`] for narrowing a return type, which an interface's implementations may declare wider.
 pub fn return_locked(
     class_like: Option<&Node<'_>>,
