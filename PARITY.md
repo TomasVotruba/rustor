@@ -27,7 +27,7 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 
 ## Sets
 
-20 of reco's 29 sets exist in rustor. Rules of a missing set still run with `--rule`.
+22 of reco's 29 sets exist in rustor. Rules of a missing set still run with `--rule`.
 The `rector-<set>` mirrors of Rector's own sets are not ported either.
 
-Missing: `carbon`, `code-quality`, `coding-style`, `early-return`, `enum-migration`, `php`, `psr-12`, `solid`, `types`.
+Missing: `carbon`, `code-quality`, `coding-style`, `early-return`, `enum-migration`, `psr-12`, `solid`.

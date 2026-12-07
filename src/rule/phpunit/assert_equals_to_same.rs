@@ -76,6 +76,19 @@ impl ConstantCollector {
         }
         self.constants.get(key).copied()
     }
+
+    /// The native type of the literal `class::NAME` holds, the class fully qualified.
+    pub fn literal_type(&self, class_name: &str, constant_name: &str) -> Option<String> {
+        let ProjectConstant::Literal(kind) = self.value(&format!("{}::{constant_name}", class_key(class_name)))? else {
+            return None;
+        };
+        match kind {
+            Kind::String => Some("string".to_string()),
+            Kind::Int => Some("int".to_string()),
+            Kind::Float => Some("float".to_string()),
+            _ => None,
+        }
+    }
 }
 
 /// Narrows assertEquals() to assertSame() for values of one scalar type.

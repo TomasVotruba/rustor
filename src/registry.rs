@@ -7,12 +7,14 @@ use php_parser::ast::Node;
 use crate::classresolver::Registry;
 use crate::classsignature::Collector;
 use crate::rector::Rule;
+use crate::rule::core::add_readonly_private_property::ReflectionWriteCollector;
 use crate::rule::core::*;
 use crate::rule::doctrine;
 use crate::rule::downgrade;
 use crate::rule::internal::doctrine::ColumnCollector;
 use crate::rule::internal::enumcollector::EnumCollector;
 use crate::rule::internal::phpunit::DataProviderCollector;
+use crate::rule::internal::{memberaccess, mock};
 use crate::rule::pest::*;
 use crate::rule::phpunit::add_does_not_perform_assertion_to_non_asserting_test::ParentCollector;
 use crate::rule::phpunit::assert_equals_to_same::ConstantCollector;
@@ -31,6 +33,9 @@ pub struct ProjectCollector {
     method_call_arguments: remove_unused_public_method_param::CallCollector,
     doctrine_columns: ColumnCollector,
     enums: EnumCollector,
+    mocks: mock::Collector,
+    member_accesses: memberaccess::Collector,
+    reflection_writes: ReflectionWriteCollector,
 }
 
 impl ProjectCollector {
@@ -45,6 +50,9 @@ impl ProjectCollector {
         self.method_call_arguments.collect(root);
         self.doctrine_columns.collect(root);
         self.enums.collect(root);
+        self.mocks.collect(root);
+        self.member_accesses.collect(root);
+        self.reflection_writes.collect(root);
     }
 
     pub fn finish(self) -> ProjectData {
@@ -58,6 +66,9 @@ impl ProjectCollector {
             method_call_arguments: Arc::new(self.method_call_arguments),
             doctrine_columns: Arc::new(self.doctrine_columns),
             enums: Arc::new(self.enums),
+            mocks: Arc::new(self.mocks),
+            member_accesses: Arc::new(self.member_accesses),
+            reflection_writes: self.reflection_writes,
         }
     }
 }
@@ -73,6 +84,9 @@ pub struct ProjectData {
     method_call_arguments: Arc<remove_unused_public_method_param::CallCollector>,
     doctrine_columns: Arc<ColumnCollector>,
     enums: Arc<EnumCollector>,
+    mocks: Arc<mock::Collector>,
+    member_accesses: Arc<memberaccess::Collector>,
+    reflection_writes: ReflectionWriteCollector,
 }
 
 /// All phpunit rules, PHP version unrestricted. `annotation-with-value-to-attribute` is left out, as it does nothing
@@ -759,5 +773,660 @@ pub fn dead_doc_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_useless_var_tag::RemoveUselessVarTag::with_registry(registry())),
         Box::new(remove_redundant_tags::RemoveRedundantTags::with_registry(registry()).param_only()),
         Box::new(remove_redundant_tags::RemoveRedundantTags::with_registry(registry()).return_only()),
+    ]
+}
+
+/// Every core rule no other function builds, PHP version unrestricted. Rules that do nothing without configuration
+/// are left out.
+pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    use add_override_attribute_to_overridden_properties::AddOverrideAttributeToOverriddenProperties;
+    use add_public_protected_method_array_literal_return_type::AddPublicProtectedMethodArrayLiteralReturnType;
+    use add_public_protected_method_array_variable_return_type::AddPublicProtectedMethodArrayVariableReturnType;
+
+    let registry = || Arc::clone(&data.registry);
+    let signatures = || Arc::clone(&data.signatures);
+    let mocks = || Arc::clone(&data.mocks);
+    let member_accesses = || Arc::clone(&data.member_accesses);
+    let constants = Arc::clone(&data.constants);
+    let project_constants: add_type_to_const::ConstantLookup =
+        Arc::new(move |class_name, constant_name| constants.literal_type(class_name, constant_name));
+    vec![
+        Box::new(absolutize_require_and_include_path::AbsolutizeRequireAndIncludePath),
+        Box::new(add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::new(None)),
+        Box::new(add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::narrow_nullable(None)),
+        Box::new(add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::dim_fetch(None)),
+        Box::new(add_array_param_tag_from_callback::AddArrayParamTagFromCallback::new()),
+        Box::new(add_array_return_tag_from_direct_array::AddArrayReturnTagFromDirectArray::with_registry(registry())),
+        Box::new(add_arrow_function_return_type::AddArrowFunctionReturnType::new(None)),
+        Box::new(
+            add_behat_context_static_property_type::AddBehatContextStaticPropertyType::with_registry(None, registry()),
+        ),
+        Box::new(
+            add_closure_iterable_method_call_param_type::AddClosureIterableMethodCallParamType::with_collector(
+                None,
+                Some(registry()),
+                signatures(),
+            ),
+        ),
+        Box::new(add_closure_never_return_type::AddClosureNeverReturnType::new(None)),
+        Box::new(add_closure_return_type::AddClosureReturnType::with_collector(
+            None,
+            Some(signatures()),
+        )),
+        Box::new(add_closure_variable_call_param_type::AddClosureVariableCallParamType::new()),
+        Box::new(add_constant_visibility::AddConstantVisibility::new()),
+        Box::new(add_csv_escape_argument::AddCsvEscapeArgument::new(None)),
+        Box::new(
+            add_data_provider_iterator_return_type::AddDataProviderIteratorReturnType::with_registry(None, registry()),
+        ),
+        Box::new(add_data_provider_param_type::AddDataProviderParamType::with_registry(
+            None,
+            registry(),
+        )),
+        Box::new(add_doctrine_repository_return_type::AddDoctrineRepositoryReturnType::with_registry(None, registry())),
+        Box::new(add_foreach_var_tag_variable_name::AddForeachVarTagVariableName),
+        Box::new(add_generator_return_type::AddGeneratorReturnType::with_registry(
+            None,
+            registry(),
+        )),
+        Box::new(add_getter_array_return_tag_from_property_var::AddGetterArrayReturnTagFromPropertyVar::new()),
+        Box::new(add_jms_object_property_type::AddJmsObjectPropertyType::with_registry(
+            None,
+            registry(),
+        )),
+        Box::new(add_jms_scalar_property_type::AddJmsScalarPropertyType::with_registry(
+            None,
+            registry(),
+        )),
+        Box::new(add_magic_method_param_type::AddMagicMethodParamType::with_collector(
+            None,
+            signatures(),
+        )),
+        Box::new(add_method_fluent_return_type::AddMethodFluentReturnType::with_registry(
+            None,
+            registry(),
+        )),
+        Box::new(
+            add_method_get_repository_return_type::AddMethodGetRepositoryReturnType::with_registry(None, registry()),
+        ),
+        Box::new(
+            add_method_native_call_return_type::AddMethodNativeCallReturnType::with_registry(None, Some(registry())),
+        ),
+        Box::new(add_method_nullable_return_type::AddMethodNullableReturnType::with_registry(None, Some(registry()))),
+        Box::new(add_method_property_param_type::AddMethodPropertyParamType::with_registry(None, registry())),
+        Box::new(
+            add_method_symfony_serializer_return_type::AddMethodSymfonySerializerReturnType::with_registry(
+                None,
+                registry(),
+            ),
+        ),
+        Box::new(add_method_visibility::AddMethodVisibility::new()),
+        Box::new(add_missing_property_var_tag::AddMissingPropertyVarTag),
+        Box::new(
+            add_name_to_argument::AddNameToArgument::boolean(None)
+                .with_signatures(Some(signatures()), Some(registry())),
+        ),
+        Box::new(
+            add_name_to_argument::AddNameToArgument::null(None).with_signatures(Some(signatures()), Some(registry())),
+        ),
+        Box::new(AddOverrideAttributeToOverriddenProperties::with_registry(
+            registry(),
+            None,
+        )),
+        Box::new(add_param_array_doc_from_local_calls::AddParamArrayDocFromLocalCalls),
+        Box::new(add_param_array_tag_from_dim_fetch::AddParamArrayTagFromDimFetch),
+        Box::new(add_param_array_tag_from_reference_assign::AddParamArrayTagFromReferenceAssign),
+        Box::new(add_param_from_parent_method::AddParamFromParentMethod::with_collector(
+            signatures(),
+        )),
+        Box::new(add_param_type_spl_fixed_array::AddParamTypeSplFixedArray),
+        Box::new(add_private_method_array_literal_return_type::AddPrivateMethodArrayLiteralReturnType::new()),
+        Box::new(add_private_method_array_param_type::AddPrivateMethodArrayParamType::new(None)),
+        Box::new(add_private_method_array_variable_return_type::AddPrivateMethodArrayVariableReturnType::new(None)),
+        Box::new(add_private_method_bool_param_type::AddPrivateMethodBoolParamType::new(
+            None,
+        )),
+        Box::new(
+            add_private_method_call_return_type::AddPrivateMethodCallReturnType::function(None, Some(signatures())),
+        ),
+        Box::new(
+            add_private_method_call_return_type::AddPrivateMethodCallReturnType::public_protected(
+                None,
+                Some(registry()),
+                Some(signatures()),
+            ),
+        ),
+        Box::new(
+            add_private_method_call_return_type::AddPrivateMethodCallReturnType::with_collector(None, signatures()),
+        ),
+        Box::new(add_private_method_cast_return_type::AddPrivateMethodCastReturnType::new(None)),
+        Box::new(
+            add_private_method_constant_return_type::AddPrivateMethodConstantReturnType::public_protected(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(add_private_method_constant_return_type::AddPrivateMethodConstantReturnType::new()),
+        Box::new(
+            add_private_method_dim_fetch_array_param_type::AddPrivateMethodDimFetchArrayParamType::with_registry(
+                None,
+                registry(),
+            ),
+        ),
+        Box::new(
+            add_private_method_dim_fetch_key_param_type::AddPrivateMethodDimFetchKeyParamType::with_registry(
+                None,
+                registry(),
+            ),
+        ),
+        Box::new(add_private_method_exact_class_param_type::AddPrivateMethodExactClassParamType::new(None)),
+        Box::new(add_private_method_exact_class_return_type::AddPrivateMethodExactClassReturnType::function(None)),
+        Box::new(
+            add_private_method_exact_class_return_type::AddPrivateMethodExactClassReturnType::public_protected(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(add_private_method_exact_class_return_type::AddPrivateMethodExactClassReturnType::with_version(None)),
+        Box::new(add_private_method_inferred_array_param_type::AddPrivateMethodInferredArrayParamType::new(None)),
+        Box::new(add_private_method_inferred_bool_param_type::AddPrivateMethodInferredBoolParamType::new(None)),
+        Box::new(
+            add_private_method_inferred_int_float_param_type::AddPrivateMethodInferredIntFloatParamType::new(None),
+        ),
+        Box::new(add_private_method_inferred_object_param_type::AddPrivateMethodInferredObjectParamType::new(None)),
+        Box::new(add_private_method_inferred_string_param_type::AddPrivateMethodInferredStringParamType::new(None)),
+        Box::new(add_private_method_int_float_param_type::AddPrivateMethodIntFloatParamType::new(None)),
+        Box::new(add_private_method_never_return_type::AddPrivateMethodNeverReturnType::new(None)),
+        Box::new(
+            add_private_method_never_return_type::AddPrivateMethodNeverReturnType::public_protected_with_registry(
+                None,
+                registry(),
+            ),
+        ),
+        Box::new(add_private_method_never_return_type::AddPrivateMethodNeverReturnType::function(None)),
+        Box::new(add_private_method_object_param_type::AddPrivateMethodObjectParamType::new(None)),
+        Box::new(add_private_method_object_return_type::AddPrivateMethodObjectReturnType::new(None)),
+        Box::new(
+            add_private_method_param_return_type::AddPrivateMethodParamReturnType::public_protected(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(add_private_method_param_return_type::AddPrivateMethodParamReturnType::new()),
+        Box::new(
+            add_private_method_property_return_type::AddPrivateMethodPropertyReturnType::public_protected(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(add_private_method_property_return_type::AddPrivateMethodPropertyReturnType::new()),
+        Box::new(add_private_method_string_param_type::AddPrivateMethodStringParamType::new(None)),
+        Box::new(add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::function(None)),
+        Box::new(
+            add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::public_protected(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::with_version(None)),
+        Box::new(
+            add_private_property_constructor_type::AddPrivatePropertyConstructorType::with_collector(
+                None,
+                Some(registry()),
+                signatures(),
+            ),
+        ),
+        Box::new(
+            add_private_property_container_get_type::AddPrivatePropertyContainerGetType::with_registry(
+                None,
+                registry(),
+            ),
+        ),
+        Box::new(
+            add_private_property_docblock_setup_type::AddPrivatePropertyDocblockSetupType::with_registry(
+                None,
+                registry(),
+            ),
+        ),
+        Box::new(
+            add_private_property_get_repository_type::AddPrivatePropertyGetRepositoryType::with_registry(
+                None,
+                registry(),
+            ),
+        ),
+        Box::new(add_private_property_setup_type::AddPrivatePropertySetupType::with_registry(None, registry())),
+        Box::new(add_private_property_type::AddPrivatePropertyType::with_collector(
+            None,
+            Some(registry()),
+            signatures(),
+        )),
+        Box::new(add_property_visibility::AddPropertyVisibility::new()),
+        Box::new(AddPublicProtectedMethodArrayLiteralReturnType::with_registry(
+            None,
+            registry(),
+        )),
+        Box::new(AddPublicProtectedMethodArrayVariableReturnType::with_collector(
+            None,
+            Some(registry()),
+            Some(signatures()),
+        )),
+        Box::new(
+            add_public_protected_method_cast_return_type::AddPublicProtectedMethodCastReturnType::with_registry(
+                None,
+                registry(),
+            ),
+        ),
+        Box::new(
+            add_readonly_private_property::AddReadonlyPrivateProperty::with_registry(None, registry())
+                .with_reflected_properties(data.reflection_writes.names().clone())
+                .with_trait_written_properties(data.reflection_writes.trait_written_names().clone())
+                .with_by_reference_functions(data.reflection_writes.by_reference_function_names().clone())
+                .with_collector(signatures()),
+        ),
+        Box::new(add_rector_refactor_param_tag::AddRectorRefactorParamTag::with_registry(
+            registry(),
+        )),
+        Box::new(add_return_array_tag_for_common_object::AddReturnArrayTagForCommonObject::with_registry(registry())),
+        Box::new(add_return_array_tag_for_json_decode::AddReturnArrayTagForJsonDecode),
+        Box::new(add_return_array_tag_from_dim_assigned_object::AddReturnArrayTagFromDimAssignedObject),
+        Box::new(add_return_type_from_parent_method::AddReturnTypeFromParentMethod::with_collector(None, signatures())),
+        Box::new(add_scalar_array_return_tag_from_assigns::AddScalarArrayReturnTagFromAssigns),
+        Box::new(add_type_to_const::AddTypeToConst::new(None).with_project_constants(project_constants)),
+        Box::new(add_union_return_type::AddUnionReturnType::with_registry(
+            None,
+            Some(registry()),
+        )),
+        Box::new(add_var_array_doc_from_constructor_param::AddVarArrayDocFromConstructorParam),
+        Box::new(add_var_array_doc_from_dim_fetch_assign::AddVarArrayDocFromDimFetchAssign),
+        Box::new(add_var_array_doc_from_getter_return::AddVarArrayDocFromGetterReturn),
+        Box::new(add_var_array_doc_from_property_default::AddVarArrayDocFromPropertyDefault),
+        Box::new(add_var_param_tag_variable_name::AddVarParamTagVariableName),
+        Box::new(alternative_if_to_bracket::AlternativeIfToBracket),
+        Box::new(and_assigns_to_separate_lines::AndAssignsToSeparateLines),
+        Box::new(array_explicit_bool_compare::ArrayExplicitBoolCompare),
+        Box::new(array_first_last::ArrayFirstLast::new(None)),
+        Box::new(array_key_exists_null_to_empty_string::ArrayKeyExistsNullToEmptyString::new(None)),
+        Box::new(array_key_exists_on_property_to_property_exists::ArrayKeyExistsOnPropertyToPropertyExists::new(None)),
+        Box::new(array_key_exists_ternary_to_coalesce::ArrayKeyExistsTernaryToCoalesce::new(None)),
+        Box::new(array_key_first_last::ArrayKeyFirstLast::new(None)),
+        Box::new(array_keys_to_key_first_last::ArrayKeysToKeyFirstLast::new(None)),
+        Box::new(array_long_to_short::ArrayLongToShort),
+        Box::new(array_merge_literals_to_array::ArrayMergeLiteralsToArray::new(None)),
+        Box::new(array_to_first_class_callable::ArrayToFirstClassCallable::with_collector(None, signatures())),
+        Box::new(
+            arrow_function_to_first_class_callable::ArrowFunctionToFirstClassCallable::with_registry(
+                None,
+                Some(registry()),
+                Some(signatures()),
+            ),
+        ),
+        Box::new(backticks_to_shell_exec::BackticksToShellExec::new(None)),
+        Box::new(binary_op_between_number_and_string::BinaryOpBetweenNumberAndString::new(None)),
+        Box::new(boolean_not_identical_to_not_identical::BooleanNotIdenticalToNotIdentical),
+        Box::new(break_not_in_loop_or_switch_to_return::BreakNotInLoopOrSwitchToReturn::new(None)),
+        Box::new(call_user_func_array_to_variadic::CallUserFuncArrayToVariadic::with_registry(None, registry())),
+        Box::new(call_user_func_to_method_call::CallUserFuncToMethodCall::with_registry(
+            registry(),
+        )),
+        Box::new(call_user_method_to_call_user_func::CallUserMethodToCallUserFunc::new(
+            None,
+        )),
+        Box::new(catch_exception_name_matching_type::CatchExceptionNameMatchingType::new()),
+        Box::new(change_array_push_to_array_assign::ChangeArrayPushToArrayAssign::new()),
+        Box::new(change_if_else_value_assign_to_early_return::ChangeIfElseValueAssignToEarlyReturn::new()),
+        Box::new(chr_arg_modulo::ChrArgModulo::new(None)),
+        Box::new(
+            class_string_to_class_constant::ClassStringToClassConstant::with_registry_and_enums(
+                None,
+                registry(),
+                Arc::clone(&data.enums) as Arc<dyn class_string_to_class_constant::EnumLookup>,
+            ),
+        ),
+        Box::new(cleanup_unneeded_nullsafe_operator::CleanupUnneededNullsafeOperator::new(None)),
+        Box::new(closure_from_callable_to_first_class_callable::ClosureFromCallableToFirstClassCallable::new(None)),
+        Box::new(closure_to_arrow_function::ClosureToArrowFunction::new(None)),
+        Box::new(
+            closure_to_first_class_callable::ClosureToFirstClassCallable::with_registry(
+                None,
+                Some(registry()),
+                Some(signatures()),
+            ),
+        ),
+        Box::new(collection_generic_int_key::CollectionGenericIntKey),
+        Box::new(colon_after_switch_case::ColonAfterSwitchCase::new(None)),
+        Box::new(combine_host_port_ldap_uri::CombineHostPortLdapUri::new(None)),
+        Box::new(combined_assign::CombinedAssign::new()),
+        Box::new(common_not_equal::CommonNotEqual),
+        Box::new(compact_to_variables::CompactToVariables::new(None)),
+        Box::new(complete_missing_if_else_bracket::CompleteMissingIfElseBracket),
+        Box::new(consecutive_null_compare_returns_to_coalesce::ConsecutiveNullCompareReturnsToCoalesce::new(None)),
+        Box::new(consistent_implode::ConsistentImplode::new()),
+        Box::new(constant_to_dynamic_class_const_fetch::ConstantToDynamicClassConstFetch::new(None)),
+        Box::new(constructor_property_promotion::ConstructorPropertyPromotion::new(None)),
+        Box::new(constructor_readonly_assign_to_default::ConstructorReadonlyAssignToDefault { php_version: None }),
+        Box::new(continue_to_break_in_switch::ContinueToBreakInSwitch::new(None)),
+        Box::new(convert_array_shape_docblock::ConvertArrayShapeDocblock),
+        Box::new(convert_static_to_self::ConvertStaticToSelf::with_registry(registry())),
+        Box::new(correct_near_match_param_tag_name::CorrectNearMatchParamTagName),
+        Box::new(correct_param_tag_name::CorrectParamTagName),
+        Box::new(create_function_to_anonymous_function::CreateFunctionToAnonymousFunction::new()),
+        Box::new(curly_offset_to_square_bracket::CurlyOffsetToSquareBracket),
+        Box::new(date_func_call_to_carbon::DateFuncCallToCarbon),
+        Box::new(date_time_instance_to_carbon::DateTimeInstanceToCarbon),
+        Box::new(date_time_method_call_to_carbon::DateTimeMethodCallToCarbon),
+        Box::new(dirname_dir_concat_to_direct_path::DirnameDirConcatToDirectPath),
+        Box::new(dirname_file_constant_to_dir_constant::DirnameFileConstantToDirConstant::new(None)),
+        Box::new(dollar_curly_to_curly_dollar::DollarCurlyToCurlyDollar::new()),
+        Box::new(each_assign_to_key_current::EachAssignToKeyCurrent::new(None)),
+        Box::new(else_if_to_elseif::ElseIfToElseif),
+        Box::new(empty_list::EmptyList::new(None)),
+        Box::new(empty_string_to_array_for_append::EmptyStringToArrayForAppend::new(None)),
+        Box::new(ereg_to_preg::EregToPreg::new(None)),
+        Box::new(exception_handler_param_to_throwable::ExceptionHandlerParamToThrowable::new(None)),
+        Box::new(
+            explicit_attribute_named_args::ExplicitAttributeNamedArgs::with_signatures(
+                None,
+                Some(registry()),
+                Some(signatures()),
+            ),
+        ),
+        Box::new(explicit_nullable_object_instance::ExplicitNullableObjectInstance::with_registry(registry())),
+        Box::new(explicit_nullable_param_type::ExplicitNullableParamType::new()),
+        Box::new(explicit_return_null::ExplicitReturnNull::new()),
+        Box::new(filesystem_iterator_skip_dots::FilesystemIteratorSkipDots::new(None)),
+        Box::new(filter_var_to_add_slashes::FilterVarToAddSlashes::new(None)),
+        Box::new(final_private_to_private::FinalPrivateToPrivate::new(None)),
+        Box::new(finalize_classes_without_children::FinalizeClassesWithoutChildren::with_registry(registry(), mocks())),
+        Box::new(finalize_test_case_class::FinalizeTestCaseClass::with_registry(
+            registry(),
+        )),
+        Box::new(
+            fix_class_case_sensitivity_var_docblock::FixClassCaseSensitivityVarDocblock::with_registry(registry()),
+        ),
+        Box::new(fix_docblock_tags::FixDocblockTags),
+        Box::new(flip_negated_ternary_instanceof::FlipNegatedTernaryInstanceof),
+        Box::new(foreach_to_array_all::ForeachToArrayAll::new()),
+        Box::new(foreach_to_array_any::ForeachToArrayAny::new()),
+        Box::new(foreach_to_array_find::ForeachToArrayFind::new()),
+        Box::new(foreach_to_array_find_key::ForeachToArrayFindKey::new()),
+        Box::new(foreach_to_in_array::ForeachToInArray::new()),
+        Box::new(func_get_args_to_variadic_param::FuncGetArgsToVariadicParam::new(None)),
+        Box::new(get_called_class_to_self_class::GetCalledClassToSelfClass::new(None)),
+        Box::new(get_called_class_to_static_class::GetCalledClassToStaticClass::new(None)),
+        Box::new(get_class_on_null::GetClassOnNull::new(None)),
+        Box::new(get_class_to_class_constant::GetClassToClassConstant::new(None)),
+        Box::new(get_class_without_args_to_self_class::GetClassWithoutArgsToSelfClass::new(None)),
+        Box::new(get_debug_type::GetDebugType::new(None)),
+        Box::new(get_headers_argument_format::GetHeadersArgumentFormat::new(None)),
+        Box::new(getter_call_to_property_fetch::GetterCallToPropertyFetch),
+        Box::new(hebrevc_to_nl2br_hebrev::HebrevcToNl2brHebrev::new(None)),
+        Box::new(http_vars_to_superglobals::HttpVarsToSuperglobals::new()),
+        Box::new(if_isset_to_coalescing::IfIssetToCoalescing::new(None)),
+        Box::new(if_to_null_coalescing_assign::IfToNullCoalescingAssign::new(None)),
+        Box::new(if_to_spaceship::IfToSpaceship::new()),
+        Box::new(import_fully_qualified_names::ImportFullyQualifiedNames::with_registry(
+            registry(),
+        )),
+        Box::new(inline_array_return_assign::InlineArrayReturnAssign),
+        Box::new(inline_constructor_default_to_property::InlineConstructorDefaultToProperty),
+        Box::new(inline_if_to_explicit_if::InlineIfToExplicitIf),
+        Box::new(inline_is_a_instance_of::InlineIsAInstanceOf),
+        Box::new(is_a_with_string_with_third_argument::IsAWithStringWithThirdArgument),
+        Box::new(is_countable::IsCountable::new(None)),
+        Box::new(is_iterable::IsIterable::new(None)),
+        Box::new(isset_array_dim_ternary_to_null_coalesce::IssetArrayDimTernaryToNullCoalesce::new()),
+        Box::new(
+            isset_on_property_object_to_property_exists::IssetOnPropertyObjectToPropertyExists::with_collector(
+                signatures(),
+            ),
+        ),
+        Box::new(isset_variable_ternary_to_null_coalesce::IssetVariableTernaryToNullCoalesce::new()),
+        Box::new(json_validate::JsonValidate::new(None)),
+        Box::new(list_each_to_key_current::ListEachToKeyCurrent::new(None)),
+        Box::new(list_long_to_short::ListLongToShort),
+        Box::new(list_split_string::ListSplitString::new(None)),
+        Box::new(
+            locally_called_static_method_to_non_static::LocallyCalledStaticMethodToNonStatic::with_registry(
+                None,
+                registry(),
+                signatures(),
+            ),
+        ),
+        Box::new(logical_to_boolean::LogicalToBoolean),
+        Box::new(lowercase_cast::LowercaseCast),
+        Box::new(lowercase_constants::LowercaseConstants),
+        Box::new(lowercase_logical_operator::LowercaseLogicalOperator),
+        Box::new(lowercase_type_keyword::LowercaseTypeKeyword),
+        Box::new(magic_class_constant_to_self_class::MagicClassConstantToSelfClass::new(
+            None,
+        )),
+        Box::new(
+            make_inherited_method_access_same_as_parent::MakeInheritedMethodAccessSameAsParent::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(mb_strpos_to_str_contains::MbStrposToStrContains::new()),
+        Box::new(mb_strrpos_encoding_argument_position::MbStrrposEncodingArgumentPosition::new(None)),
+        Box::new(merge_identical_catch_blocks::MergeIdenticalCatchBlocks::new()),
+        Box::new(merge_phpstan_doc_tag_into_native::MergePhpstanDocTagIntoNative),
+        Box::new(min_max_to_clamp::MinMaxToClamp::new(None)),
+        Box::new(mktime_without_args_to_time::MktimeWithoutArgsToTime::new(None)),
+        Box::new(money_format_to_number_format::MoneyFormatToNumberFormat::new(None)),
+        Box::new(move_param_tag_variable_before_description::MoveParamTagVariableBeforeDescription),
+        Box::new(multi_dirname::MultiDirname::new(None)),
+        Box::new(myclabs_class_to_enum::MyCLabsClassToEnum::with_registry(
+            None,
+            registry(),
+        )),
+        Box::new(
+            myclabs_constructor_call_to_enum_from::MyCLabsConstructorCallToEnumFrom::with_registry(None, registry()),
+        ),
+        Box::new(
+            myclabs_method_call_to_enum_const::MyCLabsMethodCallToEnumConst::with_registry(None, registry())
+                .with_signatures(signatures()),
+        ),
+        Box::new(narrow_array_collection_union_return_tag::NarrowArrayCollectionUnionReturnTag),
+        Box::new(narrow_bool_return_tag::NarrowBoolReturnTag),
+        Box::new(narrow_nullable_return_type::NarrowNullableReturnType::new()),
+        Box::new(narrow_object_return_type::NarrowObjectReturnType::with_registry(
+            None,
+            Some(registry()),
+        )),
+        Box::new(native_bool_arg_to_bool::NativeBoolArgToBool),
+        Box::new(negated_ands_to_positive_ors::NegatedAndsToPositiveOrs),
+        Box::new(new_array_item_concat_assign_to_assign::NewArrayItemConcatAssignToAssign),
+        Box::new(new_method_call_without_parentheses::NewMethodCallWithoutParentheses::new(None)),
+        Box::new(new_static_to_new_self::NewStaticToNewSelf::new()),
+        Box::new(new_without_parens::NewWithoutParens),
+        Box::new(newline_before_new_assign_set::NewlineBeforeNewAssignSet::new()),
+        Box::new(newline_between_class_like_stmts::NewlineBetweenClassLikeStmts::new()),
+        Box::new(no_leading_import_slash::NoLeadingImportSlash),
+        Box::new(null_coalesce_to_coalesce_assign::NullCoalesceToCoalesceAssign::new(
+            None,
+        )),
+        Box::new(null_debug_info_return::NullDebugInfoReturn::new(None)),
+        Box::new(null_to_strict_int_preg_split_limit_arg::NullToStrictIntPregSplitLimitArg::new()),
+        Box::new(null_to_strict_string_func_call_arg::NullToStrictStringFuncCallArg::new()),
+        Box::new(nullable_union_docblock_type::NullableUnionDocblockType),
+        Box::new(number_compare_to_max::NumberCompareToMax::new()),
+        Box::new(one_use_per_line::OneUsePerLine::new()),
+        Box::new(optional_parameters_after_required::OptionalParametersAfterRequired::with_registry(None, registry())),
+        Box::new(ord_single_byte::OrdSingleByte::new()),
+        Box::new(parenthesize_nested_ternary::ParenthesizeNestedTernary { php_version: None }),
+        Box::new(parse_str_with_result_argument::ParseStrWithResultArgument::new(None)),
+        Box::new(php4_constructor_to_construct::Php4ConstructorToConstruct::with_registry(None, registry())),
+        Box::new(pow_to_exp::PowToExp::new(None)),
+        Box::new(preg_replace_e_modifier_to_callback::PregReplaceEModifierToCallback::new()),
+        Box::new(prepared_value_to_early_return::PreparedValueToEarlyReturn::new()),
+        Box::new(
+            privatize_final_class_protected_constants::PrivatizeFinalClassProtectedConstants::with_registry(
+                registry(),
+                member_accesses(),
+            ),
+        ),
+        Box::new(
+            privatize_final_class_protected_methods::PrivatizeFinalClassProtectedMethods::with_registry(
+                registry(),
+                mocks(),
+                member_accesses(),
+            ),
+        ),
+        Box::new(
+            privatize_final_class_protected_properties::PrivatizeFinalClassProtectedProperties::with_registry(
+                registry(),
+                member_accesses(),
+            ),
+        ),
+        Box::new(random_function::RandomFunction::new()),
+        Box::new(readonly_anonymous_class::ReadonlyAnonymousClass::with_collector(
+            None,
+            signatures(),
+        )),
+        Box::new(readonly_class::ReadonlyClass::with_registry(
+            None,
+            registry(),
+            Some(signatures()),
+        )),
+        Box::new(reduce_multiple_default_switch::ReduceMultipleDefaultSwitch::new(None)),
+        Box::new(reflection_export_to_string_cast::ReflectionExportToStringCast::new(
+            None,
+        )),
+        Box::new(reformat_docblocks::ReformatDocblocks),
+        Box::new(regex_dash_escape::RegexDashEscape::new(None)),
+        Box::new(remove_always_else::RemoveAlwaysElse::new()),
+        Box::new(remove_call_time_pass_by_reference::RemoveCallTimePassByReference::new(
+            None,
+        )),
+        Box::new(remove_class_over_scalar_tags::RemoveClassOverScalarTags),
+        Box::new(remove_empty_docblock_opening_line::RemoveEmptyDocblockOpeningLine),
+        Box::new(remove_extra_docblock_asterisk::RemoveExtraDocblockAsterisk),
+        Box::new(remove_final_from_const::RemoveFinalFromConst),
+        Box::new(remove_finfo_buffer_context_arg::RemoveFinfoBufferContextArg::new(None)),
+        Box::new(remove_magic_method_void_return_tag::RemoveMagicMethodVoidReturnTag::new()),
+        Box::new(remove_mismatching_tags::RemoveMismatchingTags),
+        Box::new(remove_mixed_tags_over_native_type::RemoveMixedTagsOverNativeType::new()),
+        Box::new(remove_non_existing_var_tag::RemoveNonExistingVarTag::new()),
+        Box::new(remove_null_tags::RemoveNullTags::new()),
+        Box::new(remove_param_description_duplicate_name::RemoveParamDescriptionDuplicateName::new()),
+        Box::new(remove_placeholder_docblock_tags::RemovePlaceholderDocblockTags),
+        Box::new(remove_redundant_readonly_on_readonly_class::RemoveRedundantReadonlyOnReadonlyClass::new(None)),
+        Box::new(remove_reflection_set_accessible::RemoveReflectionSetAccessible::new(
+            None,
+        )),
+        Box::new(remove_sole_value_sprintf::RemoveSoleValueSprintf),
+        Box::new(remove_unnecessary_ternary::RemoveUnnecessaryTernary),
+        Box::new(remove_unused_variable_in_catch::RemoveUnusedVariableInCatch::new(None)),
+        Box::new(remove_useless_alias_in_use_statement::RemoveUselessAliasInUseStatement),
+        Box::new(remove_useless_comments::RemoveUselessComments),
+        Box::new(remove_useless_readonly_tag::RemoveUselessReadonlyTag),
+        Box::new(remove_useless_union_return_tag::RemoveUselessUnionReturnTag),
+        Box::new(remove_zero_break_continue::RemoveZeroBreakContinue::new(None)),
+        Box::new(repeated_and_not_equal_to_not_in_array::RepeatedAndNotEqualToNotInArray::new()),
+        Box::new(repeated_or_equal_to_in_array::RepeatedOrEqualToInArray::new()),
+        Box::new(replace_constant_boolean_not::ReplaceConstantBooleanNot),
+        Box::new(replace_multiple_boolean_not::ReplaceMultipleBooleanNot),
+        Box::new(restore_default_null_to_nullable_property::RestoreDefaultNullToNullableProperty::new(None)),
+        Box::new(restore_include_path_to_ini_restore::RestoreIncludePathToIniRestore::new(None)),
+        Box::new(rounding_mode_enum::RoundingModeEnum::new(None)),
+        Box::new(safe_declare_strict_types::SafeDeclareStrictTypes::with_collector(
+            None,
+            signatures(),
+        )),
+        Box::new(sensitive_constant_name::SensitiveConstantName::new(None)),
+        Box::new(sensitive_define::SensitiveDefine::new(None)),
+        Box::new(sensitive_here_now_doc::SensitiveHereNowDoc::new(None)),
+        Box::new(set_cookie_options::SetCookieOptions::new(None)),
+        Box::new(set_state_to_static::SetStateToStatic::new(None)),
+        Box::new(short_scalar_cast::ShortScalarCast),
+        Box::new(short_scalar_docblock_type::ShortScalarDocblockType),
+        Box::new(simplify_array_search::SimplifyArraySearch),
+        Box::new(simplify_bool_identical_true::SimplifyBoolIdenticalTrue),
+        Box::new(simplify_conditions::SimplifyConditions),
+        Box::new(simplify_de_morgan_binary::SimplifyDeMorganBinary),
+        Box::new(simplify_empty_array_check::SimplifyEmptyArrayCheck::new()),
+        Box::new(
+            simplify_empty_check_on_empty_array::SimplifyEmptyCheckOnEmptyArray::with_collector(None, signatures()),
+        ),
+        Box::new(simplify_foreach_to_coalescing::SimplifyForeachToCoalescing::new()),
+        Box::new(simplify_func_get_args_count::SimplifyFuncGetArgsCount),
+        Box::new(simplify_if_not_null_return::SimplifyIfNotNullReturn),
+        Box::new(simplify_if_nullable_return::SimplifyIfNullableReturn),
+        Box::new(simplify_if_return_bool::SimplifyIfReturnBool),
+        Box::new(simplify_in_array_values::SimplifyInArrayValues),
+        Box::new(simplify_quote_escape::SimplifyQuoteEscape),
+        Box::new(simplify_tautology_ternary::SimplifyTautologyTernary),
+        Box::new(single_in_array_to_compare::SingleInArrayToCompare),
+        Box::new(single_space_use_import::SingleSpaceUseImport),
+        Box::new(singular_switch_to_if::SingularSwitchToIf),
+        Box::new(sleep_to_serialize::SleepToSerialize::with_version(None)),
+        Box::new(sort_attribute_named_args::SortAttributeNamedArgs::with_registry(
+            registry(),
+        )),
+        Box::new(sort_call_like_named_args::SortCallLikeNamedArgs::with_version(None)),
+        Box::new(sort_use_imports::SortUseImports),
+        Box::new(spatie_enum_class_to_enum::SpatieEnumClassToEnum::with_registry(
+            None,
+            registry(),
+        )),
+        Box::new(
+            spatie_enum_method_call_to_enum_const::SpatieEnumMethodCallToEnumConst::with_registry(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(split_double_assign::SplitDoubleAssign),
+        Box::new(split_grouped_class_constants::SplitGroupedClassConstants),
+        Box::new(split_grouped_properties::SplitGroupedProperties),
+        Box::new(static_to_self_on_final_class::StaticToSelfOnFinalClass::with_version(
+            None,
+        )),
+        Box::new(strict_array_search::StrictArraySearch),
+        Box::new(strict_in_array::StrictInArray),
+        Box::new(string_callable_to_first_class_callable::StringCallableToFirstClassCallable::with_version(None)),
+        Box::new(stringable_for_to_string::StringableForToString::with_collector(
+            None,
+            signatures(),
+        )),
+        Box::new(stringify_define::StringifyDefine::with_version(None)),
+        Box::new(stringify_str_needles::StringifyStrNeedles::new(None)),
+        Box::new(strings_assert_naked::StringsAssertNaked::with_version(None)),
+        Box::new(strlen_zero_to_identical_empty_string::StrlenZeroToIdenticalEmptyString),
+        Box::new(strpos_to_str_contains::StrposToStrContains::new()),
+        Box::new(strpos_to_str_starts_with::StrposToStrStartsWith::new()),
+        Box::new(substr_to_str_ends_with::SubstrToStrEndsWith::new()),
+        Box::new(switch_to_match::SwitchToMatch::new()),
+        Box::new(ternary_condition_variable_assignment::TernaryConditionVariableAssignment),
+        Box::new(ternary_empty_array_dim_fetch_to_coalesce::TernaryEmptyArrayDimFetchToCoalesce::with_version(None)),
+        Box::new(ternary_implode_to_implode::TernaryImplodeToImplode),
+        Box::new(ternary_to_elvis::TernaryToElvis::new(None)),
+        Box::new(ternary_to_nullsafe::TernaryToNullsafe::with_collector(
+            None,
+            signatures(),
+        )),
+        Box::new(ternary_to_spaceship::TernaryToSpaceship::new()),
+        Box::new(this_call_on_static_method_to_static_call::ThisCallOnStaticMethodToStaticCall::with_version(None)),
+        Box::new(this_class_to_static_class::ThisClassToStaticClass::new(None)),
+        Box::new(throw_with_previous_exception::ThrowWithPreviousException),
+        Box::new(time_func_call_to_carbon::TimeFuncCallToCarbon),
+        Box::new(unset_cast_to_null::UnsetCastToNull::new(None)),
+        Box::new(unwrap_sprintf_one_argument::UnwrapSprintfOneArgument),
+        Box::new(
+            use_class_keyword_for_class_name_resolution::UseClassKeywordForClassNameResolution::with_registry(
+                None,
+                Some(registry()),
+            ),
+        ),
+        Box::new(use_identical_over_equal_with_same_type::UseIdenticalOverEqualWithSameType),
+        Box::new(utf8_decode_encode_to_mb_convert_encoding::Utf8DecodeEncodeToMbConvertEncoding::new()),
+        Box::new(var_tag_above_method_to_param_return::VarTagAboveMethodToParamReturn),
+        Box::new(
+            variable_const_fetch_to_class_const_fetch::VariableConstFetchToClassConstFetch::with_collector(signatures()),
+        ),
+        Box::new(version_compare_func_call_argument::VersionCompareFuncCallArgument::new()),
+        Box::new(version_compare_to_constant::VersionCompareToConstant::new(None)),
+        Box::new(wakeup_to_unserialize::WakeupToUnserialize::new()),
+        Box::new(while_each_to_foreach::WhileEachToForeach::with_version(None)),
+        Box::new(widen_datetime_property_type::WidenDatetimePropertyType::new(None)),
+        Box::new(wrap_variable_variable_name_in_curly_braces::WrapVariableVariableNameInCurlyBraces::new(None)),
     ]
 }
