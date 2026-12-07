@@ -6,7 +6,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtNamespace};
+use php_parser::ast::{Arena, Node, StmtNamespace};
+use php_parser::token::Token;
 use php_parser::visitor::leading::leading_token_mut;
 use php_parser::visitor::nsresolver::resolved_name;
 
@@ -52,6 +53,7 @@ impl Rule for RemoveUselessVarTag {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
         let arena = context.arena;
         let self_factories = collect_self_factories(root);
+        let imports = docclass::collect(root);
         let hierarchy = self.class_registry.as_deref().map(|registry| HierarchyContext {
             registry,
             imports: docclass::collect(root),
@@ -65,12 +67,32 @@ impl Rule for RemoveUselessVarTag {
             let Some(tag) = single_var_tag(node) else {
                 return true;
             };
-            if is_prunable(node, &tag, hierarchy.as_ref(), &self_factories, &namespace) {
-                docblock::remove_tags(arena, leading_token_mut(node), |tag| tag.name == "@var");
+            if is_prunable(node, &tag, hierarchy.as_ref(), &imports, &self_factories, &namespace) {
+                remove_var_tag(arena, leading_token_mut(node));
             }
             true
         });
     }
+}
+
+/// Drops the `@var` tag, printing a multi-line docblock as Rector does.
+fn remove_var_tag<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>) {
+    let Some(carrier) = carrier else {
+        return;
+    };
+    if let Some((doc_index, comment)) = docblock::doc_comment(Some(*carrier)) {
+        let removed: HashSet<usize> = comment
+            .split('\n')
+            .enumerate()
+            .filter(|(_, line)| docblock::parse_tag_line(line).is_some_and(|tag| tag.name == "@var"))
+            .map(|(index, _)| index)
+            .collect();
+        if let Some(new_value) = docblock::rector_remove_lines(comment, &removed) {
+            docblock::update(arena, carrier, doc_index, &new_value);
+            return;
+        }
+    }
+    docblock::remove_tags(arena, Some(carrier), |tag| tag.name == "@var");
 }
 
 /// Whether the node's `@var` tag is bare, names a variable the node accepts and
@@ -79,6 +101,7 @@ fn is_prunable(
     node: &Node<'_>,
     tag: &TagLine,
     hierarchy: Option<&HierarchyContext<'_>>,
+    imports: &Imports,
     self_factories: &HashSet<String>,
     namespace: &str,
 ) -> bool {
@@ -95,8 +118,10 @@ fn is_prunable(
                 return false;
             };
             let property_name = property.var.as_ref().map(token_text).unwrap_or_default();
+            let native_type = docblock::type_to_string(native);
             (tag.variable.is_empty() || tag.variable == property_name)
-                && (restates_native_type(documented_type, &docblock::type_to_string(native))
+                && (restates_native_type(documented_type, &native_type)
+                    || restates_resolved_type(documented_type, &native_type, imports)
                     || hierarchy.is_some_and(|hierarchy| is_needless_class(hierarchy, documented_type, native)))
         }
         Node::StmtClassConstList(constant_list) => {
@@ -366,6 +391,37 @@ fn restates_native_type(documented_type: &str, native_type: &str) -> bool {
         == native
 }
 
+/// Like [`restates_native_type`], with class names resolved through the file's
+/// imports and namespace, so `\App\Foo` restates an imported `Foo`.
+fn restates_resolved_type(documented_type: &str, native_type: &str, imports: &Imports) -> bool {
+    match (qualified(documented_type, imports), qualified(native_type, imports)) {
+        (Some(documented), Some(native)) => restates_native_type(&documented, &native),
+        _ => false,
+    }
+}
+
+/// The type with each class member fully qualified. None when a member is
+/// neither a keyword nor a resolvable class name.
+fn qualified(type_text: &str, imports: &Imports) -> Option<String> {
+    let joined: String = type_text.split_whitespace().collect();
+    let (bare, nullable) = match joined.strip_prefix('?') {
+        Some(bare) => (bare, true),
+        None => (joined.as_str(), false),
+    };
+    let mut members = Vec::new();
+    for member in bare.split('|') {
+        if is_reserved_type_name(member) || member.eq_ignore_ascii_case("null") {
+            members.push(member.to_string());
+        } else {
+            members.push(format!("\\{}", imports.resolve(member)?));
+        }
+    }
+    if nullable {
+        members.push("null".to_string());
+    }
+    Some(members.join("|"))
+}
+
 /// Reads a native `false` or `true` member as `bool`.
 fn widen_to_bool(members: Vec<String>) -> Vec<String> {
     let mut widened: Vec<String> = members
@@ -387,6 +443,61 @@ fn widen_to_bool(members: Vec<String>) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::testing::{assert_rule, with_root};
+
+    #[test]
+    fn removes_a_tag_naming_the_native_class_through_imports_or_namespace() {
+        assert_rule(
+            &RemoveUselessVarTag::new(),
+            r##"<?php
+namespace App\Cache;
+
+use Illuminate\Support\Collection;
+
+class MemoizedTaggedCache
+{
+    /**
+     * The tagged cache instance.
+     *
+     * @var \App\Cache\TaggedCache
+     */
+    protected TaggedCache $taggedCache;
+
+    /**
+     * The collection of batched jobs.
+     *
+     * @var \Illuminate\Support\Collection
+     */
+    public Collection $jobs;
+
+    /**
+     * @var \Foo
+     */
+    public Foo $other;
+}"##,
+            r##"<?php
+namespace App\Cache;
+
+use Illuminate\Support\Collection;
+
+class MemoizedTaggedCache
+{
+    /**
+     * The tagged cache instance.
+     */
+    protected TaggedCache $taggedCache;
+
+    /**
+     * The collection of batched jobs.
+     */
+    public Collection $jobs;
+
+    /**
+     * @var \Foo
+     */
+    public Foo $other;
+}"##,
+        );
+    }
 
     fn assert_case(source: &str, expected: &str) {
         assert_rule(&RemoveUselessVarTag::new(), source, expected);
@@ -612,9 +723,6 @@ class SomeClass
 
     /** @var SomeMoreSpecificObject */
     public SomeObject $object;
-
-    /** @var \\Foo */
-    public Foo $foo;
 
     /** @var mixed */
     public $untyped;
