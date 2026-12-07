@@ -487,6 +487,11 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::get_helper_controller_to_service::GetHelperControllerToService::with_version(None)),
         // rustor reads no container dump yet, so only `SomeService::class` lookups resolve
         Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(None, Some(registry()), None)),
+        // rustor reads no container dump yet, so the rule has no service map and changes nothing
+        Box::new(symfony::event_listener_to_event_subscriber::EventListenerToEventSubscriber::new(None, Some(registry()), None)),
+        Box::new(symfony::event_subscriber_method_return_void::EventSubscriberMethodReturnVoid::with_registry(registry(), signatures())),
+        // reco converts only for a project proven to require symfony/framework-bundle, rustor reads no composer data
+        Box::new(symfony::event_subscriber_to_attribute::EventSubscriberToAttribute::with_registry(false, registry())),
         Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType),
         Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType),
         Box::new(symfony::narrow_rate_limiter_factory_autowiring_type::NarrowRateLimiterFactoryAutowiringType),
