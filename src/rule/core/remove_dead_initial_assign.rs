@@ -1,11 +1,11 @@
 //! Removes an assignment of a side-effect-free literal to a plain `$var` when
 //! a later statement in the same block unconditionally overwrites it before
-//! any read.
+//! any read. A superglobal is left alone.
 
 use php_parser::ast::{Node, Vec};
 
 use crate::rector::{FileContext, Rule};
-use crate::rule::internal::nodeutil::{identifier_name, is_boolean_constant, text};
+use crate::rule::internal::nodeutil::{identifier_name, is_boolean_constant, is_superglobal, text};
 use crate::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 
 /// Removes a literal assignment overwritten before it is ever read.
@@ -77,10 +77,11 @@ fn overwritten_before_read(statements: &[Node<'_>], index: usize, variable_name:
     false
 }
 
-/// The variable name of a `$var = <literal>` statement.
+/// The variable name of a `$var = <literal>` statement. A superglobal is
+/// global state a call in between can read, so its store is never dead.
 fn literal_store_target<'a>(statement: &Node<'a>) -> Option<&'a str> {
     let (target, expr) = plain_store(statement)?;
-    expr.is_some_and(is_literal).then_some(target)
+    (expr.is_some_and(is_literal) && !is_superglobal(target)).then_some(target)
 }
 
 /// The variable name and assigned expression of a plain `$var = <expr>`
@@ -219,6 +220,18 @@ mod tests {
     #[test]
     fn keeps_a_store_whose_value_is_a_call() {
         let source = "<?php\nfunction run($query)\n{\n    $result = $query->first();\n    $result = $query->getResult();\n    return $result;\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_superglobal_store_a_call_in_between_can_read() {
+        let source = "<?php\nclass UserTest\n{\n    public function testCookieLogin(): void\n    {\n        $_SERVER['REMOTE_ADDR'] = '127.0.0.1';\n        $_SESSION = [];\n        Craft::$app->set('session', new WebSession());\n        $this->user->generateToken();\n        $_SESSION = [];\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_globals_store_a_call_in_between_can_read() {
+        let source = "<?php\nfunction run($app)\n{\n    $GLOBALS = [];\n    $app->boot();\n    $GLOBALS = [];\n}";
         check(source, source);
     }
 
