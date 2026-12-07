@@ -2,12 +2,15 @@
 //! Both must be plain braced ifs without `elseif`/`else`, the condition must
 //! be free of side effects, and the first body must not be able to change it.
 
-use php_parser::ast::{Arena, Node, StmtIf, StmtStmtList, Vec};
+use php_parser::ast::{Arena, IntoNode, Node, StmtIf, StmtNop, StmtStmtList, Vec};
 use php_parser::token::{Token, TokenId};
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::nodeutil::identifier_name;
-use crate::rule::internal::nodewalk::{comment_text, inspect, rewrite_statements, token_comments, token_text};
+use crate::rule::internal::nodewalk::{
+    comment_text, indentation, inspect, leading_token, reindent, rewrite_statements, set_leading_trivia,
+    token_comments, token_text,
+};
 use crate::rule::internal::sideeffect;
 use crate::rule::internal::tokens;
 use crate::rule::internal::variablescope::{count_variable, has_hidden_access};
@@ -64,6 +67,16 @@ fn can_merge(statement: &Node<'_>, next: &Node<'_>) -> bool {
     if !condition_stable(condition, body_node) {
         return false;
     }
+    // the comments above the next if need an indented first statement to stay with
+    if has_comment(next_if.if_tkn)
+        && !next_body
+            .stmts
+            .as_ref()
+            .and_then(|stmts| stmts.first())
+            .is_some_and(|first| !indentation(first).is_empty())
+    {
+        return false;
+    }
     // comments other than the leading ones or inside the moved statements would be lost
     !(has_comment(body.close_curly_bracket_tkn)
         || next_if.cond.as_ref().is_some_and(|cond| !comment_text(cond).is_empty())
@@ -75,35 +88,63 @@ fn can_merge(statement: &Node<'_>, next: &Node<'_>) -> bool {
 
 /// Moves the next if's body and leading comments into the first if.
 fn merge<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>, next: Node<'a>) {
+    let outer_indent = indentation(&next);
     let Node::StmtIf(next_if) = next else {
         return;
     };
-    if has_comment(next_if.if_tkn)
-        && let Some(if_tkn) = if_node.if_tkn
-    {
-        let mut comments = next_if.if_tkn.and_then(|token| token.free_floating).unwrap_or_default();
-        if comments.first().is_some_and(|first| first.id == TokenId::T_WHITESPACE) {
-            comments = &comments[1..];
-        }
-        let trivia: std::vec::Vec<Token<'a>> = if_tkn
-            .free_floating
-            .unwrap_or_default()
-            .iter()
-            .chain(comments)
-            .copied()
-            .collect();
-        let trivia: &'a [Token<'a>] = arena.alloc_slice_copy(&trivia);
-        if_node.if_tkn = Some(tokens::with_trivia(arena, if_tkn, Some(trivia)));
-    }
-    let moved = match &mut next_if.stmt {
+    let mut moved = match &mut next_if.stmt {
         Some(Node::StmtStmtList(next_body)) => next_body.stmts.take(),
         _ => None,
     };
+    if has_comment(next_if.if_tkn)
+        && let Some(first) = moved.as_mut().and_then(|stmts| stmts.first_mut())
+    {
+        let comments = next_if.if_tkn.and_then(|token| token.free_floating).unwrap_or_default();
+        move_comments_into_body(arena, comments, first, &outer_indent);
+    }
     if let Some(Node::StmtStmtList(body)) = &mut if_node.stmt
         && let Some(moved) = moved
     {
         body.stmts.get_or_insert_with(|| Vec::new_in(arena)).extend(moved);
     }
+}
+
+/// Puts the comments above the next if ahead of its first statement, after a
+/// blank line, so they keep describing that code once the body joins the
+/// previous if.
+fn move_comments_into_body<'a>(arena: &'a Arena, comments: &'a [Token<'a>], first: &mut Node<'a>, outer_indent: &str) {
+    let inner_indent = indentation(first);
+    let mut comments = comments;
+    if comments.first().is_some_and(|token| token.id == TokenId::T_WHITESPACE) {
+        comments = &comments[1..];
+    }
+    let carrier = tokens::with_trivia(arena, tokens::char_token(arena, b';'), Some(comments));
+    let mut holder = StmtNop {
+        semi_colon_tkn: Some(carrier),
+        ..Default::default()
+    }
+    .node(arena);
+    reindent(arena, &mut holder, outer_indent, &inner_indent);
+    let comments = leading_token(&holder)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default();
+
+    let mut own_trivia = leading_token(first)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default();
+    // the whitespace before the next if already ends with the indentation
+    if comments.last().is_some_and(|token| token.id == TokenId::T_WHITESPACE)
+        && own_trivia
+            .first()
+            .is_some_and(|token| token.id == TokenId::T_WHITESPACE)
+    {
+        own_trivia = &own_trivia[1..];
+    }
+
+    let blank_line = tokens::whitespace(arena, &format!("\n\n{inner_indent}")).unwrap_or_default();
+    let trivia: std::vec::Vec<Token<'a>> = blank_line.iter().chain(comments).chain(own_trivia).copied().collect();
+    let trivia: &'a [Token<'a>] = arena.alloc_slice_copy(&trivia);
+    set_leading_trivia(arena, first, Some(trivia));
 }
 
 /// The braced body of an if without elseif or else.
@@ -210,7 +251,7 @@ function run(array $items)
     }
 
     #[test]
-    fn merges_the_leading_comments_and_a_chain_of_three() {
+    fn moves_the_comment_of_the_next_if_into_the_body_and_merges_a_chain_of_three() {
         check(
             "<?php
 function run(array $items)
@@ -219,7 +260,6 @@ function run(array $items)
     if ($items === []) {
         echo 1;
     }
-
     // 2
     if ($items === []) {
         echo 2;
@@ -232,14 +272,71 @@ function run(array $items)
 function run(array $items)
 {
     // 1
-    // 2
     if ($items === []) {
         echo 1;
+
+        // 2
         echo 2;
         echo 3;
     }
 }",
         );
+    }
+
+    #[test]
+    fn keeps_the_comment_of_the_next_if_above_the_code_it_describes() {
+        check(
+            "<?php
+function save(bool $isNew, array $records)
+{
+    if (!$isNew) {
+        // Drop any site settings that are no longer being used
+        foreach ($records as $record) {
+            $record->delete();
+        }
+    }
+
+    // Finally, deal with the existing categories...
+    // -----------------------------------------------------------------
+
+    if (!$isNew) {
+        // Get all of the category IDs in this group
+        $categoryIds = [];
+    }
+}",
+            "<?php
+function save(bool $isNew, array $records)
+{
+    if (!$isNew) {
+        // Drop any site settings that are no longer being used
+        foreach ($records as $record) {
+            $record->delete();
+        }
+
+        // Finally, deal with the existing categories...
+        // -----------------------------------------------------------------
+
+        // Get all of the category IDs in this group
+        $categoryIds = [];
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_the_next_if_when_its_comment_has_no_statement_to_stay_with() {
+        let source = "<?php
+function run(array $items)
+{
+    if ($items === []) {
+        echo 1;
+    }
+
+    // nothing to do yet
+    if ($items === []) {
+    }
+}";
+        check(source, source);
     }
 
     #[test]
