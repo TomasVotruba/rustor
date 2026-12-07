@@ -42,7 +42,7 @@ to stderr: changed files, per-rule counts and files that do not parse.
 
 Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations), `phpunit-upgrade` (migrations to
 newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other), `dead-code`, `return-type`,
-`symfony`, `symfony-upgrade`, `doctrine`, `doctrine-upgrade`, `pest-upgrade` and the opt-in `downgrade-php86` down to
+`types`, `php`, `symfony`, `symfony-upgrade`, `doctrine`, `doctrine-upgrade`, `pest-upgrade` and the opt-in `downgrade-php86` down to
 `downgrade-php72`. Repeat `--set` or `--rule` to combine them. There is no config file yet and the PHP version is not
 restricted.
 

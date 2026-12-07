@@ -23,6 +23,7 @@ use php_parser::visitor::walk::for_each_child;
 use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::classscope;
+use crate::rule::internal::enumcollector::EnumCollector;
 use crate::rule::internal::nodeutil::{identifier, text};
 use crate::rule::internal::nodewalk::{inspect, replace};
 use crate::rule::internal::tokens::{self, Trivia};
@@ -31,6 +32,12 @@ use crate::rule::internal::tokens::{self, Trivia};
 /// with the scalar type its cases share.
 pub trait EnumLookup: Send + Sync {
     fn scalar_type(&self, class_name: &str) -> Option<String>;
+}
+
+impl EnumLookup for EnumCollector {
+    fn scalar_type(&self, class_name: &str) -> Option<String> {
+        EnumCollector::scalar_type(self, class_name).map(str::to_string)
+    }
 }
 
 /// Replaces class-name strings with the matching `::class` constant.
