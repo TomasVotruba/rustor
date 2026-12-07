@@ -491,6 +491,10 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::string_cast_debug_response::StringCastDebugResponse::with_registry(registry())),
         // rustor reads no container dump yet, so only the core form type names are known
         Box::new(symfony::string_form_type_to_class::StringFormTypeToClass::with_registry(Some(registry()), None)),
+        Box::new(symfony::tagged_locator_to_autowire_locator::TaggedLocatorToAutowireLocator),
+        Box::new(symfony::twig_bundle_filesystem_loader_to_twig::TwigBundleFilesystemLoaderToTwig::with_registry(registry())),
+        Box::new(symfony::var_dumper_test_trait_method_args::VarDumperTestTraitMethodArgs::with_collector(Some(registry()), signatures())),
+        Box::new(symfony::web_link_string_relations_to_constants::WebLinkStringRelationsToConstants::with_registry(registry())),
         Box::new(symfony::remove_unused_request_param::RemoveUnusedRequestParam::with_registry(registry())),
         Box::new(symfony::rename_copy_on_windows_option_to_follow_symlinks::RenameCopyOnWindowsOptionToFollowSymlinks::with_registry(registry())),
         Box::new(symfony::replace_sensio_route_annotation_with_symfony::ReplaceSensioRouteAnnotationWithSymfony),

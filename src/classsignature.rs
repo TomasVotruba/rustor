@@ -455,6 +455,27 @@ impl Collector {
         self.traits.get(&key) == Some(&1) && !self.classes.contains_key(&key)
     }
 
+    /// Whether the class or one of its collected ancestors uses the trait directly; false once the chain reaches a
+    /// class not collected or declared twice.
+    pub fn uses_trait(&self, class_fqn: &str, trait_fqn: &str) -> bool {
+        let trait_name = normalize(trait_fqn);
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let Some(declaration) = self.classes.get(&name) else {
+                return false;
+            };
+            if declaration.ambiguous {
+                return false;
+            }
+            if declaration.traits.contains(&trait_name) {
+                return true;
+            }
+            name = declaration.parent.clone();
+        }
+        false
+    }
+
     /// `(declared, known)`: whether a collected class extending the class
     /// declares the method, matched case-insensitively. Not known when such a
     /// class uses a trait.

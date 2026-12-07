@@ -129,3 +129,7 @@ pub mod single_condition_security_attribute_to_is_granted;
 pub mod split_and_security_attribute_to_is_granted;
 pub mod string_cast_debug_response;
 pub mod string_form_type_to_class;
+pub mod tagged_locator_to_autowire_locator;
+pub mod twig_bundle_filesystem_loader_to_twig;
+pub mod var_dumper_test_trait_method_args;
+pub mod web_link_string_relations_to_constants;
