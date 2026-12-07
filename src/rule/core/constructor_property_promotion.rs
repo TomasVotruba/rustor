@@ -2,10 +2,11 @@
 //! assign them, using the promotion syntax PHP 8.0 added, only when the
 //! constructor body is nothing but `$this->x = $y;` assignments. A parameter
 //! named other than its property is renamed to it, along with its `@param`
-//! tag, unless `rename_property: false` is configured. The property's
-//! docblock, attributes and modifiers move onto the parameter; the changed
-//! signature is reprinted as Rector prints it: one line, or one parameter per
-//! line once any carries a comment or an attribute.
+//! tag, unless `rename_property: false` is configured. A property with
+//! attributes stays, as they would crowd the signature. The property's
+//! docblock and modifiers move onto the parameter; the changed signature is
+//! reprinted as Rector prints it: one line, or one parameter per line once
+//! any carries a comment or an attribute.
 
 use std::collections::{HashMap, HashSet};
 
@@ -710,7 +711,8 @@ fn planned_promotion(
     if props.len() != 1 || !promotable_hooks(parameter, property_list) {
         return None;
     }
-    if !slice(&property_list.attr_groups).is_empty() && !slice(&parameter.attr_groups).is_empty() {
+    // attributes moved onto the parameter make the signature hard to read
+    if !slice(&property_list.attr_groups).is_empty() {
         return None;
     }
     let Node::StmtProperty(property) = &props[0] else {
@@ -2223,7 +2225,7 @@ class Repository
             r#"<?php
 class Repository
 {
-    #[Inject]
+    /** The repository name */
     private string $name;
 
     public function __construct(
@@ -2237,7 +2239,7 @@ class Repository
 class Repository
 {
     public function __construct(
-        #[Inject]
+        /** The repository name */
         private string $name,
         int $limit
     )
@@ -2919,31 +2921,20 @@ class Repository
     }
 
     #[test]
-    fn moves_property_attributes_onto_the_parameter() {
-        assert_rule(
-            &ConstructorPropertyPromotion::default(),
-            r#"<?php
-final class Article
+    fn leaves_a_property_with_attributes_alone() {
+        let source = r#"<?php
+final class Badge
 {
-    #[ORM\Column(type: 'text')]
-    private string $content;
+    #[Expose]
+    #[Groups(['fullView'])]
+    private string $routeName;
 
-    public function __construct(string $content)
+    public function __construct(string $routeName)
     {
-        $this->content = $content;
+        $this->routeName = $routeName;
     }
-}"#,
-            r#"<?php
-final class Article
-{
-    public function __construct(
-        #[ORM\Column(type: 'text')]
-        private string $content
-    )
-    {
-    }
-}"#,
-        );
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
     }
 
     #[test]
