@@ -34,7 +34,8 @@ struct Cli {
 enum Command {
     /// Applies the rules of the sets to the PHP files under the paths.
     Run {
-        /// Set to apply, repeat for more: phpunit, phpunit-upgrade, phpunit-style, return-type, dead-code
+        /// Set to apply, repeat for more: phpunit, phpunit-upgrade, phpunit-style, return-type, dead-code, doctrine,
+        /// doctrine-upgrade
         #[arg(long = "set", required_unless_present = "rules")]
         sets: Vec<String>,
         /// Single rule to apply, repeat for more.

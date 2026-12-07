@@ -9,6 +9,7 @@ use crate::classsignature::Collector;
 use crate::rector::Rule;
 use crate::rule::core::*;
 use crate::rule::doctrine;
+use crate::rule::internal::doctrine::ColumnCollector;
 use crate::rule::internal::phpunit::DataProviderCollector;
 use crate::rule::phpunit::add_does_not_perform_assertion_to_non_asserting_test::ParentCollector;
 use crate::rule::phpunit::assert_equals_to_same::ConstantCollector;
@@ -24,6 +25,7 @@ pub struct ProjectCollector {
     registry: Registry,
     method_call_names: remove_empty_class_method::CallCollector,
     method_call_arguments: remove_unused_public_method_param::CallCollector,
+    doctrine_columns: ColumnCollector,
 }
 
 impl ProjectCollector {
@@ -36,6 +38,7 @@ impl ProjectCollector {
         self.registry.collect(root);
         self.method_call_names.collect(root);
         self.method_call_arguments.collect(root);
+        self.doctrine_columns.collect(root);
     }
 
     pub fn finish(self) -> ProjectData {
@@ -47,6 +50,7 @@ impl ProjectCollector {
             registry: Arc::new(self.registry),
             method_call_names: Arc::new(self.method_call_names),
             method_call_arguments: Arc::new(self.method_call_arguments),
+            doctrine_columns: Arc::new(self.doctrine_columns),
         }
     }
 }
@@ -60,6 +64,7 @@ pub struct ProjectData {
     registry: Arc<Registry>,
     method_call_names: Arc<remove_empty_class_method::CallCollector>,
     method_call_arguments: Arc<remove_unused_public_method_param::CallCollector>,
+    doctrine_columns: Arc<ColumnCollector>,
 }
 
 /// All phpunit rules, PHP version unrestricted. `annotation-with-value-to-attribute` is left out, as it does nothing
@@ -319,6 +324,7 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 /// The Doctrine rules, PHP version unrestricted.
 pub fn doctrine_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     let registry = || Arc::clone(&data.registry);
+    let columns = || Arc::clone(&data.doctrine_columns);
     vec![
         Box::new(doctrine::add_annotation_to_repository::AddAnnotationToRepository),
         Box::new(doctrine::add_dependent_fixture_interface::AddDependentFixtureInterface::with_registry(registry())),
@@ -344,6 +350,27 @@ pub fn doctrine_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(doctrine::column_type_instance_to_type_name::ColumnTypeInstanceToTypeName),
         Box::new(doctrine::column_type_to_types_constant::ColumnTypeToTypesConstant),
         Box::new(doctrine::complete_param_docblock_from_setter_to_collection::CompleteParamDocblockFromSetterToCollection),
+        Box::new(doctrine::complete_property_docblock_from_to_many::CompletePropertyDocblockFromToMany::with_columns(Some(registry()), columns())),
+        Box::new(doctrine::complete_return_docblock_from_to_many::CompleteReturnDocblockFromToMany::with_columns(Some(registry()), columns())),
+        Box::new(doctrine::correct_default_types_on_entity_property::CorrectDefaultTypesOnEntityProperty),
+        Box::new(doctrine::criteria_first_result_null_to_zero::CriteriaFirstResultNullToZero::with_registry(registry())),
+        Box::new(doctrine::criteria_order_to_sort_direction::CriteriaOrderToSortDirection::with_registry(registry())),
+        Box::new(doctrine::criteria_ordering_constants_deprecation::CriteriaOrderingConstantsDeprecation::with_registry(registry())),
+        Box::new(doctrine::current_on_collection_to_array::CurrentOnCollectionToArray::with_registry(registry())),
+        Box::new(doctrine::date_interval_int_to_numeric_string::DateIntervalIntToNumericString::with_registry(registry())),
+        Box::new(doctrine::default_collection_key::DefaultCollectionKey),
+        Box::new(doctrine::empty_on_collection_to_is_empty_call::EmptyOnCollectionToIsEmptyCall::with_registry(registry())),
+        Box::new(doctrine::entity_manager_create_to_constructor::EntityManagerCreateToConstructor::with_registry(registry())),
+        Box::new(doctrine::event_subscriber_interface_to_attribute::EventSubscriberInterfaceToAttribute::new(None)),
+        Box::new(doctrine::execute_query_params_to_bind_value::ExecuteQueryParamsToBindValue::with_registry(registry())),
+        Box::new(doctrine::extract_array_arg_on_query_builder_select::ExtractArrayArgOnQueryBuilderSelect::with_registry(registry())),
+        Box::new(doctrine::get_listeners_to_get_all_listeners::GetListenersToGetAllListeners::with_registry(registry())),
+        Box::new(doctrine::id_generator_parent_to_interface::IdGeneratorParentToInterface),
+        Box::new(doctrine::in_array_on_collection_to_contains_call::InArrayOnCollectionToContainsCall::with_registry(registry())),
+        Box::new(doctrine::initialize_collection_in_constructor::InitializeCollectionInConstructor::with_registry(registry())),
+        Box::new(doctrine::iterate_to_to_iterable::IterateToToIterable::with_registry(registry())),
+        Box::new(doctrine::mapping_array_access_to_property_fetch::MappingArrayAccessToPropertyFetch::with_registry(registry())),
+        Box::new(doctrine::mapping_type_deprecated_name::MappingTypeDeprecatedName),
         Box::new(doctrine::migrate_query_builder_reset_query_part::MigrateQueryBuilderResetQueryPart::with_registry(registry())),
         Box::new(doctrine::narrow_array_collection_to_collection::NarrowArrayCollectionToCollection::with_registry(registry())),
         Box::new(doctrine::narrow_param_union_to_collection::NarrowParamUnionToCollection),

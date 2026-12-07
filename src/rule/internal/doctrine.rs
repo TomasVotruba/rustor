@@ -16,6 +16,7 @@ use super::tokens;
 
 mod class_like;
 mod collection_types;
+mod column_collector;
 mod configuration;
 mod doc_type;
 mod mapping;
@@ -29,13 +30,15 @@ pub use class_like::{
     each_method, each_method_mut, is_doc_class, is_doc_class_spelled, is_doc_collection, set_parameter_type,
 };
 pub use collection_types::{CollectionTypes, CollectionValue};
+pub use column_collector::ColumnCollector;
 pub use configuration::remove_configuration_calls;
 pub use doc_type::{
     DocTag, DocType, DocTypeKind, doc_comment, rewrite_doc_tags, split_type, tag_type, unwrap_parentheses, var_tag_type,
 };
 pub use mapping::{
-    COLUMN_CLASS, ENTITY_LIKE_CLASSES, TO_MANY_CLASSES, attribute, is_attribute, is_entity_like, is_one_of, is_to_many,
-    named_argument, qualified_generic_collection,
+    COLUMN_CLASS, ENTITY_LIKE_CLASSES, Mapping, TO_MANY_CLASSES, annotation_value, attribute, column_type,
+    doc_annotation, has_index_by, has_mapping_annotation, is_attribute, is_entity_like, is_one_of, is_to_many,
+    keyed_generic_collection, named_argument, qualified_generic_collection,
 };
 pub use narrow_collection::narrow_collection_union;
 pub use property::{
@@ -129,6 +132,8 @@ pub const COLLECTION_CLASS: &str = "Doctrine\\Common\\Collections\\Collection";
 pub const ARRAY_COLLECTION_CLASS: &str = "Doctrine\\Common\\Collections\\ArrayCollection";
 pub const ABSTRACT_QUERY_CLASS: &str = "Doctrine\\ORM\\AbstractQuery";
 pub const QUERY_BUILDER_CLASS: &str = "Doctrine\\ORM\\QueryBuilder";
+pub const ITERABLE_RESULT_CLASS: &str = "Doctrine\\ORM\\Internal\\Hydration\\IterableResult";
+pub const CRITERIA_CLASS: &str = "Doctrine\\Common\\Collections\\Criteria";
 pub const QUERY_EXPR_CLASS: &str = "Doctrine\\ORM\\Query\\Expr";
 pub const QUERY_ORDER_BY_CLASS: &str = "Doctrine\\ORM\\Query\\Expr\\OrderBy";
 pub const QUERY_PARAMETER_CLASS: &str = "Doctrine\\ORM\\Query\\Parameter";
@@ -166,6 +171,16 @@ const KNOWN_SUPERTYPES: [(&str, &str); 10] = [
     ),
 ];
 
+/// The Criteria methods returning the criteria itself, lowercased.
+const CRITERIA_FLUENT_METHODS: [&str; 6] = [
+    "where",
+    "andwhere",
+    "orwhere",
+    "orderby",
+    "setfirstresult",
+    "setmaxresults",
+];
+
 /// Whether name is target or proven to extend or implement it, through the project's classes or Doctrine's own
 /// hierarchy.
 pub fn is_subtype(resolver: &Resolver<'_, '_, '_>, name: &str, target: &str) -> bool {
@@ -194,6 +209,30 @@ pub fn is_instance<'t, 'a>(
     resolver
         .nullable_object_type(expr, scope)
         .is_some_and(|(name, nullable)| !nullable && is_subtype(resolver, &name, target))
+}
+
+/// Proves expr a Criteria: a proven instance, `Criteria::create()`, or a chain
+/// of fluent calls on one.
+pub fn is_criteria<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+    if is_instance(resolver, expr, scope, CRITERIA_CLASS) {
+        return true;
+    }
+    match expr {
+        Node::ExprStaticCall(call) => {
+            identifier_name(call.call.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("create"))
+                && call
+                    .class
+                    .as_ref()
+                    .and_then(|class| resolver.class_types(class, scope))
+                    .is_some_and(|names| all_subtypes(resolver, &names, CRITERIA_CLASS))
+        }
+        Node::ExprMethodCall(call) => {
+            identifier_name(call.method.as_ref())
+                .is_some_and(|name| CRITERIA_FLUENT_METHODS.contains(&name.to_lowercase().as_str()))
+                && call.var.as_ref().is_some_and(|var| is_criteria(resolver, var, scope))
+        }
+        _ => false,
+    }
 }
 
 /// The name a method call spells, when it is an identifier.
