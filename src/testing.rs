@@ -9,10 +9,13 @@ use crate::rector::{FileContext, Rule};
 
 /// Parses the source as PHP 8.3, applies the rule and prints the tree back.
 pub fn apply_and_print(rule: &dyn Rule, source: &str) -> String {
+    apply_and_print_as(rule, source, Version::new(8, 3))
+}
+
+/// Like [`apply_and_print`], parsing the source as the given PHP version.
+pub fn apply_and_print_as(rule: &dyn Rule, source: &str, version: Version) -> String {
     let arena = Arena::new();
-    let config = Config {
-        version: Some(Version::new(8, 3)),
-    };
+    let config = Config { version: Some(version) };
     let result = parse(&arena, source.as_bytes(), config).expect("supported version");
     assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
     let mut root = result.root.expect("root node");
@@ -27,6 +30,13 @@ pub fn apply_and_print(rule: &dyn Rule, source: &str) -> String {
 
 pub fn assert_rule(rule: &dyn Rule, source: &str, expected: &str) {
     let actual = apply_and_print(rule, source);
+    assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+}
+
+/// Like [`assert_rule`], parsing the source as the given PHP version, as a
+/// test of a rule for newer syntax needs.
+pub fn assert_rule_as(rule: &dyn Rule, version: Version, source: &str, expected: &str) {
+    let actual = apply_and_print_as(rule, source, version);
     assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
 }
 

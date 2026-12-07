@@ -9,6 +9,7 @@ use crate::classsignature::Collector;
 use crate::rector::Rule;
 use crate::rule::core::*;
 use crate::rule::doctrine;
+use crate::rule::downgrade;
 use crate::rule::internal::doctrine::ColumnCollector;
 use crate::rule::internal::phpunit::DataProviderCollector;
 use crate::rule::pest::*;
@@ -476,5 +477,45 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::cookie_constructor_defaults::CookieConstructorDefaults::with_registry(registry())),
         Box::new(symfony::cookie_same_site_constant::CookieSameSiteConstant::with_registry(registry())),
         Box::new(symfony::definition_alias_set_private_to_set_public::DefinitionAliasSetPrivateToSetPublic::with_registry(registry())),
+    ]
+}
+
+/// The downgrade rules, which rewrite newer PHP for an older version. `downgrade-attribute-to-annotation` is left
+/// out, as it does nothing without configuration.
+pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    let registry = || Arc::clone(&data.registry);
+    let signatures = || Arc::clone(&data.signatures);
+    vec![
+        Box::new(
+            downgrade::add_return_type_will_change_attribute::AddReturnTypeWillChangeAttribute::with_registry(
+                registry(),
+            ),
+        ),
+        Box::new(downgrade::arrow_function_to_anonymous_function::ArrowFunctionToAnonymousFunction),
+        Box::new(downgrade::class_on_object_to_get_class::ClassOnObjectToGetClass),
+        Box::new(downgrade::contravariant_argument_type::ContravariantArgumentType::with_collector(signatures())),
+        Box::new(downgrade::covariant_return_type::CovariantReturnType::with_collector(
+            signatures(),
+        )),
+        Box::new(downgrade::dom_node_child_nodes_foreach::DomNodeChildNodesForeach::with_registry(registry())),
+        Box::new(downgrade::downgrade_abstract_private_method_in_trait::DowngradeAbstractPrivateMethodInTrait),
+        Box::new(downgrade::downgrade_arbitrary_expressions_support::DowngradeArbitraryExpressionsSupport),
+        Box::new(downgrade::downgrade_array_all::DowngradeArrayAll),
+        Box::new(downgrade::downgrade_array_any::DowngradeArrayAny),
+        Box::new(downgrade::downgrade_array_filter_nullable_callback::DowngradeArrayFilterNullableCallback),
+        Box::new(downgrade::downgrade_array_find::DowngradeArrayFind),
+        Box::new(downgrade::downgrade_array_find_key::DowngradeArrayFindKey),
+        Box::new(downgrade::downgrade_array_first_last::DowngradeArrayFirstLast),
+        Box::new(downgrade::downgrade_array_is_list::DowngradeArrayIsList),
+        Box::new(downgrade::downgrade_array_key_first_last::DowngradeArrayKeyFirstLast),
+        Box::new(downgrade::downgrade_array_merge_call_without_arguments::DowngradeArrayMergeCallWithoutArguments),
+        Box::new(downgrade::downgrade_array_spread::DowngradeArraySpread::with_collector(
+            signatures(),
+        )),
+        Box::new(downgrade::downgrade_arrow_function_never_return_type::DowngradeArrowFunctionNeverReturnType),
+        Box::new(downgrade::downgrade_clamp::DowngradeClamp),
+        Box::new(downgrade::downgrade_deprecated_attribute::DowngradeDeprecatedAttribute),
+        Box::new(downgrade::downgrade_dynamic_class_const_fetch::DowngradeDynamicClassConstFetch),
+        Box::new(downgrade::downgrade_exit_named_argument::DowngradeExitNamedArgument),
     ]
 }

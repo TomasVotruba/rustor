@@ -1,0 +1,116 @@
+//! Unrolls the PHP 8.4 `array_find()` call into the foreach loop older versions run.
+
+use php_parser::ast::Node;
+
+use crate::rector::{FileContext, Rule};
+use crate::rule::internal::downgrade::{ArrayLoop, rewrite_array_loops};
+
+/// Replaces `$found = array_find($items, fn($item) => ...)` with a loop storing the first item passing the callback.
+pub struct DowngradeArrayFind;
+
+impl Rule for DowngradeArrayFind {
+    fn name(&self) -> &'static str {
+        "downgrade-array-find"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+        rewrite_array_loops(
+            context.arena,
+            root,
+            &ArrayLoop {
+                function: "array_find",
+                initial: "null",
+                negated: false,
+                hit: |value, _| value.to_string(),
+                needs_key: false,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::version::Version;
+
+    use super::DowngradeArrayFind;
+    use crate::testing::assert_rule_as;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule_as(&DowngradeArrayFind, Version::new(8, 5), source, expected);
+    }
+
+    #[test]
+    fn unrolls_an_assignment() {
+        check(
+            r#"<?php
+function run(array $animals)
+{
+    $found = array_find($animals, fn($animal) => str_starts_with($animal, 'c'));
+}"#,
+            r#"<?php
+function run(array $animals)
+{
+    $found = null;
+    foreach ($animals as $animal) {
+        if (str_starts_with($animal, 'c')) {
+            $found = $animal;
+            break;
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn unrolls_a_return_with_a_key() {
+        check(
+            r#"<?php
+function run(array $animals)
+{
+    return array_find($animals, fn($animal, $key) => str_starts_with($animal, 'c') && $key > 0);
+}"#,
+            r#"<?php
+function run(array $animals)
+{
+    $found = null;
+    foreach ($animals as $key => $animal) {
+        if (str_starts_with($animal, 'c') && $key > 0) {
+            $found = $animal;
+            break;
+        }
+    }
+    return $found;
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_callback_writing_a_variable() {
+        let source = r#"<?php
+function run(array $animals)
+{
+    $found = array_find($animals, fn($animal) => $count++ > 0);
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_result_variable_the_callback_reads() {
+        let source = r#"<?php
+function run(array $animals)
+{
+    $found = array_find($animals, fn($animal) => $animal === $found);
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_by_reference_parameter() {
+        let source = r#"<?php
+function run(array $animals)
+{
+    $found = array_find($animals, fn(&$animal) => $animal > 0);
+}"#;
+        check(source, source);
+    }
+}
