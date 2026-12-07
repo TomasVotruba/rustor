@@ -236,7 +236,7 @@ pub fn new_method_call<'a>(
     arguments: Option<ArenaVec<'a, Node<'a>>>,
     separators: Option<ArenaVec<'a, &'a Token<'a>>>,
 ) -> Node<'a> {
-    let receiver = if is_dereferencable(&receiver) {
+    let receiver = if is_dereferenceable(&receiver) {
         receiver
     } else {
         precedence::wrap(arena, receiver)
@@ -292,7 +292,7 @@ pub fn drops_comment(node: &Node<'_>, kept: &Node<'_>) -> bool {
     comment_text(node) != token_comments(leading_token(node)) + kept_comments
 }
 
-fn is_dereferencable(expr: &Node<'_>) -> bool {
+fn is_dereferenceable(expr: &Node<'_>) -> bool {
     matches!(
         expr,
         Node::ExprVariable(_)
