@@ -4,7 +4,8 @@
 //! an argument whose parameter type rejects one, the return of a function
 //! declaring an array return type, a constant, property or parameter default,
 //! an attribute, an unpacked argument, a `callback`/`factory`/
-//! `validation_groups` config value and Symfony's `setFactory()`. A method of
+//! `validation_groups` config value, Symfony's `setFactory()` and an event
+//! handler, which `off()` or `removeListener()` finds by `===`. A method of
 //! another object has to be public, and one named through another class's
 //! `::class` has to be public and static.
 
@@ -416,8 +417,8 @@ fn is_array_not_accepting_closure(return_type: Option<&Node<'_>>) -> bool {
 /// The arrays whose place rules out a Closure: inside an attribute, a class
 /// constant, a property default or a parameter default, an unpacked argument,
 /// a `callback`, `factory` or `validation_groups` config value, the first
-/// argument of `setFactory()`, and the arguments of
-/// register_shutdown_function() and forward_static_call().
+/// argument of `setFactory()`, the arguments of register_shutdown_function(),
+/// forward_static_call() and an event handler call, and a Yii `events()` method.
 fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
     let mut skipped = HashSet::new();
     let skip_all = |scope: Option<&Node<'_>>, skipped: &mut HashSet<usize>| {
@@ -460,10 +461,35 @@ fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
                 }
             }
             Node::ExprMethodCall(typed) => {
-                if identifier_name(typed.method.as_ref()) == Some("setFactory")
+                let name = identifier_name(typed.method.as_ref());
+                if name == Some("setFactory")
                     && let Some(first) = typed.args.as_deref().and_then(<[_]>::first)
                 {
                     skip_argument(first, &mut skipped);
+                }
+                if name.is_some_and(is_event_handler_call) {
+                    for argument in typed.args.iter().flatten() {
+                        skip_argument(argument, &mut skipped);
+                    }
+                }
+            }
+            Node::ExprNullsafeMethodCall(typed) => {
+                if identifier_name(typed.method.as_ref()).is_some_and(is_event_handler_call) {
+                    for argument in typed.args.iter().flatten() {
+                        skip_argument(argument, &mut skipped);
+                    }
+                }
+            }
+            Node::ExprStaticCall(typed) => {
+                if identifier_name(typed.call.as_ref()).is_some_and(is_event_handler_call) {
+                    for argument in typed.args.iter().flatten() {
+                        skip_argument(argument, &mut skipped);
+                    }
+                }
+            }
+            Node::StmtClassMethod(typed) => {
+                if identifier_name(typed.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("events")) {
+                    skip_all(typed.stmt.as_ref(), &mut skipped);
                 }
             }
             Node::ExprFunctionCall(typed) => {
@@ -481,6 +507,15 @@ fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
         true
     });
     skipped
+}
+
+/// Whether a call adds or removes an event handler, which is removed again
+/// only when it is `===` to the one added: Yii's `on()`/`off()` and Symfony's
+/// `addListener()`/`removeListener()`.
+fn is_event_handler_call(name: &str) -> bool {
+    ["on", "off", "addListener", "removeListener"]
+        .iter()
+        .any(|handler| name.eq_ignore_ascii_case(handler))
 }
 
 /// The `$this` reads inside a static method, closure or arrow function.
@@ -787,6 +822,49 @@ mod tests {
         check(
             "<?php class B { public static function name() {} public function other() {} } class A { public function run() { $first = [B::class, 'name']; $second = [B::class, 'other']; } }",
             "<?php class B { public static function name() {} public function other() {} } class A { public function run() { $first = B::name(...); $second = [B::class, 'other']; } }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_handler_of_on_and_off_untouched() {
+        keeps(
+            "<?php class A { public function run($config) { $config->on(Config::EVENT_ADD_ITEM, [$this, 'onStart'], ['label' => 'adding'], false); $config->off(Config::EVENT_ADD_ITEM, [$this, 'onStart']); } public function onStart($event) {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_handler_of_a_nullsafe_off_untouched() {
+        keeps(
+            "<?php class A { public function run($response) { $response?->off(Response::EVENT_AFTER_PREPARE, [$this, 'handleResponse']); } public function handleResponse($event) {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_handler_of_static_on_and_off_untouched() {
+        keeps(
+            "<?php class A { public function setUp() { Event::on(Dashboard::class, Dashboard::EVENT_REGISTER, [$this, 'register']); } public function tearDown() { Event::off(Dashboard::class, Dashboard::EVENT_REGISTER, [$this, 'register']); } public function register($event) {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_listener_of_symfony_dispatcher_untouched() {
+        keeps(
+            "<?php class A { public function run($dispatcher) { $dispatcher->addListener('kernel.request', [$this, 'onRequest']); $dispatcher->removeListener('kernel.request', [$this, 'onRequest']); } public function onRequest($event) {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_the_handlers_of_a_behavior_events_method_untouched() {
+        keeps(
+            "<?php class A extends Behavior { public function events(): array { return [Element::EVENT_AFTER_PROPAGATE => [$this, 'handleSave'], Element::EVENT_AFTER_DELETE => [$this, 'handleDelete']]; } public function handleSave($event) {} public function handleDelete($event) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_an_action_of_define_actions() {
+        check(
+            "<?php class A { protected function defineActions(): array { return ['remove-2fa' => [$this, 'remove2fa']]; } public function remove2fa() {} }",
+            "<?php class A { protected function defineActions(): array { return ['remove-2fa' => $this->remove2fa(...)]; } public function remove2fa() {} }",
         );
     }
 
