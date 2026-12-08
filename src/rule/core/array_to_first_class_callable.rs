@@ -4,8 +4,9 @@
 //! an argument whose parameter type rejects one, the return of a function
 //! declaring an array return type, a constant, property or parameter default,
 //! an attribute, an unpacked argument, a `callback`/`factory`/
-//! `validation_groups` config value, Symfony's `setFactory()` and an event
-//! handler, which `off()` or `removeListener()` finds by `===`. A method of
+//! `validation_groups` config value, Symfony's `setFactory()`, an event
+//! handler, which `off()` or `removeListener()` finds by `===`, and a Laravel
+//! `AsCollection` cast map, serialized into the cast string. A method of
 //! another object has to be public, and one named through another class's
 //! `::class` has to be public and static.
 
@@ -418,7 +419,8 @@ fn is_array_not_accepting_closure(return_type: Option<&Node<'_>>) -> bool {
 /// constant, a property default or a parameter default, an unpacked argument,
 /// a `callback`, `factory` or `validation_groups` config value, the first
 /// argument of `setFactory()`, the arguments of register_shutdown_function(),
-/// forward_static_call() and an event handler call, and a Yii `events()` method.
+/// forward_static_call() and an event handler call, a Yii `events()` method
+/// and Laravel's `AsCollection::of()`/`using()`.
 fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
     let mut skipped = HashSet::new();
     let skip_all = |scope: Option<&Node<'_>>, skipped: &mut HashSet<usize>| {
@@ -481,7 +483,8 @@ fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
                 }
             }
             Node::ExprStaticCall(typed) => {
-                if identifier_name(typed.call.as_ref()).is_some_and(is_event_handler_call) {
+                let name = identifier_name(typed.call.as_ref());
+                if name.is_some_and(is_event_handler_call) || is_as_collection_cast(typed.class.as_ref(), name) {
                     for argument in typed.args.iter().flatten() {
                         skip_argument(argument, &mut skipped);
                     }
@@ -510,12 +513,32 @@ fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
 }
 
 /// Whether a call adds or removes an event handler, which is removed again
-/// only when it is `===` to the one added: Yii's `on()`/`off()` and Symfony's
-/// `addListener()`/`removeListener()`.
+/// only when it is `===` to the one added: Yii's `on()`/`off()`, Symfony's
+/// `addListener()`/`removeListener()` and Laravel's `listen()`, which the
+/// event fake's `assertListening()` compares as a `[class, method]` array.
 fn is_event_handler_call(name: &str) -> bool {
-    ["on", "off", "addListener", "removeListener"]
-        .iter()
-        .any(|handler| name.eq_ignore_ascii_case(handler))
+    [
+        "on",
+        "off",
+        "addListener",
+        "removeListener",
+        "listen",
+        "assertListening",
+    ]
+    .iter()
+    .any(|handler| name.eq_ignore_ascii_case(handler))
+}
+
+/// Whether a call is Laravel's `AsCollection::of()` or `AsCollection::using()`,
+/// which serialize the map callable into the cast string.
+fn is_as_collection_cast(class: Option<&Node<'_>>, name: Option<&str>) -> bool {
+    let class = class.map(token_text).unwrap_or_default();
+    let class = class.trim();
+    class
+        .rsplit('\\')
+        .next()
+        .is_some_and(|short| short.eq_ignore_ascii_case("AsCollection"))
+        && name.is_some_and(|name| name.eq_ignore_ascii_case("of") || name.eq_ignore_ascii_case("using"))
 }
 
 /// The `$this` reads inside a static method, closure or arrow function.
@@ -865,6 +888,28 @@ mod tests {
         check(
             "<?php class A { protected function defineActions(): array { return ['remove-2fa' => [$this, 'remove2fa']]; } public function remove2fa() {} }",
             "<?php class A { protected function defineActions(): array { return ['remove-2fa' => $this->remove2fa(...)]; } public function remove2fa() {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_listener_of_laravel_event_fake_untouched() {
+        keeps(
+            "<?php class PostEventSubscriber { public static function handlePostCreated($event) {} public function subscribe(Dispatcher $events) { $events->listen('post-created', [PostEventSubscriber::class, 'handlePostCreated']); } } class A { public function run() { Event::assertListening('post-created', [PostEventSubscriber::class, 'handlePostCreated']); } }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_map_of_as_collection_cast_untouched() {
+        keeps(
+            "<?php class FluentWithCallback { public static function make() {} } class A { protected function casts(): array { return ['collection' => AsCollection::of([FluentWithCallback::class, 'make']), 'custom' => AsCollection::using(CustomCollection::class, [FluentWithCallback::class, 'make'])]; } }",
+        );
+    }
+
+    #[test]
+    fn converts_a_callable_of_gate_define_once_and_group_by() {
+        check(
+            "<?php class MyClass { public static function staticRand() {} } class A { public function run($gate, $data) { $gate->define('foo', [MyClass::class, 'staticRand']); once([MyClass::class, 'staticRand']); $data->groupBy([$this, 'sortByRating']); } public function sortByRating() {} }",
+            "<?php class MyClass { public static function staticRand() {} } class A { public function run($gate, $data) { $gate->define('foo', MyClass::staticRand(...)); once(MyClass::staticRand(...)); $data->groupBy($this->sortByRating(...)); } public function sortByRating() {} }",
         );
     }
 
