@@ -3,7 +3,8 @@
 //! through an offset, unless the body also uses it as something else, its type
 //! at an offset read is a string, a union or an ArrayAccess object, or a
 //! private method's caller passes an ArrayAccess object, or it is a closure
-//! passed to a call or returned. Requires PHP 5.1+.
+//! passed to a call or returned, or it is a non-private trait
+//! method. Requires PHP 5.1+.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -158,14 +159,15 @@ impl<'t, 'a> Analysis<'t, 'a, '_> {
         if candidates.is_empty() {
             return;
         }
-        if let Some(method) = method
-            && parentmethod::has_parent_class_method(
-                method,
-                self.owners.get(&method_address(method)).copied(),
-                self.class_registry,
-            )
-        {
-            return;
+        if let Some(method) = method {
+            let owner = self.owners.get(&method_address(method)).copied();
+            // a non-private trait method may override a parent method of any class using the trait
+            if matches!(owner, Some(Node::StmtTrait(_))) && !has_modifier(method, "private") {
+                return;
+            }
+            if parentmethod::has_parent_class_method(method, owner, self.class_registry) {
+                return;
+            }
         }
 
         let mut doc_types: HashMap<String, String> = HashMap::new();
@@ -890,6 +892,48 @@ class SomeClass implements SomeInterface
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn types_only_a_private_method_of_a_trait() {
+        check(
+            r"<?php
+trait SomeTrait
+{
+    protected function renderLink($block)
+    {
+        return $block['url'];
+    }
+
+    public function renderImage($block)
+    {
+        return $block['url'];
+    }
+
+    private function resolve($item)
+    {
+        return $item['name'];
+    }
+}",
+            r"<?php
+trait SomeTrait
+{
+    protected function renderLink($block)
+    {
+        return $block['url'];
+    }
+
+    public function renderImage($block)
+    {
+        return $block['url'];
+    }
+
+    private function resolve(array $item)
+    {
+        return $item['name'];
+    }
+}",
+        );
     }
 
     #[test]
