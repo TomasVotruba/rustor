@@ -12,6 +12,7 @@ use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtInterface, StmtTrait
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::classsignature::{self, Method};
+use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use crate::rule::internal::methodreturn::collect_returns;
 use crate::rule::internal::nodeutil::{identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
@@ -42,6 +43,8 @@ struct ClassData {
     reads_arguments: HashSet<String>,
     /// Method name -> "public"/"protected"/"private".
     visibility: HashMap<String, &'static str>,
+    /// Lowercased method name -> `@return` type as written, interfaces included.
+    doc_returns: HashMap<String, String>,
     /// Fully qualified names of the traits used here.
     traits: Vec<String>,
     /// Property names declared here (without $), promotion included.
@@ -143,6 +146,7 @@ impl Registry {
             traits: trait_fqns(stmts),
             properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
             property_visibility: declared_properties(stmts).into_iter().collect(),
+            doc_returns: doc_returns(stmts),
             ..ClassData::default()
         };
 
@@ -184,6 +188,7 @@ impl Registry {
         let data = ClassData {
             is_interface: true,
             interfaces: resolved_list(node.extends.as_deref()),
+            doc_returns: doc_returns(node.stmts.as_deref().unwrap_or_default()),
             ..ClassData::default()
         };
         self.add(interface_fqn, data);
@@ -455,6 +460,32 @@ impl Registry {
             .any(|interface_fqn| self.is_subtype_of_seen(interface_fqn, ancestor_fqn, seen))
     }
 
+    /// The `@return` types the ancestors of the class - parents and interfaces,
+    /// through any number of collected declarations - document for the method.
+    /// Unknown or ambiguous ancestors are skipped.
+    pub fn ancestor_doc_returns(&self, class_fqn: &str, method_name: &str) -> Vec<&str> {
+        let method_name = method_name.to_lowercase();
+        let mut doc_returns = Vec::new();
+        let mut seen = HashSet::new();
+        let mut pending = match self.unambiguous(class_fqn) {
+            Some(data) => ancestors_of(data),
+            None => Vec::new(),
+        };
+        while let Some(fqn) = pending.pop() {
+            if !seen.insert(fqn) {
+                continue;
+            }
+            let Some(data) = self.unambiguous(fqn) else {
+                continue;
+            };
+            if let Some(doc_return) = data.doc_returns.get(&method_name) {
+                doc_returns.push(doc_return.as_str());
+            }
+            pending.extend(ancestors_of(data));
+        }
+        doc_returns
+    }
+
     /// Every interface the class implements, directly, through a parent class
     /// or through interface inheritance, sorted.
     pub fn interfaces_of(&self, class_fqn: &str) -> Vec<String> {
@@ -496,6 +527,33 @@ impl Registry {
     pub fn is_instantiated(&self, class_fqn: &str) -> bool {
         self.instantiated.contains(class_fqn)
     }
+}
+
+fn ancestors_of(data: &ClassData) -> Vec<&str> {
+    let mut ancestors: Vec<&str> = data.interfaces.iter().map(String::as_str).collect();
+    if !data.parent.is_empty() {
+        ancestors.push(&data.parent);
+    }
+    ancestors
+}
+
+/// Lowercased method name -> `@return` type, for the methods documenting one.
+fn doc_returns(stmts: &[Node<'_>]) -> HashMap<String, String> {
+    let mut doc_returns = HashMap::new();
+    for stmt in stmts {
+        let Node::StmtClassMethod(method) = stmt else {
+            continue;
+        };
+        let Some(method_name) = identifier_name(method.name.as_ref()) else {
+            continue;
+        };
+        if let Some((_, comment)) = doc_comment(method_leading_token(method))
+            && let Some(return_tag) = parse(comment).return_tag
+        {
+            doc_returns.insert(method_name.to_lowercase(), return_tag.r#type);
+        }
+    }
+    doc_returns
 }
 
 fn override_of(class_fqn: &str, method_name: &str, node: &StmtClassMethod<'_>) -> Override {
@@ -719,6 +777,18 @@ mod tests {
         let mut registry = Registry::new();
         collect_into(&mut registry, source, false);
         registry
+    }
+
+    #[test]
+    fn ancestor_doc_returns_reads_parents_and_interfaces() {
+        let registry = registry(
+            "<?php\ninterface Listing\n{\n    /** @return string[] */\n    public function names(): array;\n}\n\nabstract class Base implements Listing\n{\n    /** @return array<int, int> */\n    public function names(): array { return []; }\n}\n\nclass Child extends Base\n{\n    /** @return array */\n    public function NAMES(): array { return []; }\n}",
+        );
+        let mut doc_returns = registry.ancestor_doc_returns("Child", "names");
+        doc_returns.sort_unstable();
+        assert_eq!(doc_returns, ["array<int,", "string[]"]);
+        assert!(registry.ancestor_doc_returns("Listing", "names").is_empty());
+        assert!(registry.ancestor_doc_returns("Unknown", "names").is_empty());
     }
 
     #[test]

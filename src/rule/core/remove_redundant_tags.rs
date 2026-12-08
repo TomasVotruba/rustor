@@ -19,7 +19,7 @@ use crate::rule::internal::docblock::{
     parse, parse_nameless_param_line, parse_param_line, parse_return_line, rector_remove_lines, remove_comment, tidy,
     type_to_string,
 };
-use crate::rule::internal::nodeutil::text;
+use crate::rule::internal::nodeutil::{identifier_name, text};
 use crate::rule::internal::nodewalk::{inspect, inspect_mut};
 use crate::rule::internal::tokens::with_trivia;
 
@@ -105,6 +105,16 @@ impl Rule for RemoveRedundantTags {
                     let mut signature = Signature::read(method.params.as_deref(), method.return_type.as_ref());
                     signature.self_class = method_classes.get(&address).map(|name| pruner.imports.resolve(name));
                     signature.in_final_class = in_final_class;
+                    if let Some(class) = &signature.self_class
+                        && let Some(method_name) = identifier_name(method.name.as_ref())
+                    {
+                        signature.inherited_returns = pruner
+                            .class_registry
+                            .ancestor_doc_returns(class, method_name)
+                            .into_iter()
+                            .map(str::to_string)
+                            .collect();
+                    }
                     // reco leaves an attributed method alone, Rector reads its docblock
                     let carrier = match pruner.rector {
                         true => method_leading_token_mut(method),
@@ -176,6 +186,9 @@ struct Signature {
     /// Fully qualified name of the declaring class, which `self` and `static` name.
     self_class: Option<String>,
     in_final_class: bool,
+    /// The `@return` types ancestors document for the method, which PHPStan
+    /// inherits once the method's own tag goes.
+    inherited_returns: Vec<String>,
 }
 
 impl Signature {
@@ -187,6 +200,7 @@ impl Signature {
             native_return: return_type.map(type_to_string),
             self_class: None,
             in_final_class: false,
+            inherited_returns: Vec::new(),
         };
         for param in params.unwrap_or_default() {
             let Node::Parameter(parameter) = param else {
@@ -241,6 +255,7 @@ impl Pruner<'_> {
 
         if self.returns
             && let Some(native_return) = &signature.native_return
+            && !ancestor_documents_another_return(&new_value, signature)
             && let Some(pruned) = prune_return_lines(&new_value, native_return, in_final_class, &self.imports, &|doc| {
                 self.same_type(native_return, doc, signature)
             })
@@ -416,6 +431,20 @@ fn removed_lines(original: &str, pruned: &str) -> HashSet<usize> {
 
 /// Removes a `@return` line that tells nothing past the declared return type.
 /// A tag with a description stays.
+/// Whether an ancestor documents a return type other than the method's own
+/// tag, as a narrower `array<string, Foo>` over a child's `array`: dropping the
+/// child's tag would hand the method the ancestor's type.
+fn ancestor_documents_another_return(comment: &str, signature: &Signature) -> bool {
+    let Some(return_tag) = parse(comment).return_tag else {
+        return false;
+    };
+    let own = canonical_type(&return_tag.r#type);
+    signature
+        .inherited_returns
+        .iter()
+        .any(|inherited| canonical_type(inherited) != own)
+}
+
 fn prune_return_lines(
     comment: &str,
     native_return: &str,
@@ -962,6 +991,105 @@ final class SomeClass
     public function run(string $name): int
     {
         return 1;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_return_tag_overriding_a_narrower_parent_tag() {
+        let source = r#"<?php
+namespace App;
+
+abstract class FhirServiceBase
+{
+    /**
+     * @return array<string, FhirSearchParameterDefinition>
+     */
+    abstract protected function loadSearchParameters(): array;
+}
+
+class FhirConditionService extends FhirServiceBase
+{
+    /**
+     * @return array
+     */
+    protected function loadSearchParameters(): array
+    {
+        return [];
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn keeps_a_return_tag_overriding_a_narrower_interface_tag() {
+        let source = r#"<?php
+namespace App;
+
+interface IResourceProfileService
+{
+    /**
+     * @return string[]
+     */
+    public function getProfileURIs(): array;
+}
+
+abstract class FhirServiceBase implements IResourceProfileService
+{
+}
+
+class FhirSpecimenService extends FhirServiceBase
+{
+    /**
+     * @return array
+     */
+    public function getProfileURIs(): array
+    {
+        return [];
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn removes_a_return_tag_matching_the_parent_tag() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            r#"<?php
+namespace App;
+
+abstract class Base
+{
+    /**
+     * @return array
+     */
+    abstract protected function items(): array;
+}
+
+class Child extends Base
+{
+    /**
+     * @return array
+     */
+    protected function items(): array
+    {
+        return [];
+    }
+}"#,
+            r#"<?php
+namespace App;
+
+abstract class Base
+{
+    abstract protected function items(): array;
+}
+
+class Child extends Base
+{
+    protected function items(): array
+    {
+        return [];
     }
 }"#,
         );
