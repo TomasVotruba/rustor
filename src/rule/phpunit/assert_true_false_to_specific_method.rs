@@ -2,6 +2,9 @@
 //! PHPUnit assert, such as `assertDirectoryExists($path)`, moving the
 //! function's arguments up.
 //!
+//! `in_array()` and `array_search()` compare loosely unless `$strict` is
+//! `true`, so they become assertContainsEquals() instead of assertContains().
+//!
 //! `is_a()` with `$allow_string` set becomes assertInstanceOf() only when the
 //! tested value is provably an object - a parameter typed with a class or
 //! `object` that nothing else touches - since is_a() also accepts a class name
@@ -154,7 +157,23 @@ fn plan(call: &Node<'_>, positive: bool, object_variables: &HashSet<usize>) -> O
     if function_arguments.len() < minimum || function_arguments.len() > maximum {
         return None;
     }
-    let assert_name = if positive { positive_name } else { negative_name };
+    let mut assert_name = if positive { positive_name } else { negative_name };
+    if matches!(function_name.as_str(), "in_array" | "array_search") {
+        // without $strict = true the search is loose, as assertContainsEquals()
+        let strict = match function_arguments.get(2) {
+            None => false,
+            Some(Some(expr)) if funccall::is_constant(expr, "true") => true,
+            Some(Some(expr)) if funccall::is_constant(expr, "false") => false,
+            Some(_) => return None,
+        };
+        if !strict {
+            assert_name = if positive {
+                "assertContainsEquals"
+            } else {
+                "assertNotContainsEquals"
+            };
+        }
+    }
     if assert_name.is_empty() {
         return None;
     }
@@ -280,6 +299,22 @@ mod tests {
                 r"$this->assertContains('...', ['...'], 'argument');",
             ),
             (
+                r"$this->assertTrue(in_array($id, $ids));",
+                r"$this->assertContainsEquals($id, $ids);",
+            ),
+            (
+                r"$this->assertFalse(in_array($id, $ids));",
+                r"$this->assertNotContainsEquals($id, $ids);",
+            ),
+            (
+                r"$this->assertFalse(in_array($id, $ids, true));",
+                r"$this->assertNotContains($id, $ids);",
+            ),
+            (
+                r"$this->assertTrue(in_array($id, $ids, false));",
+                r"$this->assertContainsEquals($id, $ids);",
+            ),
+            (
                 r"self::assertNotFalse(str_contains('haystack', 'needle'));",
                 r"self::assertStringContainsString('needle', 'haystack');",
             ),
@@ -299,6 +334,7 @@ mod tests {
         let bodies = [
             r"$this->assertTrue(is_a($value, Foo::class, true));",
             r"$this->assertFalse(is_nan($value));",
+            r"$this->assertTrue(in_array($id, $ids, $strict));",
             r"$this->assertTrue(is_callable($value, true));",
             r"$this->assertTrue(is_string(value: $value)); $this->assertTrue(is_string(...$values));",
             r"self::assertFalse($object->isDir());",
