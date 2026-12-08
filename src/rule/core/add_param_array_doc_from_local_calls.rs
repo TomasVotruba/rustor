@@ -257,6 +257,12 @@ impl<'t, 'a> ArgumentResolver<'_, 't, 'a> {
         if !typ.is_array() || typ.has_nested_array() {
             return;
         }
+        // a caller's docblock can be wrong; a callback that natively takes other items tells so
+        if let Some(item) = typ.item.as_deref()
+            && mapped_to_other_items(method, name, item)
+        {
+            return;
+        }
         // PHPStan keeps a known array and an array of mixed apart, so the union is not bare and prints as `mixed[]`
         let printed = arraydoc::print(&typ).or_else(|| typ.is_bare_mixed().then(|| "mixed[]".to_string()));
         let Some(printed) = printed else {
@@ -287,7 +293,7 @@ impl<'t, 'a> ArgumentResolver<'_, 't, 'a> {
                 .value(argument)
                 .or_else(|| self.mixed_list(writes, array, caller)),
             Node::ExprConstFetch(_) => self.literals.value(argument),
-            Node::ExprFunctionCall(call) if is_explode(call.function.as_ref()) => {
+            Node::ExprFunctionCall(call) if is_function(call.function.as_ref(), "explode") => {
                 arraydoc::parse_doc("list<string>", None)
             }
             Node::ExprVariable(variable) => self.parameter_type(writes, variable, caller),
@@ -414,10 +420,93 @@ fn argument_for<'t, 'a>(arguments: &'t [Node<'a>], position: usize, name: &str) 
     Some(None)
 }
 
-fn is_explode(function: Option<&Node<'_>>) -> bool {
+/// Whether the method passes the parameter to `array_map()` with a callback whose matching parameter natively
+/// takes something other than the item type.
+fn mapped_to_other_items(method: &StmtClassMethod<'_>, name: &str, item: &Type) -> bool {
+    let Some(body) = &method.stmt else {
+        return false;
+    };
+    let mut conflict = false;
+    inspect(body, &mut |node| {
+        let Node::ExprFunctionCall(call) = node else {
+            return !conflict;
+        };
+        if !is_function(call.function.as_ref(), "array_map") {
+            return !conflict;
+        }
+        let arguments = call.args.as_deref().unwrap_or_default();
+        let callback_params = match arguments.first() {
+            Some(Node::Argument(argument)) => match &argument.expr {
+                Some(Node::ExprClosure(closure)) => closure.params.as_deref(),
+                Some(Node::ExprArrowFunction(arrow)) => arrow.params.as_deref(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(callback_params) = callback_params else {
+            return !conflict;
+        };
+        for (index, argument) in arguments.iter().enumerate().skip(1) {
+            let Node::Argument(argument) = argument else {
+                continue;
+            };
+            let Some(Node::ExprVariable(variable)) = &argument.expr else {
+                continue;
+            };
+            if identifier_name(variable.name.as_ref()).and_then(|variable| variable.strip_prefix('$')) != Some(name) {
+                continue;
+            }
+            if let Some(Node::Parameter(parameter)) = callback_params.get(index - 1)
+                && let Some(native_type) = &parameter.r#type
+                && !accepts(native_type, item)
+            {
+                conflict = true;
+            }
+        }
+        !conflict
+    });
+    conflict
+}
+
+/// Whether a native type takes the item type; a shape this cannot tell counts as taken.
+fn accepts(native_type: &Node<'_>, item: &Type) -> bool {
+    match item.kind {
+        Kind::Union => return item.members.iter().all(|member| accepts(native_type, member)),
+        Kind::Mixed | Kind::Never => return true,
+        _ => {}
+    }
+    match native_type {
+        Node::Nullable(nullable) => {
+            return item.kind == Kind::Scalar && item.name == "null"
+                || nullable.expr.as_ref().is_none_or(|expr| accepts(expr, item));
+        }
+        Node::Union(union) => return union.types.iter().flatten().any(|member| accepts(member, item)),
+        _ => {}
+    }
+    let keyword = match native_type {
+        Node::Identifier(identifier) => text(identifier.value).to_lowercase(),
+        Node::Name(name) => match name.parts.as_deref() {
+            Some([Node::NamePart(part)]) => text(part.value).to_lowercase(),
+            _ => return item.kind == Kind::Object,
+        },
+        Node::NameFullyQualified(_) => return item.kind == Kind::Object,
+        _ => return true,
+    };
+    match keyword.as_str() {
+        "array" | "iterable" => matches!(item.kind, Kind::Array | Kind::List),
+        "object" => item.kind == Kind::Object,
+        "string" => item.kind == Kind::ClassString || item.kind == Kind::Scalar && item.name == "string",
+        "int" | "bool" | "true" | "false" | "null" => item.kind == Kind::Scalar && item.name == keyword,
+        "float" => item.kind == Kind::Scalar && matches!(item.name.as_str(), "float" | "int"),
+        "mixed" | "callable" | "self" | "static" | "parent" => true,
+        _ => item.kind == Kind::Object,
+    }
+}
+
+fn is_function(function: Option<&Node<'_>>, expected: &str) -> bool {
     match function {
         Some(Node::Name(name)) => {
-            matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("explode"))
+            matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case(expected))
         }
         _ => false,
     }
@@ -808,6 +897,76 @@ final class SomeClass
     }
 }"#;
         assert_rule(&AddParamArrayDocFromLocalCalls, source, source);
+    }
+
+    #[test]
+    fn skips_items_a_map_callback_natively_types_otherwise() {
+        let source = r#"<?php
+
+final class Sso
+{
+    /**
+     * @param ProviderInterface[] $providers
+     */
+    protected function setProviders(array $providers)
+    {
+        $this->_providers = $this->initProviders($providers);
+    }
+
+    private function _providers(): MemoizableArray
+    {
+        return $this->initProviders();
+    }
+
+    private function initProviders(array $configs = []): MemoizableArray
+    {
+        $providers = array_map(function(string $handle, array $config) {
+            $config['handle'] = $handle;
+            return $this->createAuthProvider($config);
+        }, array_keys($configs), $configs);
+
+        return new MemoizableArray($providers);
+    }
+}"#;
+        assert_rule(&AddParamArrayDocFromLocalCalls, source, source);
+    }
+
+    #[test]
+    fn keeps_items_a_map_callback_natively_accepts() {
+        assert_rule(
+            &AddParamArrayDocFromLocalCalls,
+            r#"<?php
+
+final class SomeClass
+{
+    public function go()
+    {
+        $this->run(['item1', 'item2']);
+    }
+
+    private function run(array $items)
+    {
+        return array_map(fn(string $item) => strtoupper($item), $items);
+    }
+}"#,
+            r#"<?php
+
+final class SomeClass
+{
+    public function go()
+    {
+        $this->run(['item1', 'item2']);
+    }
+
+    /**
+     * @param string[] $items
+     */
+    private function run(array $items)
+    {
+        return array_map(fn(string $item) => strtoupper($item), $items);
+    }
+}"#,
+        );
     }
 
     #[test]
