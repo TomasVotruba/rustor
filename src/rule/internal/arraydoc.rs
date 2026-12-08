@@ -1001,13 +1001,9 @@ fn style(node: &DocNode) -> DocNode {
                 && is_array_of_items_only(&children)
                 && let Some(item) = children.last()
             {
+                // a union item stays one array: `A[]|B[]` would claim every item shares one type
                 return match item {
-                    DocNode::Union(members) => DocNode::Union(
-                        members
-                            .iter()
-                            .map(|member| DocNode::Array(Box::new(member.clone())))
-                            .collect(),
-                    ),
+                    DocNode::Union(_) => DocNode::Generic(name.clone(), vec![item.clone()]),
                     _ => DocNode::Array(Box::new(item.clone())),
                 };
             }
