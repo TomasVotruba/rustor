@@ -67,12 +67,15 @@ impl AddAssign for Position {
     }
 }
 
-/// Coverage of one file or a whole project, `construct_param` is the `__construct` slice of `param`.
+/// Coverage of one file or a whole project. `construct_param` is the `__construct` slice of `param`,
+/// `closure_param` and `closure_return` the closure and arrow function slices of `param` and `return`.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Counts {
     pub param: Position,
     pub construct_param: Tally,
+    pub closure_param: Tally,
     pub r#return: Position,
+    pub closure_return: Tally,
     pub property: Position,
     pub constant: Position,
 }
@@ -81,7 +84,9 @@ impl AddAssign for Counts {
     fn add_assign(&mut self, other: Self) {
         self.param += other.param;
         self.construct_param += other.construct_param;
+        self.closure_param += other.closure_param;
         self.r#return += other.r#return;
+        self.closure_return += other.closure_return;
         self.property += other.property;
         self.constant += other.constant;
     }
@@ -93,16 +98,14 @@ pub fn measure(root: &Node<'_>) -> Counts {
     walk(root, &mut |node| match node {
         Node::StmtClassMethod(method) => count_method(&mut counts, method),
         Node::StmtFunction(function) => {
-            count_params(&mut counts, function.params.as_deref(), None, false);
+            count_params(&mut counts, function.params.as_deref(), None);
             counts.r#return.count(function.return_type.is_some(), 1, None);
         }
         Node::ExprClosure(closure) => {
-            count_params(&mut counts, closure.params.as_deref(), None, false);
-            counts.r#return.count(closure.return_type.is_some(), 1, None);
+            count_closure(&mut counts, closure.params.as_deref(), closure.return_type.is_some())
         }
         Node::ExprArrowFunction(arrow) => {
-            count_params(&mut counts, arrow.params.as_deref(), None, false);
-            counts.r#return.count(arrow.return_type.is_some(), 1, None);
+            count_closure(&mut counts, arrow.params.as_deref(), arrow.return_type.is_some())
         }
         // one type is shared by every name of `private int $a, $b;`
         Node::StmtPropertyList(list) => counts.property.count(
@@ -126,23 +129,34 @@ fn count_method(counts: &mut Counts, method: &StmtClassMethod<'_>) {
     let private = has_modifier(method.modifiers.as_deref(), "private");
     let constructor =
         identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct"));
-    count_params(counts, method.params.as_deref(), Some(private), constructor);
+    let params = count_params(counts, method.params.as_deref(), Some(private));
+    if constructor {
+        counts.construct_param += params;
+    }
     if !is_return_type_forbidden(method) {
         counts.r#return.count(method.return_type.is_some(), 1, Some(private));
     }
 }
 
-fn count_params(counts: &mut Counts, params: Option<&[Node<'_>]>, private: Option<bool>, constructor: bool) {
+fn count_closure(counts: &mut Counts, params: Option<&[Node<'_>]>, return_typed: bool) {
+    let params = count_params(counts, params, None);
+    counts.closure_param += params;
+    counts.r#return.count(return_typed, 1, None);
+    counts.closure_return.count(return_typed, 1);
+}
+
+/// Counts the params into `param` and returns their tally for the slice they belong to.
+fn count_params(counts: &mut Counts, params: Option<&[Node<'_>]>, private: Option<bool>) -> Tally {
+    let mut tally = Tally::default();
     for param in params.unwrap_or_default() {
         let Node::Parameter(parameter) = param else {
             continue;
         };
         let typed = parameter.r#type.is_some();
         counts.param.count(typed, 1, private);
-        if constructor {
-            counts.construct_param.count(typed, 1);
-        }
+        tally.count(typed, 1);
     }
+    tally
 }
 
 fn declared(names: Option<&[Node<'_>]>) -> usize {
@@ -239,6 +253,17 @@ mod tests {
         assert_eq!(counts.r#return.all, tally(2, 3));
         assert_eq!(counts.param.api, tally(0, 0));
         assert_eq!(counts.param.private, tally(0, 0));
+    }
+
+    #[test]
+    fn closures_and_arrow_functions_count_on_their_own() {
+        let counts = measure_source(
+            "<?php\nfunction handle(string $name, $flag): void {}\n$a = function ($x, int $z): int { return 1; };\n$b = fn (int $y) => $y;\n$c = static fn ($w): bool => true;",
+        );
+        assert_eq!(counts.closure_param, tally(2, 4));
+        assert_eq!(counts.closure_return, tally(2, 3));
+        assert_eq!(counts.param.all, tally(3, 6));
+        assert_eq!(counts.r#return.all, tally(3, 4));
     }
 
     #[test]
