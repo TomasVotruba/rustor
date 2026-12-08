@@ -1,11 +1,32 @@
-//! Tells whether Codeception runs the tests of a project. Its loader reads data
-//! providers and dependencies only from docblock tags and its own attributes.
+//! Tells whether Codeception runs the tests of a project or a class. Its loader
+//! reads data providers and dependencies only from docblock tags and its own
+//! attributes, never the PHPUnit ones.
 
 use std::fs;
 use std::path::Path;
 
+use php_parser::ast::StmtClass;
+use php_parser::visitor::nsresolver::resolved_name;
+
+use crate::classresolver::Registry;
+
 /// Where Codeception's own test attributes live.
 pub const CODECEPTION_ATTRIBUTES_NAMESPACE: &str = "Codeception\\Attribute\\";
+/// The base class of Codeception unit tests.
+pub const CODECEPTION_UNIT_CLASS: &str = "Codeception\\Test\\Unit";
+/// Codeception's own data provider attribute.
+pub const CODECEPTION_DATA_PROVIDER: &str = "Codeception\\Attribute\\DataProvider";
+
+/// Whether the class extends Codeception\Test\Unit, directly or through
+/// classes the registry collected.
+pub fn is_codeception_test(class: &StmtClass<'_>, class_registry: Option<&Registry>) -> bool {
+    let Some(parent) = class.extends.as_ref().and_then(resolved_name) else {
+        return false;
+    };
+    let parent = parent.strip_prefix('\\').unwrap_or(parent);
+    parent == CODECEPTION_UNIT_CLASS
+        || class_registry.is_some_and(|registry| registry.is_subtype_of(parent, CODECEPTION_UNIT_CLASS))
+}
 
 /// Whether the nearest `composer.json` above the file requires
 /// `codeception/codeception` and no PHPUnit config sits next to it, so

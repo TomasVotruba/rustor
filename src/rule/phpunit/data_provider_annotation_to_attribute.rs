@@ -1,28 +1,28 @@
 //! Turns the `@dataProvider` docblock tag of a PHPUnit test method into a
 //! `#[DataProvider]` attribute, or a `#[DataProviderExternal]` one for
-//! `Foo::method`. Requires PHP 8.1+, as PHPUnit 10 does.
-//!
-//! When Codeception runs the tests, it gets `#[Codeception\Attribute\DataProvider]`
-//! instead, as Codeception's loader ignores the PHPUnit attribute.
+//! `Foo::method`. Requires PHP 8.1+, as PHPUnit 10 does. Skips Codeception
+//! tests, see `data-provider-annotation-to-codeception-attribute`.
 
-use std::cell::OnceCell;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node};
 use php_parser::version::Version;
 
+use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::doctrineannotation::Tag;
+use crate::rule::internal::nodewalk::inspect_mut;
 use crate::rule::internal::phpunit::{
-    CODECEPTION_ATTRIBUTES_NAMESPACE, DocTags, append_attributes, attribute, attribute_texts, each_test_method_mut,
-    first_word, parse_attributes, quoted_string, runs_codeception,
+    DocTags, append_attributes, attribute, attribute_texts, each_test_method_mut, first_word, is_codeception_test,
+    parse_attributes, quoted_string,
 };
 
 /// Moves data provider tags onto attributes.
 pub struct DataProviderAnnotationToAttribute {
     pub php_version: Option<Version>,
-    /// Emits the Codeception attribute whatever the project, else the project of the file decides.
-    pub codeception: bool,
+    /// The project's classes, to tell Codeception tests through their parents.
+    pub class_registry: Option<Arc<Registry>>,
 }
 
 impl Rule for DataProviderAnnotationToAttribute {
@@ -38,14 +38,22 @@ impl Rule for DataProviderAnnotationToAttribute {
             return;
         }
         let arena = context.arena;
-        let codeception = OnceCell::new();
-        let codeception =
-            || *codeception.get_or_init(|| self.codeception || context.path.is_some_and(runs_codeception));
-        each_test_method_mut(root, &mut |method| refactor(arena, method, &codeception));
+        let class_registry = self.class_registry.as_deref();
+        inspect_mut(root, &mut |node| {
+            let codeception = match &*node {
+                Node::StmtClass(class) => is_codeception_test(class, class_registry),
+                Node::StmtTrait(_) => false,
+                _ => return true,
+            };
+            if !codeception {
+                each_test_method_mut(node, &mut |method| refactor(arena, method));
+            }
+            false
+        });
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>, codeception: &dyn Fn() -> bool) {
+fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) {
     let Some(mut doc_tags) = DocTags::read(method) else {
         return;
     };
@@ -65,11 +73,7 @@ fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>, codeception: &dyn Fn() 
         let Some(value) = first_word(tag) else {
             return;
         };
-        let text = if codeception() {
-            codeception_provider_attribute(value)
-        } else {
-            provider_attribute(value)
-        };
+        let text = provider_attribute(value);
         doc_tags.remove(tag);
         if existing.insert(normalized(&text)) {
             texts.push(text);
@@ -98,15 +102,6 @@ fn provider_attribute(value: &str) -> String {
     )
 }
 
-/// Codeception reads `Foo::method` from its single attribute, the class taken as written.
-fn codeception_provider_attribute(value: &str) -> String {
-    let method_name = value.trim_matches(['(', ')']);
-    format!(
-        "\\{CODECEPTION_ATTRIBUTES_NAMESPACE}DataProvider({})",
-        quoted_string(method_name)
-    )
-}
-
 /// Reads an attribute as its short lowercased name and arguments, so
 /// `#[DataProvider('a')]` under a `use` matches the fully qualified spelling.
 fn normalized(text: &str) -> String {
@@ -123,7 +118,7 @@ mod tests {
         crate::testing::assert_rule(
             &DataProviderAnnotationToAttribute {
                 php_version: None,
-                codeception: false,
+                class_registry: None,
             },
             source,
             expected,
@@ -300,58 +295,6 @@ final class ExternalProvider
     }
 
     #[test]
-    fn codeception_test() {
-        crate::testing::assert_rule(
-            &DataProviderAnnotationToAttribute {
-                php_version: None,
-                codeception: true,
-            },
-            r#"<?php
-
-namespace crafttests\unit\helpers;
-
-use craft\test\TestCase;
-
-class ArrayHelperTest extends TestCase
-{
-    /**
-     * @dataProvider toArrayDataProvider
-     * @dataProvider \crafttests\unit\helpers\ExternalProvider::moreData
-     */
-    public function testToArray(array $expected, mixed $object): void
-    {
-        self::assertSame($expected, $object);
-    }
-
-    public static function toArrayDataProvider(): array
-    {
-        return [[[], []]];
-    }
-}"#,
-            r#"<?php
-
-namespace crafttests\unit\helpers;
-
-use craft\test\TestCase;
-
-class ArrayHelperTest extends TestCase
-{
-    #[\Codeception\Attribute\DataProvider('toArrayDataProvider')]
-    #[\Codeception\Attribute\DataProvider('\crafttests\unit\helpers\ExternalProvider::moreData')]
-    public function testToArray(array $expected, mixed $object): void
-    {
-        self::assertSame($expected, $object);
-    }
-
-    public static function toArrayDataProvider(): array
-    {
-        return [[[], []]];
-    }
-}"#,
-        );
-    }
-
-    #[test]
     fn fixture() {
         check(
             r#"<?php
@@ -515,6 +458,44 @@ class WithCommentBelow extends \PHPUnit\Framework\TestCase
         yield [true];
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn skip_codeception_test() {
+        let mut registry = crate::classresolver::Registry::new();
+        crate::testing::with_root(
+            r"<?php
+
+namespace craft\test;
+
+abstract class TestCase extends \Codeception\Test\Unit
+{
+}",
+            |_, root| registry.collect(root),
+        );
+        let source = r"<?php
+
+namespace crafttests\unit;
+
+use craft\test\TestCase;
+
+class CraftTest extends TestCase
+{
+    /**
+     * @dataProvider createObjectDualClassProvider
+     */
+    public function testCreateObjectDualClass(array $config): void
+    {
+    }
+}";
+        crate::testing::assert_rule(
+            &DataProviderAnnotationToAttribute {
+                php_version: None,
+                class_registry: Some(std::sync::Arc::new(registry)),
+            },
+            source,
+            source,
         );
     }
 }
