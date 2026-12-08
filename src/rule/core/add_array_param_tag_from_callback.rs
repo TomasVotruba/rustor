@@ -1,7 +1,8 @@
 //! Adds a `@param T[]` tag to an `array` parameter handed to `array_walk()`, `array_map()`, `usort()` or
 //! `array_filter()` together with a closure whose item parameter is typed. Several such calls union their
 //! item types; a documented, rebound, defaulted or variadic parameter is left alone, and so is an
-//! `array_filter()` given a mode, whose callback may receive keys.
+//! `array_filter()` given a mode, whose callback may receive keys. A method marked `@inheritdoc` is skipped,
+//! as its parameter types come from the parent contract.
 
 use std::collections::{HashMap, HashSet};
 
@@ -61,7 +62,7 @@ fn add_param_tags(function: &Function<'_, '_>, writes: &mut TagWrites) {
     let Some(body) = function.body else {
         return;
     };
-    if function.carrier.is_none() {
+    if function.carrier.is_none() || inherits_doc(function) {
         return;
     }
     let candidates = undocumented_array_params(function);
@@ -93,6 +94,12 @@ fn add_param_tags(function: &Function<'_, '_>, writes: &mut TagWrites) {
     for name in order {
         writes.add(function, "@param", name, union_of_arrays(&item_types[name]));
     }
+}
+
+/// The docblock defers to the parent contract with `@inheritdoc` or `{@inheritdoc}`.
+fn inherits_doc(function: &Function<'_, '_>) -> bool {
+    docblock::doc_comment(function.carrier)
+        .is_some_and(|(_, comment)| comment.to_ascii_lowercase().contains("@inheritdoc"))
 }
 
 /// The plain `array` parameters that carry no `@param` tag and are never rebound in the body.
@@ -361,6 +368,26 @@ mod tests {
     fn skips_a_documented_parameter() {
         let source = method(
             "/**\n     * @param stdClass[] $items\n     */\n    ",
+            "array $items",
+            "array_walk($items, function (stdClass $item) {\n        });",
+        );
+        check(&source, &source);
+    }
+
+    #[test]
+    fn skips_an_inheritdoc_method() {
+        let source = method(
+            "/**\n     * @inheritdoc\n     */\n    ",
+            "array $items",
+            "array_map(fn (stdClass $item) => $item->value, $items);",
+        );
+        check(&source, &source);
+    }
+
+    #[test]
+    fn skips_an_inline_inheritdoc_method() {
+        let source = method(
+            "/**\n     * {@inheritDoc}\n     */\n    ",
             "array $items",
             "array_walk($items, function (stdClass $item) {\n        });",
         );
