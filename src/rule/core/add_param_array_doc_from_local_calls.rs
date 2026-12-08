@@ -493,9 +493,45 @@ final class SomeClass
     }
 
     /**
-     * @param int[]|string[] $items
+     * @param array<int|string> $items
      */
     private function run(array $items)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_list_of_mixed_objects_one_array() {
+        assert_rule(
+            &AddParamArrayDocFromLocalCalls,
+            r#"<?php
+
+final class SomeClass
+{
+    public function go()
+    {
+        $this->run([new FirstField(), new SecondField()]);
+    }
+
+    private function run(array $fields)
+    {
+    }
+}"#,
+            r#"<?php
+
+final class SomeClass
+{
+    public function go()
+    {
+        $this->run([new FirstField(), new SecondField()]);
+    }
+
+    /**
+     * @param array<\FirstField|\SecondField> $fields
+     */
+    private function run(array $fields)
     {
     }
 }"#,
