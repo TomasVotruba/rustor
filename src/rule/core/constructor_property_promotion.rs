@@ -152,6 +152,9 @@ impl ConstructorPropertyPromotion {
             return None;
         }
         let promotions = self.planned_promotions(node, class, &slice(&class.stmts)[constructor_index], statements)?;
+        if !keeps_property_order(slice(&class.stmts), constructor_index, &promotions) {
+            return None;
+        }
         if !can_lay_out(constructor) {
             return None;
         }
@@ -277,6 +280,57 @@ impl ConstructorPropertyPromotion {
         }
         (!promotions.is_empty()).then_some(promotions)
     }
+}
+
+/// A promoted property is declared where the constructor stands, in parameter
+/// order, so promotion must not move it past other instance properties:
+/// `serialize()`, `var_export()` and array casts follow the declared order.
+fn keeps_property_order(class_statements: &[Node<'_>], constructor_index: usize, promotions: &[Promotion]) -> bool {
+    let mut before = std::vec::Vec::new();
+    let mut after = std::vec::Vec::new();
+    for (index, statement) in class_statements.iter().enumerate() {
+        if index == constructor_index {
+            let Node::StmtClassMethod(constructor) = statement else {
+                return false;
+            };
+            for (parameter_index, parameter) in slice(&constructor.params).iter().enumerate() {
+                let Node::Parameter(parameter) = parameter else {
+                    continue;
+                };
+                if let Some(promotion) = promotions
+                    .iter()
+                    .find(|promotion| promotion.parameter == parameter_index)
+                {
+                    after.push(promotion.name.clone());
+                } else if !slice(&parameter.modifiers).is_empty()
+                    && let Some(name) = variable_name(parameter.var.as_ref())
+                {
+                    before.push(name.clone());
+                    after.push(name);
+                }
+            }
+            continue;
+        }
+        let Node::StmtPropertyList(property_list) = statement else {
+            continue;
+        };
+        if has_modifier_keyword(slice(&property_list.modifiers), "static") {
+            continue;
+        }
+        let promoted = promotions.iter().any(|promotion| promotion.property_list == index);
+        for property in slice(&property_list.props) {
+            let Node::StmtProperty(property) = property else {
+                continue;
+            };
+            if let Some(name) = variable_name(property.var.as_ref()) {
+                before.push(name.clone());
+                if !promoted {
+                    after.push(name);
+                }
+            }
+        }
+    }
+    before == after
 }
 
 fn slice<'t, 'a>(nodes: &'t Option<Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
@@ -1886,6 +1940,78 @@ class Repository
     private array $cache = [];
 
     public function __construct(private string $name)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_property_kept_between_promoted_ones() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    private array $cache = [];
+
+    private int $limit;
+
+    public function __construct(string $name, int $limit)
+    {
+        $this->name = $name;
+        $this->limit = $limit;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn skips_parameters_in_other_order_than_properties() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    private int $limit;
+
+    public function __construct(int $limit, string $name)
+    {
+        $this->name = $name;
+        $this->limit = $limit;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn promotes_properties_declared_after_static_ones() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    private static array $instances = [];
+
+    private int $limit;
+
+    public function __construct(string $name, int $limit)
+    {
+        $this->name = $name;
+        $this->limit = $limit;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    private static array $instances = [];
+
+    public function __construct(
+        private string $name,
+        private int $limit,
+    )
     {
     }
 }"#,
