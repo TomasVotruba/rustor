@@ -2,7 +2,8 @@
 //! untyped parameter of a method, function or closure whose body reads it
 //! through an offset, unless the body also uses it as something else, its type
 //! at an offset read is a string, a union or an ArrayAccess object, or a
-//! private method's caller passes an ArrayAccess object. Requires PHP 5.1+.
+//! private method's caller passes an ArrayAccess object, or it is a closure
+//! passed to a call or returned. Requires PHP 5.1+.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -84,8 +85,20 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
                 class_registry,
                 owners: parentmethod::owners(root),
             };
+            // a closure passed to a call or returned gets its arguments from unknown code, e.g. a container passing itself
+            let mut callbacks = HashSet::new();
             inspect(root, &mut |node| {
                 match node {
+                    Node::Argument(php_parser::ast::Argument {
+                        expr: Some(callback @ Node::ExprClosure(_)),
+                        ..
+                    })
+                    | Node::StmtReturn(php_parser::ast::StmtReturn {
+                        expr: Some(callback @ Node::ExprClosure(_)),
+                        ..
+                    }) => {
+                        callbacks.insert(std::ptr::from_ref(callback) as usize);
+                    }
                     Node::StmtClassMethod(method) => {
                         if let Some(Node::StmtStmtList(body)) = &method.stmt {
                             analysis.refactor(node, Some(method), &method.params, &body.stmts, &mut typed);
@@ -94,7 +107,7 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
                     Node::StmtFunction(function) => {
                         analysis.refactor(node, None, &function.params, &function.stmts, &mut typed);
                     }
-                    Node::ExprClosure(closure) => {
+                    Node::ExprClosure(closure) if !callbacks.contains(&(std::ptr::from_ref(node) as usize)) => {
                         analysis.refactor(node, None, &closure.params, &closure.stmts, &mut typed);
                     }
                     _ => {}
@@ -810,6 +823,54 @@ function resolve(array $item)
 $closure = function (array $item) {
     return $item['name'];
 };",
+        );
+    }
+
+    #[test]
+    fn skips_a_closure_passed_to_a_call_or_returned() {
+        check(
+            r"<?php
+class SomeServiceProvider
+{
+    public function register()
+    {
+        $this->app->bind(RequirePassword::class, function ($app) {
+            return new RequirePassword($app['config']['auth.password_timeout']);
+        });
+
+        array_map(function ($item) {
+            return $item['name'];
+        }, $items);
+    }
+
+    protected function requestRebinder()
+    {
+        return function ($app, $request) {
+            $app['url']->setRequest($request);
+        };
+    }
+}",
+            r"<?php
+class SomeServiceProvider
+{
+    public function register()
+    {
+        $this->app->bind(RequirePassword::class, function ($app) {
+            return new RequirePassword($app['config']['auth.password_timeout']);
+        });
+
+        array_map(function ($item) {
+            return $item['name'];
+        }, $items);
+    }
+
+    protected function requestRebinder()
+    {
+        return function ($app, $request) {
+            $app['url']->setRequest($request);
+        };
+    }
+}",
         );
     }
 

@@ -3,7 +3,8 @@
 //! constructor body is nothing but `$this->x = $y;` assignments. A parameter
 //! named other than its property is renamed to it, along with its `@param`
 //! tag, unless `rename_property: false` is configured. A property with
-//! attributes stays, as they would crowd the signature. The property's
+//! attributes stays, as they would crowd the signature, and so does one whose
+//! `@var` type the constructor's `@param` tag does not state. The property's
 //! docblock and modifiers move onto the parameter; the changed signature is
 //! reprinted as Rector prints it: one parameter per line, with a trailing
 //! comma.
@@ -234,6 +235,15 @@ impl ConstructorPropertyPromotion {
             }
 
             let mut has_parameter_tag = has_param_tag(&constructor_docblock, parameter_name);
+            // a @var the constructor's @param does not state would be lost
+            if has_parameter_tag
+                && var_types(&comments).iter().any(|var_type| {
+                    param_tag_type(&constructor_docblock, parameter_name)
+                        .is_none_or(|param_type| !same_type(var_type, &param_type))
+                })
+            {
+                return None;
+            }
             let mut parameter_tag = String::new();
             if parameter.r#type.is_none() && !has_parameter_tag {
                 parameter_tag = movable_var_type(&comments)?;
@@ -584,6 +594,30 @@ fn has_param_tag(docblock: &str, name: &str) -> bool {
     docblock
         .match_indices("@param")
         .any(|(tag, _)| param_tag_variable(docblock, tag, name).is_some())
+}
+
+/// The one-line type of the `@param` tag for the named parameter, or none
+/// when there is no such tag or it states no type.
+fn param_tag_type(docblock: &str, name: &str) -> Option<String> {
+    let (tag, name_start) = docblock
+        .match_indices("@param")
+        .find_map(|(tag, _)| Some((tag, param_tag_variable(docblock, tag, name)?)))?;
+    let text = docblock[tag + "@param".len()..name_start - 1].trim_end_matches(['.', '&', ' ', '\t']);
+    let parts: std::vec::Vec<&str> = text
+        .split('\n')
+        .map(|line| line.trim().trim_start_matches('*'))
+        .collect();
+    Some(one_line_type(&parts)).filter(|type_text| !type_text.is_empty())
+}
+
+/// The types of the `@var` tags in the property's docblocks.
+fn var_types(comments: &[(TokenId, String)]) -> std::vec::Vec<String> {
+    comments
+        .iter()
+        .filter(|(id, _)| *id == TokenId::T_DOC_COMMENT)
+        .flat_map(|(_, docblock)| var_tags(&docblock.split('\n').collect::<std::vec::Vec<_>>()))
+        .map(|tag| tag.type_text)
+        .collect()
 }
 
 /// Replaces `(@param\b[^\n]*?\$)old\b` with the tag naming new.
@@ -3279,6 +3313,98 @@ final class Article
             &ConstructorPropertyPromotion::new(Some(Version::new(7, 4))),
             source,
             source,
+        );
+    }
+
+    #[test]
+    fn leaves_a_var_narrower_than_the_constructor_param_untouched() {
+        let source = r#"<?php
+class Response
+{
+    /**
+     * The underlying PSR response.
+     *
+     * @var \Psr\Http\Message\ResponseInterface
+     */
+    protected $response;
+
+    /**
+     * Create a new response instance.
+     *
+     * @param  \Psr\Http\Message\MessageInterface  $response
+     */
+    public function __construct($response)
+    {
+        $this->response = $response;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_var_other_than_the_constructor_param_untouched() {
+        let source = r#"<?php
+class ConcurrencyLimiterBuilder
+{
+    /**
+     * The Redis connection.
+     *
+     * @var \Illuminate\Cache\Repository
+     */
+    public $connection;
+
+    /**
+     * The name of the lock.
+     *
+     * @var string
+     */
+    public $name;
+
+    /**
+     * Create a new builder instance.
+     *
+     * @param  mixed  $connection
+     * @param  string  $name
+     */
+    public function __construct($connection, $name)
+    {
+        $this->name = $name;
+        $this->connection = $connection;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn drops_a_var_the_constructor_param_states_in_its_own_spacing() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    /** @var \Psr\Http\Message\ResponseInterface */
+    private $response;
+
+    /**
+     * @param  \Psr\Http\Message\ResponseInterface  $response
+     */
+    public function __construct($response)
+    {
+        $this->response = $response;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    /**
+     * @param  \Psr\Http\Message\ResponseInterface  $response
+     */
+    public function __construct(
+        private $response,
+    )
+    {
+    }
+}"#,
         );
     }
 }
