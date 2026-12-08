@@ -302,6 +302,11 @@ impl ScopeAnalysis<'_> {
                 self.unsafe_use = true;
                 return;
             }
+            // `$alias(...)` would become `$this->name(...)`, a method call
+            Node::ExprFunctionCall(call) if call.function.as_ref().and_then(variable_name) == Some(self.variable) => {
+                self.unsafe_use = true;
+                return;
+            }
             Node::StmtForeach(foreach) => {
                 if contains_variable(foreach.key.as_ref(), self.variable)
                     || contains_variable(foreach.var.as_ref(), self.variable)
@@ -458,6 +463,13 @@ mod tests {
         check(
             "<?php class A {\n    function run() {\n        $service = $this->service;\n        do_thing($service);\n    }\n}",
             "<?php class A {\n    function run() {\n        do_thing($this->service);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_alias_called_as_a_closure() {
+        unchanged(
+            "<?php class A {\n    function run($v) {\n        $callback = $this->_callback;\n        return $callback($v);\n    }\n}",
         );
     }
 
