@@ -829,11 +829,14 @@ fn callback_body<'t, 'a>(callback: &'t Node<'a>) -> &'t [Node<'a>] {
 }
 
 /// Whether the callback body reads an offset of the variable, `$item['key']`,
-/// and never checks it with is_array() or instanceof. Nested functions and
-/// classes are their own scope.
+/// never checks it with is_array() or instanceof, and uses it nowhere else,
+/// e.g. as an argument, a `??` fallback or an assigned variable. Nested
+/// functions and classes are their own scope.
 fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
     let mut reads_offset = false;
     let mut guarded = false;
+    let mut offset_reads = 0;
+    let mut uses = 0;
     let is_variable =
         |expr: Option<&Node<'_>>| matches!(expr, Some(Node::ExprVariable(variable)) if is_named(variable, name));
     for statement in body {
@@ -842,7 +845,10 @@ fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
                 Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
                     return false;
                 }
-                Node::ExprArrayDimFetch(fetch) => reads_offset |= is_variable(fetch.var.as_ref()),
+                Node::ExprArrayDimFetch(fetch) if is_variable(fetch.var.as_ref()) => {
+                    reads_offset = true;
+                    offset_reads += 1;
+                }
                 Node::ExprInstanceOf(instance_of) => guarded |= is_variable(instance_of.expr.as_ref()),
                 Node::ExprFunctionCall(call) => {
                     let checks_array = single_name_part(call.function.as_ref())
@@ -857,8 +863,16 @@ fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
             }
             true
         });
+        inspect(statement, &mut |node| {
+            if let Node::ExprVariable(variable) = node
+                && is_named(variable, name)
+            {
+                uses += 1;
+            }
+            true
+        });
     }
-    reads_offset && !guarded
+    reads_offset && !guarded && uses == offset_reads
 }
 
 /// The call's argument expressions in native parameter order, a named argument
@@ -1451,6 +1465,16 @@ mod tests {
                 "leaves an offset read in a nested closure untouched",
                 function("return array_map(fn ($item) => function () use ($item) {\n        return $item['name'];\n    }, [['name' => 'a']]);"),
                 function("return array_map(fn ($item) => function () use ($item) {\n        return $item['name'];\n    }, [['name' => 'a']]);"),
+            ),
+            (
+                "leaves a parameter used as a null coalesce fallback untouched",
+                function("return array_map(fn ($info) => $info['label'] ?? $info, $statuses);"),
+                function("return array_map(fn ($info) => $info['label'] ?? $info, $statuses);"),
+            ),
+            (
+                "leaves a parameter passed as an argument and reassigned untouched",
+                function("return array_map(function ($tag): array {\n        $tag = Html::parseTag($tag);\n        return [$tag['children'][0]['value'], $tag['attributes']];\n    }, $tags);"),
+                function("return array_map(function ($tag): array {\n        $tag = Html::parseTag($tag);\n        return [$tag['children'][0]['value'], $tag['attributes']];\n    }, $tags);"),
             ),
         ];
         check_all(&AddArrayCallbackClosureParamType::dim_fetch(None), &cases);
