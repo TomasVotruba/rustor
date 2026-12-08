@@ -16,6 +16,7 @@ use rayon::prelude::*;
 use similar::TextDiff;
 
 use crate::composer;
+use crate::coverage::{self, Counts, Position, Tally};
 use crate::importnames::{self, Convention, FileImports, ImportNames};
 use crate::rector::Rector;
 use crate::registry::ProjectCollector;
@@ -57,23 +58,34 @@ enum Command {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
     },
+    /// Reports native type coverage of param, return, property and constant, changes nothing.
+    TypeCoverage {
+        /// Files or directories, `vendor` directories are skipped.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
 }
 
 pub fn run() -> ExitCode {
-    let Command::Run {
-        sets,
-        rules,
-        dry_run,
-        import_names,
-        no_import_names,
-        paths,
-    } = Cli::parse().command;
-    let import_flag = match (import_names, no_import_names) {
-        (true, _) => Some(true),
-        (_, true) => Some(false),
-        _ => None,
+    let result = match Cli::parse().command {
+        Command::Run {
+            sets,
+            rules,
+            dry_run,
+            import_names,
+            no_import_names,
+            paths,
+        } => {
+            let import_flag = match (import_names, no_import_names) {
+                (true, _) => Some(true),
+                (_, true) => Some(false),
+                _ => None,
+            };
+            run_sets(&sets, &rules, import_flag, dry_run, &paths)
+        }
+        Command::TypeCoverage { paths } => type_coverage(&paths),
     };
-    match run_sets(&sets, &rules, import_flag, dry_run, &paths) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -206,6 +218,80 @@ fn run_sets(
     Ok(())
 }
 
+/// Prints the type coverage of the PHP files under the paths.
+fn type_coverage(paths: &[PathBuf]) -> Result<(), String> {
+    let mut files = Vec::new();
+    for path in paths {
+        collect_php_files(path, &mut files).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    files.sort();
+    files.dedup();
+
+    let measured: Vec<Option<Counts>> = files
+        .par_iter()
+        .map(|path| {
+            let source = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let arena = Arena::new();
+            Ok(parse_source(&arena, &source).map(|root| coverage::measure(&root)))
+        })
+        .collect::<Result<_, String>>()?;
+
+    let mut counts = Counts::default();
+    let mut skipped = Vec::new();
+    for (path, file_counts) in files.iter().zip(measured) {
+        match file_counts {
+            Some(file_counts) => counts += file_counts,
+            None => skipped.push(path.display().to_string()),
+        }
+    }
+
+    // typed properties are PHP 7.4+, typed constants 8.3+, below that the rows only show what cannot be typed
+    let php_version = paths
+        .first()
+        .and_then(|path| importnames::project_root(path))
+        .and_then(|root| composer::min_php_version(&root));
+    let reaches = |major, minor| php_version.is_none_or(|version| version >= Version::new(major, minor));
+
+    print!("{}", coverage_report(&counts, reaches(7, 4), reaches(8, 3)));
+    eprintln!("{} files measured", files.len() - skipped.len());
+    if !skipped.is_empty() {
+        eprintln!("{} files skipped (parse error):", skipped.len());
+        for file in skipped {
+            eprintln!("  {file}");
+        }
+    }
+    Ok(())
+}
+
+/// The coverage table: each position, then its public+protected and private split.
+fn coverage_report(counts: &Counts, show_property: bool, show_constant: bool) -> String {
+    fn row(label: &str, tally: Tally) -> String {
+        format!(
+            "{label:<22} {:>6.1}%  ({}/{})\n",
+            tally.percent(),
+            tally.typed,
+            tally.total
+        )
+    }
+    fn position(label: &str, position: &Position) -> String {
+        row(&format!("  {label}"), position.all)
+            + &row("    public+protected", position.api)
+            + &row("    private", position.private)
+    }
+
+    let mut report = String::from("Type coverage\n");
+    report += &position("param", &counts.param);
+    report += &row("  __construct param", counts.construct_param);
+    report += &position("return", &counts.r#return);
+    if show_property {
+        report += &position("property", &counts.property);
+    }
+    if show_constant {
+        report += &position("constant", &counts.constant);
+    }
+    report
+}
+
 /// The flag when given, else the coding standard of the project root, else the convention of the files.
 fn import_decision(import_flag: Option<bool>, paths: &[PathBuf], convention: Convention) -> ImportNames {
     match import_flag {
@@ -334,6 +420,32 @@ mod tests {
         assert_eq!(
             process(&rector, Path::new("test.php"), b"<?php function (\n", &never()),
             Outcome::Skipped("parse error")
+        );
+    }
+
+    #[test]
+    fn prints_coverage_report() {
+        let counts = coverage::measure(
+            &parse_source(
+                &Arena::new(),
+                b"<?php\nclass A\n{\n    private $a;\n    public function __construct(int $b, $c) {}\n}\n",
+            )
+            .expect("parse"),
+        );
+        assert_eq!(
+            coverage_report(&counts, true, false),
+            "Type coverage
+  param                  50.0%  (1/2)
+    public+protected     50.0%  (1/2)
+    private             100.0%  (0/0)
+  __construct param      50.0%  (1/2)
+  return                100.0%  (0/0)
+    public+protected    100.0%  (0/0)
+    private             100.0%  (0/0)
+  property                0.0%  (0/1)
+    public+protected    100.0%  (0/0)
+    private               0.0%  (0/1)
+"
         );
     }
 

@@ -4,6 +4,7 @@ pub mod classresolver;
 pub mod classsignature;
 pub mod cli;
 pub mod composer;
+pub mod coverage;
 pub mod importnames;
 pub mod methodusage;
 pub mod rector;
