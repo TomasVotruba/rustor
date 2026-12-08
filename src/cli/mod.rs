@@ -282,7 +282,9 @@ fn coverage_report(counts: &Counts, show_property: bool, show_constant: bool) ->
     let mut report = String::from("Type coverage\n");
     report += &position("param", &counts.param);
     report += &row("  __construct param", counts.construct_param);
+    report += &row("  closure param", counts.closure_param);
     report += &position("return", &counts.r#return);
+    report += &row("  closure return", counts.closure_return);
     if show_property {
         report += &position("property", &counts.property);
     }
@@ -428,20 +430,22 @@ mod tests {
         let counts = coverage::measure(
             &parse_source(
                 &Arena::new(),
-                b"<?php\nclass A\n{\n    private $a;\n    public function __construct(int $b, $c) {}\n}\n",
+                b"<?php\nclass A\n{\n    private $a;\n    public function __construct(int $b, $c) {}\n}\n$d = fn ($e): int => 1;\n",
             )
             .expect("parse"),
         );
         assert_eq!(
             coverage_report(&counts, true, false),
             "Type coverage
-  param                  50.0%  (1/2)
+  param                  33.3%  (1/3)
     public+protected     50.0%  (1/2)
     private             100.0%  (0/0)
   __construct param      50.0%  (1/2)
-  return                100.0%  (0/0)
+  closure param           0.0%  (0/1)
+  return                100.0%  (1/1)
     public+protected    100.0%  (0/0)
     private             100.0%  (0/0)
+  closure return        100.0%  (1/1)
   property                0.0%  (0/1)
     public+protected    100.0%  (0/0)
     private               0.0%  (0/1)
