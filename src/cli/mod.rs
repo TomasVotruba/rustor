@@ -15,6 +15,7 @@ use php_parser::{Config, parse};
 use rayon::prelude::*;
 use similar::TextDiff;
 
+use crate::composer;
 use crate::importnames::{self, Convention, FileImports, ImportNames};
 use crate::rector::Rector;
 use crate::registry::ProjectCollector;
@@ -128,7 +129,16 @@ fn run_sets(
             collectors.1.collect(&root);
         }
     });
-    let (project, convention) = collector.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let (mut project, convention) = collector.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let php_version = paths
+        .first()
+        .and_then(|path| importnames::project_root(path))
+        .and_then(|root| composer::min_php_version(&root));
+    match php_version {
+        Some(version) => eprintln!("php version: {version} - from require.php in composer.json"),
+        None => eprintln!("php version: unrestricted - no require.php in composer.json"),
+    }
+    project.set_php_version(php_version);
     let data = project.finish();
     let rector = Rector::new(set::rules(set_names, rule_names, &data)?);
     let decision = import_decision(import_flag, paths, convention);
