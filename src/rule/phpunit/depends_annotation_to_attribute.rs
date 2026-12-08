@@ -5,6 +5,12 @@
 //! PHPUnit reads a class in the tag as fully qualified; a qualified name gets a
 //! leading `\`, as the attribute's `Foo\BarTest::class` would resolve against
 //! the file's namespace.
+//!
+//! When Codeception runs the tests, a same-class `@depends` gets
+//! `#[Codeception\Attribute\Depends]`, as Codeception ignores the PHPUnit ones;
+//! the other forms keep their tag.
+
+use std::cell::OnceCell;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
@@ -13,19 +19,32 @@ use crate::rector::{FileContext, Rule};
 use crate::rule::internal::localcallee;
 use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::phpunit::{
-    DocTags, append_attributes, attribute, attribute_value, each_test_case_mut, one_line_value, parse_attributes,
+    CODECEPTION_ATTRIBUTES_NAMESPACE, DocTags, append_attributes, attribute, attribute_value, each_test_case_mut,
+    one_line_value, parse_attributes, quoted_string, runs_codeception,
 };
 
 /// Moves `@depends` tags of test methods to attributes.
 #[derive(Default)]
 pub struct DependsAnnotationToAttribute {
     php_version: Option<Version>,
+    codeception: bool,
 }
 
 impl DependsAnnotationToAttribute {
     /// Targets the PHP version, none meaning any.
     pub fn new(php_version: Option<Version>) -> Self {
-        DependsAnnotationToAttribute { php_version }
+        DependsAnnotationToAttribute {
+            php_version,
+            codeception: false,
+        }
+    }
+
+    /// Emits the Codeception attribute whatever the project, else the project of the file decides.
+    pub fn codeception(self) -> Self {
+        DependsAnnotationToAttribute {
+            codeception: true,
+            ..self
+        }
     }
 }
 
@@ -39,6 +58,9 @@ impl Rule for DependsAnnotationToAttribute {
             return;
         }
         let arena = context.arena;
+        let codeception = OnceCell::new();
+        let codeception =
+            || *codeception.get_or_init(|| self.codeception || context.path.is_some_and(runs_codeception));
         each_test_case_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
@@ -48,7 +70,9 @@ impl Rule for DependsAnnotationToAttribute {
                 .iter()
                 .flatten()
                 .enumerate()
-                .filter_map(|(index, statement)| plan(class, statement).map(|(tags, texts)| (index, tags, texts)))
+                .filter_map(|(index, statement)| {
+                    plan(class, statement, &codeception).map(|(tags, texts)| (index, tags, texts))
+                })
                 .collect();
             let Some(statements) = class.stmts.as_mut() else {
                 return;
@@ -69,7 +93,11 @@ impl Rule for DependsAnnotationToAttribute {
 
 /// The docblock of a method with its convertible `@depends` tags picked for
 /// removal, and the attributes taking their place.
-fn plan(class: &StmtClass<'_>, statement: &Node<'_>) -> Option<(DocTags, std::vec::Vec<String>)> {
+fn plan(
+    class: &StmtClass<'_>,
+    statement: &Node<'_>,
+    codeception: &dyn Fn() -> bool,
+) -> Option<(DocTags, std::vec::Vec<String>)> {
     let Node::StmtClassMethod(method) = statement else {
         return None;
     };
@@ -78,7 +106,13 @@ fn plan(class: &StmtClass<'_>, statement: &Node<'_>) -> Option<(DocTags, std::ve
     let mut texts = std::vec::Vec::new();
     let tags: std::vec::Vec<_> = doc_tags.named("depends").into_iter().cloned().collect();
     for tag in tags {
-        let Some(text) = one_line_value(&tag).and_then(|value| depends_attribute(class, current_name, value)) else {
+        let Some(text) = one_line_value(&tag).and_then(|value| {
+            if codeception() {
+                codeception_depends_attribute(class, current_name, value)
+            } else {
+                depends_attribute(class, current_name, value)
+            }
+        }) else {
             continue;
         };
         texts.push(text);
@@ -110,6 +144,12 @@ fn depends_attribute(class: &StmtClass<'_>, current_name: &str, value: &str) -> 
         "DependsExternal",
         &[attribute_value(&class_constant), attribute_value(method_name)],
     ))
+}
+
+/// Codeception resolves a same-class method by name; other forms keep their tag.
+fn codeception_depends_attribute(class: &StmtClass<'_>, current_name: &str, value: &str) -> Option<String> {
+    is_other_method(class, current_name, value)
+        .then(|| format!("\\{CODECEPTION_ATTRIBUTES_NAMESPACE}Depends({})", quoted_string(value)))
 }
 
 /// Whether the class declares the method under the name, other than the one
@@ -342,5 +382,48 @@ final class DependsMissing extends \PHPUnit\Framework\TestCase
         for (source, expected) in cases {
             assert_rule(&DependsAnnotationToAttribute::new(None), source, expected);
         }
+    }
+
+    #[test]
+    fn codeception_test() {
+        let source = r#"<?php
+
+use craft\test\TestCase;
+
+class QueueTest extends TestCase
+{
+    public function testPush(): int
+    {
+        return 1;
+    }
+
+    /**
+     * @depends testPush
+     * @depends OtherTest::testRun
+     */
+    public function testPop(int $id): void
+    {
+    }
+}"#;
+        let expected = r#"<?php
+
+use craft\test\TestCase;
+
+class QueueTest extends TestCase
+{
+    public function testPush(): int
+    {
+        return 1;
+    }
+
+    /**
+     * @depends OtherTest::testRun
+     */
+    #[\Codeception\Attribute\Depends('testPush')]
+    public function testPop(int $id): void
+    {
+    }
+}"#;
+        assert_rule(&DependsAnnotationToAttribute::new(None).codeception(), source, expected);
     }
 }
