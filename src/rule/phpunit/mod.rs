@@ -43,6 +43,7 @@ pub mod covers_annotation_to_attribute;
 pub mod create_stub_in_coalesce_arg;
 pub mod create_stub_over_create_mock_arg;
 pub mod data_provider_annotation_to_attribute;
+pub mod data_provider_annotation_to_codeception_attribute;
 pub mod data_provider_array_items_newlined;
 pub mod declare_strict_types_tests;
 pub mod decorate_will_return_map_with_expects_mock;

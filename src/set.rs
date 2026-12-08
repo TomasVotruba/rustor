@@ -72,6 +72,7 @@ const PHPUNIT: &[&str] = &[
     "with-callback-identical-to-standalone-asserts",
     "scalar-argument-to-expected-param-type",
     "data-provider-annotation-to-attribute",
+    "data-provider-annotation-to-codeception-attribute",
     "test-with-annotation-to-attribute",
     "ticket-annotation-to-attribute",
     "depends-annotation-to-attribute",
