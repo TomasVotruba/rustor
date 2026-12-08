@@ -43,8 +43,12 @@ to stderr: changed files, per-rule counts and files that do not parse.
 Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations), `phpunit-upgrade` (migrations to
 newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other), `dead-code`, `return-type`,
 `types`, `php`, `symfony`, `symfony-upgrade`, `doctrine`, `doctrine-upgrade`, `pest-upgrade` and the opt-in `downgrade-php86` down to
-`downgrade-php72`. Repeat `--set` or `--rule` to combine them. There is no config file yet and the PHP version is not
-restricted.
+`downgrade-php72`. Repeat `--set` or `--rule` to combine them. There is no config file yet.
+
+The PHP version comes from `require.php` in the project's `composer.json`, the nearest one above the first path: its
+lowest version, e.g. `8.2` for `>=8.2` or `7.4` for `^7.4 || ^8.0`. A rule that needs a newer PHP does nothing, so
+`--set php` on a PHP 8.2 project skips `#[\Override]` on properties (8.5) or `new Foo()->bar()` (8.4). Without
+`require.php` the version is not restricted. Downgrade rules are not gated.
 
 `dead-doc` removes docblock tags the native types already say: `remove-redundant-tags` (`@param` and `@return`) and
 `remove-useless-var-tag`. For one tag at a time, `--rule remove-useless-param-tag` and `--rule
