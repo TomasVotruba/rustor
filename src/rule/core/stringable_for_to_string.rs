@@ -13,7 +13,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use crate::classsignature::Collector;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::nativetype::{self, Kind};
-use crate::rule::internal::nodeutil::{fully_qualified_name, text};
+use crate::rule::internal::nodeutil::{fully_qualified_name, identifier_name, name_text, text};
 use crate::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, leading_token, set_leading_trivia, token_comments,
 };
@@ -88,7 +88,13 @@ impl Rule for StringableForToString {
                     && let Node::StmtClassMethod(method) = method_node
                 {
                     let mut plan = Plan {
-                        casts: non_string_returns(method, &kinds),
+                        casts: non_string_returns(
+                            method,
+                            &Context {
+                                kinds: &kinds,
+                                string_methods: string_methods(class),
+                            },
+                        ),
                         method_indent: indentation(method_node),
                         ..Default::default()
                     };
@@ -149,7 +155,7 @@ fn to_string_method_mut<'t, 'a>(class: &'t mut StmtClass<'a>) -> Option<&'t mut 
 
 /// Picks every return value not known to be a string, in a body that cannot fall off its end, whether or
 /// not the method already declares `: string`, as Rector's StringableForToStringRector does.
-fn non_string_returns(method: &StmtClassMethod<'_>, kinds: &nativetype::Resolver<'_, '_>) -> HashSet<usize> {
+fn non_string_returns(method: &StmtClassMethod<'_>, context: &Context<'_, '_, '_>) -> HashSet<usize> {
     let Some(stmt @ Node::StmtStmtList(_)) = &method.stmt else {
         return HashSet::new();
     };
@@ -158,7 +164,7 @@ fn non_string_returns(method: &StmtClassMethod<'_>, kinds: &nativetype::Resolver
     }
     methodreturn::collect_returns(stmt)
         .into_iter()
-        .filter(|statement| statement.expr.as_ref().is_some_and(|expr| !is_string(expr, kinds)))
+        .filter(|statement| statement.expr.as_ref().is_some_and(|expr| !is_string(expr, context)))
         .map(return_address)
         .collect()
 }
@@ -276,21 +282,79 @@ fn cast_to_string<'a>(arena: &'a Arena, statement: &mut StmtReturn<'a>) {
 
 /// Whether a value is known to be a string: a string literal, cast, concatenation or typed variable, or a
 /// call to a native function or own method declaring a string return.
-fn is_string(expr: &Node<'_>, kinds: &nativetype::Resolver<'_, '_>) -> bool {
-    if kinds.kind(expr) == Kind::String {
+/// What tells a return value is a string: the resolved native kinds and the class's own methods declaring
+/// `: string`.
+struct Context<'k, 'r, 't> {
+    kinds: &'k nativetype::Resolver<'r, 't>,
+    string_methods: HashSet<String>,
+}
+
+/// Lowercased names of the class's methods that declare a plain `: string` return type.
+fn string_methods(class: &StmtClass<'_>) -> HashSet<String> {
+    class
+        .stmts
+        .iter()
+        .flatten()
+        .filter_map(|statement| match statement {
+            Node::StmtClassMethod(method)
+                if method
+                    .return_type
+                    .as_ref()
+                    .and_then(methodreturn::type_text)
+                    .is_some_and(|type_text| type_text.eq_ignore_ascii_case("string")) =>
+            {
+                identifier_name(method.name.as_ref()).map(str::to_ascii_lowercase)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
+    if context.kinds.kind(expr) == Kind::String {
         return true;
     }
     if nativefunction::return_type(expr) == Some("string") {
         return true;
     }
     match expr {
-        Node::ExprTernary(ternary) if ternary.if_true.is_some() => {
-            ternary.if_true.as_ref().is_some_and(|branch| is_string(branch, kinds))
-                && ternary.if_false.as_ref().is_some_and(|branch| is_string(branch, kinds))
+        Node::ExprTernary(ternary) => {
+            // `$a ?: $b` returns `$a` itself when it is truthy
+            let if_true = ternary.if_true.as_ref().or(ternary.cond.as_ref());
+            if_true.is_some_and(|branch| is_string(branch, context))
+                && ternary
+                    .if_false
+                    .as_ref()
+                    .is_some_and(|branch| is_string(branch, context))
         }
-        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(|inner| is_string(inner, kinds)),
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(|inner| is_string(inner, context)),
+        Node::ExprClassConstFetch(fetch) => {
+            identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
+        }
+        Node::ExprMethodCall(call) => {
+            let Some(method_name) = identifier_name(call.method.as_ref()) else {
+                return false;
+            };
+            method_name.eq_ignore_ascii_case("__toString")
+                || (is_this(call.var.as_ref()) && context.string_methods.contains(&method_name.to_ascii_lowercase()))
+        }
+        Node::ExprStaticCall(call) => {
+            let Some(method_name) = identifier_name(call.call.as_ref()) else {
+                return false;
+            };
+            let class_name = call.class.as_ref().map(name_text).unwrap_or_default();
+            method_name.eq_ignore_ascii_case("__toString")
+                || (["self", "static"]
+                    .iter()
+                    .any(|own| class_name.eq_ignore_ascii_case(own))
+                    && context.string_methods.contains(&method_name.to_ascii_lowercase()))
+        }
         _ => false,
     }
+}
+
+fn is_this(node: Option<&Node<'_>>) -> bool {
+    matches!(node, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some("$this"))
 }
 
 fn empty_string(arena: &Arena) -> Node<'_> {
@@ -583,6 +647,54 @@ mod tests {
         check(
             r"<?php class A { public function __toString() { return $this->a ?? $this->b; } }",
             r"<?php class A implements \Stringable { public function __toString(): string { return (string) ($this->a ?? $this->b); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_class_name_uncast() {
+        check(
+            r"<?php class A implements \Stringable { public function __toString(): string { return self::class; } }",
+            r"<?php class A implements \Stringable { public function __toString(): string { return self::class; } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_short_ternary_of_strings_uncast() {
+        check(
+            r"<?php class A implements \Stringable { public function __toString(): string { return (string)$this->handle ?: static::class; } }",
+            r"<?php class A implements \Stringable { public function __toString(): string { return (string)$this->handle ?: static::class; } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_parent_to_string_call_uncast() {
+        check(
+            r"<?php class A extends B { public function __toString(): string { return parent::__toString(); } }",
+            r"<?php class A extends B { public function __toString(): string { return parent::__toString(); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_to_an_own_string_method_uncast() {
+        check(
+            r"<?php class A implements \Stringable { public function getUiLabel(): string { return 'a'; } public function __toString(): string { return $this->getUiLabel() ?: static::class; } }",
+            r"<?php class A implements \Stringable { public function getUiLabel(): string { return 'a'; } public function __toString(): string { return $this->getUiLabel() ?: static::class; } }",
+        );
+    }
+
+    #[test]
+    fn casts_a_short_ternary_with_an_unknown_value() {
+        check(
+            r"<?php class A implements \Stringable { public function __toString(): string { return $this->name ?: static::class; } }",
+            r"<?php class A implements \Stringable { public function __toString(): string { return (string) ($this->name ?: static::class); } }",
+        );
+    }
+
+    #[test]
+    fn casts_a_call_to_an_own_nullable_string_method() {
+        check(
+            r"<?php class A implements \Stringable { public function name(): ?string { return null; } public function __toString(): string { return $this->name(); } }",
+            r"<?php class A implements \Stringable { public function name(): ?string { return null; } public function __toString(): string { return (string) $this->name(); } }",
         );
     }
 }
