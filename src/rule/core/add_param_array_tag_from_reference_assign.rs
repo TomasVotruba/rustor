@@ -47,7 +47,7 @@ impl Rule for AddParamArrayTagFromReferenceAssign {
                 }
 
                 let assigned = item_assigns(body, name);
-                let [value] = assigned.as_slice() else {
+                let Some([value]) = assigned.as_deref() else {
                     continue;
                 };
                 if let Some(item_type) = function.value_type(value) {
@@ -60,20 +60,57 @@ impl Rule for AddParamArrayTagFromReferenceAssign {
 }
 
 /// The values written into an item of the variable, `$name[] = value` or `$name[key] = value`, in the body's
-/// own scope.
-fn item_assigns<'t, 'a>(body: &'t [Node<'a>], name: &str) -> Vec<&'t Node<'a>> {
+/// own scope; `None` when an item is also written another way, e.g. `??=`, `.=`, `++` or a nested item.
+fn item_assigns<'t, 'a>(body: &'t [Node<'a>], name: &str) -> Option<Vec<&'t Node<'a>>> {
     let mut values = Vec::new();
+    let mut other_write = false;
     arraydoc::scoped_inspect(body, &mut |node| {
-        if let Node::ExprAssign(assign) = node
-            && let Some(Node::ExprArrayDimFetch(dim_fetch)) = assign.var.as_ref()
-            && arraydoc::variable_name(dim_fetch.var.as_ref()) == name
-            && let Some(expr) = assign.expr.as_ref()
-        {
-            values.push(expr);
-        }
+        let target = match node {
+            Node::ExprAssign(assign) => {
+                if let Some(Node::ExprArrayDimFetch(dim_fetch)) = assign.var.as_ref()
+                    && arraydoc::variable_name(dim_fetch.var.as_ref()) == name
+                    && let Some(expr) = assign.expr.as_ref()
+                {
+                    values.push(expr);
+                    return true;
+                }
+                assign.var.as_ref()
+            }
+            Node::ExprAssignReference(node) => node.var.as_ref(),
+            Node::ExprAssignBitwiseAnd(node) => node.var.as_ref(),
+            Node::ExprAssignBitwiseOr(node) => node.var.as_ref(),
+            Node::ExprAssignBitwiseXor(node) => node.var.as_ref(),
+            Node::ExprAssignCoalesce(node) => node.var.as_ref(),
+            Node::ExprAssignConcat(node) => node.var.as_ref(),
+            Node::ExprAssignDiv(node) => node.var.as_ref(),
+            Node::ExprAssignMinus(node) => node.var.as_ref(),
+            Node::ExprAssignMod(node) => node.var.as_ref(),
+            Node::ExprAssignMul(node) => node.var.as_ref(),
+            Node::ExprAssignPlus(node) => node.var.as_ref(),
+            Node::ExprAssignPow(node) => node.var.as_ref(),
+            Node::ExprAssignShiftLeft(node) => node.var.as_ref(),
+            Node::ExprAssignShiftRight(node) => node.var.as_ref(),
+            Node::ExprPreInc(node) => node.var.as_ref(),
+            Node::ExprPreDec(node) => node.var.as_ref(),
+            Node::ExprPostInc(node) => node.var.as_ref(),
+            Node::ExprPostDec(node) => node.var.as_ref(),
+            _ => return true,
+        };
+        other_write |= writes_item_of(target, name);
         true
     });
-    values
+    (!other_write).then_some(values)
+}
+
+/// Whether the write target is an item of the variable, at any depth: `$name[...]` or `$name[...][...]`.
+fn writes_item_of(mut target: Option<&Node<'_>>, name: &str) -> bool {
+    while let Some(Node::ExprArrayDimFetch(dim_fetch)) = target {
+        target = dim_fetch.var.as_ref();
+        if arraydoc::variable_name(target) == name {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -180,6 +217,39 @@ mod tests {
     #[test]
     fn skips_a_nested_item_write() {
         let source = method("", "private", "array &$items", "$items[][] = 'John';");
+        check(&source, &source);
+    }
+
+    #[test]
+    fn skips_a_coalesce_assign_next_to_a_write() {
+        let source = method(
+            "",
+            "private",
+            "array &$items",
+            "$items['name'] ??= 'John';\n        $items['active'] = true;",
+        );
+        check(&source, &source);
+    }
+
+    #[test]
+    fn skips_a_concat_assign_next_to_a_write() {
+        let source = method(
+            "",
+            "private",
+            "array &$items",
+            "$items['name'] = 'John';\n        $items['name'] .= 'Doe';",
+        );
+        check(&source, &source);
+    }
+
+    #[test]
+    fn skips_a_nested_item_write_next_to_a_write() {
+        let source = method(
+            "",
+            "private",
+            "array &$items",
+            "$items['user']['name'] = 'John';\n        $items['active'] = true;",
+        );
         check(&source, &source);
     }
 
