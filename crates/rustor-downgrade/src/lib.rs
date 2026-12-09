@@ -54,6 +54,7 @@ pub mod downgrade_number_format_no_fourth_arg;
 pub mod downgrade_numeric_literal_separator;
 pub mod downgrade_object_type_declaration;
 pub mod downgrade_octal_number;
+pub mod downgrade_partial_function_application;
 pub mod downgrade_php72_json_const;
 pub mod downgrade_php73_json_const;
 pub mod downgrade_php80_resource_return_to_object;

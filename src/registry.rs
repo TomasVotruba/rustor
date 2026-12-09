@@ -753,6 +753,7 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(downgrade::downgrade_numeric_literal_separator::DowngradeNumericLiteralSeparator),
         Box::new(downgrade::downgrade_object_type_declaration::DowngradeObjectTypeDeclaration),
         Box::new(downgrade::downgrade_octal_number::DowngradeOctalNumber),
+        Box::new(downgrade::downgrade_partial_function_application::DowngradePartialFunctionApplication),
         Box::new(downgrade::downgrade_php72_json_const::DowngradePhp72JsonConst),
         Box::new(downgrade::downgrade_php73_json_const::DowngradePhp73JsonConst),
         Box::new(downgrade::downgrade_php80_resource_return_to_object::DowngradePhp80ResourceReturnToObject),

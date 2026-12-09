@@ -806,7 +806,7 @@ symfony-authorization-checker-is-granted-extractor Rector\Symfony\Symfony44\Rect
 symfony-console-execute-return-int Rector\Symfony\Symfony44\Rector\ClassMethod\ConsoleExecuteReturnIntRector
 symfony-constraint-url-option Rector\Symfony\Symfony40\Rector\ConstFetch\ConstraintUrlOptionRector
 symfony-container-builder-compile-env-argument Rector\Symfony\Symfony40\Rector\MethodCall\ContainerBuilderCompileEnvArgumentRector
-symfony-container-interface-service-to-service-container Rector\Symfony\Symfony60\Rector\FuncCall\ContainerInterfaceServiceToServiceContainerRector
+container-interface-service-to-service-container Rector\Symfony\Symfony60\Rector\FuncCall\ContainerInterfaceServiceToServiceContainerRector
 symfony-convert-render-template-short-notation-to-bundle-syntax Rector\Symfony\Symfony43\Rector\MethodCall\ConvertRenderTemplateShortNotationToBundleSyntaxRector
 symfony-event-dispatcher-parent-construct Rector\Symfony\Symfony43\Rector\ClassMethod\EventDispatcherParentConstructRector
 symfony-form-is-valid Rector\Symfony\Symfony40\Rector\MethodCall\FormIsValidRector

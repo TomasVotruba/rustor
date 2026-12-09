@@ -28,13 +28,13 @@ Rustor is built and run only locally, on Linux. The release build keeps Cargo de
 cargo build --release
 
 # print the diff, change nothing
-target/release/rustor run --set phpunit --dry-run tests
+target/release/rustor run --set phpunit-code-quality --dry-run tests
 
 # list the rules that would apply and how many files each changes, most first, no diff
 target/release/rustor run --set phpunit --dry-run --table tests
 
 # rewrite the files
-target/release/rustor run --set phpunit --set phpunit-upgrade tests
+target/release/rustor run --set phpunit-code-quality --set phpunit-narrow-asserts tests
 
 # single rules
 target/release/rustor run --rule data-provider-annotation-to-attribute --dry-run tests
@@ -43,17 +43,17 @@ target/release/rustor run --rule data-provider-annotation-to-attribute --dry-run
 Directories are walked for `*.php` files, `vendor` directories are skipped. The diff goes to stdout, the summary goes
 to stderr: changed files, per-rule counts and files that do not parse.
 
-Sets mirror reco's: `phpunit` (stricter assertions, attributes over annotations), `phpunit-upgrade` (migrations to
-newer PHPUnit APIs) and `phpunit-style` (style preferences, some opposite to each other), `dead-code`, `return-type`,
-`types`, `php`, `symfony`, `symfony-upgrade`, `doctrine`, `doctrine-upgrade`, `pest-upgrade` and the opt-in `downgrade-php86` down to
-`downgrade-php72`. Repeat `--set` or `--rule` to combine them. There is no config file yet.
+Sets are exactly Rector's, with the same rules: those of rector-src (`dead-code`, `code-quality`, `type-declaration`,
+`php52` to `php86`, `php-version-based`...) and of its extensions (`phpunit-code-quality`, `symfony-code-quality`,
+`doctrine-code-quality`, `downgrade-php86` to `downgrade-php72`...), named by their config file. CI fails when they
+drift, see `scripts/compare_sets.py`. Repeat `--set` or `--rule` to combine them. There is no config file yet.
 
 The PHP version comes from `require.php` in the project's `composer.json`, the nearest one above the first path: its
 lowest version, e.g. `8.2` for `>=8.2` or `7.4` for `^7.4 || ^8.0`. A rule that needs a newer PHP does nothing, so
-`--set php` on a PHP 8.2 project skips `#[\Override]` on properties (8.5) or `new Foo()->bar()` (8.4). Without
+`--set php-version-based` on a PHP 8.2 project skips `#[\Override]` on properties (8.5) or `new Foo()->bar()` (8.4). Without
 `require.php` the version is not restricted. Downgrade rules are not gated.
 
-`dead-doc` removes docblock tags the native types already say: `remove-redundant-tags` (`@param` and `@return`) and
+`dead-code` removes docblock tags the native types already say: `remove-redundant-tags` (`@param` and `@return`) and
 `remove-useless-var-tag`. For one tag at a time, `--rule remove-useless-param-tag` and `--rule
 remove-useless-return-tag` match Rector's single rules.
 
@@ -88,8 +88,8 @@ dead code and PHP upgrades, dry run, median of 3 runs on a 24-thread AMD Ryzen A
 
 Rustor is ~11x faster than Rector and ~3.5x faster than reco. Rector runs parallel worker processes, and its memory is
 the largest one of them, not their sum. Rector runs its own `typeDeclarations`, `deadCode` and PHP 8.3 sets, which hold
-different rules than reco's, so its file count is not comparable. Rustor and reco run the same 282 rules, the
-difference in changed files is yet to be closed.
+different rules than reco's, so its file count is not comparable. Rustor and reco ran the same 282 rules, back when
+rustor had reco's sets, the difference in changed files is yet to be closed.
 
 ```bash
 # rector.php: ->withPhpSets()->withPreparedSets(deadCode: true, typeDeclarations: true)
@@ -97,7 +97,7 @@ vendor/bin/rector process --dry-run --clear-cache
 
 reco run --dry-run --set types,dead-code,php src
 
-rustor run --dry-run --set types --set dead-code --set php src
+rustor run --dry-run --set type-declaration --set dead-code --set php-version-based src
 ```
 
 Every pull request is benchmarked against its base on the same laravel commit: the job fails when the median CPU time
