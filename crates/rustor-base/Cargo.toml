@@ -1,0 +1,12 @@
+[package]
+name = "rustor-base"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# helpers for rule tests in other crates
+testing = []
+
+[dependencies]
+php_parser.workspace = true
+serde_json.workspace = true

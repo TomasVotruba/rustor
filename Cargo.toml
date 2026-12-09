@@ -3,13 +3,27 @@ name = "rustor"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["crates/*"]
+
+[workspace.dependencies]
+php_parser = { path = "../php-parser-in-rust-wt-walk-mut" }
+rustor-base = { path = "crates/rustor-base" }
+rustor-symfony = { path = "crates/rustor-symfony" }
+serde_json = "1"
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 glob = "0.3"
-php_parser = { path = "../php-parser-in-rust-wt-walk-mut" }
+php_parser.workspace = true
 rayon = "1"
-serde_json = "1"
+rustor-base.workspace = true
+rustor-symfony.workspace = true
+serde_json.workspace = true
 similar = "3"
+
+[dev-dependencies]
+rustor-base = { workspace = true, features = ["testing"] }
 
 # rebuilds after a change in one rule take ~8 s instead of ~60 s, the binary is as fast
 [profile.release]

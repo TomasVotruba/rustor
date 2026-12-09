@@ -1,0 +1,15 @@
+//! What every rule builds on: the rule trait, the class and signature analysis and the shared helpers.
+
+pub mod classresolver;
+pub mod classsignature;
+pub mod methodusage;
+pub mod rector;
+pub mod servicemap;
+
+pub mod rule {
+    //! The analysis the rules share.
+    pub mod internal;
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;

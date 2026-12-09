@@ -235,8 +235,26 @@ dependencies = [
  "glob",
  "php_parser",
  "rayon",
+ "rustor-base",
+ "rustor-symfony",
  "serde_json",
  "similar",
+]
+
+[[package]]
+name = "rustor-base"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "serde_json",
+]
+
+[[package]]
+name = "rustor-symfony"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
 ]
 
 [[package]]
