@@ -63,6 +63,10 @@ project prefers imports: its coding standard enforces them (PHP-CS-Fixer or Pint
 they write them fully qualified. A clashing short name keeps the name fully qualified. `--import-names` and
 `--no-import-names` override the detection.
 
+The skips of the project's `rector.php` apply too, as Rector reads them: `withSkip()`, `skip()` and `withSkipPath()`
+with rule classes, rules scoped to paths, and paths or `*` patterns. The config is not run, only literals, `__DIR__`,
+concatenation, `X::class`, arrays and variables holding them, a `foreach` over one included.
+
 Why the changes are safe
 ------------------------
 
