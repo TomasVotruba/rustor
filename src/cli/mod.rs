@@ -356,10 +356,16 @@ fn parse_source<'a>(arena: &'a Arena, source: &'a [u8]) -> Option<Node<'a>> {
 }
 
 fn print(node: &Node<'_>) -> Vec<u8> {
-    let mut printer = Printer::new(Vec::new());
-    match printer.print(node) {
-        Ok(()) => printer.into_inner(),
-        Err(_) => Vec::new(),
+    let mut out = Vec::new();
+    print_into(node, &mut out);
+    out
+}
+
+/// Replaces the contents of out with the printed node, empty when printing fails.
+fn print_into(node: &Node<'_>, out: &mut Vec<u8>) {
+    out.clear();
+    if Printer::new(&mut *out).print(node).is_err() {
+        out.clear();
     }
 }
 
@@ -372,7 +378,7 @@ pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNam
     if print(&root) != source {
         return Outcome::Skipped("printer does not round-trip");
     }
-    let rules = rector.process_tracked(&arena, &mut root, path, &print);
+    let rules = rector.process_tracked(&arena, &mut root, path, source, &print_into);
     if rules.is_empty() {
         return Outcome::Unchanged;
     }
