@@ -133,14 +133,10 @@ impl Trimmer<'_> {
             return plans;
         };
 
-        let method_calls = collect_method_calls(class_node);
-        for &node in &method_calls {
+        for node in collect_this_calls(class_node) {
             let Node::ExprMethodCall(call) = node else {
                 continue;
             };
-            if !call.var.as_ref().is_some_and(is_this_variable) {
-                continue;
-            }
             let Some(method_name) = nodeutil::identifier_name(call.method.as_ref()) else {
                 continue;
             };
@@ -200,7 +196,7 @@ impl Trimmer<'_> {
                 plans.entry(address(node)).or_insert(parameter_names);
             }
         }
-        for &node in &method_calls {
+        for node in collect_method_calls(class_node) {
             let Node::ExprMethodCall(call) = node else {
                 continue;
             };
@@ -502,6 +498,23 @@ fn collect_method_calls<'t, 'a>(node: &'t Node<'a>) -> Vec<&'t Node<'a>> {
             calls.push(node);
         }
         true
+    });
+    calls
+}
+
+/// The `$this->method()` calls under a node, leaving out closures and arrow
+/// functions, whose `$this` can be rebound to another object.
+fn collect_this_calls<'t, 'a>(node: &'t Node<'a>) -> Vec<&'t Node<'a>> {
+    let mut calls = Vec::new();
+    nodewalk::inspect(node, &mut |node| match node {
+        Node::ExprClosure(_) | Node::ExprArrowFunction(_) => false,
+        Node::ExprMethodCall(call) => {
+            if call.var.as_ref().is_some_and(is_this_variable) {
+                calls.push(node);
+            }
+            true
+        }
+        _ => true,
     });
     calls
 }
@@ -1347,6 +1360,60 @@ format('a', 'b');
 if (!function_exists('format')) {
     function format($value)
     {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_this_call_inside_a_closure_whose_this_may_be_rebound() {
+        check(
+            r#"<?php
+class TestsColumns
+{
+    public function assertTableColumnExists(): Closure
+    {
+        return function (string $name): static {
+            return $this;
+        };
+    }
+
+    public function assertCanRenderTableColumn(): Closure
+    {
+        return function (string $name): static {
+            $this->assertTableColumnExists($name);
+
+            return $this;
+        };
+    }
+
+    public function assertCanNotRenderTableColumn(): Closure
+    {
+        return fn (string $name) => $this->assertTableColumnExists($name);
+    }
+}"#,
+            r#"<?php
+class TestsColumns
+{
+    public function assertTableColumnExists(): Closure
+    {
+        return function (string $name): static {
+            return $this;
+        };
+    }
+
+    public function assertCanRenderTableColumn(): Closure
+    {
+        return function (string $name): static {
+            $this->assertTableColumnExists($name);
+
+            return $this;
+        };
+    }
+
+    public function assertCanNotRenderTableColumn(): Closure
+    {
+        return fn (string $name) => $this->assertTableColumnExists($name);
     }
 }"#,
         );
