@@ -83,7 +83,7 @@ impl Rule for AddDataProviderParamType {
             }
         };
         let typer = TestTyper {
-            extended: class_registry.extended_class_names(),
+            class_registry,
             nullable_allowed: allows(7, 1),
             union_allowed: allows(8, 0),
         };
@@ -115,7 +115,7 @@ impl Rule for AddDataProviderParamType {
 type Decisions = HashMap<usize, String>;
 
 struct TestTyper<'r> {
-    extended: &'r HashSet<String>,
+    class_registry: &'r Registry,
     nullable_allowed: bool,
     union_allowed: bool,
 }
@@ -139,7 +139,7 @@ impl TestTyper<'_> {
         let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
             return;
         };
-        if self.extended.contains(class_fqn) {
+        if self.class_registry.is_extended(class_fqn) {
             return;
         }
 

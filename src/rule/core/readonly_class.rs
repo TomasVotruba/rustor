@@ -68,7 +68,7 @@ impl ReadonlyClass {
         let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
             return false;
         };
-        class_registry.is_unique(class_fqn) && !class_registry.extended_class_names().contains(class_fqn)
+        class_registry.is_unique(class_fqn) && !class_registry.is_extended(class_fqn)
     }
 
     /// Whether the class extends a readonly class, which PHP only allows a

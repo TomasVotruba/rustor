@@ -3,7 +3,8 @@
 //! hold on to the AST. Port of `classresolver.Registry` of php-parser-in-go.
 //!
 //! A name declared more than once is marked ambiguous and lookups against it
-//! fail, so callers stay on the safe side.
+//! fail, so callers stay on the safe side. Class names match case-insensitively,
+//! as in PHP, while names returned keep their declared spelling.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -62,8 +63,11 @@ struct ClassData {
 /// instantiated with `new`. Collect each file, then share it read-only.
 #[derive(Debug, Default)]
 pub struct Registry {
+    /// Keyed by lowercased name.
     classes: HashMap<String, ClassData>,
+    /// Lowercased names.
     instantiated: HashSet<String>,
+    /// Lowercased names.
     anonymous_parents: HashSet<String>,
     extended_names: OnceLock<HashSet<String>>,
     children_by_parent: OnceLock<HashMap<String, Vec<String>>>,
@@ -112,7 +116,7 @@ impl Registry {
                 Node::StmtTrait(declaration) => self.collect_trait(declaration),
                 Node::ExprNew(new) => {
                     if let Some(instantiated) = new.class.as_ref().and_then(resolved_name) {
-                        self.instantiated.insert(instantiated.to_string());
+                        self.instantiated.insert(key(instantiated));
                     }
                 }
                 _ => {}
@@ -133,13 +137,13 @@ impl Registry {
             // an anonymous class has no name to key it by, only what it extends counts
             if !parent.is_empty() {
                 self.invalidate();
-                self.anonymous_parents.insert(parent);
+                self.anonymous_parents.insert(key(&parent));
             }
             return;
         };
 
         if has_self_instantiation(class_node) {
-            self.instantiated.insert(class_fqn.to_string());
+            self.instantiated.insert(key(class_fqn));
         }
 
         let stmts = node.stmts.as_deref().unwrap_or_default();
@@ -215,10 +219,11 @@ impl Registry {
 
     fn add(&mut self, fqn: &str, data: ClassData) {
         self.invalidate();
-        match self.classes.get_mut(fqn) {
+        let fqn = key(fqn);
+        match self.classes.get_mut(&fqn) {
             Some(existing) => existing.ambiguous = true,
             None => {
-                self.classes.insert(fqn.to_string(), data);
+                self.classes.insert(fqn, data);
             }
         }
     }
@@ -229,7 +234,7 @@ impl Registry {
     }
 
     fn unambiguous(&self, fqn: &str) -> Option<&ClassData> {
-        self.classes.get(fqn).filter(|data| !data.ambiguous)
+        self.classes.get(&key(fqn)).filter(|data| !data.ambiguous)
     }
 
     /// Whether any collected class or trait uses a trait the registry does not
@@ -238,7 +243,7 @@ impl Registry {
         self.classes
             .values()
             .flat_map(|data| &data.traits)
-            .any(|trait_fqn| !self.classes.contains_key(trait_fqn))
+            .any(|trait_fqn| !self.classes.contains_key(&key(trait_fqn)))
     }
 
     /// Declared parameter count of the method, looked up from the class up the
@@ -351,8 +356,14 @@ impl Registry {
         (false, true)
     }
 
-    /// Names at least one collected class extends, anonymous classes included,
-    /// so they are no leaf of the hierarchy. Memoized until the next collect.
+    /// Whether at least one collected class extends the class, an anonymous one
+    /// included, so it is no leaf of the hierarchy.
+    pub fn is_extended(&self, class_fqn: &str) -> bool {
+        self.extended_class_names().contains(&key(class_fqn))
+    }
+
+    /// Lowercased names at least one collected class extends, anonymous classes
+    /// included. Memoized until the next collect.
     pub fn extended_class_names(&self) -> &HashSet<String> {
         self.extended_names.get_or_init(|| {
             let mut extended: HashSet<String> = self
@@ -360,7 +371,7 @@ impl Registry {
                 .values()
                 // an interface extending interfaces says nothing about a class having a child
                 .filter(|data| !data.is_interface && !data.parent.is_empty())
-                .map(|data| data.parent.clone())
+                .map(|data| key(&data.parent))
                 .collect();
             extended.extend(self.anonymous_parents.iter().cloned());
             extended
@@ -403,8 +414,9 @@ impl Registry {
         self.unambiguous(class_fqn)?;
         let children = self.child_names();
 
-        let mut seen: HashSet<&str> = HashSet::from([class_fqn]);
-        let mut pending = vec![class_fqn];
+        let class_fqn = key(class_fqn);
+        let mut seen: HashSet<&str> = HashSet::from([class_fqn.as_str()]);
+        let mut pending = vec![class_fqn.as_str()];
         while let Some(current_fqn) = pending.pop() {
             if self.anonymous_parents.contains(current_fqn) {
                 return None;
@@ -423,14 +435,14 @@ impl Registry {
         Some(())
     }
 
-    /// Collected classes indexed by their parent, memoized alongside
+    /// Lowercased names of collected classes indexed by their lowercased parent, memoized alongside
     /// [`Registry::extended_class_names`].
     fn child_names(&self) -> &HashMap<String, Vec<String>> {
         self.children_by_parent.get_or_init(|| {
             let mut children: HashMap<String, Vec<String>> = HashMap::new();
             for (class_fqn, data) in &self.classes {
                 if !data.parent.is_empty() {
-                    children.entry(data.parent.clone()).or_default().push(class_fqn.clone());
+                    children.entry(key(&data.parent)).or_default().push(class_fqn.clone());
                 }
             }
             children
@@ -448,7 +460,7 @@ impl Registry {
     }
 
     fn is_subtype_of_seen<'s>(&'s self, class_fqn: &'s str, ancestor_fqn: &str, seen: &mut HashSet<&'s str>) -> bool {
-        if class_fqn == ancestor_fqn {
+        if class_fqn.eq_ignore_ascii_case(ancestor_fqn) {
             return true;
         }
         if !seen.insert(class_fqn) {
@@ -507,24 +519,30 @@ impl Registry {
     }
 
     /// Every interface the class implements, directly, through a parent class
-    /// or through interface inheritance, sorted.
+    /// or through interface inheritance, sorted. Each keeps the spelling it is
+    /// first named with.
     pub fn interfaces_of(&self, class_fqn: &str) -> Vec<String> {
-        let mut interfaces = HashSet::new();
+        let mut interfaces = HashMap::new();
         self.collect_interfaces(class_fqn, &mut interfaces, &mut HashSet::new());
-        let mut result: Vec<String> = interfaces.into_iter().map(str::to_string).collect();
+        let mut result: Vec<String> = interfaces.into_values().map(str::to_string).collect();
         result.sort();
         result
     }
 
-    fn collect_interfaces<'s>(&'s self, fqn: &'s str, interfaces: &mut HashSet<&'s str>, seen: &mut HashSet<&'s str>) {
-        if fqn.is_empty() || !seen.insert(fqn) {
+    fn collect_interfaces<'s>(
+        &'s self,
+        fqn: &'s str,
+        interfaces: &mut HashMap<String, &'s str>,
+        seen: &mut HashSet<String>,
+    ) {
+        if fqn.is_empty() || !seen.insert(key(fqn)) {
             return;
         }
         let Some(data) = self.unambiguous(fqn) else {
             return;
         };
         for interface_fqn in &data.interfaces {
-            interfaces.insert(interface_fqn);
+            interfaces.entry(key(interface_fqn)).or_insert(interface_fqn);
             // pull in the interfaces it extends
             self.collect_interfaces(interface_fqn, interfaces, seen);
         }
@@ -545,8 +563,13 @@ impl Registry {
     /// Whether the class is the target of a `new` anywhere in the collected
     /// files; `new self` and `new static` count for the enclosing class.
     pub fn is_instantiated(&self, class_fqn: &str) -> bool {
-        self.instantiated.contains(class_fqn)
+        self.instantiated.contains(&key(class_fqn))
     }
+}
+
+/// The map key of a class name: PHP matches class names case-insensitively.
+fn key(fqn: &str) -> String {
+    fqn.to_ascii_lowercase()
 }
 
 fn ancestors_of(data: &ClassData) -> Vec<&str> {
@@ -1157,7 +1180,7 @@ class Plain {}"#,
         let registry = registry(
             "<?php\ninterface ChildInterface extends ParentInterface {}\nclass Service implements ChildInterface {}",
         );
-        assert!(!registry.extended_class_names().contains("ParentInterface"));
+        assert!(!registry.is_extended("ParentInterface"));
     }
 
     #[test]
@@ -1361,10 +1384,49 @@ $parental = new Parental();"#,
         let mut first = registry("<?php\nclass Base {}\nclass Twice {}");
         let second = registry("<?php\nclass Child extends Base {}\nclass Twice {}\n$base = new Base();");
         first.merge(second);
-        assert!(first.extended_class_names().contains("Base"));
+        assert!(first.is_extended("Base"));
         assert!(first.is_unique("Child"));
         assert!(!first.is_unique("Twice"));
         assert!(first.is_instantiated("Base"));
+    }
+
+    #[test]
+    fn class_names_match_case_insensitively() {
+        let mut registry = Registry::new();
+        collect_into(
+            &mut registry,
+            r#"<?php
+namespace App;
+
+interface Listing {}
+class Base implements \Countable, LISTING
+{
+    protected $value;
+    protected function run($first) {}
+}"#,
+            false,
+        );
+        collect_into(
+            &mut registry,
+            "<?php\nnamespace App;\n\nclass Child extends base implements \\countable {}\n$child = new CHILD();\n$base = new class extends BASE {};",
+            false,
+        );
+
+        assert!(registry.is_subtype_of(r"app\child", r"APP\BASE"));
+        assert!(registry.is_subtype_of(r"App\Child", "countable"));
+        assert!(registry.is_subtype_of(r"App\Child", r"App\Listing"));
+        assert!(registry.is_unique(r"APP\CHILD"));
+        assert!(registry.is_interface(r"app\listing"));
+        assert!(registry.is_instantiated(r"App\Child"));
+        assert!(registry.is_extended(r"App\Base"));
+        assert!(!registry.is_extended(r"App\Child"));
+        assert_eq!(registry.lookup_method_parameter_count(r"app\child", "run"), Some(1));
+        assert_eq!(registry.inherits_visible_method(r"App\base", "run"), (true, true));
+        assert_eq!(registry.inherits_visible_property(r"App\base", "value"), (true, true));
+        // an anonymous class extends Base, so the hierarchy below it is unprovable
+        assert!(registry.descendant_overrides(r"app\base", "run").is_none());
+        // each interface once, spelled as first written walking up from the class
+        assert_eq!(registry.interfaces_of(r"app\child"), [r"App\LISTING", "countable"]);
     }
 
     #[test]

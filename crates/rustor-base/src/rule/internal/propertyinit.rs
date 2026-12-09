@@ -104,8 +104,7 @@ pub fn is_unextended_concrete(class: &StmtClass<'_>, class_registry: Option<&Reg
     let Some(class_registry) = class_registry else {
         return false;
     };
-    attributes_resolved_name(&class.attributes)
-        .is_some_and(|class_name| !class_registry.extended_class_names().contains(class_name))
+    attributes_resolved_name(&class.attributes).is_some_and(|class_name| !class_registry.is_extended(class_name))
 }
 
 /// Whether a modifier list holds the given keyword.

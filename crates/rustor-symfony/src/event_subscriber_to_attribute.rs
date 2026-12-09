@@ -87,7 +87,7 @@ impl Rule for EventSubscriberToAttribute {
             if is_base_class(class)
                 || class_name.is_empty()
                 || class_registry.is_instantiated(class_name)
-                || class_registry.extended_class_names().contains(class_name)
+                || class_registry.is_extended(class_name)
             {
                 return;
             }

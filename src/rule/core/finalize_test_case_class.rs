@@ -53,7 +53,6 @@ impl Rule for FinalizeTestCaseClass {
                 &local
             }
         };
-        let extended = class_registry.extended_class_names();
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -70,7 +69,7 @@ impl Rule for FinalizeTestCaseClass {
                 return true;
             }
             if !class_registry.is_unique(class_fqn)
-                || extended.contains(class_fqn)
+                || class_registry.is_extended(class_fqn)
                 || !class_registry.is_subtype_of(class_fqn, TEST_CASE_CLASS)
             {
                 return true;

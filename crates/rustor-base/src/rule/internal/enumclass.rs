@@ -41,9 +41,8 @@ pub fn convertible(class: &StmtClass<'_>, base: &str, registry: &Registry) -> bo
     if is_final {
         return true;
     }
-    attributes_resolved_name(&class.attributes).is_some_and(|class_name| {
-        registry.is_unique(class_name) && !registry.extended_class_names().contains(class_name)
-    })
+    attributes_resolved_name(&class.attributes)
+        .is_some_and(|class_name| registry.is_unique(class_name) && !registry.is_extended(class_name))
 }
 
 /// The enum standing in for the class, keeping its name, braces and leading

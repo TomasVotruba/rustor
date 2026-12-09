@@ -56,9 +56,8 @@ impl OptionalParametersAfterRequired {
         if class.name.is_none() {
             return false;
         }
-        attributes_resolved_name(&class.attributes).is_some_and(|class_name| {
-            class_registry.is_unique(class_name) && !class_registry.extended_class_names().contains(class_name)
-        })
+        attributes_resolved_name(&class.attributes)
+            .is_some_and(|class_name| class_registry.is_unique(class_name) && !class_registry.is_extended(class_name))
     }
 }
 
