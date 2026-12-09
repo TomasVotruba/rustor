@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{ExprNew, Node, StmtClassMethod, StmtReturn};
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
@@ -22,7 +23,7 @@ use crate::rule::internal::methodreturn::{
     body_write_count, collect_returns, contains_yield, file_registry, type_overridable_methods,
 };
 use crate::rule::internal::nodeutil::{identifier_name, text};
-use crate::rule::internal::nodewalk::inspect;
+use crate::rule::internal::nodewalk::{inspect, inspect_mut};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -83,6 +84,7 @@ impl Rule for AddMethodFluentReturnType {
             }
         };
         let mut changed = false;
+        let mut typed_static = HashSet::new();
         type_overridable_methods(context.arena, root, class_registry, &mut |returns, method_body| {
             if contains_yield(method_body) {
                 return None;
@@ -104,13 +106,83 @@ impl Rule for AddMethodFluentReturnType {
                     return None;
                 }
                 changed = true;
+                typed_static.insert(address);
                 return Some("static".to_string());
             }
             changed |= kind.is_some();
             kind.map(|_| "self".to_string())
         });
+        retag_own_class_returns(context, root, &typed_static);
         changed
     }
+}
+
+/// Rewrites `@return self` or `@return` naming the class itself to `static` on
+/// the methods just typed `static`, which the narrower type would contradict.
+fn retag_own_class_returns<'a>(context: &FileContext<'a>, root: &mut Node<'a>, typed_static: &HashSet<usize>) {
+    if typed_static.is_empty() {
+        return;
+    }
+    inspect_mut(root, &mut |node| {
+        let Node::StmtClass(class) = node else {
+            return true;
+        };
+        let short_name = identifier_name(class.name.as_ref()).unwrap_or_default().to_string();
+        let class_fqn = attributes_resolved_name(&class.attributes)
+            .unwrap_or_default()
+            .to_string();
+        for statement in class.stmts.iter_mut().flatten() {
+            let Node::StmtClassMethod(method) = statement else {
+                continue;
+            };
+            let typed = method
+                .stmt
+                .as_ref()
+                .is_some_and(|body| typed_static.contains(&(std::ptr::from_ref(body) as usize)));
+            if !typed {
+                continue;
+            }
+            let Some(carrier) = docblock::method_leading_token_mut(method) else {
+                continue;
+            };
+            let Some((doc_index, comment)) = docblock::doc_comment(Some(carrier)) else {
+                continue;
+            };
+            if let Some(retagged) = retag_comment(comment, &short_name, &class_fqn) {
+                docblock::update(context.arena, carrier, doc_index, &retagged);
+            }
+        }
+        true
+    });
+}
+
+/// The comment with its `@return` type swapped for `static` when it names
+/// `self` or the class, None when it does not.
+fn retag_comment(comment: &str, short_name: &str, class_fqn: &str) -> Option<String> {
+    let mut changed = false;
+    let lines: Vec<String> = comment
+        .split('\n')
+        .map(|line| {
+            let Some(return_tag) = docblock::parse_return_line(line) else {
+                return line.to_string();
+            };
+            let named = return_tag.r#type.trim_start_matches('\\');
+            let own = ["self", short_name, class_fqn]
+                .iter()
+                .any(|name| !name.is_empty() && named.eq_ignore_ascii_case(name));
+            let Some(tag_end) = line.find("@return").map(|start| start + "@return".len()) else {
+                return line.to_string();
+            };
+            let (head, tail) = line.split_at(tag_end);
+            if !own || !tail.trim_start().starts_with(return_tag.r#type.as_str()) {
+                return line.to_string();
+            }
+            changed = true;
+            let gap = tail.len() - tail.trim_start().len();
+            format!("{head}{}static{}", &tail[..gap], &tail[gap + return_tag.r#type.len()..])
+        })
+        .collect();
+    changed.then(|| lines.join("\n"))
 }
 
 /// Whether a return yields the current object or a new one of the class,
@@ -546,6 +618,57 @@ abstract class Subscriber
     protected function addRepositories(array $names): static
     {
         return $this;
+    }
+}"#
+                .to_string(),
+            ),
+            // rewrites a `@return` naming the class or self to static, which the native type would contradict
+            (
+                r#"<?php
+namespace App;
+
+class Timer
+{
+    /**
+     * Starts a timer.
+     *
+     * @return Timer the timer
+     */
+    public function start(string $name)
+    {
+        return $this;
+    }
+
+    /**
+     * @return \App\Timer
+     */
+    public static function create()
+    {
+        return new static();
+    }
+}"#
+                .to_string(),
+                r#"<?php
+namespace App;
+
+class Timer
+{
+    /**
+     * Starts a timer.
+     *
+     * @return static the timer
+     */
+    public function start(string $name): static
+    {
+        return $this;
+    }
+
+    /**
+     * @return static
+     */
+    public static function create(): static
+    {
+        return new static();
     }
 }"#
                 .to_string(),
