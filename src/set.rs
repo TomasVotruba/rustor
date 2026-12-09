@@ -775,7 +775,6 @@ const PHPUNIT_CODE_QUALITY: &[&str] = &[
     "match-assert-same-expected-type",
     "assert-equals-to-same",
     "prefer-phpunit-this-call",
-    "yield-data-provider",
     "remove-empty-test-method",
     "replace-test-annotation-with-prefixed-function",
     "test-with-to-data-provider",
