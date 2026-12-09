@@ -189,6 +189,12 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_variable_read_after_the_enclosing_loop() {
+        let source = "<?php function run($items) { $exception = null; foreach ($items as $item) { try { work($item); } catch (E $exception) {} } if ($exception !== null) { throw $exception; } }";
+        assert_case(source, source);
+    }
+
+    #[test]
     fn keeps_a_variable_when_the_scope_uses_compact() {
         let source = "<?php function run() { try { work(); } catch (E $exception) { log(compact('exception')); } }";
         assert_case(source, source);
