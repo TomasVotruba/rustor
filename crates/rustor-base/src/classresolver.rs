@@ -339,6 +339,21 @@ impl Registry {
             .is_some_and(|data| self.inherits_visible_method(&data.parent, method_name).0)
     }
 
+    /// The nearest collected ancestor's declaration of the method, walking up from `start_fqn` - the parent of the
+    /// class in question. None when no collected parent declares it or a class in the chain is unknown or ambiguous.
+    pub fn inherited_override(&self, start_fqn: &str, method_name: &str) -> Option<&Override> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut current = start_fqn.to_string();
+        while !current.is_empty() && seen.insert(key(&current)) {
+            let data = self.unambiguous(&current)?;
+            if let Some(method) = data.overrides.get(method_name) {
+                return Some(method);
+            }
+            current.clone_from(&data.parent);
+        }
+        None
+    }
+
     /// [`Registry::inherits_visible_method`] for a property (without $).
     pub fn inherits_visible_property(&self, start_fqn: &str, property_name: &str) -> (bool, bool) {
         self.inherits_visible(start_fqn, |data| data.property_visibility.get(property_name).copied())
