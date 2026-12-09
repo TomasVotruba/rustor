@@ -4,7 +4,7 @@
 pub mod core;
 pub mod doctrine;
 pub mod downgrade;
-pub mod internal;
+pub use rustor_base::rule::internal;
 pub mod pest;
 pub mod phpunit;
-pub mod symfony;
+pub use rustor_symfony as symfony;
