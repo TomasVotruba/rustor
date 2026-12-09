@@ -13,6 +13,7 @@ use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::snippet;
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
 /// Readable in any scope without being captured.
@@ -56,41 +57,76 @@ impl Rule for ClosureToArrowFunction {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        if self
-            .php_version
-            .is_some_and(|version| version.less(&Version::new(7, 4)))
-        {
-            return false;
-        }
-        // an arrow function is not a constant expression, so a closure there has to stay a closure
-        let constant_closures = constant_expression_closures(root);
-        let arena = context.arena;
-        // the walk reaches an outer closure before its inner one, so repeat it until nothing changes
-        let mut any_changed = false;
-        let mut changed = true;
-        while changed {
-            changed = false;
-            let assigned = assigned_closures(root);
-            nodewalk::replace(root, &mut |node| {
-                let Node::ExprClosure(closure) = node else {
-                    return None;
-                };
-                let closure_address = address(closure);
-                if constant_closures.contains(&closure_address) {
-                    return None;
-                }
-                let arrow_function = as_arrow_function(arena, closure)?;
-                changed = true;
-                // like Rector, an arrow function assigned to a variable reads as one value in parentheses
-                if assigned.contains(&closure_address) {
-                    return Some(precedence::wrap(arena, arrow_function));
-                }
-                Some(arrow_function)
-            });
-            any_changed |= changed;
-        }
-        any_changed
+        convert(self.php_version, root, context, None)
     }
+}
+
+/// Replaces single-return closures with arrow functions; with a max length, only those whose arrow
+/// function fits on one line of at most that many characters.
+pub(crate) fn convert<'a>(
+    php_version: Option<Version>,
+    root: &mut Node<'a>,
+    context: &FileContext<'a>,
+    max_length: Option<usize>,
+) -> bool {
+    if php_version.is_some_and(|version| version.less(&Version::new(7, 4))) {
+        return false;
+    }
+    // an arrow function is not a constant expression, so a closure there has to stay a closure
+    let constant_closures = constant_expression_closures(root);
+    let arena = context.arena;
+    // the walk reaches an outer closure before its inner one, so repeat it until nothing changes
+    let mut any_changed = false;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let assigned = assigned_closures(root);
+        nodewalk::replace(root, &mut |node| {
+            let Node::ExprClosure(closure) = node else {
+                return None;
+            };
+            let closure_address = address(closure);
+            if constant_closures.contains(&closure_address) {
+                return None;
+            }
+            if let Some(max_length) = max_length
+                && !fits_on_one_line(closure, max_length)
+            {
+                return None;
+            }
+            let arrow_function = as_arrow_function(arena, closure)?;
+            changed = true;
+            // like Rector, an arrow function assigned to a variable reads as one value in parentheses
+            if assigned.contains(&closure_address) {
+                return Some(precedence::wrap(arena, arrow_function));
+            }
+            Some(arrow_function)
+        });
+        any_changed |= changed;
+    }
+    any_changed
+}
+
+/// Whether the arrow function the closure collapses to, `fn (...) => expr`, is one line of at most max_length
+/// characters.
+fn fits_on_one_line(closure: &ExprClosure<'_>, max_length: usize) -> bool {
+    let Some([Node::StmtReturn(return_stmt)]) = closure.stmts.as_deref() else {
+        return false;
+    };
+    let Some(returned) = return_stmt.expr.as_ref() else {
+        return false;
+    };
+    let params: std::vec::Vec<String> = closure.params.iter().flatten().map(snippet::print).collect();
+    let static_marker = if closure.static_tkn.is_some() { "static " } else { "" };
+    let by_reference = if closure.ampersand_tkn.is_some() { "&" } else { "" };
+    let mut arrow_function = format!("{static_marker}fn{by_reference} ({})", params.join(", "));
+    if let Some(return_type) = closure.return_type.as_ref() {
+        arrow_function.push_str(": ");
+        arrow_function.push_str(&snippet::print(return_type));
+    }
+    arrow_function.push_str(" => ");
+    arrow_function.push_str(&snippet::print(returned));
+    !arrow_function.contains('\n') && arrow_function.chars().count() <= max_length
 }
 
 fn address(closure: &ExprClosure<'_>) -> usize {

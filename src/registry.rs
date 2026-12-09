@@ -1254,6 +1254,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ),
         ),
         Box::new(closure_to_arrow_function::ClosureToArrowFunction::new(data.php_version)),
+        Box::new(extra_short_closure_to_arrow_function::ExtraShortClosureToArrowFunction::new(data.php_version)),
         Box::new(
             closure_to_first_class_callable::ClosureToFirstClassCallable::with_registry(
                 data.php_version,

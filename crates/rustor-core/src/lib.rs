@@ -168,6 +168,7 @@ pub mod explicit_attribute_named_args;
 pub mod explicit_nullable_object_instance;
 pub mod explicit_nullable_param_type;
 pub mod explicit_return_null;
+pub mod extra_short_closure_to_arrow_function;
 pub mod filesystem_iterator_skip_dots;
 pub mod filter_var_to_add_slashes;
 pub mod final_private_to_private;
