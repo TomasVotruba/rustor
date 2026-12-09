@@ -1,0 +1,1484 @@
+//! Types the value parameter of a closure or arrow function passed to
+//! array_map(), array_filter(), array_walk(), usort(), array_reduce(),
+//! array_any() or array_all() from the array's item type. The array is a
+//! literal whose items share one type, a local assigned such a literal once, a
+//! variable typed by a `@param` or `@var` docblock, or array_keys() or
+//! array_values() of one. The carry of an array_reduce() closure is typed as the
+//! union of the initial literal's type and the closure's return type. Requires
+//! PHP 7.0+, and 8.0+ for a union.
+//!
+//! [`AddArrayCallbackClosureParamType::narrow_nullable`] narrows a nullable
+//! `?T $item` of an array_any(), array_all(), array_find() or array_find_key()
+//! callback to `T` when the items are all `T`; requires PHP 8.4+.
+//! [`AddArrayCallbackClosureParamType::dim_fetch`] types a callback parameter
+//! `array` when the callback reads an offset of it, unless the items are known
+//! to be something other than arrays.
+
+use std::collections::{HashMap, HashSet};
+
+use php_parser::ast::{Arena, ExprArray, ExprFunctionCall, ExprVariable, Node, Parameter, StmtExpression};
+use php_parser::token::Token;
+use php_parser::version::Version;
+
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::arraydoc::{self, Kind};
+use rustor_base::rule::internal::docblock;
+use rustor_base::rule::internal::docclass::{self, Imports};
+use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::methodparam;
+use rustor_base::rule::internal::methodreturn::{
+    body_write_count, collect_returns, expression_type, is_written, merge_types, type_text,
+};
+use rustor_base::rule::internal::nativefunction::method_array_item_type;
+use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
+use rustor_base::rule::internal::variablescope::has_hidden_access;
+
+/// Which change the rule makes to an item parameter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Fill,
+    NarrowNullable,
+    DimFetch,
+}
+
+/// Locates the array and the callback of a native function, and which callback
+/// parameter receives each item; parameter_names are the native names named
+/// arguments bind to.
+struct CallbackFunction {
+    array_index: usize,
+    callback_index: usize,
+    value_parameter: usize,
+    argument_counts: &'static [usize],
+    parameter_names: &'static [&'static str],
+    /// Every callback parameter receiving an item, when more than the value
+    /// parameter does, as both usort() operands do.
+    item_parameters: &'static [usize],
+}
+
+const fn function(
+    array_index: usize,
+    callback_index: usize,
+    value_parameter: usize,
+    argument_counts: &'static [usize],
+    parameter_names: &'static [&'static str],
+) -> CallbackFunction {
+    CallbackFunction {
+        array_index,
+        callback_index,
+        value_parameter,
+        argument_counts,
+        parameter_names,
+        item_parameters: &[],
+    }
+}
+
+const MAP: CallbackFunction = function(1, 0, 0, &[2], &["callback", "array"]);
+const FILTER: CallbackFunction = function(0, 1, 0, &[2], &["array", "callback", "mode"]);
+const REDUCE: CallbackFunction = function(0, 1, 1, &[2, 3], &["array", "callback", "initial"]);
+const PREDICATE: CallbackFunction = function(0, 1, 0, &[2], &["array", "callback"]);
+const WALK: CallbackFunction = function(0, 1, 0, &[2], &["array", "callback", "arg"]);
+const USORT_BOTH: CallbackFunction = CallbackFunction {
+    item_parameters: &[0, 1],
+    ..function(0, 1, 0, &[2], &["array", "callback"])
+};
+
+fn callback_function(mode: Mode, name: &str) -> Option<&'static CallbackFunction> {
+    Some(match (mode, name) {
+        (Mode::Fill | Mode::DimFetch, "array_map") => &MAP,
+        (Mode::Fill | Mode::DimFetch, "array_filter") => &FILTER,
+        (Mode::Fill | Mode::DimFetch, "array_walk") => &WALK,
+        (Mode::Fill, "array_reduce") => &REDUCE,
+        (Mode::Fill | Mode::NarrowNullable, "array_any" | "array_all") => &PREDICATE,
+        (Mode::NarrowNullable, "array_find" | "array_find_key") => &PREDICATE,
+        (Mode::Fill, "usort") => &PREDICATE,
+        (Mode::DimFetch, "usort") => &USORT_BOTH,
+        _ => return None,
+    })
+}
+
+/// Functions that leave the items of an array variable passed to them as they are.
+const READING_FUNCTIONS: &[&str] = &[
+    "array_map",
+    "array_filter",
+    "array_reduce",
+    "array_any",
+    "array_all",
+    "array_find",
+    "array_find_key",
+    "usort",
+    "count",
+    "sizeof",
+    "in_array",
+    "implode",
+    "array_keys",
+    "array_values",
+    "array_merge",
+    "array_sum",
+    "array_unique",
+    "is_array",
+    "json_encode",
+];
+
+/// Native functions returning a list of strings.
+const STRING_LIST_FUNCTIONS: &[&str] = &["explode", "str_split", "mb_str_split", "preg_split"];
+
+/// Types array callback parameters from the array's items.
+pub struct AddArrayCallbackClosureParamType {
+    php_version: Option<Version>,
+    mode: Mode,
+}
+
+impl AddArrayCallbackClosureParamType {
+    pub fn new(php_version: Option<Version>) -> Self {
+        AddArrayCallbackClosureParamType {
+            php_version,
+            mode: Mode::Fill,
+        }
+    }
+
+    /// Narrows a nullable callback parameter to the item type.
+    pub fn narrow_nullable(php_version: Option<Version>) -> Self {
+        AddArrayCallbackClosureParamType {
+            php_version,
+            mode: Mode::NarrowNullable,
+        }
+    }
+
+    /// Types an offset-read callback parameter `array`.
+    pub fn dim_fetch(php_version: Option<Version>) -> Self {
+        AddArrayCallbackClosureParamType {
+            php_version,
+            mode: Mode::DimFetch,
+        }
+    }
+}
+
+impl Rule for AddArrayCallbackClosureParamType {
+    fn name(&self) -> &'static str {
+        match self.mode {
+            Mode::Fill => "add-array-callback-closure-param-type",
+            Mode::NarrowNullable => "narrow-array-callback-nullable-param-type",
+            Mode::DimFetch => "add-array-callback-dim-fetch-param-type",
+        }
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let minimum = match self.mode {
+            Mode::NarrowNullable => Version::new(8, 4),
+            _ => Version::new(7, 0),
+        };
+        if self.php_version.is_some_and(|version| version.less(&minimum)) {
+            return false;
+        }
+        // a callback typed here may be the function-like whose parameter types a
+        // nested call reads, so repeat until nothing changes, as typing in walk
+        // order does
+        let mut changed = false;
+        loop {
+            let typer = ClosureTyper {
+                declared_functions: declared_functions(root),
+                mode: self.mode,
+                php_version: self.php_version,
+                imports: docclass::collect(root),
+            };
+            let mut decisions = Decisions::new();
+            typer.walk_scope(std::slice::from_ref(root), true, None, false, &mut decisions);
+            if decisions.is_empty() {
+                return changed;
+            }
+            changed = true;
+            apply_changes(context.arena, root, &decisions);
+        }
+    }
+}
+
+/// What happens to a parameter.
+enum Change {
+    Type(String),
+    DropNullable,
+}
+
+/// Parameter address -> its change.
+type Decisions = HashMap<usize, Change>;
+
+fn address(parameter: &Parameter<'_>) -> usize {
+    std::ptr::from_ref(parameter) as usize
+}
+
+/// How much is known about the items of an array.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resolution {
+    /// The array's type is not read at all.
+    Unknown,
+    /// The array has a type, but not one modelled here.
+    Opaque,
+    /// An array of anything.
+    Mixed,
+    /// An array whose items have the type text given.
+    Typed,
+}
+
+type Items = (String, Resolution);
+
+fn unresolved(resolution: Resolution) -> Items {
+    (String::new(), resolution)
+}
+
+/// The function-like whose body a call sits in.
+struct Scope<'t, 'a> {
+    body: &'t [Node<'a>],
+    function_like: Option<&'t Node<'a>>,
+    parameter_names: HashSet<&'t str>,
+    resolves_variables: bool,
+}
+
+struct ClosureTyper {
+    /// The functions the file declares itself, which may shadow a native one.
+    declared_functions: HashSet<String>,
+    mode: Mode,
+    php_version: Option<Version>,
+    imports: Imports,
+}
+
+impl ClosureTyper {
+    /// Types the callbacks of every call in one variable scope, handing each
+    /// nested function-like to its own walk. A lone body node is not itself
+    /// matched, only what it holds. A variable array resolves only in a
+    /// function, method or closure body.
+    fn walk_scope<'t, 'a>(
+        &self,
+        body: &'t [Node<'a>],
+        skip_top: bool,
+        function_like: Option<&'t Node<'a>>,
+        resolves_variables: bool,
+        decisions: &mut Decisions,
+    ) {
+        let parameter_names = match function_like {
+            Some(Node::StmtFunction(function)) => scope_names(function.params.as_deref(), None),
+            Some(Node::StmtClassMethod(method)) => scope_names(method.params.as_deref(), None),
+            Some(Node::ExprClosure(closure)) => scope_names(closure.params.as_deref(), closure.uses.as_deref()),
+            _ => HashSet::new(),
+        };
+        let current = Scope {
+            body,
+            function_like,
+            parameter_names,
+            resolves_variables,
+        };
+        for top in body {
+            inspect(top, &mut |node| {
+                if skip_top && std::ptr::eq(node, top) {
+                    return true;
+                }
+                match node {
+                    Node::StmtFunction(function) => {
+                        let statements = function.stmts.as_deref().unwrap_or_default();
+                        self.walk_scope(statements, false, Some(node), true, decisions);
+                        false
+                    }
+                    Node::StmtClassMethod(method) => {
+                        match &method.stmt {
+                            Some(Node::StmtStmtList(list)) => {
+                                let statements = list.stmts.as_deref().unwrap_or_default();
+                                self.walk_scope(statements, false, Some(node), true, decisions);
+                            }
+                            Some(other) => {
+                                self.walk_scope(std::slice::from_ref(other), true, Some(node), true, decisions);
+                            }
+                            None => {}
+                        }
+                        false
+                    }
+                    Node::ExprClosure(closure) => {
+                        let statements = closure.stmts.as_deref().unwrap_or_default();
+                        self.walk_scope(statements, false, Some(node), true, decisions);
+                        false
+                    }
+                    Node::ExprArrowFunction(arrow) => {
+                        if let Some(expr) = &arrow.expr {
+                            self.walk_scope(std::slice::from_ref(expr), true, None, false, decisions);
+                        }
+                        false
+                    }
+                    Node::ExprFunctionCall(call) => {
+                        self.type_callback(call, &current, decisions);
+                        true
+                    }
+                    _ => true,
+                }
+            });
+        }
+    }
+
+    fn type_callback<'t, 'a>(
+        &self,
+        call: &'t ExprFunctionCall<'a>,
+        current: &Scope<'t, 'a>,
+        decisions: &mut Decisions,
+    ) {
+        let Some(part) = single_name_part(call.function.as_ref()) else {
+            return;
+        };
+        let function_name = text(part.value).to_lowercase();
+        let Some(definition) = callback_function(self.mode, &function_name) else {
+            return;
+        };
+        if self.declared_functions.contains(&function_name) {
+            return;
+        }
+        let arguments = call.args.as_deref().unwrap_or_default();
+        if self.mode == Mode::Fill && function_name == "array_map" && arguments.len() > 2 {
+            self.type_multi_array_map(arguments, current, decisions);
+            return;
+        }
+        let Some(arguments) = arguments_by_parameter(arguments, definition) else {
+            return;
+        };
+
+        let callback = arguments[definition.callback_index];
+        let Some(parameters) = callback_parameters(callback) else {
+            return;
+        };
+        if self.mode == Mode::Fill && function_name == "array_reduce" && arguments.len() > 2 {
+            self.type_carry(callback, parameters, arguments[2], decisions);
+        }
+        // Rector types the callback of array_filter(), usort() or array_walk()
+        // only when it takes one parameter
+        if self.mode == Mode::Fill
+            && matches!(function_name.as_str(), "array_filter" | "usort" | "array_walk")
+            && parameters.len() != 1
+        {
+            return;
+        }
+        let value_parameter = [definition.value_parameter];
+        let item_parameters = if definition.item_parameters.is_empty() {
+            &value_parameter[..]
+        } else {
+            definition.item_parameters
+        };
+        let eligible: Vec<&Parameter<'_>> = item_parameters
+            .iter()
+            .filter_map(|index| match parameters.get(*index) {
+                Some(Node::Parameter(parameter)) if self.is_eligible(parameter, callback) => Some(&**parameter),
+                _ => None,
+            })
+            .collect();
+        if eligible.is_empty() {
+            return;
+        }
+
+        let (type_name, state) = self.resolve_items(arguments[definition.array_index], current);
+        for parameter in eligible {
+            match self.mode {
+                Mode::NarrowNullable => {
+                    if state == Resolution::Typed && narrows(parameter, &type_name) {
+                        decisions.insert(address(parameter), Change::DropNullable);
+                    }
+                }
+                // Rector trusts the offset read unless the items are known to be
+                // something other than arrays
+                Mode::DimFetch => {
+                    if matches!(state, Resolution::Unknown | Resolution::Mixed)
+                        || (state == Resolution::Typed && type_name == "array")
+                    {
+                        decisions.insert(address(parameter), Change::Type("array".to_string()));
+                    }
+                }
+                Mode::Fill => {
+                    if state == Resolution::Typed {
+                        decisions.insert(address(parameter), Change::Type(type_name.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Types each parameter of an array_map() closure over several arrays from
+    /// the array passed at its position.
+    fn type_multi_array_map<'t, 'a>(
+        &self,
+        arguments: &'t [Node<'a>],
+        current: &Scope<'t, 'a>,
+        decisions: &mut Decisions,
+    ) {
+        let mut expressions = Vec::new();
+        for argument in arguments {
+            let Node::Argument(argument) = argument else {
+                return;
+            };
+            if argument.name.is_some() || argument.variadic_tkn.is_some() {
+                return;
+            }
+            let Some(expr) = &argument.expr else {
+                return;
+            };
+            expressions.push(expr);
+        }
+        let Some(Node::ExprClosure(closure)) = expressions.first() else {
+            return;
+        };
+        let parameters = closure.params.as_deref().unwrap_or_default();
+        for (position, array_expr) in expressions[1..].iter().enumerate() {
+            let Some(parameter) = parameters.get(position) else {
+                break;
+            };
+            let Node::Parameter(parameter) = parameter else {
+                continue;
+            };
+            if !methodparam::is_typeable(parameter) {
+                continue;
+            }
+            let (type_name, state) = self.resolve_items(array_expr, current);
+            if state == Resolution::Typed {
+                decisions.insert(address(parameter), Change::Type(type_name));
+            }
+        }
+    }
+
+    /// Types the carry as the union of the initial literal's type and the
+    /// builtin return type the callback declares or returns.
+    fn type_carry(&self, callback: &Node<'_>, parameters: &[Node<'_>], initial: &Node<'_>, decisions: &mut Decisions) {
+        let Some(Node::Parameter(carry)) = parameters.first() else {
+            return;
+        };
+        if !methodparam::is_typeable(carry) {
+            return;
+        }
+        let initial_type = match initial {
+            Node::ScalarLnumber(_) => "int",
+            Node::ScalarDnumber(_) => "float",
+            Node::ScalarString(_) => "string",
+            Node::ExprArray(_) => "array",
+            Node::ExprConstFetch(fetch) if is_boolean_constant(fetch) => "bool",
+            _ => return,
+        };
+        let return_type = match callback {
+            Node::ExprClosure(closure) => closure.return_type.as_ref(),
+            Node::ExprArrowFunction(arrow) => arrow.return_type.as_ref(),
+            _ => None,
+        };
+        let return_name = match return_type {
+            None => inferred_return_type(callback),
+            Some(return_type) => type_text(return_type),
+        };
+        let Some(return_name) = return_name else {
+            return;
+        };
+        let builtin = return_name
+            .strip_prefix('?')
+            .unwrap_or(&return_name)
+            .split('|')
+            .all(|member| {
+                matches!(
+                    member.to_lowercase().as_str(),
+                    "int" | "float" | "string" | "bool" | "array" | "false" | "null"
+                )
+            });
+        if !builtin {
+            return;
+        }
+        if let Some(type_name) = merge_types(&[initial_type.to_string(), return_name], self.php_version.as_ref()) {
+            decisions.insert(address(carry), Change::Type(type_name));
+        }
+    }
+
+    /// Whether the rule's mode may change the item parameter.
+    fn is_eligible(&self, parameter: &Parameter<'_>, callback: &Node<'_>) -> bool {
+        match self.mode {
+            Mode::NarrowNullable => {
+                matches!(parameter.r#type, Some(Node::Nullable(_)))
+                    && parameter.default_value.is_none()
+                    && parameter.ampersand_tkn.is_none()
+                    && parameter.variadic_tkn.is_none()
+            }
+            Mode::DimFetch => {
+                methodparam::is_typeable(parameter)
+                    && parameter_name(parameter)
+                        .is_some_and(|name| reads_offset_unguarded(callback_body(callback), name))
+            }
+            Mode::Fill => methodparam::is_typeable(parameter),
+        }
+    }
+
+    /// The item type of an array expression: a literal, a local assigned one
+    /// literal, a variable typed by a docblock, array_keys() or array_values()
+    /// of such a variable, or a native call returning a list of strings.
+    fn resolve_items<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a>) -> Items {
+        match array_expr {
+            Node::ExprArray(array) => match item_type(array) {
+                Some(type_name) => (type_name.to_string(), Resolution::Typed),
+                None => unresolved(Resolution::Opaque),
+            },
+            Node::ExprVariable(variable) => {
+                if !current.resolves_variables {
+                    return unresolved(Resolution::Unknown);
+                }
+                if let Some(literal) = self.only_array_literal(current.body, variable, &current.parameter_names) {
+                    return match item_type(literal) {
+                        Some(type_name) => (type_name.to_string(), Resolution::Typed),
+                        None => unresolved(Resolution::Opaque),
+                    };
+                }
+                match self.documented_array(variable, current) {
+                    Ok(array_type) => self.item_text(array_type.as_array().item.as_deref()),
+                    Err(state) => unresolved(state),
+                }
+            }
+            Node::ExprFunctionCall(call) => self.resolve_call_items(call, current),
+            Node::ExprTernary(ternary) => {
+                // `$items ?: []` keeps the truthy value, else an empty array
+                if ternary.if_true.is_some() || !is_empty_array_literal(ternary.if_false.as_ref()) {
+                    return unresolved(Resolution::Unknown);
+                }
+                match ternary
+                    .cond
+                    .as_ref()
+                    .and_then(|cond| self.failable_array_item_class(cond, current))
+                {
+                    Some(item_class) => (format!("\\{item_class}"), Resolution::Typed),
+                    None => unresolved(Resolution::Unknown),
+                }
+            }
+            _ => unresolved(Resolution::Unknown),
+        }
+    }
+
+    fn resolve_call_items<'t, 'a>(&self, call: &'t ExprFunctionCall<'a>, current: &Scope<'t, 'a>) -> Items {
+        let Some(part) = single_name_part(call.function.as_ref()) else {
+            return unresolved(Resolution::Unknown);
+        };
+        let name = text(part.value).to_lowercase();
+        if self.declared_functions.contains(&name) {
+            return unresolved(Resolution::Unknown);
+        }
+        if STRING_LIST_FUNCTIONS.contains(&name.as_str()) {
+            return ("string".to_string(), Resolution::Typed);
+        }
+        let arguments = call.args.as_deref().unwrap_or_default();
+        if (name != "array_keys" && name != "array_values") || arguments.len() != 1 || !current.resolves_variables {
+            return unresolved(Resolution::Unknown);
+        }
+        let Node::Argument(argument) = &arguments[0] else {
+            return unresolved(Resolution::Unknown);
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return unresolved(Resolution::Unknown);
+        }
+        let Some(Node::ExprVariable(variable)) = &argument.expr else {
+            return unresolved(Resolution::Unknown);
+        };
+        let array_type = match self.documented_array(variable, current) {
+            Ok(array_type) => array_type.as_array(),
+            Err(state) => return unresolved(state),
+        };
+        if name == "array_keys" {
+            return match array_type.key.as_deref() {
+                None => ("int|string".to_string(), Resolution::Typed),
+                Some(key) => self.item_text(Some(key)),
+            };
+        }
+        self.item_text(array_type.item.as_deref())
+    }
+
+    /// The item class of a native method returning an array or false/null on
+    /// failure - `$xml->xpath()` on a typed parameter - called directly or
+    /// assigned to a local once.
+    fn failable_array_item_class<'t, 'a>(&self, expr: &'t Node<'a>, current: &Scope<'t, 'a>) -> Option<&'static str> {
+        let mut expr = expr;
+        if let Node::ExprVariable(variable) = expr {
+            let name = identifier_name(variable.name.as_ref())?;
+            if !current.resolves_variables
+                || current.parameter_names.contains(name)
+                || count_writes_in(current.body, name) != 1
+            {
+                return None;
+            }
+            let Some(Node::StmtExpression(statement)) = assignment_statement(current.body, name) else {
+                return None;
+            };
+            let Some(Node::ExprAssign(assign)) = &statement.expr else {
+                return None;
+            };
+            expr = assign.expr.as_ref()?;
+        }
+        let Node::ExprMethodCall(call) = expr else {
+            return None;
+        };
+        let method_name = identifier_name(call.method.as_ref())?;
+        let Some(Node::ExprVariable(object)) = &call.var else {
+            return None;
+        };
+        let object_name = identifier_name(object.name.as_ref())?;
+        if !current.parameter_names.contains(object_name)
+            || current.body.iter().any(|statement| is_written(statement, object_name))
+        {
+            return None;
+        }
+        let parameter = parameter_named(current.function_like?, object_name)?;
+        let type_node = parameter.r#type.as_ref()?;
+        let mut class_name = name_text(type_node);
+        if matches!(type_node, Node::NameFullyQualified(_)) {
+            class_name = format!("\\{class_name}");
+        }
+        let resolved = self.imports.resolve(&class_name)?;
+        method_array_item_type(&resolved, method_name)
+    }
+
+    /// The array type a docblock gives a variable: the `@param` tag of the
+    /// enclosing function-like for a parameter it never writes, or the `@var`
+    /// tag above the variable's one assignment. Err tells how much is known.
+    fn documented_array(
+        &self,
+        variable: &ExprVariable<'_>,
+        current: &Scope<'_, '_>,
+    ) -> Result<arraydoc::Type, Resolution> {
+        let name = identifier_name(variable.name.as_ref()).ok_or(Resolution::Unknown)?;
+        let function_like = current.function_like.ok_or(Resolution::Unknown)?;
+
+        let mut templates = HashSet::new();
+        let found = if current.parameter_names.contains(name) {
+            if current.body.iter().any(|statement| is_written(statement, name)) {
+                return Err(Resolution::Unknown);
+            }
+            let parameter = parameter_named(function_like, name).ok_or(Resolution::Unknown)?;
+            if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+                return Err(Resolution::Unknown);
+            }
+            if let Some(type_node) = &parameter.r#type {
+                let is_array =
+                    matches!(type_node, Node::Identifier(native) if text(native.value).eq_ignore_ascii_case("array"));
+                if !is_array {
+                    return Err(Resolution::Unknown);
+                }
+            }
+            doc_tag(leading_token(function_like), "@param", name, &mut templates)
+        } else {
+            if count_writes_in(current.body, name) != 1 {
+                return Err(Resolution::Unknown);
+            }
+            let statement = assignment_statement(current.body, name).ok_or(Resolution::Unknown)?;
+            doc_tag(leading_token(statement), "@var", name, &mut templates)
+        };
+        let type_text = found.ok_or(Resolution::Unknown)?;
+
+        let array_type = arraydoc::parse_doc(&type_text, Some(&self.imports)).ok_or(Resolution::Opaque)?;
+        if !matches!(array_type.kind, Kind::Array | Kind::List) || uses_template(Some(&array_type), &templates) {
+            return Err(Resolution::Opaque);
+        }
+        Ok(array_type)
+    }
+
+    /// Renders an item type as a parameter type, Mixed for an item of any type
+    /// and Opaque for one no parameter type spells.
+    fn item_text(&self, item: Option<&arraydoc::Type>) -> Items {
+        let Some(item) = item.filter(|item| item.kind != Kind::Mixed) else {
+            return unresolved(Resolution::Mixed);
+        };
+        let members = if item.kind == Kind::Union {
+            item.members.as_slice()
+        } else {
+            std::slice::from_ref(item)
+        };
+        let mut texts = Vec::new();
+        let mut nullable = false;
+        for member in members {
+            match member.kind {
+                Kind::Scalar => match member.name.as_str() {
+                    "null" => nullable = true,
+                    "string" | "int" | "float" | "bool" => texts.push(member.name.clone()),
+                    _ => return unresolved(Resolution::Opaque),
+                },
+                Kind::Object => texts.push(format!("\\{}", member.name)),
+                Kind::Array | Kind::List => texts.push("array".to_string()),
+                Kind::Mixed => return unresolved(Resolution::Mixed),
+                _ => return unresolved(Resolution::Opaque),
+            }
+        }
+        match texts.len() {
+            0 => return unresolved(Resolution::Opaque),
+            1 if nullable => return (format!("?{}", texts[0]), Resolution::Typed),
+            1 => return (texts.remove(0), Resolution::Typed),
+            _ => {}
+        }
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 0)))
+        {
+            return unresolved(Resolution::Opaque);
+        }
+        if nullable {
+            texts.push("null".to_string());
+        }
+        (texts.join("|"), Resolution::Typed)
+    }
+
+    /// The array literal a local variable is assigned, when that is its only
+    /// write in the scope and every other mention only reads it by value.
+    fn only_array_literal<'t, 'a>(
+        &self,
+        scope_body: &'t [Node<'a>],
+        variable: &ExprVariable<'_>,
+        parameter_names: &HashSet<&str>,
+    ) -> Option<&'t ExprArray<'a>> {
+        let name = identifier_name(variable.name.as_ref())?;
+        if parameter_names.contains(name) || name == "$this" || scope_body.iter().any(has_hidden_access) {
+            return None;
+        }
+
+        let mut literal = None;
+        let mut assignments = 0;
+        let mut safe = HashSet::new();
+        let mut mentions = Vec::new();
+        let named_address = |expr: Option<&Node<'_>>| match expr {
+            Some(Node::ExprVariable(candidate)) if is_named(candidate, name) => {
+                Some(std::ptr::from_ref::<ExprVariable<'_>>(candidate) as usize)
+            }
+            _ => None,
+        };
+
+        for statement in scope_body {
+            inspect(statement, &mut |node| {
+                match node {
+                    Node::StmtFunction(_) | Node::StmtClass(_) | Node::ExprArrowFunction(_) => return false,
+                    Node::ExprClosure(closure) => {
+                        for used in closure.uses.iter().flatten() {
+                            let Node::ExprClosureUse(used) = used else {
+                                continue;
+                            };
+                            if let Some(candidate) = named_address(used.var.as_ref()) {
+                                mentions.push(candidate);
+                                if used.ampersand_tkn.is_none() {
+                                    safe.insert(candidate);
+                                }
+                            }
+                        }
+                        return false;
+                    }
+                    Node::ExprAssign(assign) => {
+                        if let Some(target) = named_address(assign.var.as_ref())
+                            && let Some(Node::ExprArray(array)) = &assign.expr
+                        {
+                            assignments += 1;
+                            literal = Some(&**array);
+                            safe.insert(target);
+                        }
+                    }
+                    Node::ExprFunctionCall(call) => {
+                        if let Some(part) = single_name_part(call.function.as_ref())
+                            && self.is_reading_function(text(part.value))
+                        {
+                            for argument in call.args.iter().flatten() {
+                                if let Node::Argument(argument) = argument
+                                    && argument.variadic_tkn.is_none()
+                                {
+                                    safe.extend(named_address(argument.expr.as_ref()));
+                                }
+                            }
+                        }
+                    }
+                    Node::StmtForeach(foreach) => {
+                        if foreach.ampersand_tkn.is_none() {
+                            safe.extend(named_address(foreach.expr.as_ref()));
+                        }
+                    }
+                    Node::StmtReturn(statement) => safe.extend(named_address(statement.expr.as_ref())),
+                    Node::ExprVariable(_) => mentions.extend(named_address(Some(node))),
+                    _ => {}
+                }
+                true
+            });
+        }
+
+        if assignments != 1 || mentions.iter().any(|mention| !safe.contains(mention)) {
+            return None;
+        }
+        literal
+    }
+
+    fn is_reading_function(&self, name: &str) -> bool {
+        let lowered = name.to_lowercase();
+        READING_FUNCTIONS.contains(&lowered.as_str()) && !self.declared_functions.contains(&lowered)
+    }
+}
+
+/// Whether `?T` narrows to the item type: T is it and has a token to carry the
+/// question mark's trivia.
+fn narrows(parameter: &Parameter<'_>, type_name: &str) -> bool {
+    let Some(Node::Nullable(nullable)) = &parameter.r#type else {
+        return false;
+    };
+    let Some(inner) = &nullable.expr else {
+        return false;
+    };
+    type_text(inner).is_some_and(|inner_name| inner_name.eq_ignore_ascii_case(type_name))
+        && leading_token(inner).is_some()
+}
+
+fn parameter_name<'a>(parameter: &Parameter<'a>) -> Option<&'a str> {
+    let Some(Node::ExprVariable(variable)) = &parameter.var else {
+        return None;
+    };
+    identifier_name(variable.name.as_ref())
+}
+
+fn callback_body<'t, 'a>(callback: &'t Node<'a>) -> &'t [Node<'a>] {
+    match callback {
+        Node::ExprArrowFunction(arrow) => arrow.expr.as_slice(),
+        Node::ExprClosure(closure) => closure.stmts.as_deref().unwrap_or_default(),
+        _ => &[],
+    }
+}
+
+/// Whether the callback body reads an offset of the variable, `$item['key']`,
+/// never checks it with is_array() or instanceof, and uses it nowhere else,
+/// e.g. as an argument, a `??` fallback or an assigned variable. Nested
+/// functions and classes are their own scope.
+fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
+    let mut reads_offset = false;
+    let mut guarded = false;
+    let mut offset_reads = 0;
+    let mut uses = 0;
+    let is_variable =
+        |expr: Option<&Node<'_>>| matches!(expr, Some(Node::ExprVariable(variable)) if is_named(variable, name));
+    for statement in body {
+        inspect(statement, &mut |node| {
+            match node {
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                    return false;
+                }
+                Node::ExprArrayDimFetch(fetch) if is_variable(fetch.var.as_ref()) => {
+                    reads_offset = true;
+                    offset_reads += 1;
+                }
+                Node::ExprInstanceOf(instance_of) => guarded |= is_variable(instance_of.expr.as_ref()),
+                Node::ExprFunctionCall(call) => {
+                    let checks_array = single_name_part(call.function.as_ref())
+                        .is_some_and(|part| text(part.value).eq_ignore_ascii_case("is_array"));
+                    if checks_array
+                        && let Some(Node::Argument(argument)) = call.args.as_deref().unwrap_or_default().first()
+                    {
+                        guarded |= is_variable(argument.expr.as_ref());
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+        inspect(statement, &mut |node| {
+            if let Node::ExprVariable(variable) = node
+                && is_named(variable, name)
+            {
+                uses += 1;
+            }
+            true
+        });
+    }
+    reads_offset && !guarded && uses == offset_reads
+}
+
+/// The call's argument expressions in native parameter order, a named argument
+/// placed at the parameter it names, when the call passes one of the expected
+/// argument counts with no spread and no unknown or repeated name.
+fn arguments_by_parameter<'t, 'a>(
+    arguments: &'t [Node<'a>],
+    definition: &CallbackFunction,
+) -> Option<Vec<&'t Node<'a>>> {
+    if !definition.argument_counts.contains(&arguments.len()) {
+        return None;
+    }
+    let mut expressions = vec![None; arguments.len()];
+    for (position, argument) in arguments.iter().enumerate() {
+        let Node::Argument(argument) = argument else {
+            return None;
+        };
+        if argument.variadic_tkn.is_some() {
+            return None;
+        }
+        let expr = argument.expr.as_ref()?;
+        let index = match &argument.name {
+            Some(name) => {
+                let name = identifier_name(Some(name))?;
+                definition.parameter_names.iter().position(|each| *each == name)?
+            }
+            None => position,
+        };
+        let slot = expressions.get_mut(index)?;
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(expr);
+    }
+    expressions.into_iter().collect()
+}
+
+fn callback_parameters<'t, 'a>(callback: &'t Node<'a>) -> Option<&'t [Node<'a>]> {
+    match callback {
+        Node::ExprClosure(closure) => Some(closure.params.as_deref().unwrap_or_default()),
+        Node::ExprArrowFunction(arrow) => Some(arrow.params.as_deref().unwrap_or_default()),
+        _ => None,
+    }
+}
+
+/// The one type every item of a non-empty array literal has.
+fn item_type<'a>(array: &ExprArray<'a>) -> Option<&'a str> {
+    let mut type_name = None;
+    for item in array.items.iter().flatten() {
+        let Node::ExprArrayItem(item) = item else {
+            return None;
+        };
+        if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+            return None;
+        }
+        let value_type = literal_type(item.val.as_ref()?)?;
+        if type_name.is_some_and(|type_name| type_name != value_type) {
+            return None;
+        }
+        type_name = Some(value_type);
+    }
+    type_name
+}
+
+/// The type a literal value has whatever runs around it.
+fn literal_type<'a>(expr: &Node<'a>) -> Option<&'a str> {
+    match expr {
+        Node::ScalarLnumber(number) => integer_type(text(number.value)),
+        Node::ExprUnaryMinus(minus) => match &minus.expr {
+            Some(Node::ScalarLnumber(number)) => integer_type(text(number.value)),
+            _ => None,
+        },
+        Node::ScalarDnumber(_) => Some("float"),
+        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) => Some("string"),
+        Node::ExprArray(_) => Some("array"),
+        Node::ExprConstFetch(fetch) => is_boolean_constant(fetch).then_some("bool"),
+        Node::ExprNew(_) => expression_type(expr),
+        _ => None,
+    }
+}
+
+/// int for an integer literal that fits; a larger one is a float at runtime.
+fn integer_type(value: &str) -> Option<&'static str> {
+    let lower = value.replace('_', "").to_ascii_lowercase();
+    let (radix, digits) = if let Some(rest) = lower.strip_prefix("0x") {
+        (16, rest)
+    } else if let Some(rest) = lower.strip_prefix("0b") {
+        (2, rest)
+    } else if let Some(rest) = lower.strip_prefix("0o") {
+        (8, rest)
+    } else if lower.len() > 1 && lower.starts_with('0') {
+        (8, &lower[1..])
+    } else {
+        (10, lower.as_str())
+    };
+    (!digits.is_empty()
+        && digits.chars().all(|digit| digit.is_digit(radix))
+        && i64::from_str_radix(digits, radix).is_ok())
+    .then_some("int")
+}
+
+fn is_empty_array_literal(expr: Option<&Node<'_>>) -> bool {
+    matches!(expr, Some(Node::ExprArray(array)) if array.items.as_deref().unwrap_or_default().is_empty())
+}
+
+fn is_named(variable: &ExprVariable<'_>, name: &str) -> bool {
+    identifier_name(variable.name.as_ref()) == Some(name)
+}
+
+fn count_writes_in(body: &[Node<'_>], name: &str) -> usize {
+    body.iter().map(|statement| body_write_count(statement, name)).sum()
+}
+
+/// The variables a function-like receives from outside: its parameters and
+/// closure uses.
+fn scope_names<'t>(parameters: Option<&'t [Node<'_>]>, uses: Option<&'t [Node<'_>]>) -> HashSet<&'t str> {
+    let mut names = HashSet::new();
+    for parameter in parameters.unwrap_or_default() {
+        if let Node::Parameter(parameter) = parameter
+            && let Some(name) = parameter_name(parameter)
+        {
+            names.insert(name);
+        }
+    }
+    for used in uses.unwrap_or_default() {
+        if let Node::ExprClosureUse(used) = used
+            && let Some(Node::ExprVariable(variable)) = &used.var
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            names.insert(name);
+        }
+    }
+    names
+}
+
+/// The lowercased names of the functions a file declares.
+fn declared_functions(root: &Node<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtFunction(function) = node
+            && let Some(name) = identifier_name(function.name.as_ref())
+        {
+            names.insert(name.to_lowercase());
+        }
+        true
+    });
+    names
+}
+
+/// The type every return of a closure without a declared return type gives by
+/// its syntax alone. Rector reads no arrow function's carry.
+fn inferred_return_type(callback: &Node<'_>) -> Option<String> {
+    let Node::ExprClosure(closure) = callback else {
+        return None;
+    };
+    let returns: Vec<_> = closure
+        .stmts
+        .iter()
+        .flatten()
+        .flat_map(|statement| collect_returns(statement))
+        .collect();
+    let mut type_name: Option<&str> = None;
+    for statement in returns {
+        let returned = expression_type(statement.expr.as_ref()?)?;
+        if type_name.is_some_and(|type_name| type_name != returned) {
+            return None;
+        }
+        type_name = Some(returned);
+    }
+    type_name.map(str::to_string)
+}
+
+/// The type of the tag naming the variable in the doc comment on carrier - a
+/// `@var` naming no variable counts too - collecting the `@template` names the
+/// comment declares.
+fn doc_tag(
+    carrier: Option<&Token<'_>>,
+    tag_name: &str,
+    variable_name: &str,
+    templates: &mut HashSet<String>,
+) -> Option<String> {
+    let (_, comment) = docblock::doc_comment(carrier)?;
+    let mut found: Option<String> = None;
+    for line in comment.split('\n') {
+        let Some(tag) = docblock::parse_tag_line(line) else {
+            continue;
+        };
+        match tag.name.as_str() {
+            "@template" | "@phpstan-template" | "@psalm-template" => {
+                if let Some(first) = tag.description.split_whitespace().next() {
+                    templates.insert(first.to_string());
+                }
+            }
+            name if name == tag_name
+                && found.is_none()
+                && (tag.variable_name() == variable_name || (tag_name == "@var" && tag.variable.is_empty())) =>
+            {
+                found = Some(tag.r#type);
+            }
+            _ => {}
+        }
+    }
+    found.filter(|type_text| !type_text.is_empty())
+}
+
+fn uses_template(array_type: Option<&arraydoc::Type>, templates: &HashSet<String>) -> bool {
+    let Some(array_type) = array_type else {
+        return false;
+    };
+    if templates.is_empty() {
+        return false;
+    }
+    match array_type.kind {
+        Kind::Object => {
+            let short = array_type.name.rsplit('\\').next().unwrap_or_default();
+            templates.contains(short)
+        }
+        Kind::Union => array_type
+            .members
+            .iter()
+            .any(|member| uses_template(Some(member), templates)),
+        Kind::Array | Kind::List => {
+            uses_template(array_type.key.as_deref(), templates) || uses_template(array_type.item.as_deref(), templates)
+        }
+        _ => false,
+    }
+}
+
+fn parameter_named<'t, 'a>(function_like: &'t Node<'a>, name: &str) -> Option<&'t Parameter<'a>> {
+    let parameters = match function_like {
+        Node::StmtFunction(function) => function.params.as_deref(),
+        Node::StmtClassMethod(method) => method.params.as_deref(),
+        Node::ExprClosure(closure) => closure.params.as_deref(),
+        _ => None,
+    };
+    parameters
+        .unwrap_or_default()
+        .iter()
+        .find_map(|parameter| match parameter {
+            Node::Parameter(parameter) if parameter_name(parameter) == Some(name) => Some(&**parameter),
+            _ => None,
+        })
+}
+
+/// The expression statement assigning the variable.
+fn assignment_statement<'t, 'a>(body: &'t [Node<'a>], name: &str) -> Option<&'t Node<'a>> {
+    let mut found = None;
+    for statement in body {
+        inspect(statement, &mut |node| {
+            if found.is_some() {
+                return false;
+            }
+            match node {
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                    return false;
+                }
+                Node::StmtExpression(StmtExpression {
+                    expr: Some(Node::ExprAssign(assign)),
+                    ..
+                }) => {
+                    if matches!(&assign.var, Some(Node::ExprVariable(variable)) if is_named(variable, name)) {
+                        found = Some(node);
+                    }
+                }
+                _ => {}
+            }
+            found.is_none()
+        });
+    }
+    found
+}
+
+fn apply_changes<'a>(arena: &'a Arena, root: &mut Node<'a>, decisions: &Decisions) {
+    inspect_mut(root, &mut |node| {
+        let Node::Parameter(parameter) = node else {
+            return true;
+        };
+        match decisions.get(&address(parameter)) {
+            Some(Change::Type(type_name)) => methodparam::add_type(arena, parameter, type_name),
+            Some(Change::DropNullable) => drop_nullable(arena, parameter),
+            None => {}
+        }
+        true
+    });
+}
+
+/// Drops the `?` of a `?T` parameter; the question mark's leading trivia moves
+/// onto the type.
+fn drop_nullable<'a>(arena: &'a Arena, parameter: &mut Parameter<'a>) {
+    let Some(Node::Nullable(nullable)) = &mut parameter.r#type else {
+        return;
+    };
+    let Some(mut inner) = nullable.expr.take() else {
+        return;
+    };
+    let question = nullable
+        .question_tkn
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default();
+    let leading = leading_token(&inner)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default();
+    let trivia: Vec<_> = question.iter().chain(leading).copied().collect();
+    set_leading_trivia(arena, &mut inner, Some(arena.alloc_slice_copy(&trivia)));
+    parameter.r#type = Some(inner);
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::version::Version;
+
+    use super::AddArrayCallbackClosureParamType;
+    use rustor_base::testing::assert_rule;
+
+    fn function(body: &str) -> String {
+        format!("<?php\nfunction run()\n{{\n    {body}\n}}")
+    }
+
+    fn xml_function(body: &str) -> String {
+        format!("<?php\nfunction run(\\SimpleXMLElement $xml)\n{{\n    {body}\n}}")
+    }
+
+    fn check_all(rule: &AddArrayCallbackClosureParamType, cases: &[(&str, String, String)]) {
+        for (name, source, expected) in cases {
+            let actual = rustor_base::testing::apply_and_print(rule, source);
+            assert_eq!(&actual, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn fills_item_types() {
+        let same = |source: String| (source.clone(), source);
+        let mut cases = vec![
+            (
+                "types an array_filter arrow function from a local int literal",
+                function("$items = [1, 2, 3];\n    return array_filter($items, fn ($item) => $item > 1);"),
+                function("$items = [1, 2, 3];\n    return array_filter($items, fn (int $item) => $item > 1);"),
+            ),
+            (
+                "types an array_map closure from an inline string literal",
+                function("return array_map(function ($name) {\n        return strtoupper($name);\n    }, ['a', \"b\"]);"),
+                function("return array_map(function (string $name) {\n        return strtoupper($name);\n    }, ['a', \"b\"]);"),
+            ),
+            (
+                "types the value parameter of array_reduce, not the carry",
+                function("$items = [1.5, 2.5];\n    return array_reduce($items, fn ($carry, $item) => $carry + $item, 0);"),
+                function("$items = [1.5, 2.5];\n    return array_reduce($items, fn ($carry, float $item) => $carry + $item, 0);"),
+            ),
+            (
+                "types the carry of array_reduce from the initial value and the declared return",
+                function("return array_reduce($items, function ($carry, $item): float|int {\n        return $carry + $item;\n    }, 0);"),
+                function("return array_reduce($items, function (int|float $carry, $item): float|int {\n        return $carry + $item;\n    }, 0);"),
+            ),
+            (
+                "types items of a failable native array with an empty array fallback",
+                xml_function("$elements = $xml->xpath('//item');\n    return array_filter($elements ?: [], fn ($element) => (string) $element === 'a');"),
+                xml_function("$elements = $xml->xpath('//item');\n    return array_filter($elements ?: [], fn (\\SimpleXMLElement $element) => (string) $element === 'a');"),
+            ),
+            (
+                "types array items as array",
+                function("$rows = [['name' => 'John']];\n    return array_map(fn ($row) => $row['name'], $rows);"),
+                function("$rows = [['name' => 'John']];\n    return array_map(fn (array $row) => $row['name'], $rows);"),
+            ),
+            (
+                "types array_any from negative ints",
+                function("$items = [-1, 2];\n    return array_any($items, fn ($item) => $item > 0);"),
+                function("$items = [-1, 2];\n    return array_any($items, fn (int $item) => $item > 0);"),
+            ),
+            (
+                "allows reading the array by value elsewhere",
+                function("$items = [1, 2];\n    echo count($items);\n    foreach ($items as $item) {\n    }\n    return array_filter($items, fn ($item) => $item > 1);"),
+                function("$items = [1, 2];\n    echo count($items);\n    foreach ($items as $item) {\n    }\n    return array_filter($items, fn (int $item) => $item > 1);"),
+            ),
+            (
+                "types an array_filter callback passed by named arguments",
+                function("$items = [1, 2];\n    return array_filter(callback: fn ($item) => $item > 1, array: $items);"),
+                function("$items = [1, 2];\n    return array_filter(callback: fn (int $item) => $item > 1, array: $items);"),
+            ),
+            (
+                "types an array_reduce callback with a named initial value",
+                function("return array_reduce(['a'], fn ($carry, $item) => $carry . $item, initial: '');"),
+                function("return array_reduce(['a'], fn ($carry, string $item) => $carry . $item, initial: '');"),
+            ),
+            (
+                "types from a @param docblock of the array",
+                "<?php\nclass SomeClass\n{\n    /**\n     * @param list<int> $items\n     */\n    public function run(array $items)\n    {\n        return array_filter($items, fn ($item) => $item > 1);\n    }\n}".to_string(),
+                "<?php\nclass SomeClass\n{\n    /**\n     * @param list<int> $items\n     */\n    public function run(array $items)\n    {\n        return array_filter($items, fn (int $item) => $item > 1);\n    }\n}".to_string(),
+            ),
+            (
+                "types from a @var docblock of the array",
+                function("/** @var string[] $items */\n    $items = load();\n    return array_any($items, fn ($item): bool => $item !== '');"),
+                function("/** @var string[] $items */\n    $items = load();\n    return array_any($items, fn (string $item): bool => $item !== '');"),
+            ),
+            (
+                "types array_map over several documented arrays and array_keys",
+                "<?php\nnamespace App;\n\nuse App\\Source\\Foo;\n\n/**\n * @param array<string, Foo> $items\n */\nfunction run(array $items)\n{\n    return array_map(function ($key, $item) {\n        return $key;\n    }, array_keys($items), $items);\n}".to_string(),
+                "<?php\nnamespace App;\n\nuse App\\Source\\Foo;\n\n/**\n * @param array<string, Foo> $items\n */\nfunction run(array $items)\n{\n    return array_map(function (string $key, \\App\\Source\\Foo $item) {\n        return $key;\n    }, array_keys($items), $items);\n}".to_string(),
+            ),
+            (
+                "types the array_reduce carry from the initial value and the inferred return",
+                "<?php\n/**\n * @param list<string> $items\n */\nfunction run(array $items)\n{\n    return array_reduce($items, function ($carry, $item) {\n        return $carry . $item;\n    }, 100);\n}".to_string(),
+                "<?php\n/**\n * @param list<string> $items\n */\nfunction run(array $items)\n{\n    return array_reduce($items, function (int|string $carry, string $item) {\n        return $carry . $item;\n    }, 100);\n}".to_string(),
+            ),
+        ];
+        let unchanged = [
+            (
+                "keeps the carry of array_reduce without a declared return",
+                function("return array_reduce($items, fn ($carry, $item) => $carry + $item, 0);"),
+            ),
+            (
+                "keeps items of a failable native array without a fallback",
+                xml_function("$elements = $xml->xpath('//item');\n    return array_filter($elements, fn ($element) => (string) $element === 'a');"),
+            ),
+            (
+                "leaves an unknown named argument untouched",
+                function("return array_filter(callback: fn ($item) => $item > 1, input: [1, 2]);"),
+            ),
+            (
+                "leaves array_filter with a named mode untouched",
+                function("return array_filter([1, 2], fn ($key) => $key > 1, mode: ARRAY_FILTER_USE_KEY);"),
+            ),
+            (
+                "leaves a spread argument untouched",
+                function("return array_filter(...[[1, 2], fn ($item) => $item > 1]);"),
+            ),
+            (
+                "leaves mixed item types untouched",
+                function("return array_filter([1, 2.5], fn ($item) => $item > 1);"),
+            ),
+            (
+                "leaves an array appended to untouched",
+                function("$items = [1, 2];\n    $items[] = 'three';\n    return array_filter($items, fn ($item) => $item > 1);"),
+            ),
+            (
+                "leaves an array reassigned untouched",
+                function("$items = [1, 2];\n    $items = ['a'];\n    return array_filter($items, fn ($item) => $item > 1);"),
+            ),
+            (
+                "leaves an array passed to an unknown function untouched",
+                function("$items = [1, 2];\n    modify($items);\n    return array_filter($items, fn ($item) => $item > 1);"),
+            ),
+            (
+                "leaves an array captured by reference untouched",
+                function("$items = [1, 2];\n    $change = function () use (&$items) {\n    };\n    return array_filter($items, fn ($item) => $item > 1);"),
+            ),
+            (
+                "leaves a parameter array untouched",
+                "<?php\nfunction run(array $items)\n{\n    return array_filter($items, fn ($item) => $item > 1);\n}".to_string(),
+            ),
+            (
+                "leaves array_filter with a mode untouched",
+                function("return array_filter([1, 2], fn ($key) => $key > 1, ARRAY_FILTER_USE_KEY);"),
+            ),
+            (
+                "leaves array_map over several arrays untouched",
+                function("return array_map(fn ($first, $second) => $first, [1], [2, 3]);"),
+            ),
+            (
+                "leaves an already typed parameter untouched",
+                function("return array_filter([1, 2], fn (int|string $item) => $item > 1);"),
+            ),
+            (
+                "leaves a namespaced function of the same name untouched",
+                "<?php\nnamespace App;\nfunction array_filter($items, $callback) {}\nfunction run()\n{\n    return array_filter([1], fn ($item) => $item);\n}".to_string(),
+            ),
+            (
+                "leaves a file-scope variable untouched",
+                "<?php\n$items = [1, 2];\narray_filter($items, fn ($item) => $item > 1);".to_string(),
+            ),
+            (
+                "leaves a mixed or template documented array untouched",
+                "<?php\n/**\n * @template T\n * @param array<int, T> $items\n * @param mixed[] $others\n */\nfunction run(array $items, array $others)\n{\n    array_filter($others, fn ($item) => $item);\n    return array_filter($items, fn ($item) => $item);\n}".to_string(),
+            ),
+            (
+                "leaves a variable read through compact untouched",
+                function("$items = [1, 2];\n    extract([]);\n    return array_filter($items, fn ($item) => $item > 1);"),
+            ),
+        ];
+        for (name, source) in unchanged {
+            let (source, expected) = same(source);
+            cases.push((name, source, expected));
+        }
+        check_all(&AddArrayCallbackClosureParamType::new(None), &cases);
+    }
+
+    #[test]
+    fn skips_below_php_70() {
+        let source = function("return array_filter([1, 2], function ($item) { return $item > 1; });");
+        assert_rule(
+            &AddArrayCallbackClosureParamType::new(Some(Version::new(5, 6))),
+            &source,
+            &source,
+        );
+    }
+
+    #[test]
+    fn narrows_nullable() {
+        let cases = [
+            (
+                "narrows an array_any arrow function parameter",
+                function(
+                    "$items = ['a', 'b'];\n    return array_any($items, fn (?string $item): bool => $item !== '');",
+                ),
+                function(
+                    "$items = ['a', 'b'];\n    return array_any($items, fn (string $item): bool => $item !== '');",
+                ),
+            ),
+            (
+                "narrows an array_all closure parameter",
+                function(
+                    "return array_all([1, 2], function (?int $number): bool {\n        return $number > 0;\n    });",
+                ),
+                function(
+                    "return array_all([1, 2], function (int $number): bool {\n        return $number > 0;\n    });",
+                ),
+            ),
+            (
+                "narrows array_find_key",
+                function("return array_find_key(['a'], fn (?string $item) => $item === 'a');"),
+                function("return array_find_key(['a'], fn (string $item) => $item === 'a');"),
+            ),
+            (
+                "leaves an item type other than the nullable one untouched",
+                function("return array_any([1, 2], fn (?string $item) => $item !== '');"),
+                function("return array_any([1, 2], fn (?string $item) => $item !== '');"),
+            ),
+            (
+                "leaves null items untouched",
+                function("return array_any(['a', null], fn (?string $item) => $item !== '');"),
+                function("return array_any(['a', null], fn (?string $item) => $item !== '');"),
+            ),
+            (
+                "leaves array_filter untouched",
+                function("return array_filter(['a'], fn (?string $item) => $item !== '');"),
+                function("return array_filter(['a'], fn (?string $item) => $item !== '');"),
+            ),
+            (
+                "leaves an untyped parameter untouched",
+                function("return array_any(['a'], fn ($item) => $item !== '');"),
+                function("return array_any(['a'], fn ($item) => $item !== '');"),
+            ),
+        ];
+        check_all(&AddArrayCallbackClosureParamType::narrow_nullable(None), &cases);
+    }
+
+    #[test]
+    fn narrow_nullable_skips_below_php_84() {
+        let source = function("return array_any(['a'], fn (?string $item) => $item !== '');");
+        assert_rule(
+            &AddArrayCallbackClosureParamType::narrow_nullable(Some(Version::new(8, 3))),
+            &source,
+            &source,
+        );
+    }
+
+    #[test]
+    fn types_offset_read_parameters() {
+        let cases = [
+            (
+                "types an offset-read array_map parameter over array items",
+                function("$array = [['name' => 'John']];\n    return array_map(fn ($item) => $item['name']['nested'], $array);"),
+                function("$array = [['name' => 'John']];\n    return array_map(fn (array $item) => $item['name']['nested'], $array);"),
+            ),
+            (
+                "types both usort operands",
+                function("$items = [['key' => 2], ['key' => 1]];\n    usort($items, fn ($a, $b): int => $a['key'] <=> $b['key']);\n    return $items;"),
+                function("$items = [['key' => 2], ['key' => 1]];\n    usort($items, fn (array $a, array $b): int => $a['key'] <=> $b['key']);\n    return $items;"),
+            ),
+            (
+                "types the operands over items of unknown type",
+                "<?php\nfunction run(array $items)\n{\n    usort($items, fn ($a, $b): int => $a['key'] <=> $b['key']);\n}".to_string(),
+                "<?php\nfunction run(array $items)\n{\n    usort($items, fn (array $a, array $b): int => $a['key'] <=> $b['key']);\n}".to_string(),
+            ),
+            (
+                "leaves a parameter without an offset read untouched",
+                function("return array_map(fn ($item) => count($item), [[1]]);"),
+                function("return array_map(fn ($item) => count($item), [[1]]);"),
+            ),
+            (
+                "leaves an is_array() checked parameter untouched",
+                function("return array_map(fn ($item) => is_array($item) ? $item['name'] : null, [['name' => 'a']]);"),
+                function("return array_map(fn ($item) => is_array($item) ? $item['name'] : null, [['name' => 'a']]);"),
+            ),
+            (
+                "leaves string items untouched",
+                function("return array_map(fn ($name) => $name[0], ['john', 'jane']);"),
+                function("return array_map(fn ($name) => $name[0], ['john', 'jane']);"),
+            ),
+            (
+                "leaves an offset read in a nested closure untouched",
+                function("return array_map(fn ($item) => function () use ($item) {\n        return $item['name'];\n    }, [['name' => 'a']]);"),
+                function("return array_map(fn ($item) => function () use ($item) {\n        return $item['name'];\n    }, [['name' => 'a']]);"),
+            ),
+            (
+                "leaves a parameter used as a null coalesce fallback untouched",
+                function("return array_map(fn ($info) => $info['label'] ?? $info, $statuses);"),
+                function("return array_map(fn ($info) => $info['label'] ?? $info, $statuses);"),
+            ),
+            (
+                "leaves a parameter passed as an argument and reassigned untouched",
+                function("return array_map(function ($tag): array {\n        $tag = Html::parseTag($tag);\n        return [$tag['children'][0]['value'], $tag['attributes']];\n    }, $tags);"),
+                function("return array_map(function ($tag): array {\n        $tag = Html::parseTag($tag);\n        return [$tag['children'][0]['value'], $tag['attributes']];\n    }, $tags);"),
+            ),
+        ];
+        check_all(&AddArrayCallbackClosureParamType::dim_fetch(None), &cases);
+    }
+}

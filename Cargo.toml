@@ -9,6 +9,11 @@ members = ["crates/*"]
 [workspace.dependencies]
 php_parser = { path = "../php-parser-in-rust-wt-walk-mut" }
 rustor-base = { path = "crates/rustor-base" }
+rustor-core = { path = "crates/rustor-core" }
+rustor-doctrine = { path = "crates/rustor-doctrine" }
+rustor-downgrade = { path = "crates/rustor-downgrade" }
+rustor-pest = { path = "crates/rustor-pest" }
+rustor-phpunit = { path = "crates/rustor-phpunit" }
 rustor-symfony = { path = "crates/rustor-symfony" }
 serde_json = "1"
 
@@ -18,6 +23,11 @@ glob = "0.3"
 php_parser.workspace = true
 rayon = "1"
 rustor-base.workspace = true
+rustor-core.workspace = true
+rustor-doctrine.workspace = true
+rustor-downgrade.workspace = true
+rustor-pest.workspace = true
+rustor-phpunit.workspace = true
 rustor-symfony.workspace = true
 serde_json.workspace = true
 similar = "3"

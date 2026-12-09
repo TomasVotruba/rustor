@@ -1,0 +1,155 @@
+//! Adds a `string` parameter type to an untyped private method parameter when
+//! every `$this->method(...)` call traces its argument through scope to
+//! `string`. Scalar parameter types require PHP 7.0+.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use php_parser::ast::{Node, StmtClass};
+use php_parser::version::Version;
+
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::inferparam;
+use rustor_base::rule::internal::methodparam::type_parameters;
+use rustor_base::rule::internal::nodeutil::text;
+
+/// Types string private method parameters traced through scope.
+#[derive(Default)]
+pub struct AddPrivateMethodInferredStringParamType {
+    php_version: Option<Version>,
+    treat_classes_as_final: bool,
+}
+
+impl AddPrivateMethodInferredStringParamType {
+    pub fn new(php_version: Option<Version>) -> Self {
+        AddPrivateMethodInferredStringParamType {
+            php_version,
+            treat_classes_as_final: false,
+        }
+    }
+
+    /// Honours Rector's treatClassesAsFinal(): every class that is not
+    /// abstract counts as final.
+    pub fn treat_classes_as_final(&mut self) {
+        self.treat_classes_as_final = true;
+    }
+
+    fn treats_as_final(&self, class: &StmtClass<'_>) -> bool {
+        self.treat_classes_as_final
+            && !class.modifiers.iter().flatten().any(|modifier| {
+                matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
+            })
+    }
+}
+
+impl Rule for AddPrivateMethodInferredStringParamType {
+    fn name(&self) -> &'static str {
+        "add-private-method-inferred-string-param-type"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 0)))
+        {
+            return false;
+        }
+        let inferred = Rc::new(Cell::new(false));
+        type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
+            let infer = inferparam::inferrer(class, |type_name| type_name == "string");
+            let inferred = Rc::clone(&inferred);
+            Box::new(move |calls, index| {
+                let type_name = infer(calls, index);
+                inferred.set(inferred.get() || type_name.is_some());
+                type_name
+            })
+        });
+        inferred.get()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustor_base::testing::assert_rule;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&AddPrivateMethodInferredStringParamType::default(), source, expected);
+    }
+
+    #[test]
+    fn types_a_string_parameter_from_a_variable_assigned_a_string() {
+        check(
+            r"<?php
+class Repository
+{
+    public function run()
+    {
+        $label = 'total';
+        $this->handle($label);
+    }
+
+    private function handle($value)
+    {
+        return $value;
+    }
+}",
+            r"<?php
+class Repository
+{
+    public function run()
+    {
+        $label = 'total';
+        $this->handle($label);
+    }
+
+    private function handle(string $value)
+    {
+        return $value;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn leaves_an_int_resolving_argument_to_the_int_float_rule() {
+        let source = r"<?php
+class Repository
+{
+    public function run()
+    {
+        $count = 5;
+        $this->handle($count);
+    }
+
+    private function handle($value)
+    {
+        return $value;
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_below_php70() {
+        let source = r"<?php
+class Repository
+{
+    public function run()
+    {
+        $label = 'total';
+        $this->handle($label);
+    }
+
+    private function handle($value)
+    {
+        return $value;
+    }
+}";
+        assert_rule(
+            &AddPrivateMethodInferredStringParamType::new(Some(Version::new(5, 6))),
+            source,
+            source,
+        );
+    }
+}

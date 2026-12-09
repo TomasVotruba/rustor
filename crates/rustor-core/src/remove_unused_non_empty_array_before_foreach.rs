@@ -1,0 +1,866 @@
+//! Drops a non-empty check that only guards a foreach over the same array:
+//! `if ($items) { foreach ($items ...) }` - or `$items !== []`,
+//! `!empty($items)`, `count($items) > 0` and friends - becomes the bare
+//! foreach, and an `if (empty($items)) { return; }` right before a function's
+//! closing foreach goes. The iterated expression must provably be an array.
+
+use std::collections::{HashMap, HashSet};
+
+use php_parser::ast::{Node, StmtClass, StmtIf, StmtStmtList};
+use php_parser::token::{Token, TokenId};
+
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::{arrayvariable, funccall, nodeutil, nodewalk, sideeffect, tokens, variablescope};
+
+/// Removes a non-empty array check before a foreach over it.
+pub struct RemoveUnusedNonEmptyArrayBeforeForeach;
+
+impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
+    fn name(&self) -> &'static str {
+        "remove-unused-non-empty-array-before-foreach"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut unwraps = HashSet::new();
+        let mut early_returns = HashSet::new();
+        nodewalk::inspect(root, &mut |node| {
+            match node {
+                Node::StmtClass(class) => {
+                    for member in class.stmts.iter().flatten() {
+                        if let Node::StmtClassMethod(method) = member
+                            && let Some(Node::StmtStmtList(body)) = method.stmt.as_ref()
+                        {
+                            let function = Function {
+                                node: member,
+                                params: method.params.as_deref().unwrap_or_default(),
+                                statements: body.stmts.as_deref().unwrap_or_default(),
+                                class: Some(class),
+                                is_static: nodeutil::has_modifier(method, "static"),
+                            };
+                            function.analyze(&mut unwraps, &mut early_returns);
+                        }
+                    }
+                }
+                Node::StmtFunction(function) => Function {
+                    node,
+                    params: function.params.as_deref().unwrap_or_default(),
+                    statements: function.stmts.as_deref().unwrap_or_default(),
+                    class: None,
+                    is_static: false,
+                }
+                .analyze(&mut unwraps, &mut early_returns),
+                Node::ExprClosure(closure) => Function {
+                    node,
+                    params: closure.params.as_deref().unwrap_or_default(),
+                    statements: closure.stmts.as_deref().unwrap_or_default(),
+                    class: None,
+                    is_static: false,
+                }
+                .analyze(&mut unwraps, &mut early_returns),
+                _ => {}
+            }
+            true
+        });
+        if unwraps.is_empty() && early_returns.is_empty() {
+            return false;
+        }
+
+        let arena = context.arena;
+        nodewalk::rewrite_statements(root, &mut |statements| {
+            if statements
+                .iter()
+                .any(|statement| early_returns.contains(&address(statement)))
+            {
+                nodewalk::remove_statements(arena, statements, &mut |statement| {
+                    early_returns.contains(&address(statement))
+                });
+            }
+            for statement in statements.iter_mut() {
+                if !unwraps.contains(&address(statement)) {
+                    continue;
+                }
+                if !matches!(statement, Node::StmtIf(_)) {
+                    continue;
+                }
+                let if_indent = nodewalk::indentation(statement);
+                let Node::StmtIf(if_node) = statement else {
+                    continue;
+                };
+                let if_trivia = if_node.if_tkn.and_then(|token| token.free_floating);
+                let Some(Node::StmtStmtList(body)) = if_node.stmt.as_mut() else {
+                    continue;
+                };
+                let Some(mut foreach) = body.stmts.as_mut().and_then(|stmts| stmts.pop()) else {
+                    continue;
+                };
+                let foreach_indent = nodewalk::indentation(&foreach);
+                nodewalk::reindent(arena, &mut foreach, &foreach_indent, &if_indent);
+                if let Node::StmtForeach(typed) = &mut foreach
+                    && let Some(leading) = typed.foreach_tkn
+                {
+                    let mut trivia: Vec<Token<'_>> = if_trivia.unwrap_or_default().to_vec();
+                    if has_comment(Some(leading)) {
+                        let comments = leading.free_floating.unwrap_or_default();
+                        let comments = match comments.first() {
+                            Some(first) if first.id == TokenId::T_WHITESPACE => &comments[1..],
+                            _ => comments,
+                        };
+                        trivia.extend_from_slice(comments);
+                    }
+                    let trivia = (!trivia.is_empty()).then(|| &*arena.alloc_slice_copy(&trivia));
+                    typed.foreach_tkn = Some(tokens::with_trivia(arena, leading, trivia));
+                }
+                *statement = foreach;
+            }
+        });
+        true
+    }
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+/// One function-like scope: its params, its statements and, for a method, the
+/// class declaring it.
+struct Function<'t, 'a> {
+    node: &'t Node<'a>,
+    params: &'t [Node<'a>],
+    statements: &'t [Node<'a>],
+    class: Option<&'t StmtClass<'a>>,
+    is_static: bool,
+}
+
+impl<'t, 'a> Function<'t, 'a> {
+    /// Records the guarding ifs of the scope to replace by their foreach, and
+    /// a dead early return to drop.
+    fn analyze(&self, unwraps: &mut HashSet<usize>, early_returns: &mut HashSet<usize>) {
+        if variablescope::has_hidden_access(self.node) || has_goto(self.node) {
+            return;
+        }
+        let previous = previous_statements(self.node);
+        for statement in self.statements {
+            inspect_own(statement, &mut |node| {
+                let Node::StmtIf(if_node) = node else {
+                    return;
+                };
+                if self.is_guard(if_node, previous.get(&address(node)).copied()) {
+                    unwraps.insert(address(node));
+                }
+            });
+        }
+        if let Some(if_address) = self.early_return() {
+            early_returns.insert(if_address);
+        }
+    }
+
+    /// Whether a bare if only wraps a foreach and checks nothing but that the
+    /// iterated array is not empty.
+    fn is_guard(&self, if_node: &StmtIf<'_>, previous: Option<&Node<'_>>) -> bool {
+        let Some(body) = plain_body(if_node) else {
+            return false;
+        };
+        let [Node::StmtForeach(foreach)] = body.stmts.as_deref().unwrap_or_default() else {
+            return false;
+        };
+        let (Some(condition), Some(array)) = (if_node.cond.as_ref(), foreach.expr.as_ref()) else {
+            return false;
+        };
+        if !checks_not_empty(condition, array) {
+            return false;
+        }
+        if !self.is_array(array) && !previous.is_some_and(|previous| assigns_array_literal(previous, array)) {
+            return false;
+        }
+        // comments elsewhere than ahead of the if or inside the foreach would be lost
+        nodewalk::comment_text(condition).is_empty()
+            && !has_comment(if_node.open_parenthesis_tkn)
+            && !has_comment(if_node.close_parenthesis_tkn)
+            && !has_comment(body.open_curly_bracket_tkn)
+            && !has_comment(body.close_curly_bracket_tkn)
+    }
+
+    /// The address of an `if (empty($items)) { return; }` right before the
+    /// foreach over $items that closes the function.
+    fn early_return(&self) -> Option<usize> {
+        let [.., if_statement, Node::StmtForeach(foreach)] = self.statements else {
+            return None;
+        };
+        let Node::StmtIf(if_node) = if_statement else {
+            return None;
+        };
+        let body = plain_body(if_node)?;
+        if !nodewalk::comment_text(if_statement).is_empty() {
+            return None;
+        }
+        let Some(Node::ExprEmpty(empty)) = if_node.cond.as_ref() else {
+            return None;
+        };
+        let array = foreach.expr.as_ref()?;
+        if !same(empty.expr.as_ref(), Some(array)) || !self.is_array(array) {
+            return None;
+        }
+        match body.stmts.as_deref().unwrap_or_default() {
+            [] => {}
+            [Node::StmtReturn(return_node)] if return_node.expr.is_none() => {}
+            _ => return None,
+        }
+        Some(address(if_statement))
+    }
+
+    /// Whether an expression provably holds an array in the scope.
+    fn is_array(&self, expr: &Node<'_>) -> bool {
+        match expr {
+            Node::ExprVariable(variable) => {
+                let Some(name) = nodeutil::identifier_name(variable.name.as_ref()) else {
+                    return false;
+                };
+                if name == "$this" || name == "$GLOBALS" || name.starts_with("$_") {
+                    return false;
+                }
+                let (_, other_write) = arrayvariable::writes_reading_by_value(self.node, name);
+                if other_write {
+                    return false;
+                }
+                if let Some(parameter) = self.parameter(name) {
+                    return is_array_parameter(parameter);
+                }
+                self.first_assigned_array(name)
+            }
+            Node::ExprPropertyFetch(fetch) => {
+                let Some(Node::ExprVariable(this_variable)) = fetch.var.as_ref() else {
+                    return false;
+                };
+                let Some(class) = self.class else {
+                    return false;
+                };
+                if self.is_static || nodeutil::identifier_name(this_variable.name.as_ref()) != Some("$this") {
+                    return false;
+                }
+                nodeutil::identifier_name(fetch.prop.as_ref())
+                    .is_some_and(|property| has_array_property(class, &format!("${property}")))
+            }
+            _ => false,
+        }
+    }
+
+    fn parameter(&self, name: &str) -> Option<&'t php_parser::ast::Parameter<'a>> {
+        self.params.iter().find_map(|param| match param {
+            Node::Parameter(parameter) => match parameter.var.as_ref() {
+                Some(Node::ExprVariable(variable))
+                    if nodeutil::identifier_name(variable.name.as_ref()) == Some(name) =>
+                {
+                    Some(&**parameter)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// Whether the first mention of a local variable is an array literal
+    /// assigned at the top level of the function.
+    fn first_assigned_array(&self, name: &str) -> bool {
+        let mut top_level = HashSet::new();
+        for statement in self.statements {
+            if let Node::StmtExpression(expression) = statement
+                && let Some(Node::ExprAssign(assign)) = expression.expr.as_ref()
+                && matches!(assign.expr, Some(Node::ExprArray(_)))
+                && let Some(var) = assign.var.as_ref()
+            {
+                top_level.insert(address(var));
+            }
+        }
+        let mut first = None;
+        nodewalk::inspect(self.node, &mut |node| {
+            if first.is_some() {
+                return false;
+            }
+            match node {
+                Node::ExprVariable(variable) if nodeutil::identifier_name(variable.name.as_ref()) == Some(name) => {
+                    first = Some(address(node));
+                }
+                Node::ScalarEncapsedStringVar(variable)
+                    if nodeutil::identifier_name(variable.name.as_ref())
+                        .is_some_and(|own| name.strip_prefix('$') == Some(own)) =>
+                {
+                    first = Some(address(node));
+                }
+                _ => {}
+            }
+            first.is_none()
+        });
+        first.is_some_and(|first| top_level.contains(&first))
+    }
+}
+
+/// Maps every statement under the node to the statement right before it in
+/// the same list.
+fn previous_statements<'t, 'a>(node: &'t Node<'a>) -> HashMap<usize, &'t Node<'a>> {
+    let mut previous = HashMap::new();
+    nodewalk::inspect(node, &mut |node| {
+        let statements = match node {
+            Node::Root(n) => n.stmts.as_deref(),
+            Node::StmtCase(n) => n.stmts.as_deref(),
+            Node::StmtCatch(n) => n.stmts.as_deref(),
+            Node::StmtClass(n) => n.stmts.as_deref(),
+            Node::StmtDefault(n) => n.stmts.as_deref(),
+            Node::StmtFinally(n) => n.stmts.as_deref(),
+            Node::StmtFunction(n) => n.stmts.as_deref(),
+            Node::StmtEnum(n) => n.stmts.as_deref(),
+            Node::StmtInterface(n) => n.stmts.as_deref(),
+            Node::StmtNamespace(n) => n.stmts.as_deref(),
+            Node::StmtStmtList(n) => n.stmts.as_deref(),
+            Node::StmtTrait(n) => n.stmts.as_deref(),
+            Node::StmtTry(n) => n.stmts.as_deref(),
+            Node::ExprClosure(n) => n.stmts.as_deref(),
+            _ => None,
+        };
+        for pair in statements.unwrap_or_default().windows(2) {
+            previous.insert(address(&pair[1]), &pair[0]);
+        }
+        true
+    });
+    previous
+}
+
+/// Whether the statement is `$expr = [...];`, which leaves a side-effect-free
+/// $expr holding an array for the statement after it.
+fn assigns_array_literal(statement: &Node<'_>, expr: &Node<'_>) -> bool {
+    let Node::StmtExpression(expression) = statement else {
+        return false;
+    };
+    let Some(Node::ExprAssign(assign)) = expression.expr.as_ref() else {
+        return false;
+    };
+    is_plain_fetch(expr) && same(assign.var.as_ref(), Some(expr)) && matches!(assign.expr, Some(Node::ExprArray(_)))
+}
+
+/// A variable, `self::$static` or a property, and an offset of one with
+/// side-effect-free keys.
+fn is_plain_fetch(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ExprArrayDimFetch(fetch) => {
+            fetch.dim.as_ref().is_some_and(sideeffect::free) && fetch.var.as_ref().is_some_and(is_plain_fetch)
+        }
+        Node::ExprStaticPropertyFetch(_) => sideeffect::pure(Some(expr)),
+        _ => sideeffect::free(expr),
+    }
+}
+
+fn is_array_parameter(parameter: &php_parser::ast::Parameter<'_>) -> bool {
+    if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+        return false;
+    }
+    // a null default makes the type implicitly nullable
+    if parameter
+        .default_value
+        .as_ref()
+        .is_some_and(|default| funccall::is_constant(default, "null"))
+    {
+        return false;
+    }
+    is_array_type(parameter.r#type.as_ref())
+}
+
+/// Whether a class declares a hook-less property typed `array` under the
+/// name, and no __get that could answer for it once unset.
+fn has_array_property(class: &StmtClass<'_>, name: &str) -> bool {
+    let mut found = false;
+    for member in class.stmts.iter().flatten() {
+        match member {
+            Node::StmtClassMethod(method) => {
+                if nodeutil::identifier_name(method.name.as_ref())
+                    .is_some_and(|method| method.eq_ignore_ascii_case("__get"))
+                {
+                    return false;
+                }
+            }
+            Node::StmtPropertyList(list) => {
+                if list.hooks.is_some() || !is_array_type(list.r#type.as_ref()) {
+                    continue;
+                }
+                for property in list.props.iter().flatten() {
+                    if let Node::StmtProperty(property) = property
+                        && let Some(Node::ExprVariable(variable)) = property.var.as_ref()
+                        && nodeutil::identifier_name(variable.name.as_ref()) == Some(name)
+                    {
+                        found = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn is_array_type(type_node: Option<&Node<'_>>) -> bool {
+    match type_node {
+        Some(Node::Identifier(identifier)) => nodeutil::text(identifier.value).eq_ignore_ascii_case("array"),
+        Some(Node::Name(name)) => matches!(name.parts.as_deref(), Some([Node::NamePart(part)])
+            if nodeutil::text(part.value).eq_ignore_ascii_case("array")),
+        _ => false,
+    }
+}
+
+/// Whether a condition is true exactly when the array is not empty.
+fn checks_not_empty(condition: &Node<'_>, array: &Node<'_>) -> bool {
+    match condition {
+        Node::ExprVariable(_) | Node::ExprPropertyFetch(_) => same(Some(condition), Some(array)),
+        Node::ExprBinaryNotIdentical(binary) => {
+            is_empty_array_against(binary.left.as_ref(), binary.right.as_ref(), array)
+        }
+        Node::ExprBinaryNotEqual(binary) => is_empty_array_against(binary.left.as_ref(), binary.right.as_ref(), array),
+        Node::ExprBooleanNot(boolean_not) => {
+            matches!(boolean_not.expr.as_ref(), Some(Node::ExprEmpty(empty)) if same(empty.expr.as_ref(), Some(array)))
+        }
+        Node::ExprBinaryBooleanAnd(binary) => {
+            same(binary.left.as_ref(), Some(array))
+                && binary
+                    .right
+                    .as_ref()
+                    .is_some_and(|right| counts_more_than_zero(right, array))
+        }
+        _ => counts_more_than_zero(condition, array),
+    }
+}
+
+fn is_empty_array_against(left: Option<&Node<'_>>, right: Option<&Node<'_>>, array: &Node<'_>) -> bool {
+    (is_empty_array(left) && same(right, Some(array))) || (is_empty_array(right) && same(left, Some(array)))
+}
+
+fn is_empty_array(expr: Option<&Node<'_>>) -> bool {
+    matches!(expr, Some(Node::ExprArray(literal)) if literal.items.as_ref().is_none_or(|items| items.is_empty()))
+}
+
+/// Matches `count($a) > 0`, `count($a) >= 1`, `0 < count($a)` and
+/// `1 <= count($a)`.
+fn counts_more_than_zero(condition: &Node<'_>, array: &Node<'_>) -> bool {
+    match condition {
+        Node::ExprBinaryGreater(binary) => {
+            is_number(binary.right.as_ref(), "0") && is_count_of(binary.left.as_ref(), array)
+        }
+        Node::ExprBinaryGreaterOrEqual(binary) => {
+            is_number(binary.right.as_ref(), "1") && is_count_of(binary.left.as_ref(), array)
+        }
+        Node::ExprBinarySmaller(binary) => {
+            is_number(binary.left.as_ref(), "0") && is_count_of(binary.right.as_ref(), array)
+        }
+        Node::ExprBinarySmallerOrEqual(binary) => {
+            is_number(binary.left.as_ref(), "1") && is_count_of(binary.right.as_ref(), array)
+        }
+        _ => false,
+    }
+}
+
+fn is_number(expr: Option<&Node<'_>>, value: &str) -> bool {
+    matches!(expr, Some(Node::ScalarLnumber(number)) if nodeutil::text(number.value) == value)
+}
+
+fn is_count_of(expr: Option<&Node<'_>>, array: &Node<'_>) -> bool {
+    let Some(Node::ExprFunctionCall(call)) = expr else {
+        return false;
+    };
+    let [Node::Argument(argument)] = call.args.as_deref().unwrap_or_default() else {
+        return false;
+    };
+    funccall::single_name_part(call.function.as_ref())
+        .is_some_and(|part| nodeutil::text(part.value).eq_ignore_ascii_case("count"))
+        && argument.name.is_none()
+        && argument.variadic_tkn.is_none()
+        && same(argument.expr.as_ref(), Some(array))
+}
+
+fn same(left: Option<&Node<'_>>, right: Option<&Node<'_>>) -> bool {
+    left.map(nodewalk::token_text).unwrap_or_default() == right.map(nodewalk::token_text).unwrap_or_default()
+}
+
+fn plain_body<'t, 'a>(if_node: &'t StmtIf<'a>) -> Option<&'t StmtStmtList<'a>> {
+    if if_node.colon_tkn.is_some()
+        || if_node.else_if.as_ref().is_some_and(|else_if| !else_if.is_empty())
+        || if_node.r#else.is_some()
+    {
+        return None;
+    }
+    match if_node.stmt.as_ref() {
+        Some(Node::StmtStmtList(body)) => Some(body),
+        _ => None,
+    }
+}
+
+/// Visits the ifs of a statement that belong to its own scope, not to a
+/// nested function or class.
+fn inspect_own<'t, 'a>(statement: &'t Node<'a>, visit: &mut dyn FnMut(&'t Node<'a>)) {
+    nodewalk::inspect(statement, &mut |node| match node {
+        Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => false,
+        Node::StmtIf(_) => {
+            visit(node);
+            true
+        }
+        _ => true,
+    });
+}
+
+fn has_goto(node: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(node, &mut |child| {
+        if matches!(child, Node::StmtGoto(_)) {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+fn has_comment(carrier: Option<&Token<'_>>) -> bool {
+    !nodewalk::token_comments(carrier).is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RemoveUnusedNonEmptyArrayBeforeForeach;
+    use rustor_base::testing::assert_rule;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&RemoveUnusedNonEmptyArrayBeforeForeach, source, expected);
+    }
+
+    #[test]
+    fn unwraps_a_foreach_over_an_array_typed_param() {
+        check(
+            r#"<?php
+function run(array $items)
+{
+    if ($items !== []) {
+        foreach ($items as $item) {
+            echo $item;
+        }
+    }
+    if (!empty($items)) {
+        foreach ($items as $item) {
+            echo $item;
+        }
+    }
+    if (count($items) > 0) {
+        foreach ($items as $item) {
+            echo $item;
+        }
+    }
+    if ($items && count($items) > 0) {
+        foreach ($items as $item) {
+            echo $item;
+        }
+    }
+}"#,
+            r#"<?php
+function run(array $items)
+{
+    foreach ($items as $item) {
+        echo $item;
+    }
+    foreach ($items as $item) {
+        echo $item;
+    }
+    foreach ($items as $item) {
+        echo $item;
+    }
+    foreach ($items as $item) {
+        echo $item;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn unwraps_a_local_array_and_keeps_both_comments() {
+        check(
+            r#"<?php
+function run()
+{
+    $values = [];
+
+    // put values
+    if ($values) {
+        // loop
+        foreach ($values as $value) {
+            echo $value;
+        }
+    }
+}"#,
+            r#"<?php
+function run()
+{
+    $values = [];
+
+    // put values
+    // loop
+    foreach ($values as $value) {
+        echo $value;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn unwraps_an_offset_assigned_an_array_literal_right_before() {
+        check(
+            r#"<?php
+class Some
+{
+    private static $groups = [];
+
+    public static function run($group)
+    {
+        self::$groups[$group] = ['foo'];
+
+        if (!empty(self::$groups[$group])) {
+            foreach (self::$groups[$group] as $note) {
+                echo $note;
+            }
+        }
+    }
+}"#,
+            r#"<?php
+class Some
+{
+    private static $groups = [];
+
+    public static function run($group)
+    {
+        self::$groups[$group] = ['foo'];
+
+        foreach (self::$groups[$group] as $note) {
+            echo $note;
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_an_offset_assigned_an_array_literal_earlier() {
+        check(
+            r#"<?php
+function run($groups, $group)
+{
+    $groups[$group] = ['foo'];
+    echo 1;
+    if (!empty($groups[$group])) {
+        foreach ($groups[$group] as $note) {
+            echo $note;
+        }
+    }
+}"#,
+            r#"<?php
+function run($groups, $group)
+{
+    $groups[$group] = ['foo'];
+    echo 1;
+    if (!empty($groups[$group])) {
+        foreach ($groups[$group] as $note) {
+            echo $note;
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn unwraps_a_foreach_over_an_array_property() {
+        check(
+            r#"<?php
+final class SomeClass
+{
+    private array $items = [];
+
+    public function run()
+    {
+        if ($this->items) {
+            foreach ($this->items as $item) {
+            }
+        }
+    }
+}"#,
+            r#"<?php
+final class SomeClass
+{
+    private array $items = [];
+
+    public function run()
+    {
+        foreach ($this->items as $item) {
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_an_empty_early_return_before_the_closing_foreach() {
+        check(
+            r#"<?php
+function run(array $items, array $other)
+{
+    if (empty($items)) {
+        return;
+    }
+
+    foreach ($items as $item) {
+        echo $item;
+    }
+
+    if (empty($other)) {
+        return;
+    }
+
+    foreach ($other as $item) {
+        echo $item;
+    }
+}"#,
+            r#"<?php
+function run(array $items, array $other)
+{
+    if (empty($items)) {
+        return;
+    }
+
+    foreach ($items as $item) {
+        echo $item;
+    }
+
+    foreach ($other as $item) {
+        echo $item;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_checks_over_values_that_may_not_be_arrays() {
+        check(
+            r#"<?php
+class SomeClass
+{
+    private $items = null;
+
+    public function run(?array $nullable, $untyped, array $default = null, array $written)
+    {
+        if (!empty($nullable)) {
+            foreach ($nullable as $value) {
+            }
+        }
+        if (count($untyped) > 0) {
+            foreach ($untyped as $value) {
+            }
+        }
+        if (!empty($default)) {
+            foreach ($default as $value) {
+            }
+        }
+        $written = load();
+        if ($written) {
+            foreach ($written as $value) {
+            }
+        }
+        if ($this->items) {
+            foreach ($this->items as $value) {
+            }
+        }
+        if (!empty($_SESSION)) {
+            foreach ($_SESSION as $value) {
+            }
+        }
+        if ($local) {
+            foreach ($local as $value) {
+            }
+        }
+        $local = [];
+    }
+}"#,
+            r#"<?php
+class SomeClass
+{
+    private $items = null;
+
+    public function run(?array $nullable, $untyped, array $default = null, array $written)
+    {
+        if (!empty($nullable)) {
+            foreach ($nullable as $value) {
+            }
+        }
+        if (count($untyped) > 0) {
+            foreach ($untyped as $value) {
+            }
+        }
+        if (!empty($default)) {
+            foreach ($default as $value) {
+            }
+        }
+        $written = load();
+        if ($written) {
+            foreach ($written as $value) {
+            }
+        }
+        if ($this->items) {
+            foreach ($this->items as $value) {
+            }
+        }
+        if (!empty($_SESSION)) {
+            foreach ($_SESSION as $value) {
+            }
+        }
+        if ($local) {
+            foreach ($local as $value) {
+            }
+        }
+        $local = [];
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_an_if_with_an_else_a_throw_or_a_different_foreach() {
+        check(
+            r#"<?php
+function run(array $items, array $other)
+{
+    if ($items !== []) {
+        foreach ($items as $value) {
+        }
+    } else {
+        return;
+    }
+    if ($items !== []) {
+        foreach ($other as $value) {
+        }
+    }
+    if (empty($items)) {
+        throw new Exception('empty');
+    }
+    foreach ($items as $item) {
+    }
+}"#,
+            r#"<?php
+function run(array $items, array $other)
+{
+    if ($items !== []) {
+        foreach ($items as $value) {
+        }
+    } else {
+        return;
+    }
+    if ($items !== []) {
+        foreach ($other as $value) {
+        }
+    }
+    if (empty($items)) {
+        throw new Exception('empty');
+    }
+    foreach ($items as $item) {
+    }
+}"#,
+        );
+    }
+}

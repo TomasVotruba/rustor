@@ -236,6 +236,11 @@ dependencies = [
  "php_parser",
  "rayon",
  "rustor-base",
+ "rustor-core",
+ "rustor-doctrine",
+ "rustor-downgrade",
+ "rustor-pest",
+ "rustor-phpunit",
  "rustor-symfony",
  "serde_json",
  "similar",
@@ -246,6 +251,49 @@ name = "rustor-base"
 version = "0.1.0"
 dependencies = [
  "php_parser",
+ "serde_json",
+]
+
+[[package]]
+name = "rustor-core"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+ "serde_json",
+]
+
+[[package]]
+name = "rustor-doctrine"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+]
+
+[[package]]
+name = "rustor-downgrade"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+ "serde_json",
+]
+
+[[package]]
+name = "rustor-pest"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+]
+
+[[package]]
+name = "rustor-phpunit"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
  "serde_json",
 ]
 

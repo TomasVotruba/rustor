@@ -1,0 +1,370 @@
+//! Adds an `array` return type to a public or protected method when every
+//! return yields a direct array literal. Requires PHP 7.0+. A method a subclass
+//! overrides, or whose hierarchy cannot be proven, is held back to avoid a fatal
+//! incompatible-declaration error.
+
+use std::sync::Arc;
+
+use php_parser::ast::{Node, StmtReturn};
+use php_parser::version::Version;
+
+use rustor_base::classresolver::Registry;
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::methodreturn;
+use rustor_base::rule::internal::nodeutil::{has_modifier, is_return_type_forbidden};
+
+/// Types public and protected methods returning array literals.
+#[derive(Default)]
+pub struct AddPublicProtectedMethodArrayLiteralReturnType {
+    php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddPublicProtectedMethodArrayLiteralReturnType {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Resolves subclasses against project-wide data, so an override declared
+    /// in another file blocks the change.
+    pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
+        AddPublicProtectedMethodArrayLiteralReturnType {
+            php_version,
+            class_registry: Some(class_registry),
+        }
+    }
+}
+
+impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
+    fn name(&self) -> &'static str {
+        "add-public-protected-method-array-literal-return-type"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 0)))
+        {
+            return false;
+        }
+        let built;
+        let class_registry = match &self.class_registry {
+            Some(class_registry) => class_registry.as_ref(),
+            None => {
+                built = methodreturn::file_registry(root);
+                &built
+            }
+        };
+        let overridden = methodreturn::overridden_methods_in(root, class_registry);
+        let mut every = methodreturn::every_return(|expr| matches!(expr?, Node::ExprArray(_)).then_some("array"));
+        let mut changed = false;
+        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
+            let type_name = every(returns, body);
+            changed |= type_name.is_some();
+            type_name
+        };
+        methodreturn::type_methods_matching(
+            context.arena,
+            root,
+            // no visibility modifier means public; the constructor family cannot carry a return type
+            &mut |method| {
+                !has_modifier(method, "private")
+                    && !is_return_type_forbidden(method)
+                    && !overridden.contains(&std::ptr::from_ref(method))
+            },
+            &mut resolve,
+        );
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustor_base::testing::assert_rule;
+
+    #[test]
+    fn types_a_public_method_returning_an_array_literal() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Repository
+{
+    public function items()
+    {
+        return [1, 2, 3];
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function items(): array
+    {
+        return [1, 2, 3];
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_protected_method_returning_an_array_literal() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Repository
+{
+    protected function items()
+    {
+        return array(1, 2);
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    protected function items(): array
+    {
+        return array(1, 2);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_method_returning_array_literals_from_every_case_of_a_switch_with_a_default() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Currency
+{
+    public function config()
+    {
+        switch (strtolower($this->currency)) {
+            case 'eur': // fall-through
+            case 'euro':
+                return ['currency_code' => 'EUR'];
+
+            case 'usd':
+                return ['currency_code' => 'USD'];
+
+            default:
+                return ['currency_code' => $this->currency];
+        }
+    }
+}"#,
+            r#"<?php
+class Currency
+{
+    public function config(): array
+    {
+        switch (strtolower($this->currency)) {
+            case 'eur': // fall-through
+            case 'euro':
+                return ['currency_code' => 'EUR'];
+
+            case 'usd':
+                return ['currency_code' => 'USD'];
+
+            default:
+                return ['currency_code' => $this->currency];
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_switch_without_a_default_untouched() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Currency
+{
+    public function config($code)
+    {
+        switch ($code) {
+            case 'eur':
+                return ['currency_code' => 'EUR'];
+            case 'usd':
+                return ['currency_code' => 'USD'];
+        }
+    }
+}"#,
+            r#"<?php
+class Currency
+{
+    public function config($code)
+    {
+        switch ($code) {
+            case 'eur':
+                return ['currency_code' => 'EUR'];
+            case 'usd':
+                return ['currency_code' => 'USD'];
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_switch_with_a_break_untouched() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Currency
+{
+    public function config($code)
+    {
+        switch ($code) {
+            case 'eur':
+                if ($this->legacy) {
+                    break;
+                }
+                return ['currency_code' => 'EUR'];
+            default:
+                return [];
+        }
+    }
+}"#,
+            r#"<?php
+class Currency
+{
+    public function config($code)
+    {
+        switch ($code) {
+            case 'eur':
+                if ($this->legacy) {
+                    break;
+                }
+                return ['currency_code' => 'EUR'];
+            default:
+                return [];
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_switch_whose_last_case_does_not_return_untouched() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Currency
+{
+    public function config($code)
+    {
+        switch ($code) {
+            default:
+                return [];
+            case 'eur':
+                $this->log();
+        }
+    }
+}"#,
+            r#"<?php
+class Currency
+{
+    public function config($code)
+    {
+        switch ($code) {
+            default:
+                return [];
+            case 'eur':
+                $this->log();
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_private_method_to_the_sibling_private_rule() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Repository
+{
+    private function items()
+    {
+        return [1];
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    private function items()
+    {
+        return [1];
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Repository
+{
+    public function items()
+    {
+        return [1];
+    }
+}
+
+class ChildRepository extends Repository
+{
+    public function items()
+    {
+        return null;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function items()
+    {
+        return [1];
+    }
+}
+
+class ChildRepository extends Repository
+{
+    public function items()
+    {
+        return null;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_method_with_a_non_array_return_untouched() {
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            r#"<?php
+class Repository
+{
+    public function items($flag)
+    {
+        if ($flag) {
+            return [1];
+        }
+        return null;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function items($flag)
+    {
+        if ($flag) {
+            return [1];
+        }
+        return null;
+    }
+}"#,
+        );
+    }
+}

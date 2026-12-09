@@ -1,0 +1,692 @@
+//! Splits the `&&`-joined checks a `with($this->callback(...))` closure returns
+//! into standalone PHPUnit asserts, which say which check failed and why.
+
+use php_parser::ast::{
+    Arena, Argument, ExprArrowFunction, ExprClassConstFetch, ExprClosure, ExprClosureUse, ExprConstFetch,
+    ExprMethodCall, ExprStaticCall, ExprVariable, IntoNode, Node, StmtExpression, StmtReturn, Vec,
+};
+use php_parser::token::TokenId;
+
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::classscope::keyword;
+use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::localcallee::is_this;
+use rustor_base::rule::internal::nodeutil::{identifier, name_part, text};
+use rustor_base::rule::internal::nodewalk::{
+    comment_text, indentation, inspect, leading_token, line_indentations, set_leading_trivia,
+};
+use rustor_base::rule::internal::phpunit::{call_arguments, call_of, inspect_test_classes};
+use rustor_base::rule::internal::tokens::{self, Trivia};
+
+/// Rewrites `$this->callback(fn ($args) => count($args) === 2 && $args[0] === 'a')`
+/// into a closure running `$this->assertCount(2, $args);` and
+/// `$this->assertSame('a', $args[0]);` inside a test case.
+///
+/// Unlike Rector, the closure still ends with `return true;` and keeps its
+/// return type, as PHPUnit's callback constraint returns the closure's result
+/// from a `bool` method. An isset() check is left alone too.
+pub struct WithCallbackIdenticalToStandaloneAsserts;
+
+impl Rule for WithCallbackIdenticalToStandaloneAsserts {
+    fn name(&self) -> &'static str {
+        "with-callback-identical-to-standalone-asserts"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let arena = context.arena;
+        // the indentation of the line each arrow function starts on, read before any change
+        let mut starts = std::collections::HashSet::new();
+        inspect(root, &mut |node| {
+            if let (Node::ExprArrowFunction(_), Some(leading)) = (node, leading_token(node)) {
+                starts.insert(std::ptr::from_ref(leading));
+            }
+            true
+        });
+        let indentations = line_indentations(root, &starts);
+
+        let mut changed = false;
+        inspect_test_classes(root, &mut |node| {
+            if !matches!(node, Node::ExprMethodCall(_)) || call_arguments(node, &["with"]).is_none() {
+                return true;
+            }
+            let Some(parts) = call_of(node) else {
+                return true;
+            };
+            for argument in parts.args.iter_mut().flatten() {
+                let Node::Argument(argument) = argument else {
+                    continue;
+                };
+                if argument.name.is_some() || argument.variadic_tkn.is_some() {
+                    continue;
+                }
+                let Some(function) = callback_function(argument.expr.as_mut()) else {
+                    continue;
+                };
+                if matches!(function, Node::ExprClosure(_)) {
+                    changed |= refactor_closure(arena, function);
+                    continue;
+                }
+                let line_indentation = leading_token(function)
+                    .and_then(|leading| indentations.get(&std::ptr::from_ref(leading)))
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(closure) = arrow_to_closure(arena, function, &line_indentation) {
+                    *function = closure;
+                    changed = true;
+                }
+            }
+            true
+        });
+        changed
+    }
+}
+
+/// Matches `$this->callback($function)` and returns the function slot.
+fn callback_function<'t, 'a>(expr: Option<&'t mut Node<'a>>) -> Option<&'t mut Node<'a>> {
+    let expr = expr?;
+    let Node::ExprMethodCall(call) = &*expr else {
+        return None;
+    };
+    if !is_this(call.var.as_ref()) {
+        return None;
+    }
+    if call_arguments(expr, &["callback"])?.len() != 1 {
+        return None;
+    }
+    let Node::ExprMethodCall(call) = expr else {
+        return None;
+    };
+    let Some([Node::Argument(argument)]) = call.args.as_deref_mut() else {
+        return None;
+    };
+    if argument.name.is_some() || argument.variadic_tkn.is_some() {
+        return None;
+    }
+    argument
+        .expr
+        .as_mut()
+        .filter(|function| matches!(function, Node::ExprClosure(_) | Node::ExprArrowFunction(_)))
+}
+
+/// Swaps the closure's final return for the asserts and a `return true;`. The
+/// return must be the closure's only one. Tells whether it did.
+fn refactor_closure<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
+    if !comment_text(node).is_empty() {
+        return false;
+    }
+    let Node::ExprClosure(closure) = node else {
+        return false;
+    };
+    let is_static = closure.static_tkn.is_some();
+    let Some(statements) = closure.stmts.as_mut() else {
+        return false;
+    };
+    if statements.is_empty() || count_returns(statements) != 1 {
+        return false;
+    }
+    let Some(returned @ Node::StmtReturn(_)) = statements.last_mut() else {
+        return false;
+    };
+    let indent = indentation(returned);
+    let Node::StmtReturn(typed) = returned else {
+        return false;
+    };
+    if !typed.expr.as_ref().is_some_and(|expr| plan(expr).is_some()) {
+        return false;
+    }
+    let Some(expr) = typed.expr.take() else {
+        return false;
+    };
+    statements.pop();
+    statements.extend(create_asserts(arena, expr, is_static, &indent));
+    statements.push(return_true(arena, &indent));
+    true
+}
+
+/// Turns `fn ($args) => checks` into a closure running the asserts, capturing
+/// by value the outer variables the arrow function read.
+fn arrow_to_closure<'a>(arena: &'a Arena, node: &mut Node<'a>, indent: &str) -> Option<Node<'a>> {
+    if !comment_text(node).is_empty() {
+        return None;
+    }
+    let Node::ExprArrowFunction(arrow) = node else {
+        return None;
+    };
+    let expr = arrow.expr.as_ref()?;
+    if contains_function(expr) {
+        return None;
+    }
+    plan(expr)?;
+    let uses = outer_variables(arrow);
+    let body_indentation = format!("{indent}{}", indent_unit(indent));
+    let expr = arrow.expr.take()?;
+    let mut statements = Vec::new_in(arena);
+    statements.extend(create_asserts(
+        arena,
+        expr,
+        arrow.static_tkn.is_some(),
+        &body_indentation,
+    ));
+    statements.push(return_true(arena, &body_indentation));
+
+    let function_trivia = arrow.fn_tkn.and_then(|token| token.free_floating);
+    let mut closure = ExprClosure {
+        attr_groups: arrow.attr_groups.take(),
+        static_tkn: arrow.static_tkn,
+        function_tkn: Some(with_trivia(arena, TokenId::T_FUNCTION, "function", function_trivia)),
+        ampersand_tkn: arrow.ampersand_tkn,
+        open_parenthesis_tkn: arrow.open_parenthesis_tkn,
+        params: arrow.params.take(),
+        separator_tkns: arrow.separator_tkns.take(),
+        close_parenthesis_tkn: arrow.close_parenthesis_tkn,
+        colon_tkn: arrow.colon_tkn,
+        return_type: arrow.return_type.take(),
+        open_curly_bracket_tkn: Some(with_trivia(
+            arena,
+            TokenId::char(b'{'),
+            "{",
+            tokens::whitespace(arena, " "),
+        )),
+        stmts: Some(statements),
+        close_curly_bracket_tkn: Some(with_trivia(arena, TokenId::char(b'}'), "}", newline(arena, indent))),
+        ..Default::default()
+    };
+    if !uses.is_empty() {
+        closure.use_tkn = Some(with_trivia(
+            arena,
+            TokenId::T_USE,
+            "use",
+            tokens::whitespace(arena, " "),
+        ));
+        closure.use_open_parenthesis_tkn = Some(with_trivia(
+            arena,
+            TokenId::char(b'('),
+            "(",
+            tokens::whitespace(arena, " "),
+        ));
+        let mut closure_uses = Vec::new_in(arena);
+        let mut separators = Vec::new_in(arena);
+        for (index, name) in uses.iter().enumerate() {
+            let trivia = if index > 0 {
+                tokens::whitespace(arena, " ")
+            } else {
+                None
+            };
+            if index > 0 {
+                separators.push(tokens::char_token(arena, b','));
+            }
+            closure_uses.push(
+                ExprClosureUse {
+                    var: Some(variable(arena, name, trivia)),
+                    ..Default::default()
+                }
+                .node(arena),
+            );
+        }
+        closure.uses = Some(closure_uses);
+        closure.use_separator_tkns = Some(separators);
+        closure.use_close_parenthesis_tkn = Some(tokens::char_token(arena, b')'));
+    }
+    Some(closure.node(arena))
+}
+
+/// The `&&`-joined checks of expr, in order.
+fn checks<'t, 'a>(mut expr: &'t Node<'a>) -> std::vec::Vec<&'t Node<'a>> {
+    let mut checks = std::vec::Vec::new();
+    while let Node::ExprBinaryBooleanAnd(and) = expr {
+        let (Some(left), Some(right)) = (and.left.as_ref(), and.right.as_ref()) else {
+            break;
+        };
+        checks.push(right);
+        expr = left;
+    }
+    checks.push(expr);
+    checks.reverse();
+    checks
+}
+
+/// Like [`checks`], taking them out of expr.
+fn take_checks<'a>(mut expr: Node<'a>) -> std::vec::Vec<Node<'a>> {
+    let mut checks = std::vec::Vec::new();
+    while let Node::ExprBinaryBooleanAnd(and) = &mut expr {
+        if and.left.is_none() || and.right.is_none() {
+            break;
+        }
+        let (Some(left), Some(right)) = (and.left.take(), and.right.take()) else {
+            break;
+        };
+        checks.push(right);
+        expr = left;
+    }
+    checks.push(expr);
+    checks.reverse();
+    checks
+}
+
+/// The assert method of every check, or none when any check has no assert.
+fn plan(expr: &Node<'_>) -> Option<std::vec::Vec<&'static str>> {
+    checks(expr).into_iter().map(assert_method).collect()
+}
+
+/// The assert method that states one check.
+fn assert_method(check: &Node<'_>) -> Option<&'static str> {
+    match check {
+        Node::ExprMethodCall(_) => Some("assertTrue"),
+        Node::ExprFunctionCall(_) => funccall::named(check, "array_key_exists", 2).map(|_| "assertArrayHasKey"),
+        Node::ExprInstanceOf(typed) => match typed.class.as_ref()? {
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::ExprVariable(_) => {
+                typed.expr.as_ref().map(|_| "assertInstanceOf")
+            }
+            _ => None,
+        },
+        Node::ExprBinaryIdentical(typed) => compare_method("assertSame", typed.left.as_ref()?, typed.right.as_ref()?),
+        Node::ExprBinaryEqual(typed) => compare_method("assertEquals", typed.left.as_ref()?, typed.right.as_ref()?),
+        _ => None,
+    }
+}
+
+/// Asserts `count($items) === 5` with assertCount() and any other comparison
+/// with the given assert.
+fn compare_method(method: &'static str, left: &Node<'_>, right: &Node<'_>) -> Option<&'static str> {
+    let Some(arguments) = count_arguments(left) else {
+        return Some(method);
+    };
+    if !matches!(right, Node::ScalarLnumber(_)) {
+        return None;
+    }
+    let [argument] = arguments else {
+        return None;
+    };
+    plain_argument(argument).map(|_| "assertCount")
+}
+
+/// The arguments of a `count()` call.
+fn count_arguments<'t, 'a>(expr: &'t Node<'a>) -> Option<&'t [Node<'a>]> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    let name = funccall::single_name_part(call.function.as_ref())?;
+    text(name.value)
+        .eq_ignore_ascii_case("count")
+        .then(|| call.args.as_deref().unwrap_or_default())
+}
+
+fn plain_argument<'t, 'a>(argument: &'t Node<'a>) -> Option<&'t Node<'a>> {
+    let Node::Argument(argument) = argument else {
+        return None;
+    };
+    if argument.name.is_some() || argument.variadic_tkn.is_some() {
+        return None;
+    }
+    argument.expr.as_ref()
+}
+
+fn take_plain_argument<'a>(argument: Node<'a>) -> Option<Node<'a>> {
+    match argument {
+        Node::Argument(argument) => argument.expr.take(),
+        _ => None,
+    }
+}
+
+/// Turns the checks of an expr [`plan`] accepted into assert statements.
+fn create_asserts<'a>(arena: &'a Arena, expr: Node<'a>, is_static: bool, indent: &str) -> std::vec::Vec<Node<'a>> {
+    take_checks(expr)
+        .into_iter()
+        .filter_map(|check| {
+            let (method, arguments) = assert_for(arena, check)?;
+            Some(assert_statement(arena, is_static, method, arguments, indent))
+        })
+        .collect()
+}
+
+/// The assert method and arguments that state one check.
+fn assert_for<'a>(arena: &'a Arena, mut check: Node<'a>) -> Option<(&'static str, std::vec::Vec<Node<'a>>)> {
+    let method = assert_method(&check)?;
+    let arguments = match &mut check {
+        Node::ExprMethodCall(_) => return Some((method, vec![check])),
+        Node::ExprFunctionCall(call) => {
+            let mut arguments = call.args.take()?.into_iter();
+            vec![
+                take_plain_argument(arguments.next()?)?,
+                take_plain_argument(arguments.next()?)?,
+            ]
+        }
+        Node::ExprInstanceOf(typed) => {
+            let class = typed.class.take()?;
+            let class = if matches!(class, Node::ExprVariable(_)) {
+                class
+            } else {
+                class_constant(arena, class)
+            };
+            vec![class, typed.expr.take()?]
+        }
+        Node::ExprBinaryIdentical(typed) => compare_arguments(method, typed.left.take()?, typed.right.take()?)?,
+        Node::ExprBinaryEqual(typed) => compare_arguments(method, typed.left.take()?, typed.right.take()?)?,
+        _ => return None,
+    };
+    Some((method, arguments))
+}
+
+/// The expected value goes first: the right side, or a yoda-style left side.
+fn compare_arguments<'a>(method: &str, left: Node<'a>, right: Node<'a>) -> Option<std::vec::Vec<Node<'a>>> {
+    if method != "assertCount" {
+        if is_expected_like(&left) && !is_expected_like(&right) {
+            return Some(vec![left, right]);
+        }
+        return Some(vec![right, left]);
+    }
+    let Node::ExprFunctionCall(call) = left else {
+        return None;
+    };
+    let counted = take_plain_argument(call.args.take()?.into_iter().next()?)?;
+    Some(vec![right, counted])
+}
+
+/// A literal, a constant or an array of them, as an expected value is written.
+fn is_expected_like(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprConstFetch(_) => true,
+        Node::ExprClassConstFetch(fetch) => {
+            matches!(fetch.r#const, Some(Node::Identifier(_)))
+                && match fetch.class.as_ref() {
+                    Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)) => true,
+                    Some(Node::Identifier(identifier)) => !text(identifier.value).eq_ignore_ascii_case("static"),
+                    _ => false,
+                }
+        }
+        Node::ExprUnaryMinus(unary) => unary.expr.as_ref().is_some_and(is_expected_like),
+        Node::ExprUnaryPlus(unary) => unary.expr.as_ref().is_some_and(is_expected_like),
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| match item {
+            Node::ExprArrayItem(item) => {
+                item.ellipsis_tkn.is_none()
+                    && item.ampersand_tkn.is_none()
+                    && matches!(item.key, None | Some(Node::ScalarString(_) | Node::ScalarLnumber(_)))
+                    && item.val.as_ref().is_some_and(is_expected_like)
+            }
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+/// Builds `$this->method(arguments);`, or `self::method(...)` in a static
+/// function, on a line of its own.
+fn assert_statement<'a>(
+    arena: &'a Arena,
+    is_static: bool,
+    method: &str,
+    arguments: std::vec::Vec<Node<'a>>,
+    indent: &str,
+) -> Node<'a> {
+    let mut call_arguments = Vec::new_in(arena);
+    let mut separators = Vec::new_in(arena);
+    for (index, mut argument) in arguments.into_iter().enumerate() {
+        let trivia = if index > 0 {
+            tokens::whitespace(arena, " ")
+        } else {
+            None
+        };
+        set_leading_trivia(arena, &mut argument, trivia);
+        if index > 0 {
+            separators.push(tokens::char_token(arena, b','));
+        }
+        call_arguments.push(
+            Argument {
+                expr: Some(argument),
+                ..Default::default()
+            }
+            .node(arena),
+        );
+    }
+    let method_name = identifier(arena, TokenId::T_STRING, method);
+    let open_parenthesis = Some(tokens::char_token(arena, b'('));
+    let close_parenthesis = Some(tokens::char_token(arena, b')'));
+    let call = if is_static {
+        ExprStaticCall {
+            class: Some(keyword(arena, "self", newline(arena, indent))),
+            double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+            call: Some(method_name),
+            open_parenthesis_tkn: open_parenthesis,
+            args: Some(call_arguments),
+            separator_tkns: Some(separators),
+            close_parenthesis_tkn: close_parenthesis,
+            ..Default::default()
+        }
+        .node(arena)
+    } else {
+        ExprMethodCall {
+            var: Some(variable(arena, "$this", newline(arena, indent))),
+            object_operator_tkn: Some(tokens::token(arena, TokenId::T_OBJECT_OPERATOR, "->")),
+            method: Some(method_name),
+            open_parenthesis_tkn: open_parenthesis,
+            args: Some(call_arguments),
+            separator_tkns: Some(separators),
+            close_parenthesis_tkn: close_parenthesis,
+            ..Default::default()
+        }
+        .node(arena)
+    };
+    StmtExpression {
+        expr: Some(call),
+        semi_colon_tkn: Some(tokens::char_token(arena, b';')),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+fn return_true<'a>(arena: &'a Arena, indent: &str) -> Node<'a> {
+    let mut parts = Vec::new_in(arena);
+    parts.push(name_part(arena, "true", tokens::whitespace(arena, " ")));
+    StmtReturn {
+        return_tkn: Some(with_trivia(arena, TokenId::T_RETURN, "return", newline(arena, indent))),
+        expr: Some(
+            ExprConstFetch {
+                r#const: Some(
+                    php_parser::ast::Name {
+                        parts: Some(parts),
+                        ..Default::default()
+                    }
+                    .node(arena),
+                ),
+                ..Default::default()
+            }
+            .node(arena),
+        ),
+        semi_colon_tkn: Some(tokens::char_token(arena, b';')),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Builds `Name::class` from a class name node.
+fn class_constant<'a>(arena: &'a Arena, name: Node<'a>) -> Node<'a> {
+    ExprClassConstFetch {
+        class: Some(name),
+        double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+        r#const: Some(identifier(arena, TokenId::T_CLASS, "class")),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+fn variable<'a>(arena: &'a Arena, name: &str, trivia: Trivia<'a>) -> Node<'a> {
+    let mut name = identifier(arena, TokenId::T_VARIABLE, name);
+    set_leading_trivia(arena, &mut name, trivia);
+    ExprVariable {
+        name: Some(name),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Counts the returns of a function body, nested functions aside.
+fn count_returns(statements: &[Node<'_>]) -> usize {
+    let mut count = 0;
+    for statement in statements {
+        inspect(statement, &mut |node| match node {
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => false,
+            Node::StmtReturn(_) => {
+                count += 1;
+                true
+            }
+            _ => true,
+        });
+    }
+    count
+}
+
+fn contains_function(node: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(node, &mut |child| {
+        found |= matches!(
+            child,
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_)
+        );
+        !found
+    });
+    found
+}
+
+/// The variables, in first-use order, an arrow function reads from its parent
+/// scope: every variable but its parameters and $this.
+fn outer_variables(arrow: &ExprArrowFunction<'_>) -> std::vec::Vec<String> {
+    let mut parameters = vec!["$this".to_string()];
+    for parameter in arrow.params.iter().flatten() {
+        if let Node::Parameter(parameter) = parameter
+            && let Some(name) = parameter.var.as_ref().and_then(variable_name)
+        {
+            parameters.push(name.to_string());
+        }
+    }
+    let mut names: std::vec::Vec<String> = std::vec::Vec::new();
+    if let Some(expr) = arrow.expr.as_ref() {
+        inspect(expr, &mut |node| {
+            if let Some(name) = variable_name(node)
+                && !parameters.iter().any(|parameter| parameter == name)
+                && !names.iter().any(|seen| seen == name)
+            {
+                names.push(name.to_string());
+            }
+            true
+        });
+    }
+    names
+}
+
+fn variable_name<'a>(node: &Node<'a>) -> Option<&'a str> {
+    let Node::ExprVariable(variable) = node else {
+        return None;
+    };
+    match &variable.name {
+        Some(Node::Identifier(identifier)) => Some(text(identifier.value)),
+        _ => None,
+    }
+}
+
+fn indent_unit(indent: &str) -> &'static str {
+    if indent.starts_with('\t') { "\t" } else { "    " }
+}
+
+fn with_trivia<'a>(arena: &'a Arena, id: TokenId, value: &str, trivia: Trivia<'a>) -> &'a php_parser::token::Token<'a> {
+    tokens::with_trivia(arena, tokens::token(arena, id, value), trivia)
+}
+
+fn newline<'a>(arena: &'a Arena, indent: &str) -> Trivia<'a> {
+    tokens::whitespace(arena, &format!("\n{indent}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::visitor::printer::Printer;
+
+    use super::WithCallbackIdenticalToStandaloneAsserts;
+    use crate::bare_create_mock_assign_to_direct_use::BareCreateMockAssignToDirectUse;
+    use rustor_base::rector::{FileContext, Rule};
+    use rustor_base::testing::{assert_rule, with_root};
+
+    #[test]
+    fn splits_a_closure_return_into_asserts() {
+        let source = "<?php\nfinal class WithCallbackAssert extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('trans')\n            ->with($this->callback(function ($args): bool {\n                $item = 100;\n                return count($args) === 5 && $args[0] === 'some_value' && $args[1] instanceof \\stdClass;\n            }));\n    }\n}";
+        let expected = "<?php\nfinal class WithCallbackAssert extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('trans')\n            ->with($this->callback(function ($args): bool {\n                $item = 100;\n                $this->assertCount(5, $args);\n                $this->assertSame('some_value', $args[0]);\n                $this->assertInstanceOf(\\stdClass::class, $args[1]);\n                return true;\n            }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn uses_self_in_a_static_closure() {
+        let source = "<?php\nfinal class OnStaticClosure extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(static function (array $args): bool {\n            return count($args) === 2 && $args[0] == 'correct';\n        }));\n    }\n}";
+        let expected = "<?php\nfinal class OnStaticClosure extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(static function (array $args): bool {\n            self::assertCount(2, $args);\n            self::assertEquals('correct', $args[0]);\n            return true;\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn turns_an_arrow_function_into_a_closure_capturing_its_outer_variables() {
+        let source = "<?php\nfinal class UseVariable extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->with($this->callback(fn ($item): bool => $item instanceof $type && array_key_exists(5, $item->all()) && $item->isReady()));\n    }\n}";
+        let expected = "<?php\nfinal class UseVariable extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->with($this->callback(function ($item) use ($type): bool {\n                $this->assertInstanceOf($type, $item);\n                $this->assertArrayHasKey(5, $item->all());\n                $this->assertTrue($item->isReady());\n                return true;\n            }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn turns_a_multi_line_arrow_function_into_a_closure() {
+        let source = "<?php\nfinal class HandleSoloCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with(\n            $this->callback(\n                fn ($args): bool => count($args) === 5\n            )\n        );\n    }\n}";
+        let expected = "<?php\nfinal class HandleSoloCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with(\n            $this->callback(\n                function ($args): bool {\n                    $this->assertCount(5, $args);\n                    return true;\n                }\n            )\n        );\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn skips_an_or_an_isset_and_a_count_compared_to_a_variable() {
+        let source = "<?php\nfinal class SkipOr extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count($args) === 5 || $args[0] === 'some_value';\n        }), $this->callback(fn ($args) => isset($args['key'])), $this->callback(fn ($args) => count($args) === $expected));\n    }\n}";
+        let expected = "<?php\nfinal class SkipOr extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count($args) === 5 || $args[0] === 'some_value';\n        }), $this->callback(fn ($args) => isset($args['key'])), $this->callback(fn ($args) => count($args) === $expected));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn keeps_the_layout_of_a_declined_closure() {
+        let source = "<?php\nfinal class IssetArrayKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count( $args) ===5 && isset($args[0]) && $args[0] === 'some_value';\n        }));\n    }\n}";
+        let expected = "<?php\nfinal class IssetArrayKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count( $args) ===5 && isset($args[0]) && $args[0] === 'some_value';\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_yoda_expected_value_first() {
+        let source = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            return 'example.com' === $c->getHost() && 'x' === $c->getName();\n        }), $this->callback(fn ($item): bool => self::URL === $item->getUrl()), $this->callback(fn ($m): bool => ['a' => 1] === json_decode($m, true)));\n    }\n}";
+        let expected = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            $this->assertSame('example.com', $c->getHost());\n            $this->assertSame('x', $c->getName());\n            return true;\n        }), $this->callback(function ($item): bool {\n            $this->assertSame(self::URL, $item->getUrl());\n            return true;\n        }), $this->callback(function ($m): bool {\n            $this->assertSame(['a' => 1], json_decode($m, true));\n            return true;\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn keeps_the_right_side_first_when_neither_side_is_a_literal() {
+        let source = "<?php\nfinal class BothDynamic extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($a): bool {\n            return $a === $b && static::URL === $a->getUrl();\n        }));\n    }\n}";
+        let expected = "<?php\nfinal class BothDynamic extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($a): bool {\n            $this->assertSame($b, $a);\n            $this->assertSame($a->getUrl(), static::URL);\n            return true;\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+    }
+
+    #[test]
+    fn indents_the_closure_after_an_earlier_rule_removed_lines() {
+        // inlining the mocks removes lines, so parse positions no longer match the printed tree
+        let source = "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test()\n    {\n        $repository = $this->createMock(Repository::class);\n        $versions = $this->createMock(VersionService::class);\n        $logger = $this->createMock(LoggerInterface::class);\n\n        $service = new Service($repository, $versions, $logger);\n        $someMock->with(\n            $this->callback(fn ($data): bool => $data['url'] === 'http://example.com')\n        );\n    }\n}";
+        let expected = "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test()\n    {\n        $service = new Service($this->createMock(Repository::class), $this->createMock(VersionService::class), $this->createMock(LoggerInterface::class));\n        $someMock->with(\n            $this->callback(function ($data): bool {\n                $this->assertSame('http://example.com', $data['url']);\n                return true;\n            })\n        );\n    }\n}";
+        let actual = with_root(source, |arena, root| {
+            let context = FileContext { arena, path: None };
+            for rule in [
+                &BareCreateMockAssignToDirectUse as &dyn Rule,
+                &WithCallbackIdenticalToStandaloneAsserts,
+            ] {
+                let before = print(root);
+                let changed = rule.apply(root, &context);
+                assert!(
+                    changed || print(root) == before,
+                    "{} changed the tree but returned false",
+                    rule.name()
+                );
+            }
+            print(root)
+        });
+        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+    }
+
+    fn print(root: &php_parser::ast::Node<'_>) -> String {
+        let mut printer = Printer::new(std::vec::Vec::new());
+        printer.print(root).expect("print");
+        String::from_utf8(printer.into_inner()).expect("utf-8")
+    }
+}

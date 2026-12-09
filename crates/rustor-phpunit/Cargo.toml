@@ -1,0 +1,12 @@
+[package]
+name = "rustor-phpunit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+php_parser.workspace = true
+rustor-base.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+rustor-base = { workspace = true, features = ["testing"] }

@@ -1,0 +1,1322 @@
+//! Drops a top-level `$var = expr;` statement of a function or method when no
+//! later statement reads the variable. A side-effect-free value goes with the
+//! statement when the variable is named nowhere else; a call to a built-in
+//! known to return no object stays as a bare statement. A call, `new` or
+//! ternary stays as a bare statement too, provided the file declares nothing
+//! `#[\NoDiscard]`, no built-in marked so is called, and the file declares no
+//! `__destruct()` unless the assignment ends the body. A side-effect-free last
+//! write of a plain local read before goes too. In a direct PHPUnit test case
+//! an unused `$this->createMock()`/`createStub()` goes entirely. A body that
+//! may reach the variable by a computed name is left alone.
+
+use std::collections::HashSet;
+
+use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, Vec as ArenaVec};
+use php_parser::visitor::nsresolver::resolved_name;
+
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::{funccall, nodeutil, nodewalk, sideeffect, variablescope};
+
+/// Built-ins that return a scalar, an array or false, never an object or a
+/// resource.
+const VALUE_FUNCTIONS: &[&str] = &[
+    "array_pop",
+    "array_push",
+    "array_shift",
+    "array_splice",
+    "array_unshift",
+    "arsort",
+    "asort",
+    "chmod",
+    "copy",
+    "date",
+    "file_get_contents",
+    "file_put_contents",
+    "json_encode",
+    "krsort",
+    "ksort",
+    "mkdir",
+    "ob_get_clean",
+    "ob_get_contents",
+    "ob_get_flush",
+    "openssl_sign",
+    "preg_match",
+    "preg_match_all",
+    "preg_replace",
+    "rename",
+    "rmdir",
+    "rsort",
+    "shuffle",
+    "sort",
+    "sprintf",
+    "str_replace",
+    "time",
+    "touch",
+    "uasort",
+    "uksort",
+    "unlink",
+    "usort",
+];
+
+/// The callee names PHP 8.5 marks `#[\NoDiscard]` among built-ins, lowercased.
+const NO_DISCARD_NAMES: &[&str] = &[
+    "add",
+    "flock",
+    "modify",
+    "setdate",
+    "setisodate",
+    "setmicrosecond",
+    "settime",
+    "settimestamp",
+    "settimezone",
+    "sub",
+];
+
+/// Removes assignments to a variable nothing reads.
+pub struct RemoveUnusedVariableAssign;
+
+impl Rule for RemoveUnusedVariableAssign {
+    fn name(&self) -> &'static str {
+        "remove-unused-variable-assign"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let remover = Remover {
+            test_case_methods: test_case_methods(root),
+            has_no_discard: has_no_discard_attribute(root),
+            has_destructor: declares_destructor(root),
+        };
+        let arena = context.arena;
+        let mut changed = false;
+        nodewalk::inspect_mut(root, &mut |node| {
+            let has_body = match &*node {
+                Node::StmtClassMethod(method) => matches!(method.stmt, Some(Node::StmtStmtList(_))),
+                Node::StmtFunction(_) => true,
+                _ => false,
+            };
+            if !has_body {
+                return true;
+            }
+            let (dropped, replaced) = remover.plan(node);
+            if dropped.is_empty() && replaced.is_empty() {
+                return true;
+            }
+            let statements = match node {
+                Node::StmtClassMethod(method) => match method.stmt.as_mut() {
+                    Some(Node::StmtStmtList(body)) => &mut body.stmts,
+                    _ => return true,
+                },
+                Node::StmtFunction(function) => &mut function.stmts,
+                _ => return true,
+            };
+            let Some(statements) = statements else {
+                return true;
+            };
+            changed = true;
+            for index in replaced {
+                keep_value(arena, statements, index);
+            }
+            let mut index = 0;
+            nodewalk::remove_statements(arena, statements, &mut |_| {
+                index += 1;
+                dropped.contains(&(index - 1))
+            });
+            true
+        });
+        changed
+    }
+}
+
+struct Remover {
+    test_case_methods: HashSet<usize>,
+    has_no_discard: bool,
+    has_destructor: bool,
+}
+
+impl Remover {
+    /// The indexes of the body statements to drop, and of those to turn into
+    /// their bare value.
+    fn plan(&self, function: &Node<'_>) -> (HashSet<usize>, Vec<usize>) {
+        let mut dropped = HashSet::new();
+        let mut replaced = Vec::new();
+        let statements = match function {
+            Node::StmtClassMethod(method) => match method.stmt.as_ref() {
+                Some(Node::StmtStmtList(body)) => body.stmts.as_deref(),
+                _ => None,
+            },
+            Node::StmtFunction(function) => function.stmts.as_deref(),
+            _ => None,
+        }
+        .unwrap_or_default();
+        if statements.is_empty() || variablescope::has_hidden_access(function) || has_jump(function) {
+            return (dropped, replaced);
+        }
+
+        for (index, statement) in statements.iter().enumerate() {
+            let Node::StmtExpression(expression) = statement else {
+                continue;
+            };
+            let Some(Node::ExprAssign(assign)) = expression.expr.as_ref() else {
+                continue;
+            };
+            let Some(name) = variable_name(assign.var.as_ref()) else {
+                continue;
+            };
+            if is_native_variable(name) {
+                continue;
+            }
+            let value = assign.expr.as_ref();
+            let only_mention = variablescope::count_variable(function, name) == 1;
+            if sideeffect::pure(value) {
+                let droppable = if only_mention {
+                    nodewalk::comment_text(statement).is_empty()
+                } else {
+                    // a last write of a side-effect-free value nothing reads after
+                    ends_body(statements, index)
+                        && nodewalk::comment_text(statement).is_empty()
+                        && !mentions_variable(&statements[index + 1..], name)
+                        && is_plain_local(function, name)
+                        && !holds_builtin_object(function, name)
+                };
+                if droppable {
+                    dropped.insert(index);
+                }
+                continue;
+            }
+            let Some(value) = value else {
+                continue;
+            };
+            if only_mention && self.test_case_methods.contains(&address(function)) && is_mock_creation(value) {
+                if nodewalk::comment_text(statement).is_empty() {
+                    dropped.insert(index);
+                }
+                continue;
+            }
+            // a mock outside a direct test case may still belong to one, whose unused mock goes entirely
+            if is_mock_creation(value) && !ends_body(statements, index) {
+                continue;
+            }
+            if !only_mention && (reads_variable(&statements[index + 1..], name) || !is_plain_local(function, name)) {
+                continue;
+            }
+            let keeps_value = is_value_call(value)
+                || !self.has_no_discard
+                    && (!self.has_destructor || ends_body(statements, index))
+                    && !nodewalk::comment_text(statement).contains(name)
+                    && is_discardable_value(value);
+            if keeps_value {
+                replaced.push(index);
+            }
+        }
+        (dropped, replaced)
+    }
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+/// Turns the `$var = <value>;` statement at the index into `<value>;`, without
+/// the casts around the value, which takes over the assignment's trivia.
+fn keep_value<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>, index: usize) {
+    let Some(Node::StmtExpression(statement)) = statements.get_mut(index) else {
+        return;
+    };
+    let Some(mut assign) = statement.expr.take() else {
+        return;
+    };
+    let trivia = nodewalk::leading_token(&assign).map(|own| own.free_floating);
+    let Node::ExprAssign(assign_node) = &mut assign else {
+        statement.expr = Some(assign);
+        return;
+    };
+    let Some(mut value) = assign_node.expr.take() else {
+        return;
+    };
+    loop {
+        let inner = match &mut value {
+            Node::ExprCastArray(cast) => cast.expr.take(),
+            Node::ExprCastBool(cast) => cast.expr.take(),
+            Node::ExprCastDouble(cast) => cast.expr.take(),
+            Node::ExprCastInt(cast) => cast.expr.take(),
+            Node::ExprCastObject(cast) => cast.expr.take(),
+            Node::ExprCastString(cast) => cast.expr.take(),
+            _ => break,
+        };
+        let Some(inner) = inner else {
+            break;
+        };
+        value = inner;
+    }
+    if let Some(trivia) = trivia
+        && nodewalk::leading_token(&value).is_some()
+    {
+        nodewalk::set_leading_trivia(arena, &mut value, trivia);
+    }
+    let semi_colon_tkn = statement.semi_colon_tkn;
+    statements[index] = StmtExpression {
+        expr: Some(value),
+        semi_colon_tkn,
+        ..Default::default()
+    }
+    .node(arena);
+}
+
+/// Whether the function assigns the variable a `new` instance of a global
+/// class, a built-in whose reset Rector keeps as releasing a handle.
+fn holds_builtin_object(function: &Node<'_>, name: &str) -> bool {
+    let mut found = false;
+    nodewalk::inspect(function, &mut |node| {
+        let Node::ExprAssign(assign) = node else {
+            return !found;
+        };
+        if variable_name(assign.var.as_ref()) != Some(name) {
+            return true;
+        }
+        if let Some(Node::ExprNew(new)) = assign.expr.as_ref()
+            && let Some(class_name) = new.class.as_ref().and_then(resolved_name)
+            && !class_name.strip_prefix('\\').unwrap_or(class_name).contains('\\')
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+fn mentions_variable(statements: &[Node<'_>], name: &str) -> bool {
+    statements
+        .iter()
+        .any(|statement| variablescope::count_variable(statement, name) != 0)
+}
+
+/// Whether the statements mention the variable other than as the target of a
+/// plain `=` assignment.
+fn reads_variable(statements: &[Node<'_>], name: &str) -> bool {
+    statements.iter().any(|statement| {
+        let mut writes = 0;
+        nodewalk::inspect(statement, &mut |node| {
+            if let Node::ExprAssign(assign) = node
+                && variable_name(assign.var.as_ref()) == Some(name)
+            {
+                writes += 1;
+            }
+            true
+        });
+        variablescope::count_variable(statement, name) > writes
+    })
+}
+
+/// Whether a variable lives only in the function's own scope: no by-reference
+/// parameter, `global`, `static` or reference binding shares its storage.
+fn is_plain_local(function: &Node<'_>, name: &str) -> bool {
+    let is_named = |node: Option<&Node<'_>>| variable_name(node) == Some(name);
+    let mut plain = true;
+    nodewalk::inspect(function, &mut |node| {
+        let shared = match node {
+            Node::Parameter(parameter) => parameter.ampersand_tkn.is_some() && is_named(parameter.var.as_ref()),
+            Node::StmtGlobal(global) => global.vars.iter().flatten().any(|var| is_named(Some(var))),
+            Node::StmtStaticVar(static_var) => is_named(static_var.var.as_ref()),
+            Node::ExprAssignReference(assign) => is_named(assign.var.as_ref()) || is_named(assign.expr.as_ref()),
+            Node::ExprClosureUse(closure_use) => {
+                closure_use.ampersand_tkn.is_some() && is_named(closure_use.var.as_ref())
+            }
+            Node::ExprArrayItem(item) => item.ampersand_tkn.is_some() && is_named(item.val.as_ref()),
+            Node::StmtForeach(foreach) => foreach.ampersand_tkn.is_some() && is_named(foreach.var.as_ref()),
+            _ => false,
+        };
+        if shared {
+            plain = false;
+        }
+        plain
+    });
+    plain
+}
+
+/// Whether the value is, under casts, a call of a built-in from
+/// VALUE_FUNCTIONS.
+fn is_value_call(node: &Node<'_>) -> bool {
+    let inner = match node {
+        Node::ExprCastArray(cast) => cast.expr.as_ref(),
+        Node::ExprCastBool(cast) => cast.expr.as_ref(),
+        Node::ExprCastDouble(cast) => cast.expr.as_ref(),
+        Node::ExprCastInt(cast) => cast.expr.as_ref(),
+        Node::ExprCastString(cast) => cast.expr.as_ref(),
+        Node::ExprFunctionCall(call) => {
+            return funccall::single_name_part(call.function.as_ref())
+                .is_some_and(|part| VALUE_FUNCTIONS.contains(&nodeutil::text(part.value).to_lowercase().as_str()));
+        }
+        _ => return false,
+    };
+    inner.is_some_and(is_value_call)
+}
+
+/// Whether nothing observable runs after the statement at index: it is the
+/// last one, or only a side-effect-free `return` follows.
+fn ends_body(statements: &[Node<'_>], index: usize) -> bool {
+    if index + 1 == statements.len() {
+        return true;
+    }
+    if index + 2 != statements.len() {
+        return false;
+    }
+    matches!(&statements[index + 1], Node::StmtReturn(return_node) if sideeffect::pure(return_node.expr.as_ref()))
+}
+
+/// Whether the value is, under casts, a call, a `new` or a ternary, which keeps its
+/// effects as a bare statement, calling no built-in marked `#[\NoDiscard]` and
+/// no callee by a computed name.
+fn is_discardable_value(node: &Node<'_>) -> bool {
+    let node = unwrap_casts(node);
+    if !matches!(
+        node,
+        Node::ExprMethodCall(_)
+            | Node::ExprNullsafeMethodCall(_)
+            | Node::ExprStaticCall(_)
+            | Node::ExprFunctionCall(_)
+            | Node::ExprNew(_)
+            | Node::ExprTernary(_)
+    ) {
+        return false;
+    }
+    let mut discardable = true;
+    nodewalk::inspect(node, &mut |child| {
+        let callee = match child {
+            Node::ExprMethodCall(call) => nodeutil::identifier_name(call.method.as_ref()),
+            Node::ExprNullsafeMethodCall(call) => nodeutil::identifier_name(call.method.as_ref()),
+            Node::ExprStaticCall(call) => nodeutil::identifier_name(call.call.as_ref()),
+            Node::ExprFunctionCall(call) => {
+                funccall::single_name_part(call.function.as_ref()).map(|part| nodeutil::text(part.value))
+            }
+            _ => return discardable,
+        };
+        if callee.is_none_or(|callee| NO_DISCARD_NAMES.contains(&callee.to_lowercase().as_str())) {
+            discardable = false;
+        }
+        discardable
+    });
+    discardable
+}
+
+fn unwrap_casts<'t, 'a>(node: &'t Node<'a>) -> &'t Node<'a> {
+    let inner = match node {
+        Node::ExprCastArray(cast) => cast.expr.as_ref(),
+        Node::ExprCastBool(cast) => cast.expr.as_ref(),
+        Node::ExprCastDouble(cast) => cast.expr.as_ref(),
+        Node::ExprCastInt(cast) => cast.expr.as_ref(),
+        Node::ExprCastObject(cast) => cast.expr.as_ref(),
+        Node::ExprCastString(cast) => cast.expr.as_ref(),
+        _ => return node,
+    };
+    inner.map_or(node, unwrap_casts)
+}
+
+/// Whether the value is a `$this->createMock(...)` or `$this->createStub(...)`
+/// call with side-effect-free arguments.
+fn is_mock_creation(node: &Node<'_>) -> bool {
+    let Node::ExprMethodCall(call) = node else {
+        return false;
+    };
+    if variable_name(call.var.as_ref()) != Some("$this")
+        || !nodeutil::identifier_name(call.method.as_ref()).is_some_and(is_mock_factory)
+    {
+        return false;
+    }
+    call.args.iter().flatten().all(|argument| {
+        matches!(argument, Node::Argument(argument)
+            if argument.variadic_tkn.is_none() && sideeffect::pure(argument.expr.as_ref()))
+    })
+}
+
+fn is_mock_factory(method_name: &str) -> bool {
+    method_name.eq_ignore_ascii_case("createMock") || method_name.eq_ignore_ascii_case("createStub")
+}
+
+/// The addresses of the methods of classes that directly extend PHPUnit's
+/// TestCase and declare no createMock/createStub of their own.
+fn test_case_methods(root: &Node<'_>) -> HashSet<usize> {
+    let mut methods = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        let Node::StmtClass(class) = node else {
+            return true;
+        };
+        let Some(parent_name) = class.extends.as_ref().and_then(resolved_name) else {
+            return true;
+        };
+        if !parent_name
+            .strip_prefix('\\')
+            .unwrap_or(parent_name)
+            .eq_ignore_ascii_case("PHPUnit\\Framework\\TestCase")
+        {
+            return true;
+        }
+        let mut class_methods = Vec::new();
+        for statement in class.stmts.iter().flatten() {
+            let Node::StmtClassMethod(method) = statement else {
+                continue;
+            };
+            if nodeutil::identifier_name(method.name.as_ref()).is_some_and(is_mock_factory) {
+                return true;
+            }
+            class_methods.push(address(statement));
+        }
+        methods.extend(class_methods);
+        true
+    });
+    methods
+}
+
+/// Whether the file marks anything `#[\NoDiscard]`.
+fn has_no_discard_attribute(root: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::Attribute(attribute) = node
+            && funccall::single_name_part(attribute.name.as_ref())
+                .is_some_and(|part| nodeutil::text(part.value).eq_ignore_ascii_case("NoDiscard"))
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+/// Whether the file declares a `__destruct()` method, whose object an unused
+/// variable may keep alive on purpose.
+fn declares_destructor(root: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtClassMethod(method) = node
+            && nodeutil::identifier_name(method.name.as_ref())
+                .is_some_and(|name| name.eq_ignore_ascii_case("__destruct"))
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
+    let Some(Node::ExprVariable(variable)) = node else {
+        return None;
+    };
+    nodeutil::identifier_name(variable.name.as_ref())
+}
+
+/// Whether the name is a superglobal, `$this` or a variable PHP itself fills
+/// in, whose assignment is visible beyond the local scope.
+fn is_native_variable(name: &str) -> bool {
+    matches!(
+        name,
+        "$this"
+            | "$GLOBALS"
+            | "$_SERVER"
+            | "$_GET"
+            | "$_POST"
+            | "$_FILES"
+            | "$_COOKIE"
+            | "$_SESSION"
+            | "$_REQUEST"
+            | "$_ENV"
+            | "$http_response_header"
+            | "$php_errormsg"
+            | "$argc"
+            | "$argv"
+    )
+}
+
+/// Whether a body uses `goto`, which can run a statement again.
+fn has_jump(node: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(node, &mut |child| {
+        if matches!(child, Node::StmtGoto(_)) {
+            found = true;
+        }
+        true
+    });
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RemoveUnusedVariableAssign;
+    use rustor_base::testing::assert_rule;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&RemoveUnusedVariableAssign, source, expected);
+    }
+
+    #[test]
+    fn drops_an_unused_literal_assignment_in_a_method() {
+        check(
+            r#"<?php
+class SomeClass
+{
+    public function run()
+    {
+        $value = 5;
+    }
+}"#,
+            r#"<?php
+class SomeClass
+{
+    public function run()
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_an_unused_assignment_in_a_function_and_keeps_the_rest() {
+        check(
+            r#"<?php
+function run()
+{
+    $fromDate = null;
+    $test = date('Y-m-d');
+    echo $test;
+}"#,
+            r#"<?php
+function run()
+{
+    $test = date('Y-m-d');
+    echo $test;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_the_call_of_a_value_returning_built_in() {
+        check(
+            r#"<?php
+function run()
+{
+    ob_start();
+    // drop the buffer
+    $result = (string) ob_get_clean();
+    echo 'done';
+}"#,
+            r#"<?php
+function run()
+{
+    ob_start();
+    // drop the buffer
+    ob_get_clean();
+    echo 'done';
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_when_the_file_declares_a_destructor() {
+        check(
+            r#"<?php
+class SomeClass
+{
+    public function run()
+    {
+        $lock = $this->createLock();
+        echo 'locked';
+    }
+
+    private function createLock(): SomeLock
+    {
+        return new SomeLock();
+    }
+}
+
+class SomeLock
+{
+    public function __destruct()
+    {
+    }
+}"#,
+            r#"<?php
+class SomeClass
+{
+    public function run()
+    {
+        $lock = $this->createLock();
+        echo 'locked';
+    }
+
+    private function createLock(): SomeLock
+    {
+        return new SomeLock();
+    }
+}
+
+class SomeLock
+{
+    public function __destruct()
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_ending_the_body_as_a_bare_statement_when_the_file_declares_a_destructor() {
+        check(
+            r#"<?php
+class SomeClass
+{
+    public function run($db)
+    {
+        $value = $db->query();
+    }
+
+    public function __destruct()
+    {
+    }
+}"#,
+            r#"<?php
+class SomeClass
+{
+    public function run($db)
+    {
+        $db->query();
+    }
+
+    public function __destruct()
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_before_other_statements_as_a_bare_statement() {
+        check(
+            r#"<?php
+class SomeTest
+{
+    public function testHowto()
+    {
+        $client = $this->getTestClient();
+
+        $crawler = $client->request('GET', '/developer/howto/first-app');
+        $this->assertSame(200, $client->getResponse()->getStatusCode());
+    }
+}"#,
+            r#"<?php
+class SomeTest
+{
+    public function testHowto()
+    {
+        $client = $this->getTestClient();
+
+        $client->request('GET', '/developer/howto/first-app');
+        $this->assertSame(200, $client->getResponse()->getStatusCode());
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_reassigning_a_variable_read_before_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($client)
+{
+    $crawler = $client->request('GET', '/new');
+    $form = $crawler->filter('form')->form();
+
+    $crawler = $client->submit($form);
+
+    echo $client->getResponse()->getStatusCode();
+}"#,
+            r#"<?php
+function run($client)
+{
+    $crawler = $client->request('GET', '/new');
+    $form = $crawler->filter('form')->form();
+
+    $client->submit($form);
+
+    echo $client->getResponse()->getStatusCode();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_multi_line_call_chain_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($em)
+{
+    $user = $em
+        ->getRepository(User::class)
+        ->findOneByUserName('admin');
+    $em->flush();
+}"#,
+            r#"<?php
+function run($em)
+{
+    $em
+        ->getRepository(User::class)
+        ->findOneByUserName('admin');
+    $em->flush();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_overwritten_later_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($client)
+{
+    ob_start();
+    $crawler = $client->request('GET', '/export/all.pdf');
+    ob_end_clean();
+
+    ob_start();
+    $crawler = $client->request('GET', '/export/tag_entries.pdf');
+    ob_end_clean();
+}"#,
+            r#"<?php
+function run($client)
+{
+    ob_start();
+    $client->request('GET', '/export/all.pdf');
+    ob_end_clean();
+
+    ob_start();
+    $client->request('GET', '/export/tag_entries.pdf');
+    ob_end_clean();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_reassigned_call_read_later() {
+        check(
+            r#"<?php
+function run($client)
+{
+    $crawler = $client->request('GET', '/');
+    $crawler = $client->followRedirect();
+    echo $crawler->html();
+}"#,
+            r#"<?php
+function run($client)
+{
+    $crawler = $client->request('GET', '/');
+    $crawler = $client->followRedirect();
+    echo $crawler->html();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_new_instance_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run()
+{
+    $user = new User();
+    $entry = new Entry($user);
+
+    echo 'done';
+}"#,
+            r#"<?php
+function run()
+{
+    $user = new User();
+    new Entry($user);
+
+    echo 'done';
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_read_later() {
+        check(
+            r#"<?php
+function run()
+{
+    $value = 5;
+    if (rand(0, 10)) {
+        return $value;
+    }
+}"#,
+            r#"<?php
+function run()
+{
+    $value = 5;
+    if (rand(0, 10)) {
+        return $value;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_read_by_a_closure() {
+        check(
+            r#"<?php
+function run()
+{
+    $value = 5;
+    return function () use (&$value) {
+        return 1;
+    };
+}"#,
+            r#"<?php
+function run()
+{
+    $value = 5;
+    return function () use (&$value) {
+        return 1;
+    };
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_by_reference_parameter() {
+        check(
+            r#"<?php
+function run(&$value)
+{
+    $value = 5;
+}"#,
+            r#"<?php
+function run(&$value)
+{
+    $value = 5;
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_null_reset_ending_the_body_as_the_value_dies_there_anyway() {
+        check(
+            r#"<?php
+function run()
+{
+    $file = fopen('file.txt', 'r');
+    echo fread($file, 10);
+    $file = null;
+}"#,
+            r#"<?php
+function run()
+{
+    $file = fopen('file.txt', 'r');
+    echo fread($file, 10);
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_null_reset_of_a_built_in_object() {
+        check(
+            r#"<?php
+function run($path)
+{
+    $info = new \finfo(FILEINFO_MIME_TYPE);
+    echo $info->file($path);
+    $info = null;
+}"#,
+            r#"<?php
+function run($path)
+{
+    $info = new \finfo(FILEINFO_MIME_TYPE);
+    echo $info->file($path);
+    $info = null;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_null_reset_in_the_middle_of_the_body() {
+        check(
+            r#"<?php
+function run()
+{
+    $lock = acquire();
+    $lock = null;
+    work();
+}"#,
+            r#"<?php
+function run()
+{
+    acquire();
+    $lock = null;
+    work();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_null_reset_of_a_variable_bound_by_reference() {
+        check(
+            r#"<?php
+function run(&$file)
+{
+    echo fread($file, 10);
+    $file = null;
+}"#,
+            r#"<?php
+function run(&$file)
+{
+    echo fread($file, 10);
+    $file = null;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_null_reset_before_a_return_reading_the_variable() {
+        check(
+            r#"<?php
+function run()
+{
+    $value = compute();
+    $value = null;
+    return $value;
+}"#,
+            r#"<?php
+function run()
+{
+    $value = compute();
+    $value = null;
+    return $value;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_assignments_when_compact_reads_variables_by_name() {
+        check(
+            r#"<?php
+function run()
+{
+    $value = 'foobar';
+    return compact('value');
+}"#,
+            r#"<?php
+function run()
+{
+    $value = 'foobar';
+    return compact('value');
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_assignments_when_a_variable_variable_may_read_them() {
+        check(
+            r#"<?php
+function run($name)
+{
+    $value = 'foobar';
+    return $$name;
+}"#,
+            r#"<?php
+function run($name)
+{
+    $value = 'foobar';
+    return $$name;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_superglobal() {
+        check(
+            r#"<?php
+function run()
+{
+    $_FILES = [];
+}"#,
+            r#"<?php
+function run()
+{
+    $_FILES = [];
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_commented_assignment() {
+        check(
+            r#"<?php
+function run()
+{
+    /** @var int $value */
+    $value = 5;
+}"#,
+            r#"<?php
+function run()
+{
+    /** @var int $value */
+    $value = 5;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_an_assignment_nested_in_a_block() {
+        check(
+            r#"<?php
+function run()
+{
+    if (rand(0, 1)) {
+        $value = 5;
+    }
+}"#,
+            r#"<?php
+function run()
+{
+    if (rand(0, 1)) {
+        $value = 5;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_user_call_ending_the_body_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($db)
+{
+    echo 'start';
+    // execute query
+    $value = $db->query();
+}"#,
+            r#"<?php
+function run($db)
+{
+    echo 'start';
+    // execute query
+    $db->query();
+}"#,
+        );
+    }
+
+    #[test]
+    fn unwraps_a_cast_call_followed_by_a_side_effect_free_return() {
+        check(
+            r#"<?php
+function run($api)
+{
+    $response = (object) $api->post('whatever');
+
+    return 5;
+}"#,
+            r#"<?php
+function run($api)
+{
+    $api->post('whatever');
+
+    return 5;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_ternary_with_a_call_ending_the_body_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($params)
+{
+    $value = isset($params['test']) ? validate($params['test']) : null;
+}"#,
+            r#"<?php
+function run($params)
+{
+    isset($params['test']) ? validate($params['test']) : null;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_user_call_followed_by_a_return_with_a_side_effect_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($db)
+{
+    $value = $db->query();
+
+    return $db->close();
+}"#,
+            r#"<?php
+function run($db)
+{
+    $db->query();
+
+    return $db->close();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_ending_the_body_when_the_file_declares_a_nodiscard() {
+        check(
+            r#"<?php
+function run()
+{
+    $value = important();
+}
+
+#[\NoDiscard]
+function important()
+{
+    return 5;
+}"#,
+            r#"<?php
+function run()
+{
+    $value = important();
+}
+
+#[\NoDiscard]
+function important()
+{
+    return 5;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_of_a_built_in_nodiscard_method_ending_the_body() {
+        check(
+            r#"<?php
+function run(\DateTimeImmutable $date)
+{
+    $value = $date->modify('+1 day');
+}"#,
+            r#"<?php
+function run(\DateTimeImmutable $date)
+{
+    $value = $date->modify('+1 day');
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_by_a_computed_name_ending_the_body() {
+        check(
+            r#"<?php
+function run($object, $method)
+{
+    $value = $object->{$method}();
+}"#,
+            r#"<?php
+function run($object, $method)
+{
+    $value = $object->{$method}();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_ending_the_body_when_its_comment_names_the_variable() {
+        check(
+            r#"<?php
+function run($db)
+{
+    /** @var Result $value */
+    $value = $db->query();
+}"#,
+            r#"<?php
+function run($db)
+{
+    /** @var Result $value */
+    $value = $db->query();
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_an_unused_mock_in_a_phpunit_test_case() {
+        check(
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SomeTest extends TestCase
+{
+    public function test()
+    {
+        $mock = $this->createMock('SomeClass');
+        $stub = $this->createStub('SomeClass');
+        echo 'done';
+    }
+}"#,
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SomeTest extends TestCase
+{
+    public function test()
+    {
+        echo 'done';
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_mock_outside_a_direct_phpunit_test_case() {
+        check(
+            r#"<?php
+final class SomeTest extends AbstractTestCase
+{
+    public function test()
+    {
+        $mock = $this->createMock('SomeClass');
+        echo 'done';
+    }
+}"#,
+            r#"<?php
+final class SomeTest extends AbstractTestCase
+{
+    public function test()
+    {
+        $mock = $this->createMock('SomeClass');
+        echo 'done';
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_mock_when_the_test_case_declares_its_own_createmock() {
+        check(
+            r#"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $mock = $this->createMock('SomeClass');
+        echo 'done';
+    }
+
+    protected function createMock(string $className): object
+    {
+        return new $className();
+    }
+}"#,
+            r#"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $mock = $this->createMock('SomeClass');
+        echo 'done';
+    }
+
+    protected function createMock(string $className): object
+    {
+        return new $className();
+    }
+}"#,
+        );
+    }
+}
