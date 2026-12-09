@@ -49,6 +49,9 @@ def main():
     parser.add_argument("corpus")
     parser.add_argument("--runs", type=int, default=5)
     args = parser.parse_args()
+    # the binaries run inside the corpus, resolve them first
+    args.base = os.path.abspath(args.base)
+    args.head = os.path.abspath(args.head)
 
     results = {"base": [], "head": []}
     for index in range(args.runs):
