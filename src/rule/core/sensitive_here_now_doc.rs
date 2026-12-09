@@ -33,16 +33,15 @@ impl Rule for SensitiveHereNowDoc {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return true;
+            return false;
         }
-        walk(context.arena, root, "");
-        true
+        walk(context.arena, root, "")
     }
 }
 
 /// Visits every heredoc, knowing the indentation of the innermost statement
-/// holding it.
-fn walk<'a>(arena: &'a Arena, node: &mut Node<'a>, indent: &str) {
+/// holding it. Returns whether it renamed any.
+fn walk<'a>(arena: &'a Arena, node: &mut Node<'a>, indent: &str) -> bool {
     let own_indent;
     let indent = if node.kind().starts_with("Stmt") {
         own_indent = indentation(node);
@@ -50,6 +49,7 @@ fn walk<'a>(arena: &'a Arena, node: &mut Node<'a>, indent: &str) {
     } else {
         indent
     };
+    let mut changed = false;
     // Rector visits only plain String_ heredocs, so an interpolated one is left alone
     if let Node::ScalarHeredoc(heredoc) = node
         && heredoc.open_heredoc_tkn.is_some()
@@ -58,8 +58,10 @@ fn walk<'a>(arena: &'a Arena, node: &mut Node<'a>, indent: &str) {
         && rename(arena, heredoc)
     {
         reindent(arena, heredoc, indent);
+        changed = true;
     }
-    for_each_child_mut(node, &mut |child| walk(arena, child, indent));
+    for_each_child_mut(node, &mut |child| changed |= walk(arena, child, indent));
+    changed
 }
 
 /// Lays the renamed heredoc out the way Rector prints it afresh: every body

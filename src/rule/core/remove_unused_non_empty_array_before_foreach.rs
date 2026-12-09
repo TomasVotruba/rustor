@@ -62,7 +62,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
             true
         });
         if unwraps.is_empty() && early_returns.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

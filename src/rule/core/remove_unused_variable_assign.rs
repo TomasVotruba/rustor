@@ -87,6 +87,7 @@ impl Rule for RemoveUnusedVariableAssign {
             has_destructor: declares_destructor(root),
         };
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let has_body = match &*node {
                 Node::StmtClassMethod(method) => matches!(method.stmt, Some(Node::StmtStmtList(_))),
@@ -111,6 +112,7 @@ impl Rule for RemoveUnusedVariableAssign {
             let Some(statements) = statements else {
                 return true;
             };
+            changed = true;
             for index in replaced {
                 keep_value(arena, statements, index);
             }
@@ -121,7 +123,7 @@ impl Rule for RemoveUnusedVariableAssign {
             });
             true
         });
-        true
+        changed
     }
 }
 

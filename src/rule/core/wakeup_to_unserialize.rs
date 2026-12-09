@@ -38,9 +38,10 @@ impl Rule for WakeupToUnserialize {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -52,11 +53,11 @@ impl Rule for WakeupToUnserialize {
                 return true;
             }
             if let Some(wakeup) = statements.iter_mut().find(|statement| is_method(statement, "__wakeup")) {
-                convert(arena, wakeup);
+                changed |= convert(arena, wakeup);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -69,17 +70,17 @@ fn is_method(statement: &Node<'_>, name: &str) -> bool {
 }
 
 /// Renames a parameterless `__wakeup()` with a body, types it and replaces its
-/// body with the property-restoring loop.
-fn convert<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
+/// body with the property-restoring loop. Returns whether it changed the method.
+fn convert<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> bool {
     let method_indent = indentation(statement);
     let Node::StmtClassMethod(wakeup) = statement else {
-        return;
+        return false;
     };
     if !matches!(wakeup.stmt, Some(Node::StmtStmtList(_))) || wakeup.params.as_ref().is_some_and(|p| !p.is_empty()) {
-        return;
+        return false;
     }
     let Some(Node::ExprClosure(closure)) = snippet::parse_expression(arena, "function (array $data): void {}") else {
-        return;
+        return false;
     };
     let body_indent = format!("{method_indent}    ");
     let loop_source = "
@@ -90,7 +91,7 @@ fn convert<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
 |}"
     .replace('|', &body_indent);
     let Some(statements) = snippet::parse_statements(arena, &loop_source) else {
-        return;
+        return false;
     };
 
     if let Some(Node::Identifier(name)) = wakeup.name.as_mut() {
@@ -104,13 +105,14 @@ fn convert<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
     wakeup.colon_tkn = closure.colon_tkn;
     wakeup.return_type = closure.return_type.take();
     let Some(Node::StmtStmtList(body)) = wakeup.stmt.as_mut() else {
-        return;
+        return true;
     };
     body.stmts = Some(statements);
     if let Some(close) = body.close_curly_bracket_tkn {
         let trivia = tokens::whitespace(arena, &format!("\n{method_indent}"));
         body.close_curly_bracket_tkn = Some(tokens::with_trivia(arena, close, trivia));
     }
+    true
 }
 
 #[cfg(test)]

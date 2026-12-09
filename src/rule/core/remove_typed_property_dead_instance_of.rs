@@ -110,7 +110,7 @@ impl Rule for RemoveTypedPropertyDeadInstanceOf {
             true
         });
         if dead.is_empty() {
-            return true;
+            return false;
         }
         ifunwrap::rewrite(context.arena, root, &mut |if_node| {
             dead.get(&address(if_node)).copied().unwrap_or_default()
@@ -148,8 +148,13 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        RemoveTypedPropertyDeadInstanceOf::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed = RemoveTypedPropertyDeadInstanceOf::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(
+            changed || before == actual,
+            "the rule changed the tree but reported no change"
+        );
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

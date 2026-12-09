@@ -24,6 +24,7 @@ impl Rule for RemoveUnusedForeachKey {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if matches!(
                 node,
@@ -33,11 +34,11 @@ impl Rule for RemoveUnusedForeachKey {
                     | Node::ExprClosure(_)
                     | Node::ExprArrowFunction(_)
             ) {
-                process_scope(arena, node);
+                changed |= process_scope(arena, node);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -46,8 +47,8 @@ fn address(node: &Node<'_>) -> usize {
 }
 
 /// Drops the key of every keyed foreach in the scope whose key name is never
-/// read within it.
-fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) {
+/// read within it. Returns whether it dropped any.
+fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) -> bool {
     let mut droppable: HashMap<usize, String> = HashMap::new();
     {
         let mut key_nodes = HashSet::new();
@@ -87,7 +88,7 @@ fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) {
             true
         });
         if dynamic_access {
-            return;
+            return false;
         }
         for (node, name) in keyed_foreaches {
             let Node::StmtForeach(foreach) = node else {
@@ -100,17 +101,20 @@ fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) {
         }
     }
     if droppable.is_empty() {
-        return;
+        return false;
     }
+    let mut changed = false;
     nodewalk::inspect_mut(scope, &mut |node| {
         if let Some(name) = droppable.get(&address(node))
             && let Node::StmtForeach(foreach) = node
         {
             drop_key(arena, foreach);
             drop_key_var_tag(arena, foreach, name);
+            changed = true;
         }
         true
     });
+    changed
 }
 
 /// The plain variable name a foreach binds its key to.

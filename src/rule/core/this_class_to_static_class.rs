@@ -32,9 +32,10 @@ impl Rule for ThisClassToStaticClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         // a class body names its fetches; traits, enums, interfaces and
         // functions name none
         classscope::walk_mut(root, &classscope::has_final_modifier, &mut |node, scope| {
@@ -54,9 +55,10 @@ impl Rule for ThisClassToStaticClass {
                 .and_then(leading_token)
                 .and_then(|leading| leading.free_floating);
             fetch.class = Some(classscope::keyword(arena, keyword, trivia));
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

@@ -26,6 +26,7 @@ impl Rule for SimplifyIfReturnBool {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::Root(typed) => &mut typed.stmts,
@@ -38,11 +39,11 @@ impl Rule for SimplifyIfReturnBool {
                 _ => return true,
             };
             if let Some(statements) = statements {
-                fold(arena, statements);
+                changed |= fold(arena, statements);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -53,17 +54,21 @@ enum Replacement {
     Negate,
 }
 
-/// Replaces each eligible if + return pair of one block with the single return it folds to.
-fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// Replaces each eligible if + return pair of one block with the single return it folds to, reporting
+/// whether any was.
+fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
+    let mut changed = false;
     let mut index = 0;
     while index + 1 < statements.len() {
         let (head, tail) = statements.split_at_mut(index + 1);
         if fold_pair(arena, &mut head[index], &mut tail[0]) {
             join_like_insertion(arena, statements, index);
             statements.remove(index);
+            changed = true;
         }
         index += 1;
     }
+    changed
 }
 
 /// Spaces the folded return the way php-parser prints a list where two statements turned into a new one: it

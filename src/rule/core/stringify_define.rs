@@ -63,10 +63,11 @@ impl Rule for StringifyDefine {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return true;
+            return false;
         }
         let string_constants = file_string_constants(root);
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprFunctionCall(call) = node else {
                 return true;
@@ -105,9 +106,10 @@ impl Rule for StringifyDefine {
                 }
                 .node(arena),
             );
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

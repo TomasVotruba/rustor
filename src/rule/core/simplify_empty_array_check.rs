@@ -38,10 +38,15 @@ impl Rule for SimplifyEmptyArrayCheck {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return true;
+            return false;
         }
-        nodewalk::replace(root, &mut |node| simplify(context.arena, node));
-        true
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let replacement = simplify(context.arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

@@ -152,7 +152,7 @@ impl Rule for SpatieEnumClassToEnum {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
         let file_registry;
         let class_registry = match self.class_registry.as_deref() {
@@ -165,6 +165,7 @@ impl Rule for SpatieEnumClassToEnum {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             let leading = nodewalk::leading_token(node).and_then(|leading| leading.free_floating);
             let indent = nodewalk::indentation(node);
@@ -174,9 +175,11 @@ impl Rule for SpatieEnumClassToEnum {
             if !enumclass::convertible(class, ENUM_BASE, class_registry) {
                 return None;
             }
-            self.to_enum(arena, class, leading, &indent)
+            let replaced = self.to_enum(arena, class, leading, &indent);
+            changed |= replaced.is_some();
+            replaced
         });
-        true
+        changed
     }
 }
 

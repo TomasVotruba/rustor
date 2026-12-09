@@ -21,17 +21,19 @@ impl Rule for SimplifyIfNotNullReturn {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let by_reference = notnullreturn::by_reference_ifs(root);
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let mut index = 0;
             while index + 1 < statements.len() {
                 if can_fold(&statements[index], &statements[index + 1], &by_reference) {
+                    changed = true;
                     statements.remove(index + 1);
                     fold(arena, &mut statements[index]);
                 }
                 index += 1;
             }
         });
-        true
+        changed
     }
 }
 

@@ -20,12 +20,13 @@ impl Rule for RemoveUnreachableStatement {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         walk_mut(root, &mut |node| {
             if let Some(Some(statements)) = statements_mut(node) {
-                trim(statements);
+                changed |= trim(statements);
             }
         });
-        true
+        changed
     }
 }
 
@@ -48,13 +49,15 @@ fn statements_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<&'t mut Option<Vec<'
 
 /// Cuts the list after its first terminating statement, unless the tail must
 /// stay.
-fn trim(statements: &mut Vec<'_, Node<'_>>) {
+fn trim(statements: &mut Vec<'_, Node<'_>>) -> bool {
     let Some(index) = (0..statements.len().saturating_sub(1)).find(|&index| is_terminating(&statements[index])) else {
-        return;
+        return false;
     };
     if is_removable_tail(&statements[index + 1..]) {
         statements.truncate(index + 1);
+        return true;
     }
+    false
 }
 
 /// Whether every statement of an unreachable tail can go without changing

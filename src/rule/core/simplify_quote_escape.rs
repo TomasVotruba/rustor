@@ -17,6 +17,7 @@ impl Rule for SimplifyQuoteEscape {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ScalarString(string) = node else {
                 return true;
@@ -45,9 +46,10 @@ impl Rule for SimplifyQuoteEscape {
             let replaced = tokens::with_value(arena, token, &flipped);
             string.string_tkn = Some(replaced);
             string.value = replaced.value;
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 
@@ -153,10 +155,15 @@ mod tests {
         let result = php_parser::parse(&arena, source, config).expect("supported version");
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        SimplifyQuoteEscape.apply(&mut root, &context);
+        let changed = SimplifyQuoteEscape.apply(&mut root, &context);
         let mut printer = php_parser::visitor::printer::Printer::new(Vec::new());
         printer.print(&root).expect("print");
-        assert_eq!(printer.into_inner(), source);
+        let after = printer.into_inner();
+        assert!(
+            changed || after == source,
+            "the rule changed the tree but reported no change"
+        );
+        assert_eq!(after, source);
     }
 
     #[test]

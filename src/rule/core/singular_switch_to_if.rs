@@ -29,9 +29,10 @@ impl Rule for SingularSwitchToIf {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let plans = plan(root);
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::rewrite_statements(root, &mut |statements| {
             if !statements
                 .iter()
@@ -39,6 +40,7 @@ impl Rule for SingularSwitchToIf {
             {
                 return;
             }
+            changed = true;
             let all = std::mem::replace(statements, ArenaVec::new_in(arena));
             for statement in all {
                 match plans.get(&address(&statement)) {
@@ -47,7 +49,7 @@ impl Rule for SingularSwitchToIf {
                 }
             }
         });
-        true
+        changed
     }
 }
 

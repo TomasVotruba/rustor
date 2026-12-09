@@ -74,9 +74,10 @@ impl Rule for RemoveUnusedMethodCallArgs {
             class_registry,
             signatures,
         };
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_)) {
-                trimmer.trim_class(node);
+                changed |= trimmer.trim_class(node);
             }
             true
         });
@@ -91,10 +92,10 @@ impl Rule for RemoveUnusedMethodCallArgs {
         if let Some(functions) = functions
             && !functions.is_empty()
         {
-            trim_function_calls(root, &functions);
+            changed |= trim_function_calls(root, &functions);
         }
-        trim_native_calls(root);
-        true
+        changed |= trim_native_calls(root);
+        changed
     }
 }
 
@@ -110,19 +111,21 @@ struct Trimmer<'r> {
 impl Trimmer<'_> {
     /// Trims the calls of one class, keyed by its fully qualified name so
     /// lookups reach inherited signatures.
-    fn trim_class(&self, class_node: &mut Node<'_>) {
+    fn trim_class(&self, class_node: &mut Node<'_>) -> bool {
         let plans = self.plan_class(class_node);
         if plans.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         nodewalk::inspect_mut(class_node, &mut |node| {
             if let Some(parameter_names) = plans.get(&address(node))
                 && let Some((arguments, separators)) = call_arguments_mut(node)
             {
-                trim_arguments(arguments, separators, parameter_names);
+                changed |= trim_arguments(arguments, separators, parameter_names);
             }
             true
         });
+        changed
     }
 
     fn plan_class(&self, class_node: &Node<'_>) -> HashMap<usize, Vec<String>> {
@@ -270,7 +273,7 @@ fn call_arguments_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<(&'t mut Argumen
 /// Trims calls to a native function past its parameter count. An unqualified
 /// call whose name the file also declares as a function may resolve to that
 /// one instead.
-fn trim_native_calls(root: &mut Node<'_>) {
+fn trim_native_calls(root: &mut Node<'_>) -> bool {
     let mut declared = std::collections::HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::StmtFunction(function) = node
@@ -281,6 +284,7 @@ fn trim_native_calls(root: &mut Node<'_>) {
         true
     });
 
+    let mut changed = false;
     nodewalk::inspect_mut(root, &mut |node| {
         let Node::ExprFunctionCall(call) = node else {
             return true;
@@ -302,17 +306,19 @@ fn trim_native_calls(root: &mut Node<'_>) {
         if arguments.len() <= parameter_count {
             return true;
         }
-        trim_arguments(
+        changed |= trim_arguments(
             &mut call.args,
             &mut call.separator_tkns,
             &vec![String::new(); parameter_count],
         );
         true
     });
+    changed
 }
 
 /// Trims unqualified calls to the functions the file declares.
-fn trim_function_calls(root: &mut Node<'_>, functions: &HashMap<String, Vec<String>>) {
+fn trim_function_calls(root: &mut Node<'_>, functions: &HashMap<String, Vec<String>>) -> bool {
+    let mut changed = false;
     nodewalk::inspect_mut(root, &mut |node| {
         let Node::ExprFunctionCall(call) = node else {
             return true;
@@ -330,9 +336,10 @@ fn trim_function_calls(root: &mut Node<'_>, functions: &HashMap<String, Vec<Stri
         {
             return true;
         }
-        trim_arguments(&mut call.args, &mut call.separator_tkns, parameter_names);
+        changed |= trim_arguments(&mut call.args, &mut call.separator_tkns, parameter_names);
         true
     });
+    changed
 }
 
 /// A function's parameter names (each with its leading $), none for a
@@ -439,22 +446,26 @@ fn trim_arguments<'a>(
     arguments: &mut Option<ArenaVec<'a, Node<'a>>>,
     separators: &mut Option<ArenaVec<'a, &'a Token<'a>>>,
     parameter_names: &[String],
-) {
+) -> bool {
     let Some(arguments) = arguments.as_mut() else {
-        return;
+        return false;
     };
     let keep = kept_argument_indexes(arguments, parameter_names);
+    let argument_count = arguments.len();
     let mut index = 0;
     arguments.retain(|_| {
         index += 1;
         keep[index - 1]
     });
+    let mut changed = arguments.len() != argument_count;
     let separator_count = arguments.len().saturating_sub(1);
     if let Some(separators) = separators.as_mut()
         && separators.len() > separator_count
     {
         separators.truncate(separator_count);
+        changed = true;
     }
+    changed
 }
 
 /// A keep-mask over arguments. Walking from the right, it pairs each parameter

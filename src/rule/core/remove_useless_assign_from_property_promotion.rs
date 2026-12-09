@@ -20,6 +20,7 @@ impl Rule for RemoveUselessAssignFromPropertyPromotion {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && is_refactorable(class)
@@ -29,10 +30,11 @@ impl Rule for RemoveUselessAssignFromPropertyPromotion {
                 && let Some(Node::StmtStmtList(body)) = method.stmt.as_mut()
             {
                 body.stmts = None;
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

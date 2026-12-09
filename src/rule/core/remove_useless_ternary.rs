@@ -32,7 +32,7 @@ impl Rule for RemoveUselessTernary {
             });
         }
         if useless.is_empty() {
-            return true;
+            return false;
         }
         replace(root, &mut |node| {
             let Node::ExprTernary(ternary) = node else {

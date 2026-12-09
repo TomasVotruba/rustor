@@ -34,18 +34,20 @@ impl Rule for TernaryToElvis {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 3)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             if let Node::ExprTernary(ternary) = node
                 && can_shorten(ternary)
             {
                 shorten(arena, ternary);
+                changed = true;
             }
             None
         });
-        true
+        changed
     }
 }
 

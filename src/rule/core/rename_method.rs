@@ -300,7 +300,7 @@ impl Rule for RenameMethod {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.renames.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let mut renamed: HashMap<usize, String> = HashMap::new();
@@ -348,8 +348,9 @@ impl Rule for RenameMethod {
             });
         }
         if renamed.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::Identifier(identifier) = node
                 && let Some(new_name) = renamed.get(&(std::ptr::from_ref(&**identifier) as *const () as usize))
@@ -358,14 +359,16 @@ impl Rule for RenameMethod {
                     identifier.identifier_tkn = Some(tokens::with_value(arena, token, new_name));
                 }
                 identifier.value = Some(arena.alloc_str(new_name).as_bytes());
+                changed = true;
             }
             true
         });
         if keyed_calls.is_empty() {
-            return true;
+            return changed;
         }
         replace(root, &mut |node| {
             let array_key = keyed_calls.remove(&call_address(node)?)?;
+            changed = true;
             let call = std::mem::replace(node, ScalarLnumber::default().node(arena));
             Some(
                 ExprArrayDimFetch {
@@ -378,7 +381,7 @@ impl Rule for RenameMethod {
                 .node(arena),
             )
         });
-        true
+        changed
     }
 }
 

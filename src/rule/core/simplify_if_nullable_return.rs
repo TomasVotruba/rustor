@@ -48,15 +48,17 @@ impl Rule for SimplifyIfNullableReturn {
             true
         });
         if folds.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if let Some(&index) = folds.get(&list_address(statements)) {
                 fold(arena, statements, index);
+                changed = true;
             }
         });
-        true
+        changed
     }
 }
 

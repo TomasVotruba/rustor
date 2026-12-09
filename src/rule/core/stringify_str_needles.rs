@@ -43,7 +43,7 @@ impl Rule for StringifyStrNeedles {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return true;
+            return false;
         }
 
         let mut casts: HashSet<usize> = HashSet::new();
@@ -82,10 +82,11 @@ impl Rule for StringifyStrNeedles {
             });
         }
         if casts.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprFunctionCall(call) = node
                 && casts.contains(&address(call))
@@ -93,10 +94,11 @@ impl Rule for StringifyStrNeedles {
                 && let Some(needle) = argument.expr.take()
             {
                 argument.expr = Some(string_cast(arena, needle));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

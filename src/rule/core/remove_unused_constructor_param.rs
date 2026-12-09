@@ -26,17 +26,18 @@ impl Rule for RemoveUnusedConstructorParam {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let named_news = collect_named_argument_news(root);
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                refactor_class(arena, class, &named_news);
+                changed |= refactor_class(arena, class, &named_news);
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, named_news: &HashSet<String>) {
+fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, named_news: &HashSet<String>) -> bool {
     if class.extends.is_some()
         || class
             .implements
@@ -46,19 +47,19 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, named_news: &
         || is_attribute_class(class)
         || has_hidden_members(class)
     {
-        return;
+        return false;
     }
     if named_news.contains("self")
         || named_news.contains("static")
         || named_news.contains("*")
         || has_named_argument(class.args.as_deref())
     {
-        return;
+        return false;
     }
     if let Some(class_name) = nodeutil::identifier_name(class.name.as_ref())
         && named_news.contains(&class_name.to_lowercase())
     {
-        return;
+        return false;
     }
 
     for statement in class.stmts.iter_mut().flatten() {
@@ -69,19 +70,17 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, named_news: &
         {
             continue;
         }
-        if !has_hooked_param(method) {
-            remove_trailing_unused_params(arena, method);
-        }
-        return;
+        return !has_hooked_param(method) && remove_trailing_unused_params(arena, method);
     }
+    false
 }
 
-fn remove_trailing_unused_params<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
+fn remove_trailing_unused_params<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) -> bool {
     let Some(body @ Node::StmtStmtList(_)) = method.stmt.as_ref() else {
-        return;
+        return false;
     };
     let Some(used) = used_variables(body) else {
-        return;
+        return false;
     };
 
     let mut drop = Vec::new();
@@ -96,11 +95,12 @@ fn remove_trailing_unused_params<'a>(arena: &'a Arena, method: &mut StmtClassMet
         }
     }
     if drop.is_empty() || !paramremove::can_remove_param_tags(method, &names) {
-        return;
+        return false;
     }
 
     paramremove::remove_params(arena, method, &drop);
     paramremove::remove_param_tags(arena, method, &names);
+    true
 }
 
 /// The name of a plain parameter - not promoted, by reference, variadic,

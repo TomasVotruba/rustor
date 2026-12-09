@@ -21,6 +21,7 @@ impl Rule for VarTagAboveMethodToParamReturn {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -41,10 +42,11 @@ impl Rule for VarTagAboveMethodToParamReturn {
             };
             if let Some(new_value) = convert_var_tags(text(free_floating[doc_index].value), &parameter_names) {
                 docblock::update(context.arena, carrier, doc_index, &new_value);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -50,7 +50,7 @@ impl Rule for RemoveUnnecessaryTernary {
             });
         }
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {

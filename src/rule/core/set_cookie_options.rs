@@ -49,7 +49,7 @@ impl Rule for SetCookieOptions {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return true;
+            return false;
         }
         let mut foldable = HashSet::new();
         {
@@ -65,7 +65,7 @@ impl Rule for SetCookieOptions {
             });
         }
         if foldable.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

@@ -62,8 +62,9 @@ impl Rule for SortAttributeNamedArgs {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let plans = self.plan(root);
         if plans.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(names) = plans.get(&address(node)) else {
                 return true;
@@ -71,11 +72,11 @@ impl Rule for SortAttributeNamedArgs {
             if let Node::Attribute(attribute) = node
                 && let Some(arguments) = attribute.args.as_mut()
             {
-                sort_named_arguments(context.arena, arguments, names);
+                changed |= sort_named_arguments(context.arena, arguments, names);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -86,8 +87,12 @@ fn has_named_argument(arguments: &[Node<'_>]) -> bool {
 }
 
 /// Stably sorts the named arguments that follow the positional ones into parameter order. Each slot keeps its own
-/// leading whitespace, so only the arguments move.
-fn sort_named_arguments<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<'a>>, parameter_names: &[String]) {
+/// leading whitespace, so only the arguments move. Returns whether it moved any.
+fn sort_named_arguments<'a>(
+    arena: &'a Arena,
+    arguments: &mut ArenaVec<'a, Node<'a>>,
+    parameter_names: &[String],
+) -> bool {
     let order: HashMap<&str, usize> = parameter_names
         .iter()
         .enumerate()
@@ -98,32 +103,32 @@ fn sort_named_arguments<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<
     let mut positions = Vec::new();
     for (index, each) in arguments.iter().enumerate() {
         let Node::Argument(argument) = each else {
-            return;
+            return false;
         };
         if argument.variadic_tkn.is_some() || !comment_text(each).is_empty() {
-            return;
+            return false;
         }
         if argument.name.is_none() {
             if first_named.is_some() {
-                return;
+                return false;
             }
             continue;
         }
         first_named.get_or_insert(index);
         let name = identifier_name(argument.name.as_ref()).unwrap_or_default();
         let Some(&position) = order.get(name) else {
-            return;
+            return false;
         };
         positions.push(position);
     }
     let Some(first_named) = first_named else {
-        return;
+        return false;
     };
 
     let mut sorted: Vec<usize> = (0..positions.len()).collect();
     sorted.sort_by_key(|&index| positions[index]);
     if sorted.iter().enumerate().all(|(slot, &index)| slot == index) {
-        return;
+        return false;
     }
 
     let named = arguments.split_off(first_named);
@@ -138,6 +143,7 @@ fn sort_named_arguments<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<
             arguments.push(argument);
         }
     }
+    true
 }
 
 fn address(node: &Node<'_>) -> usize {

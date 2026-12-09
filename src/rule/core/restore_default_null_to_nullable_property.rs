@@ -46,9 +46,10 @@ impl Rule for RestoreDefaultNullToNullableProperty {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -77,10 +78,11 @@ impl Rule for RestoreDefaultNullToNullableProperty {
                 let space = tokens::whitespace(arena, " ");
                 property.equal_tkn = Some(tokens::with_trivia(arena, tokens::char_token(arena, b'='), space));
                 property.expr = Some(null_fetch(arena));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

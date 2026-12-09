@@ -35,15 +35,17 @@ impl Rule for RemoveUnusedPromotedProperty {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && let Some(plan) = plan(class)
             {
+                changed |= !plan.demote.is_empty() || !plan.remove.is_empty();
                 apply_plan(arena, class, plan);
             }
             true
         });
-        true
+        changed
     }
 }
 

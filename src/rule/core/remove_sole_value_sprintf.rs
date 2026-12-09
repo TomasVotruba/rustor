@@ -22,6 +22,7 @@ impl Rule for RemoveSoleValueSprintf {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let string_locals = collect_string_locals(root);
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if !unwraps(node, &string_locals) {
                 return None;
@@ -34,10 +35,11 @@ impl Rule for RemoveSoleValueSprintf {
                 return None;
             };
             let mut value = argument.expr.take()?;
+            changed = true;
             nodewalk::set_leading_trivia(arena, &mut value, trivia);
             Some(value)
         });
-        true
+        changed
     }
 }
 

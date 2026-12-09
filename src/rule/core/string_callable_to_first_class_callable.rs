@@ -85,28 +85,29 @@ impl Rule for StringCallableToFirstClassCallable {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
         let Node::Root(root) = root else {
-            return true;
+            return false;
         };
         let Some(statements) = root.stmts.as_mut() else {
-            return true;
+            return false;
         };
         let arena = context.arena;
+        let mut changed = false;
         for (indices, scope) in regions(statements) {
             for index in indices {
                 if let Some(statement) = statements.get_mut(index) {
                     nodewalk::inspect_mut(statement, &mut |child| {
                         if let Node::ExprFunctionCall(call) = child {
-                            convert_callback(arena, call, &scope);
+                            changed |= convert_callback(arena, call, &scope);
                         }
                         true
                     });
                 }
             }
         }
-        true
+        changed
     }
 }
 
@@ -190,29 +191,29 @@ fn is_function_type(node: Option<&Node<'_>>) -> bool {
     matches!(node, Some(Node::Identifier(identifier)) if text(identifier.value).eq_ignore_ascii_case("function"))
 }
 
-fn convert_callback<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, scope: &Scope) {
+fn convert_callback<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, scope: &Scope) -> bool {
     let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
-        return;
+        return false;
     };
     let function = text(part.value).to_lowercase();
     let Some(&(_, position)) = CALLBACK_POSITIONS.iter().find(|(name, _)| *name == function) else {
-        return;
+        return false;
     };
     let Some(index) = callback_argument(call.args.as_deref().unwrap_or_default(), position) else {
-        return;
+        return false;
     };
     let Some(Node::Argument(argument)) = call.args.as_mut().and_then(|args| args.get_mut(index)) else {
-        return;
+        return false;
     };
     let Some(literal_node @ Node::ScalarString(literal)) = &argument.expr else {
-        return;
+        return false;
     };
     let Some(name) = callable_name(literal) else {
-        return;
+        return false;
     };
     // a comment on the string would be lost
     if nodewalk::token_comments(literal.string_tkn) != nodewalk::comment_text(literal_node) {
-        return;
+        return false;
     }
     let leading = literal.string_tkn.and_then(|token| token.free_floating);
     argument.expr = Some(match name.split_once("::") {
@@ -224,6 +225,7 @@ fn convert_callback<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, scope
             first_class_callable(arena, &name, shadowed, leading)
         }
     });
+    true
 }
 
 /// The position of the argument bound to the callback parameter: the

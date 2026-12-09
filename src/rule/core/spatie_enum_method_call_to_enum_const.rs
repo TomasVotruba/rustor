@@ -73,7 +73,7 @@ impl Rule for SpatieEnumMethodCallToEnumConst {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
         // static call address -> enum class and magic method name
         let mut cases: HashMap<usize, (String, String)> = HashMap::new();
@@ -99,42 +99,50 @@ impl Rule for SpatieEnumMethodCallToEnumConst {
             });
         }
         if cases.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
-        replace(root, &mut |node| match node {
-            Node::ExprStaticCall(call) => {
-                let (class_name, method_name) = cases.get(&address(call))?;
-                enumcase::case_fetch(arena, call, class_name, &method_name.to_uppercase())
-            }
-            Node::ExprMethodCall(method_call) => {
-                let property = identifier_name(method_call.method.as_ref()).and_then(property)?;
-                if method_call
-                    .args
-                    .as_deref()
-                    .is_some_and(|arguments| !arguments.is_empty())
-                {
-                    return None;
+        let rewrite = |node: &mut Node<'a>| -> Option<Node<'a>> {
+            match node {
+                Node::ExprStaticCall(call) => {
+                    let (class_name, method_name) = cases.get(&address(call))?;
+                    enumcase::case_fetch(arena, call, class_name, &method_name.to_uppercase())
                 }
-                let Some(Node::ExprStaticCall(call)) = method_call.var.as_mut() else {
-                    return None;
-                };
-                let (class_name, method_name) = cases.get(&address(call))?;
-                let fetch = enumcase::case_fetch(arena, call, class_name, &method_name.to_uppercase())?;
-                Some(
-                    ExprPropertyFetch {
-                        var: Some(fetch),
-                        object_operator_tkn: method_call.object_operator_tkn,
-                        prop: Some(identifier(arena, TokenId::T_STRING, property)),
-                        ..Default::default()
+                Node::ExprMethodCall(method_call) => {
+                    let property = identifier_name(method_call.method.as_ref()).and_then(property)?;
+                    if method_call
+                        .args
+                        .as_deref()
+                        .is_some_and(|arguments| !arguments.is_empty())
+                    {
+                        return None;
                     }
-                    .node(arena),
-                )
+                    let Some(Node::ExprStaticCall(call)) = method_call.var.as_mut() else {
+                        return None;
+                    };
+                    let (class_name, method_name) = cases.get(&address(call))?;
+                    let fetch = enumcase::case_fetch(arena, call, class_name, &method_name.to_uppercase())?;
+                    Some(
+                        ExprPropertyFetch {
+                            var: Some(fetch),
+                            object_operator_tkn: method_call.object_operator_tkn,
+                            prop: Some(identifier(arena, TokenId::T_STRING, property)),
+                            ..Default::default()
+                        }
+                        .node(arena),
+                    )
+                }
+                _ => None,
             }
-            _ => None,
+        };
+        let mut changed = false;
+        replace(root, &mut |node| {
+            let replaced = rewrite(node);
+            changed |= replaced.is_some();
+            replaced
         });
-        true
+        changed
     }
 }
 

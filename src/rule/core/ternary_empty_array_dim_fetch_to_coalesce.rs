@@ -37,13 +37,14 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let ternaries = coalescible_ternaries(root);
         if ternaries.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if !ternaries.contains(&address(node)) {
                 return None;
@@ -53,6 +54,7 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
                 return None;
             };
             let mut dim_fetch = ternary.if_true.take()?;
+            changed = true;
             nodewalk::set_leading_trivia(arena, &mut dim_fetch, trivia);
             Some(
                 ExprBinaryCoalesce {
@@ -68,7 +70,7 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
                 .node(arena),
             )
         });
-        true
+        changed
     }
 }
 

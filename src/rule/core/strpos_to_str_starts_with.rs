@@ -39,10 +39,15 @@ impl Rule for StrposToStrStartsWith {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
-        nodewalk::replace(root, &mut |node| as_str_starts_with(context.arena, node));
-        true
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let replacement = as_str_starts_with(context.arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

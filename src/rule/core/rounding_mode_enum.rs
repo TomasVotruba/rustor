@@ -42,9 +42,10 @@ impl Rule for RoundingModeEnum {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if named(node, "round", 3).is_none() {
                 return true;
@@ -75,9 +76,10 @@ impl Rule for RoundingModeEnum {
                 }
                 .node(arena),
             );
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

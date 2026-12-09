@@ -99,7 +99,7 @@ impl Rule for VariableConstFetchToClassConstFetch {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let planned = self.plan(root);
         if planned.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {

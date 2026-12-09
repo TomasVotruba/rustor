@@ -32,18 +32,20 @@ impl Rule for SetStateToStatic {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && is_non_static_set_state(method)
                 && !method.stmt.as_ref().is_some_and(uses_this)
             {
                 append_static(context.arena, method);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

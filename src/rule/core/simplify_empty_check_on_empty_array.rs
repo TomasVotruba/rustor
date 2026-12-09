@@ -67,7 +67,7 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return true;
+            return false;
         }
 
         let guarded_checks = collect_guarded_checks(root);
@@ -83,6 +83,9 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
             collect_rewrites(root, &collected, &mut rewrites);
             rewrites
         };
+        if rewrites.is_empty() {
+            return false;
+        }
 
         let arena = context.arena;
         replace(root, &mut |node| {

@@ -15,45 +15,47 @@ impl Rule for SimplifyInArrayValues {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
-            unwrap_haystack(context.arena, node);
+            changed |= unwrap_haystack(context.arena, node);
             true
         });
-        true
+        changed
     }
 }
 
-fn unwrap_haystack<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+fn unwrap_haystack<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     if funccall::named(node, "in_array", 2).is_none() && funccall::named(node, "in_array", 3).is_none() {
-        return;
+        return false;
     }
     let Node::ExprFunctionCall(call) = node else {
-        return;
+        return false;
     };
     let Some(Node::Argument(haystack)) = call.args.as_mut().and_then(|args| args.get_mut(1)) else {
-        return;
+        return false;
     };
     let Some(values_call) = haystack.expr.as_ref() else {
-        return;
+        return false;
     };
     if funccall::named(values_call, "array_values", 1).is_none() {
-        return;
+        return false;
     }
     // a comment inside array_values() goes with it
     let leading = nodewalk::leading_token(values_call);
     if nodewalk::comment_text(values_call) != nodewalk::token_comments(leading) {
-        return;
+        return false;
     }
     let trivia = leading.and_then(|token| token.free_floating);
 
     let Some(Node::ExprFunctionCall(values_call)) = haystack.expr.as_mut() else {
-        return;
+        return false;
     };
     let Some(mut inner) = funccall::take_argument_expressions(values_call).into_iter().next() else {
-        return;
+        return false;
     };
     nodewalk::set_leading_trivia(arena, &mut inner, trivia);
     haystack.expr = Some(inner);
+    true
 }
 
 #[cfg(test)]

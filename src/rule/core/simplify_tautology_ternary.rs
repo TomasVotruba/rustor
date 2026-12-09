@@ -22,7 +22,7 @@ impl Rule for SimplifyTautologyTernary {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let decisions = decide(root);
         if decisions.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {

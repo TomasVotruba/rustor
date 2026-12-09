@@ -31,9 +31,10 @@ impl Rule for StaticToSelfOnFinalClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         classscope::walk_mut(root, &classscope::has_final_modifier, &mut |node, scope| {
             let Node::ExprClassConstFetch(fetch) = node else {
                 return true;
@@ -50,9 +51,10 @@ impl Rule for StaticToSelfOnFinalClass {
                 .and_then(nodewalk::leading_token)
                 .and_then(|leading| leading.free_floating);
             fetch.class = Some(classscope::keyword(arena, "self", trivia));
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

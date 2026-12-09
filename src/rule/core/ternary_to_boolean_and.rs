@@ -21,9 +21,10 @@ impl Rule for TernaryToBooleanAnd {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let bool_ternaries = bool_ternaries(root);
         if bool_ternaries.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if !bool_ternaries.contains(&address(node)) {
                 return None;
@@ -48,6 +49,7 @@ impl Rule for TernaryToBooleanAnd {
                 return None;
             }
             let question = ternary.question_tkn?;
+            changed = true;
             let operator = tokens::with_trivia(
                 arena,
                 tokens::token(arena, TokenId::T_BOOLEAN_AND, "&&"),
@@ -63,7 +65,7 @@ impl Rule for TernaryToBooleanAnd {
                 .node(arena),
             )
         });
-        true
+        changed
     }
 }
 

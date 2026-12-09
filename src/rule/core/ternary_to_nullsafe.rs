@@ -55,7 +55,7 @@ impl Rule for TernaryToNullsafe {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
 
         let mut convertible: HashSet<usize> = HashSet::new();
@@ -77,7 +77,7 @@ impl Rule for TernaryToNullsafe {
             });
         }
         if convertible.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

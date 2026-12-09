@@ -15,8 +15,13 @@ impl Rule for UnwrapSprintfOneArgument {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        nodewalk::replace(root, &mut |node| unwrap(context.arena, node));
-        true
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let replacement = unwrap(context.arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

@@ -24,27 +24,27 @@ impl Rule for RemoveUnusedImports {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         if !matches!(root, Node::Root(_)) {
-            return true;
+            return false;
         }
         let mut used = collect_used_names(root);
         add_comment_words(arena, root, &mut used);
 
         let Node::Root(file) = root else {
-            return true;
+            return false;
         };
         let Some(statements) = file.stmts.as_mut() else {
-            return true;
+            return false;
         };
-        prune_imports(arena, statements, &used, "");
+        let mut changed = prune_imports(arena, statements, &used, "");
         for statement in statements.iter_mut() {
             if let Node::StmtNamespace(namespace) = statement {
                 let name = namespace.name.as_ref().map(name_text).unwrap_or_default();
                 if let Some(inner) = namespace.stmts.as_mut() {
-                    prune_imports(arena, inner, &used, &name);
+                    changed |= prune_imports(arena, inner, &used, &name);
                 }
             }
         }
-        true
+        changed
     }
 }
 
@@ -98,11 +98,17 @@ fn words(text: &str) -> std::vec::Vec<&str> {
 
 /// Drops each removable import from one statement list. Each unbracketed
 /// `namespace Foo;` sets the namespace of the imports after it. The trivia ahead
-/// of the first import removed in a run goes to the next kept import.
-fn prune_imports<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, used: &HashSet<String>, namespace: &str) {
+/// of the first import removed in a run goes to the next kept import. Reports
+/// whether it dropped any.
+fn prune_imports<'a>(
+    arena: &'a Arena,
+    statements: &mut Vec<'a, Node<'a>>,
+    used: &HashSet<String>,
+    namespace: &str,
+) -> bool {
     let removable = removable_flags(statements, used, namespace);
     if !removable.contains(&true) {
-        return;
+        return false;
     }
     let old = std::mem::replace(statements, Vec::new_in(arena));
     let mut carried: Option<Option<&'a [Token<'a>]>> = None;
@@ -123,6 +129,7 @@ fn prune_imports<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, used:
         }
         statements.push(statement);
     }
+    true
 }
 
 /// Whether each statement is a removable import, read against the namespace in

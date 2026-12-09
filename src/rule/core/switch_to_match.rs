@@ -54,11 +54,11 @@ impl Rule for SwitchToMatch {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let plans = plan(root);
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| rewrite(arena, statements, &plans));

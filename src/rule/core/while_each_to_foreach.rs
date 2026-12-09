@@ -32,10 +32,19 @@ impl Rule for WhileEachToForeach {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return true;
+            return false;
         }
-        nodewalk::replace(root, &mut |node| as_foreach(context.arena, node));
-        true
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            // the rewrite takes the loop apart once it is eligible, even when it then gives up
+            if let Node::StmtWhile(while_statement) = node
+                && eligible(while_statement).is_some()
+            {
+                changed = true;
+            }
+            as_foreach(context.arena, node)
+        });
+        changed
     }
 }
 

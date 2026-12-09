@@ -22,10 +22,12 @@ impl Rule for SplitDoubleAssign {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if !statements.iter().any(|statement| splittable(statement).is_some()) {
                 return;
             }
+            changed = true;
             let all = std::mem::replace(statements, Vec::new_in(arena));
             for mut statement in all {
                 match splittable(&statement) {
@@ -34,7 +36,7 @@ impl Rule for SplitDoubleAssign {
                 }
             }
         });
-        true
+        changed
     }
 }
 

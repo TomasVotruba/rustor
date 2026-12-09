@@ -18,6 +18,7 @@ impl Rule for ShortScalarDocblockType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut rewritten = false;
         commentwalk::edit(context.arena, root, &mut |comment| {
             let mut changed = false;
             let lines: Vec<String> = comment
@@ -35,12 +36,13 @@ impl Rule for ShortScalarDocblockType {
                 })
                 .collect();
             if changed {
+                rewritten = true;
                 Edit::Rewrite(lines.join("\n"))
             } else {
                 Edit::Keep
             }
         });
-        true
+        rewritten
     }
 }
 

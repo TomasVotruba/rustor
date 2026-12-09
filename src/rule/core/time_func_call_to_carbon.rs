@@ -19,17 +19,20 @@ impl Rule for TimeFuncCallToCarbon {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             let trivia = nodewalk::leading_token(node).and_then(|leading| leading.free_floating);
             if funccall::named(node, "time", 0).is_some() {
+                changed = true;
                 return Some(timestamp(arena, trivia));
             }
             if is_first_class_time(node) {
+                changed = true;
                 return Some(arrow_function(arena, trivia));
             }
             None
         });
-        true
+        changed
     }
 }
 

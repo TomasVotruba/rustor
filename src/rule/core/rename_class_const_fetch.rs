@@ -109,7 +109,7 @@ impl Rule for RenameClassConstFetch {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.renames.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let mut matched: HashMap<usize, &ConstantRename> = HashMap::new();
@@ -139,8 +139,9 @@ impl Rule for RenameClassConstFetch {
             });
         }
         if matched.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprClassConstFetch(fetch) = node
                 && let Some(rename) = matched.get(&address(fetch))
@@ -151,6 +152,7 @@ impl Rule for RenameClassConstFetch {
                     identifier.identifier_tkn = Some(tokens::with_value(arena, token, &rename.new_constant));
                 }
                 identifier.value = Some(arena.alloc_str(&rename.new_constant).as_bytes());
+                changed = true;
             }
             true
         });
@@ -162,9 +164,10 @@ impl Rule for RenameClassConstFetch {
                 .get(&address(fetch))
                 .filter(|rename| !rename.new_class.is_empty())?;
             let trivia = leading_token(node).and_then(|token| token.free_floating);
+            changed = true;
             Some(class_and_const_fetch(arena, rename, trivia))
         });
-        true
+        changed
     }
 }
 

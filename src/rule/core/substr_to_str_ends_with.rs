@@ -37,10 +37,15 @@ impl Rule for SubstrToStrEndsWith {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
-        nodewalk::replace(root, &mut |node| as_str_ends_with(context.arena, node));
-        true
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let replaced = as_str_ends_with(context.arena, node);
+            changed |= replaced.is_some();
+            replaced
+        });
+        changed
     }
 }
 

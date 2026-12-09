@@ -30,6 +30,7 @@ impl Rule for RemoveUnusedPrivateMethodParam {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = &*node else {
                 return true;
@@ -42,23 +43,29 @@ impl Rule for RemoveUnusedPrivateMethodParam {
             {
                 return true;
             }
-            remove_private_method_params(arena, node, paramremove::unused_params);
+            changed |= remove_private_method_params(arena, node, paramremove::unused_params);
             true
         });
-        true
+        changed
     }
 }
 
 /// Runs [`remove_params`] for every private method of the class, one after
-/// the other.
-pub(crate) fn remove_private_method_params<'a>(arena: &'a Arena, class_node: &mut Node<'a>, select: ParamSelector) {
+/// the other, reporting whether any method lost a parameter.
+pub(crate) fn remove_private_method_params<'a>(
+    arena: &'a Arena,
+    class_node: &mut Node<'a>,
+    select: ParamSelector,
+) -> bool {
     let count = match &*class_node {
         Node::StmtClass(class) => class.stmts.as_ref().map_or(0, |stmts| stmts.len()),
         _ => 0,
     };
+    let mut changed = false;
     for index in 0..count {
-        remove_params(arena, class_node, index, select);
+        changed |= remove_params(arena, class_node, index, select);
     }
+    changed
 }
 
 /// The statement of the class at the index, as a private method.
@@ -71,9 +78,9 @@ fn private_method<'t, 'a>(class: &'t StmtClass<'a>, index: usize) -> Option<&'t 
 
 /// Drops the parameters the selector picks from the private method at the
 /// statement index, with the matching argument at every call in the class.
-fn remove_params<'a>(arena: &'a Arena, class_node: &mut Node<'a>, index: usize, select: ParamSelector) {
+fn remove_params<'a>(arena: &'a Arena, class_node: &mut Node<'a>, index: usize, select: ParamSelector) -> bool {
     let Some((sites, unused, unused_names)) = plan(class_node, index, select) else {
-        return;
+        return false;
     };
     nodewalk::inspect_mut(class_node, &mut |node| {
         if !sites.contains(&address(node)) {
@@ -101,12 +108,13 @@ fn remove_params<'a>(arena: &'a Arena, class_node: &mut Node<'a>, index: usize, 
         true
     });
     let Node::StmtClass(class) = class_node else {
-        return;
+        return true;
     };
     if let Some(Node::StmtClassMethod(method)) = class.stmts.as_mut().and_then(|stmts| stmts.get_mut(index)) {
         paramremove::remove_params(arena, method, &unused);
         paramremove::remove_param_tags(arena, method, &unused_names);
     }
+    true
 }
 
 /// The call sites, the parameter positions and the names to drop for the

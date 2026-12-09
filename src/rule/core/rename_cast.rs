@@ -93,9 +93,10 @@ impl Rule for RenameCast {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.rename_casts.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some((class, cast_token, expr)) = cast_parts(node) else {
                 return true;
@@ -118,6 +119,7 @@ impl Rule for RenameCast {
                 };
                 // Rector reprints the cast as "(keyword) " followed by its expression
                 *cast_token = Some(tokens::with_value(arena, current, &format!("({keyword})")));
+                changed = true;
                 if let Some(expr) = expr
                     && leading_token(expr).is_some_and(|leading| whitespace_only(leading.free_floating))
                 {
@@ -127,7 +129,7 @@ impl Rule for RenameCast {
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -219,8 +221,14 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        rule.apply(&mut root, &context);
-        print(&root)
+        let before = print(&root);
+        let changed = rule.apply(&mut root, &context);
+        let after = print(&root);
+        assert!(
+            changed || before == after,
+            "the rule changed the tree but reported no change"
+        );
+        after
     }
 
     #[test]

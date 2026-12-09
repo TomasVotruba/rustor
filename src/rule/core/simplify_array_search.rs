@@ -19,30 +19,38 @@ impl Rule for SimplifyArraySearch {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
-            let (left, right, negate) = match node {
-                Node::ExprBinaryNotIdentical(comparison) => (&mut comparison.left, &mut comparison.right, false),
-                Node::ExprBinaryIdentical(comparison) => (&mut comparison.left, &mut comparison.right, true),
-                _ => return None,
-            };
-            let mut call = compared_call(arena, left, right)?;
-            rename(arena, &mut call);
-            if !negate {
-                return Some(call);
-            }
-            let trivia = leading_token(&call).and_then(|token| token.free_floating);
-            set_leading_trivia(arena, &mut call, None);
-            Some(
-                ExprBooleanNot {
-                    exclamation_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b'!'), trivia)),
-                    expr: Some(call),
-                    ..Default::default()
-                }
-                .node(arena),
-            )
+            let replacement = rewrite(arena, node);
+            changed |= replacement.is_some();
+            replacement
         });
-        true
+        changed
     }
+}
+
+/// The replacement of an `array_search()` compared against false.
+fn rewrite<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
+    let (left, right, negate) = match node {
+        Node::ExprBinaryNotIdentical(comparison) => (&mut comparison.left, &mut comparison.right, false),
+        Node::ExprBinaryIdentical(comparison) => (&mut comparison.left, &mut comparison.right, true),
+        _ => return None,
+    };
+    let mut call = compared_call(arena, left, right)?;
+    rename(arena, &mut call);
+    if !negate {
+        return Some(call);
+    }
+    let trivia = leading_token(&call).and_then(|token| token.free_floating);
+    set_leading_trivia(arena, &mut call, None);
+    Some(
+        ExprBooleanNot {
+            exclamation_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b'!'), trivia)),
+            expr: Some(call),
+            ..Default::default()
+        }
+        .node(arena),
+    )
 }
 
 /// Takes the `array_search()` call compared against the `false` literal, in

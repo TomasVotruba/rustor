@@ -52,6 +52,7 @@ impl Rule for RemoveTestsOverriddenPrivateMethodParam {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = &*node else {
                 return true;
@@ -63,10 +64,10 @@ impl Rule for RemoveTestsOverriddenPrivateMethodParam {
             {
                 return true;
             }
-            remove_private_method_params(arena, node, overridden_param_indexes);
+            changed |= remove_private_method_params(arena, node, overridden_param_indexes);
             true
         });
-        true
+        changed
     }
 }
 

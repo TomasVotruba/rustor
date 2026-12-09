@@ -32,6 +32,7 @@ impl Rule for SimplifyConditions {
         let arena = context.arena;
         // whether each picked node, by address, needs parentheses in its slot
         let wrapped: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());
+        let mut changed = false;
         nodewalk::replace_with_parent(
             root,
             &mut |node, parent| {
@@ -44,11 +45,13 @@ impl Rule for SimplifyConditions {
                 true
             },
             &mut |node| {
+                // the rewrite may take the check apart even when it gives up
+                changed = true;
                 let wrap = *wrapped.borrow().get(&address(node))?;
                 simplify(arena, node, wrap)
             },
         );
-        true
+        changed
     }
 }
 

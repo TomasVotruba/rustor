@@ -26,6 +26,7 @@ impl Rule for RemoveUnusedPrivateMethod {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if !matches!(node, Node::StmtClass(_)) {
                 return true;
@@ -42,10 +43,11 @@ impl Rule for RemoveUnusedPrivateMethod {
                 nodewalk::remove_statements(arena, statements, &mut |statement| {
                     unused.contains(&(std::ptr::from_ref(statement.attributes()) as usize))
                 });
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

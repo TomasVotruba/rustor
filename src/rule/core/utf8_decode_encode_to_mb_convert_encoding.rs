@@ -37,9 +37,10 @@ impl Rule for Utf8DecodeEncodeToMbConvertEncoding {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 2)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let encodings: &[&str] = if funccall::named(node, "utf8_decode", 1).is_some_and(rewritable) {
                 &["'ISO-8859-1'"]
@@ -74,9 +75,10 @@ impl Rule for Utf8DecodeEncodeToMbConvertEncoding {
                 }
             }
             funccall::rename(arena, call, "mb_convert_encoding");
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

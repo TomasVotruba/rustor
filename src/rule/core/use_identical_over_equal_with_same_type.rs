@@ -24,7 +24,7 @@ impl Rule for UseIdenticalOverEqualWithSameType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let same_typed = same_typed_comparisons(root);
         if same_typed.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let operator = |original: Option<&Token<'a>>, id: TokenId, value: &str| {
@@ -34,11 +34,12 @@ impl Rule for UseIdenticalOverEqualWithSameType {
                 original.and_then(|token| token.free_floating),
             ))
         };
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if !same_typed.contains(&address(node)) {
                 return None;
             }
-            match node {
+            let replacement = match node {
                 Node::ExprBinaryEqual(comparison) => Some(
                     ExprBinaryIdentical {
                         left: comparison.left.take(),
@@ -58,9 +59,11 @@ impl Rule for UseIdenticalOverEqualWithSameType {
                     .node(arena),
                 ),
                 _ => None,
-            }
+            };
+            changed |= replacement.is_some();
+            replacement
         });
-        true
+        changed
     }
 }
 

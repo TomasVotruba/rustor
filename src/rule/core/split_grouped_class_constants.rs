@@ -18,11 +18,13 @@ impl Rule for SplitGroupedClassConstants {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::rewrite_statements(root, &mut |statements| {
             let splittable = |statement: &Node<'_>| matches!(statement, Node::StmtClassConstList(constant_list) if is_splittable(constant_list));
             if !statements.iter().any(splittable) {
                 return;
             }
+            changed = true;
             let all = std::mem::replace(statements, Vec::new_in(arena));
             for mut statement in all {
                 if splittable(&statement) {
@@ -34,7 +36,7 @@ impl Rule for SplitGroupedClassConstants {
                 }
             }
         });
-        true
+        changed
     }
 }
 
