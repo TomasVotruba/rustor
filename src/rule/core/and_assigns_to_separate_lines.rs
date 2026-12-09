@@ -22,10 +22,12 @@ impl Rule for AndAssignsToSeparateLines {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if !statements.iter().any(is_splittable) {
                 return;
             }
+            changed = true;
             let mut result = ArenaVec::with_capacity_in(statements.len() + 1, arena);
             for mut statement in statements.drain(..) {
                 if is_splittable(&statement)
@@ -39,7 +41,7 @@ impl Rule for AndAssignsToSeparateLines {
             }
             *statements = result;
         });
-        true
+        changed
     }
 }
 

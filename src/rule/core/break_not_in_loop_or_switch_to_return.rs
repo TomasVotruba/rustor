@@ -36,7 +36,7 @@ impl Rule for BreakNotInLoopOrSwitchToReturn {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
 
@@ -64,6 +64,7 @@ impl Rule for BreakNotInLoopOrSwitchToReturn {
                 && comment_text(node) == token_comments(break_statement.break_tkn)
         };
 
+        let mut changed = false;
         replace(root, &mut |node| {
             if !misplaced(node) {
                 return None;
@@ -75,6 +76,7 @@ impl Rule for BreakNotInLoopOrSwitchToReturn {
                 return None;
             }
             let break_token = break_statement.break_tkn?;
+            changed = true;
             let return_token = tokens::with_trivia(
                 arena,
                 tokens::token(arena, TokenId::T_RETURN, "return"),
@@ -92,11 +94,13 @@ impl Rule for BreakNotInLoopOrSwitchToReturn {
 
         rewrite_statements(root, &mut |statements| {
             remove_statements(arena, statements, &mut |statement| {
-                misplaced(statement)
-                    && matches!(statement, Node::StmtBreak(break_statement) if token_comments(break_statement.break_tkn).is_empty())
+                let remove = misplaced(statement)
+                    && matches!(statement, Node::StmtBreak(break_statement) if token_comments(break_statement.break_tkn).is_empty());
+                changed |= remove;
+                remove
             });
         });
-        true
+        changed
     }
 }
 

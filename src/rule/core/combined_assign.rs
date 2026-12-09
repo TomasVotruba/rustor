@@ -31,8 +31,13 @@ impl Rule for CombinedAssign {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        replace(root, &mut |node| combine(context.arena, node));
-        true
+        let mut changed = false;
+        replace(root, &mut |node| {
+            let combined = combine(context.arena, node);
+            changed |= combined.is_some();
+            combined
+        });
+        changed
     }
 }
 

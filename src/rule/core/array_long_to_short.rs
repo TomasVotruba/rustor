@@ -18,6 +18,7 @@ impl Rule for ArrayLongToShort {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprArray(array) = node else {
                 return true;
@@ -25,6 +26,7 @@ impl Rule for ArrayLongToShort {
             let Some(keyword) = array.array_tkn.take() else {
                 return true;
             };
+            changed = true;
             // the keyword's trivia moves onto the opening bracket; like Rector,
             // which blanks only the keyword, whitespace before `(` stays
             if let Some(open) = array.open_bracket_tkn {
@@ -39,7 +41,7 @@ impl Rule for ArrayLongToShort {
             }
             true
         });
-        true
+        changed
     }
 }
 

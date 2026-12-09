@@ -34,25 +34,29 @@ impl Rule for ChangeIfElseValueAssignToEarlyReturn {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         returnscope::rewrite(
             root,
-            &mut |statements, unsafe_names| rewrite(arena, statements, unsafe_names),
+            &mut |statements, unsafe_names| changed |= rewrite(arena, statements, unsafe_names),
             // a `finally` runs after the return and may read the dropped write
             &|node| matches!(node, Node::StmtFinally(_)),
         );
-        true
+        changed
     }
 }
 
-fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_names: &HashSet<String>) {
+fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_names: &HashSet<String>) -> bool {
+    let mut changed = false;
     let mut index = 1;
     while index < statements.len() {
         if is_eligible(&statements[index - 1], &statements[index], unsafe_names) {
             let moved = apply_at(arena, statements, index);
             index += moved;
+            changed = true;
         }
         index += 1;
     }
+    changed
 }
 
 fn is_eligible(previous: &Node<'_>, statement: &Node<'_>, unsafe_names: &HashSet<String>) -> bool {

@@ -48,11 +48,11 @@ impl Rule for GetClassOnNull {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return true;
+            return false;
         }
         let mut guarded = guarded_calls(root);
         if guarded.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {

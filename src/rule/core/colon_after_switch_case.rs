@@ -31,18 +31,20 @@ impl Rule for ColonAfterSwitchCase {
             .as_ref()
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtCase(switch_case) = node
                 && let Some(separator) = switch_case.case_separator_tkn
                 && separator.bytes() == b";"
             {
                 switch_case.case_separator_tkn = Some(tokens::with_value(context.arena, separator, ":"));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

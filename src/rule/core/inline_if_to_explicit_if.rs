@@ -27,14 +27,17 @@ impl Rule for InlineIfToExplicitIf {
         let arena = context.arena;
         // only a statement list: a braceless if body followed by an else would
         // hand that else to the new if
+        let mut changed = false;
         nodewalk::rewrite_statements(root, &mut |statements| {
             for statement in statements.iter_mut() {
+                // a guard is taken apart even when building the if fails
+                changed |= guard(statement).is_some();
                 if let Some(replacement) = explicit_if(arena, statement) {
                     *statement = replacement;
                 }
             }
         });
-        true
+        changed
     }
 }
 

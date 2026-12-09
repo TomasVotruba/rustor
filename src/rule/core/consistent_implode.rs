@@ -26,35 +26,36 @@ impl Rule for ConsistentImplode {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             for name in ["implode", "join"] {
                 if funccall::named(node, name, 1).is_some() {
                     if let Node::ExprFunctionCall(call) = node {
-                        prepend_empty_glue(context.arena, call);
+                        changed |= prepend_empty_glue(context.arena, call);
                     }
                     break;
                 }
                 if funccall::named(node, name, 2).is_some() {
                     if let Node::ExprFunctionCall(call) = node {
-                        swap_legacy_order(context.arena, call);
+                        changed |= swap_legacy_order(context.arena, call);
                     }
                     break;
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Adds the empty-string glue PHP defaults to; the new argument takes the old
 /// one's leading trivia, and the old one moves behind a single space.
-fn prepend_empty_glue<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) {
+fn prepend_empty_glue<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) -> bool {
     let Some(args) = call.args.as_mut() else {
-        return;
+        return false;
     };
     let Some(leading) = args.first().and_then(leading_token) else {
-        return;
+        return false;
     };
     let trivia = leading.free_floating;
     set_leading_trivia(arena, &mut args[0], tokens::whitespace(arena, " "));
@@ -87,27 +88,29 @@ fn prepend_empty_glue<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) {
             call.separator_tkns = Some(separators);
         }
     }
+    true
 }
 
 /// Moves a string-literal glue written second to the front, unless the first
 /// argument is a string itself and the call already reads glue-first.
-fn swap_legacy_order<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) {
+fn swap_legacy_order<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) -> bool {
     let Some(args) = call.args.as_mut() else {
-        return;
+        return false;
     };
     let (Node::Argument(first), Node::Argument(second)) = (&args[0], &args[1]) else {
-        return;
+        return false;
     };
     if !matches!(second.expr, Some(Node::ScalarString(_))) || first.expr.as_ref().is_some_and(is_string_expression) {
-        return;
+        return false;
     }
     let (Some(first_leading), Some(second_leading)) = (leading_token(&args[0]), leading_token(&args[1])) else {
-        return;
+        return false;
     };
     let (first_trivia, second_trivia) = (first_leading.free_floating, second_leading.free_floating);
     set_leading_trivia(arena, &mut args[0], second_trivia);
     set_leading_trivia(arena, &mut args[1], first_trivia);
     args.swap(0, 1);
+    true
 }
 
 fn is_string_expression(expr: &Node<'_>) -> bool {

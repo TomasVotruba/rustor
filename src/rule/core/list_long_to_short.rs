@@ -17,6 +17,7 @@ impl Rule for ListLongToShort {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprList(list) = node else {
                 return true;
@@ -25,6 +26,7 @@ impl Rule for ListLongToShort {
             let Some(list_tkn) = list.list_tkn.take() else {
                 return true;
             };
+            changed = true;
             if let Some(open) = list.open_bracket_tkn {
                 let open = tokens::with_trivia(arena, open, list_tkn.free_floating);
                 list.open_bracket_tkn = Some(tokens::with_value(arena, open, "["));
@@ -34,7 +36,7 @@ impl Rule for ListLongToShort {
             }
             true
         });
-        true
+        changed
     }
 }
 

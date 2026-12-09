@@ -34,10 +34,12 @@ impl Rule for ChangeArrayPushToArrayAssign {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if !statements.iter().any(is_convertible) {
                 return;
             }
+            changed = true;
             let all = std::mem::replace(statements, Vec::new_in(arena));
             for statement in all {
                 if is_convertible(&statement) {
@@ -47,7 +49,7 @@ impl Rule for ChangeArrayPushToArrayAssign {
                 }
             }
         });
-        true
+        changed
     }
 }
 

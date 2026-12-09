@@ -184,7 +184,7 @@ impl Rule for ClassStringToClassConstant {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return true;
+            return false;
         }
         let plans = {
             let facts = Facts {
@@ -197,7 +197,7 @@ impl Rule for ClassStringToClassConstant {
             plans
         };
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         replace(root, &mut |node| {

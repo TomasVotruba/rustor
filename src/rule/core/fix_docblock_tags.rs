@@ -22,26 +22,31 @@ impl Rule for FixDocblockTags {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        commentwalk::edit(arena, root, &mut normalize_tags);
+        let mut changed = false;
+        commentwalk::edit(arena, root, &mut |comment| {
+            let edit = normalize_tags(comment);
+            changed |= !matches!(edit, Edit::Keep);
+            edit
+        });
 
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
                     let names = parameter_names(method.params.as_deref().unwrap_or_default());
-                    add_missing_param_names(arena, docblock::leading_token_mut(method), names);
+                    changed |= add_missing_param_names(arena, docblock::leading_token_mut(method), names);
                 }
                 Node::StmtFunction(function) => {
                     let names = parameter_names(function.params.as_deref().unwrap_or_default());
-                    add_missing_param_names(arena, docblock::function_leading_token_mut(function), names);
+                    changed |= add_missing_param_names(arena, docblock::function_leading_token_mut(function), names);
                 }
                 Node::StmtPropertyList(property) => {
-                    drop_property_var_name(arena, docblock::property_leading_token_mut(property));
+                    changed |= drop_property_var_name(arena, docblock::property_leading_token_mut(property));
                 }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -73,15 +78,19 @@ fn normalize_tags(comment: &str) -> Edit {
 
 /// Fills the variable name into each nameless `@param` line from the matching
 /// parameter, only when the docblock lists exactly one `@param` per parameter.
-fn add_missing_param_names<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, names: Option<Vec<&str>>) {
+fn add_missing_param_names<'a>(
+    arena: &'a Arena,
+    carrier: Option<&mut &'a Token<'a>>,
+    names: Option<Vec<&str>>,
+) -> bool {
     let Some(carrier) = carrier else {
-        return;
+        return false;
     };
     let Some((doc_index, comment)) = docblock::doc_comment(Some(carrier)) else {
-        return;
+        return false;
     };
     let Some(names) = names.filter(|names| !names.is_empty()) else {
-        return;
+        return false;
     };
 
     let mut lines: Vec<String> = comment.split('\n').map(str::to_string).collect();
@@ -92,7 +101,7 @@ fn add_missing_param_names<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<
         .map(|(index, _)| index)
         .collect();
     if param_line_indexes.len() != names.len() {
-        return;
+        return false;
     }
 
     let mut changed = false;
@@ -111,15 +120,16 @@ fn add_missing_param_names<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<
     if changed {
         set_doc_value(arena, carrier, doc_index, &lines.join("\n"));
     }
+    changed
 }
 
 /// Removes the variable name from a property's `@var <type> $name` line.
-fn drop_property_var_name<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>) {
+fn drop_property_var_name<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>) -> bool {
     let Some(carrier) = carrier else {
-        return;
+        return false;
     };
     let Some((doc_index, comment)) = docblock::doc_comment(Some(carrier)) else {
-        return;
+        return false;
     };
 
     let mut changed = false;
@@ -137,6 +147,7 @@ fn drop_property_var_name<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'
     if changed {
         set_doc_value(arena, carrier, doc_index, &lines.join("\n"));
     }
+    changed
 }
 
 fn set_doc_value<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>, doc_index: usize, value: &str) {

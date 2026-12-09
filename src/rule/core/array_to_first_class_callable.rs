@@ -68,14 +68,14 @@ impl Rule for ArrayToFirstClassCallable {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
         let Some(collector) = self.collector.as_deref() else {
-            return true;
+            return false;
         };
         let plans = plans(root, collector);
         if plans.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

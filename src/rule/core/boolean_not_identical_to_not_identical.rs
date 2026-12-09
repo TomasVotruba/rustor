@@ -41,7 +41,7 @@ impl Rule for BooleanNotIdenticalToNotIdentical {
             for_each_child(tree, &mut |child| decide(child, tree, &resolver, &mut actions));
         }
         if actions.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {

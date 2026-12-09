@@ -40,12 +40,14 @@ impl Rule for CombineHostPortLdapUri {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Some(fold) = fold_of(node)
                 && let Node::ExprFunctionCall(call) = node
             {
+                changed = true;
                 let mut expressions = funccall::take_argument_expressions(call).into_iter();
                 if let (Some(host), Some(port)) = (expressions.next(), expressions.next()) {
                     let uri = combined_uri(context.arena, fold, host, port);
@@ -63,7 +65,7 @@ impl Rule for CombineHostPortLdapUri {
             }
             true
         });
-        true
+        changed
     }
 }
 

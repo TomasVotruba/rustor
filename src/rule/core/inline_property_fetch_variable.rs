@@ -46,6 +46,7 @@ impl Rule for InlinePropertyFetchVariable {
     /// the walk, each analysed in its own variable scope.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
@@ -53,27 +54,27 @@ impl Rule for InlinePropertyFetchVariable {
                     if let Some(Node::StmtStmtList(body)) = method.stmt.as_mut()
                         && let Some(statements) = body.stmts.as_mut()
                     {
-                        inline_scope(arena, statements, &escaping);
+                        changed |= inline_scope(arena, statements, &escaping);
                     }
                 }
                 Node::StmtFunction(function) => {
                     let escaping = reference_names(function.params.iter().flatten());
                     if let Some(statements) = function.stmts.as_mut() {
-                        inline_scope(arena, statements, &escaping);
+                        changed |= inline_scope(arena, statements, &escaping);
                     }
                 }
                 Node::ExprClosure(closure) => {
                     let escaping =
                         reference_names(closure.params.iter().flatten().chain(closure.uses.iter().flatten()));
                     if let Some(statements) = closure.stmts.as_mut() {
-                        inline_scope(arena, statements, &escaping);
+                        changed |= inline_scope(arena, statements, &escaping);
                     }
                 }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -98,8 +99,8 @@ fn reference_names<'t, 'a: 't>(params: impl Iterator<Item = &'t Node<'a>>) -> Ha
 
 /// Drops every inlinable alias assignment from a function body and rewrites
 /// the variable's reads into the property fetch. A variable named in
-/// escaping is visible outside the body and is left alone.
-fn inline_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, escaping: &HashSet<String>) {
+/// escaping is visible outside the body and is left alone. Tells whether it dropped any.
+fn inline_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, escaping: &HashSet<String>) -> bool {
     let mut dropped = HashSet::new();
     let mut property_by_variable: HashMap<String, String> = HashMap::new();
     for (index, statement) in statements.iter().enumerate() {
@@ -120,7 +121,7 @@ fn inline_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, escapi
         property_by_variable.insert(variable.to_string(), property.to_string());
     }
     if dropped.is_empty() {
-        return;
+        return false;
     }
 
     let all = std::mem::replace(statements, Vec::new_in(arena));
@@ -149,6 +150,7 @@ fn inline_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, escapi
         }
         statements.push(statement);
     }
+    true
 }
 
 fn has_comment(trivia: &[Token<'_>]) -> bool {

@@ -23,6 +23,7 @@ impl Rule for CorrectNearMatchParamTagName {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -39,10 +40,11 @@ impl Rule for CorrectNearMatchParamTagName {
             };
             if let Some(new_value) = correct_near_match_names(comment, &parameter_names) {
                 docblock::update(arena, carrier, doc_index, &new_value);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

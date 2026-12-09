@@ -42,10 +42,15 @@ impl Rule for JsonValidate {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return true;
+            return false;
         }
-        replace(root, &mut |node| as_json_validate(context.arena, node));
-        true
+        let mut changed = false;
+        replace(root, &mut |node| {
+            let replacement = as_json_validate(context.arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

@@ -31,6 +31,7 @@ impl Rule for DirectReturn {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) if method.ampersand_tkn.is_none() => {
@@ -39,7 +40,7 @@ impl Rule for DirectReturn {
                         return true;
                     };
                     let unsafe_names = unsafe_vars(params, &[], body.stmts.as_deref().unwrap_or_default());
-                    fold_tree(arena, &mut body.stmts, &unsafe_names);
+                    changed |= fold_tree(arena, &mut body.stmts, &unsafe_names);
                 }
                 Node::StmtFunction(function) if function.ampersand_tkn.is_none() => {
                     let unsafe_names = unsafe_vars(
@@ -47,7 +48,7 @@ impl Rule for DirectReturn {
                         &[],
                         function.stmts.as_deref().unwrap_or_default(),
                     );
-                    fold_tree(arena, &mut function.stmts, &unsafe_names);
+                    changed |= fold_tree(arena, &mut function.stmts, &unsafe_names);
                 }
                 Node::ExprClosure(closure) if closure.ampersand_tkn.is_none() => {
                     let unsafe_names = unsafe_vars(
@@ -55,39 +56,41 @@ impl Rule for DirectReturn {
                         closure.uses.as_deref().unwrap_or_default(),
                         closure.stmts.as_deref().unwrap_or_default(),
                     );
-                    fold_tree(arena, &mut closure.stmts, &unsafe_names);
+                    changed |= fold_tree(arena, &mut closure.stmts, &unsafe_names);
                 }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Folds one statement list, then every nested block of the same scope. It
 /// stops at nested function-likes, which get their own scope.
-fn fold_tree<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, unsafe_names: &HashSet<String>) {
+fn fold_tree<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, unsafe_names: &HashSet<String>) -> bool {
     let Some(statements) = statements.as_mut() else {
-        return;
+        return false;
     };
-    fold_scope(arena, statements, unsafe_names);
+    let mut changed = fold_scope(arena, statements, unsafe_names);
     for statement in statements.iter_mut() {
-        fold_nested(arena, statement, unsafe_names);
+        changed |= fold_nested(arena, statement, unsafe_names);
     }
+    changed
 }
 
 /// Descends into the block bodies a control-flow statement holds.
-fn fold_nested<'a>(arena: &'a Arena, statement: &mut Node<'a>, unsafe_names: &HashSet<String>) {
+fn fold_nested<'a>(arena: &'a Arena, statement: &mut Node<'a>, unsafe_names: &HashSet<String>) -> bool {
     match statement {
         Node::StmtIf(node) => {
-            fold_block(arena, node.stmt.as_mut(), unsafe_names);
+            let mut changed = fold_block(arena, node.stmt.as_mut(), unsafe_names);
             for else_if in node.else_if.iter_mut().flatten() {
-                fold_nested(arena, else_if, unsafe_names);
+                changed |= fold_nested(arena, else_if, unsafe_names);
             }
             if let Some(r#else) = node.r#else.as_mut() {
-                fold_nested(arena, r#else, unsafe_names);
+                changed |= fold_nested(arena, r#else, unsafe_names);
             }
+            changed
         }
         Node::StmtElseIf(node) => fold_block(arena, node.stmt.as_mut(), unsafe_names),
         Node::StmtElse(node) => fold_block(arena, node.stmt.as_mut(), unsafe_names),
@@ -96,40 +99,43 @@ fn fold_nested<'a>(arena: &'a Arena, statement: &mut Node<'a>, unsafe_names: &Ha
         Node::StmtWhile(node) => fold_block(arena, node.stmt.as_mut(), unsafe_names),
         Node::StmtDo(node) => fold_block(arena, node.stmt.as_mut(), unsafe_names),
         Node::StmtSwitch(node) => {
+            let mut changed = false;
             for case in node.cases.iter_mut().flatten() {
-                fold_nested(arena, case, unsafe_names);
+                changed |= fold_nested(arena, case, unsafe_names);
             }
+            changed
         }
         Node::StmtCase(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
         Node::StmtDefault(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
         Node::StmtTry(node) => {
-            fold_tree(arena, &mut node.stmts, unsafe_names);
+            let mut changed = fold_tree(arena, &mut node.stmts, unsafe_names);
             for catch in node.catches.iter_mut().flatten() {
-                fold_nested(arena, catch, unsafe_names);
+                changed |= fold_nested(arena, catch, unsafe_names);
             }
             if let Some(finally) = node.finally.as_mut() {
-                fold_nested(arena, finally, unsafe_names);
+                changed |= fold_nested(arena, finally, unsafe_names);
             }
+            changed
         }
         Node::StmtCatch(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
         Node::StmtFinally(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
-        _ => {}
+        _ => false,
     }
 }
 
 /// Folds a braced block's statement list, or recurses into an unbraced single
 /// statement in case it is itself nested control flow.
-fn fold_block<'a>(arena: &'a Arena, statement: Option<&mut Node<'a>>, unsafe_names: &HashSet<String>) {
+fn fold_block<'a>(arena: &'a Arena, statement: Option<&mut Node<'a>>, unsafe_names: &HashSet<String>) -> bool {
     match statement {
         Some(Node::StmtStmtList(list)) => fold_tree(arena, &mut list.stmts, unsafe_names),
         Some(statement) => fold_nested(arena, statement, unsafe_names),
-        None => {}
+        None => false,
     }
 }
 
 /// Folds every `$x = <expr>; return $x;` pair in one body, dropping the
 /// assignment and returning its expression directly.
-fn fold_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_names: &HashSet<String>) {
+fn fold_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_names: &HashSet<String>) -> bool {
     let mut dropped = HashSet::new();
     for index in 0..statements.len().saturating_sub(1) {
         if !foldable(&statements[index], &statements[index + 1], unsafe_names) {
@@ -158,7 +164,7 @@ fn fold_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_n
         dropped.insert(index);
     }
     if dropped.is_empty() {
-        return;
+        return false;
     }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     for (index, statement) in all.into_iter().enumerate() {
@@ -166,6 +172,7 @@ fn fold_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_n
             statements.push(statement);
         }
     }
+    true
 }
 
 /// Whether an assignment and the statement after it form a pair to fold.

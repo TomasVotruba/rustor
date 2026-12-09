@@ -53,9 +53,10 @@ impl Rule for FilesystemIteratorSkipDots {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 2)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         walk_mut(root, &mut |node| {
             let Node::ExprNew(new) = node else {
                 return;
@@ -90,6 +91,7 @@ impl Rule for FilesystemIteratorSkipDots {
                 ..Default::default()
             }
             .node(arena);
+            changed = true;
             argument.expr = Some(
                 ExprBinaryBitwiseOr {
                     left: argument.expr.take(),
@@ -100,7 +102,7 @@ impl Rule for FilesystemIteratorSkipDots {
                 .node(arena),
             );
         });
-        true
+        changed
     }
 }
 

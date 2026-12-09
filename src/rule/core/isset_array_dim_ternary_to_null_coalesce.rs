@@ -35,13 +35,16 @@ impl Rule for IssetArrayDimTernaryToNullCoalesce {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            issetcoalesce::convert(arena, node, &is_array_dim_fetch)
+            let replacement = issetcoalesce::convert(arena, node, &is_array_dim_fetch);
+            changed |= replacement.is_some();
+            replacement
         });
-        true
+        changed
     }
 }
 

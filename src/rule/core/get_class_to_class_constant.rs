@@ -37,19 +37,22 @@ impl Rule for GetClassToClassConstant {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let method_level_calls = argumentless_calls_in_methods(root);
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if let Some(call) = funccall::named(node, "get_class", 0)
                 && method_level_calls.contains(&address(call))
             {
+                changed = true;
                 return Some(classscope::class_const_fetch(arena, "self", node));
             }
             if !is_collapsible(node) {
                 return None;
             }
+            changed = true;
             let Node::ExprFunctionCall(call) = node else {
                 return None;
             };
@@ -67,7 +70,7 @@ impl Rule for GetClassToClassConstant {
                 .node(arena),
             )
         });
-        true
+        changed
     }
 }
 

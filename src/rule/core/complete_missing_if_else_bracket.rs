@@ -29,7 +29,7 @@ impl Rule for CompleteMissingIfElseBracket {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if contains_inline_html(root) {
-            return true;
+            return false;
         }
         let mut all_tokens = std::vec::Vec::new();
         for_each_token(root, &mut |token| all_tokens.push(token));
@@ -38,23 +38,25 @@ impl Rule for CompleteMissingIfElseBracket {
             .filter_map(|pair| Some((key(pair[0].position?), has_same_line_comment(pair[1]))))
             .collect();
 
+        let mut changed = false;
         walk_mut(root, &mut |node| {
             if let Node::StmtIf(if_node) = node {
-                complete_if(context.arena, if_node, &comments);
+                changed |= complete_if(context.arena, if_node, &comments);
             }
         });
-        true
+        changed
     }
 }
 
-fn complete_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>, comments: &SameLineComments) {
+fn complete_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>, comments: &SameLineComments) -> bool {
     if if_node.colon_tkn.is_some() {
-        return;
+        return false;
     }
     let Some(indent) = line_indentation(if_node.if_tkn) else {
-        return;
+        return false;
     };
 
+    let mut changed = false;
     if wrap_body(
         arena,
         &mut if_node.stmt,
@@ -63,6 +65,7 @@ fn complete_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>, comments: &SameLi
         &indent,
         comments,
     ) {
+        changed = true;
         // the reprinted if joins every following branch onto its closing bracket
         for else_if in if_node.else_if.iter_mut().flatten() {
             if let Node::StmtElseIf(else_if) = else_if {
@@ -78,7 +81,7 @@ fn complete_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>, comments: &SameLi
         if let Node::StmtElseIf(else_if) = else_if
             && else_if.colon_tkn.is_none()
         {
-            wrap_body(
+            changed |= wrap_body(
                 arena,
                 &mut else_if.stmt,
                 Some(&mut else_if.open_parenthesis_tkn),
@@ -90,16 +93,16 @@ fn complete_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>, comments: &SameLi
     }
 
     let Some(Node::StmtElse(else_node)) = &mut if_node.r#else else {
-        return;
+        return changed;
     };
     if else_node.colon_tkn.is_some() {
-        return;
+        return changed;
     }
     // `else if` reads as one branch, so it keeps its shape
     if matches!(else_node.stmt, Some(Node::StmtIf(_))) {
-        return;
+        return changed;
     }
-    wrap_body(arena, &mut else_node.stmt, None, None, &indent, comments);
+    changed | wrap_body(arena, &mut else_node.stmt, None, None, &indent, comments)
 }
 
 /// Puts a braceless branch body into a bracketed statement list, one level

@@ -35,7 +35,7 @@ impl Rule for InlineIsAInstanceOf {
             collect_calls(tree, &scopes, &mut calls);
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {

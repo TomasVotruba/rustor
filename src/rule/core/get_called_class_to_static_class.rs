@@ -29,9 +29,10 @@ impl Rule for GetCalledClassToStaticClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         classscope::walk_mut(root, &classscope::is_final_or_anonymous, &mut |node, scope| {
             let Some(call) = funccall::named(node, "get_called_class", 0) else {
                 return true;
@@ -44,10 +45,11 @@ impl Rule for GetCalledClassToStaticClass {
             let is_final = scope.kind == Kind::Class && scope.class == Some(true);
             if scope.kind == Kind::Trait || (scope.kind == Kind::Class && !is_final) {
                 *node = classscope::class_const_fetch(arena, "static", node);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -126,11 +126,11 @@ impl Rule for CallUserFuncArrayToVariadic {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
         let plans = self.plan(root);
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {

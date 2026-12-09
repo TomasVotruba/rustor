@@ -44,41 +44,41 @@ impl ConsecutiveNullCompareReturnsToCoalesce {
     }
 
     /// Replaces the guards closing a statement list and the statement after them with one coalescing return.
-    fn fold<'a>(&self, arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, by_reference: &HashSet<usize>) {
+    fn fold<'a>(&self, arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, by_reference: &HashSet<usize>) -> bool {
         let Some(last) = statements.len().checked_sub(1) else {
-            return;
+            return false;
         };
         let mut start = last;
         while start > 0 && notnullreturn::match_guard(&statements[start - 1]).is_some() {
             start -= 1;
         }
         if last - start < 2 {
-            return;
+            return false;
         }
         let Node::StmtIf(first_if) = &statements[start] else {
-            return;
+            return false;
         };
         if by_reference.contains(&notnullreturn::address(first_if)) {
-            return;
+            return false;
         }
         for (index, statement) in statements[start..last].iter().enumerate() {
             let Node::StmtIf(if_stmt) = statement else {
-                return;
+                return false;
             };
             if notnullreturn::has_inner_comment(statement)
                 || (index > 0 && !nodewalk::token_comments(if_stmt.if_tkn).is_empty())
             {
-                return;
+                return false;
             }
         }
         let Some(kind) = self.fallback(&statements[last]) else {
-            return;
+            return false;
         };
         let return_trivia = first_if.if_tkn.and_then(|token| token.free_floating);
 
         let mut removed = statements.drain(start..).collect::<std::vec::Vec<_>>();
         let Some(closing) = removed.pop() else {
-            return;
+            return true;
         };
         let operands: std::vec::Vec<Node<'_>> = removed.into_iter().filter_map(guarded_expr).collect();
         let fallback = match (kind, closing) {
@@ -96,7 +96,7 @@ impl ConsecutiveNullCompareReturnsToCoalesce {
             _ => None,
         };
         let Some(coalesce) = chain(arena, operands, fallback) else {
-            return;
+            return true;
         };
         let return_tkn = tokens::with_trivia(arena, tokens::token(arena, TokenId::T_RETURN, "return"), return_trivia);
         statements.push(
@@ -108,6 +108,7 @@ impl ConsecutiveNullCompareReturnsToCoalesce {
             }
             .node(arena),
         );
+        true
     }
 
     /// What the closing statement adds to the chain; none when it does not fold. A comment in it would be
@@ -136,13 +137,14 @@ impl Rule for ConsecutiveNullCompareReturnsToCoalesce {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.before(7) {
-            return true;
+            return false;
         }
         let by_reference = notnullreturn::by_reference_ifs(root);
+        let mut changed = false;
         nodewalk::rewrite_statements(root, &mut |statements| {
-            self.fold(context.arena, statements, &by_reference)
+            changed |= self.fold(context.arena, statements, &by_reference);
         });
-        true
+        changed
     }
 }
 

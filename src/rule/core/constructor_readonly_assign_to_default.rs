@@ -27,18 +27,20 @@ impl Rule for ConstructorReadonlyAssignToDefault {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 6)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Some(moves) = plan_moves(node)
                 && let Node::StmtClass(class) = node
             {
                 apply_moves(arena, class, &moves);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

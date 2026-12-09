@@ -55,6 +55,7 @@ impl Rule for FinalizeTestCaseClass {
         };
         let extended = class_registry.extended_class_names();
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -75,9 +76,10 @@ impl Rule for FinalizeTestCaseClass {
                 return true;
             }
             prepend_final(arena, class);
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

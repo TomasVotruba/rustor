@@ -41,17 +41,18 @@ impl Rule for IssetVariableTernaryToNullCoalesce {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let statement_indents = ternary_statement_indents(root);
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            if let Some(coalesce) = issetcoalesce::convert(arena, node, &is_variable_or_property) {
-                return Some(coalesce);
-            }
-            null_check_coalesce(arena, node, &statement_indents)
+            let coalesce = issetcoalesce::convert(arena, node, &is_variable_or_property)
+                .or_else(|| null_check_coalesce(arena, node, &statement_indents));
+            changed |= coalesce.is_some();
+            coalesce
         });
-        true
+        changed
     }
 }
 

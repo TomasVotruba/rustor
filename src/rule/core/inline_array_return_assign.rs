@@ -33,7 +33,7 @@ impl Rule for InlineArrayReturnAssign {
         let mut approved = HashSet::new();
         plan(root, None, &mut approved);
         if approved.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::rewrite_statements(root, &mut |statements| {

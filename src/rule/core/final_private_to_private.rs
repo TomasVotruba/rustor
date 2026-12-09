@@ -33,30 +33,31 @@ impl Rule for FinalPrivateToPrivate {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         walk_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node {
-                remove_final(context.arena, method);
+                changed |= remove_final(context.arena, method);
             }
         });
-        true
+        changed
     }
 }
 
 /// Removes the `final` modifier of a private method. Its leading trivia moves
 /// onto the token that now opens the method; a comment right before a later
 /// `final` would be lost, so such a method is left alone.
-fn remove_final<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
+fn remove_final<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) -> bool {
     if !has_modifier(method, "private") {
-        return;
+        return false;
     }
     match identifier_name(method.name.as_ref()) {
         Some(name) if !name.eq_ignore_ascii_case("__construct") => {}
-        _ => return,
+        _ => return false,
     }
     let Some(modifiers) = method.modifiers.as_ref() else {
-        return;
+        return false;
     };
     let Some((index, final_token)) = modifiers
         .iter()
@@ -68,23 +69,24 @@ fn remove_final<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
             _ => None,
         })
     else {
-        return;
+        return false;
     };
     if index > 0 && has_comment(final_token) {
-        return;
+        return false;
     }
     if index == 0 {
         let Some(next) = next_token(method, index) else {
-            return;
+            return false;
         };
         if has_comment(next) {
-            return;
+            return false;
         }
         *next = tokens::with_trivia(arena, next, final_token.free_floating);
     }
     if let Some(modifiers) = method.modifiers.as_mut() {
         modifiers.remove(index);
     }
+    true
 }
 
 /// The token printed right after the modifier at index: the next modifier,

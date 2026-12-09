@@ -85,14 +85,19 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
                 }
             });
             if checks.is_empty() {
-                return true;
+                return false;
             }
             let mut replacements = HashMap::new();
             collect_replacements(arena, tree, &mut checks, &mut replacements);
             replacements
         };
-        nodewalk::replace(root, &mut |node| replacements.remove(&address(node)));
-        true
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let replacement = replacements.remove(&address(node));
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

@@ -32,8 +32,9 @@ impl Rule for GetDebugType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
             if !matches_ternary(node) {
@@ -46,9 +47,10 @@ impl Rule for GetDebugType {
             if let Node::ExprFunctionCall(call) = &mut condition {
                 funccall::rename(arena, call, "get_debug_type");
             }
+            changed = true;
             Some(condition)
         });
-        true
+        changed
     }
 }
 

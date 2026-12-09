@@ -33,10 +33,15 @@ impl Rule for ConstantToDynamicClassConstFetch {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return true;
+            return false;
         }
-        replace(root, &mut |node| dynamic_fetch(context.arena, node));
-        true
+        let mut changed = false;
+        replace(root, &mut |node| {
+            let replacement = dynamic_fetch(context.arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

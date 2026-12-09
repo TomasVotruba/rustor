@@ -28,13 +28,16 @@ impl Rule for IsIterable {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            arrayorinstance::fold(arena, node, "Traversable", "is_iterable")
+            let folded = arrayorinstance::fold(arena, node, "Traversable", "is_iterable");
+            changed |= folded.is_some();
+            folded
         });
-        true
+        changed
     }
 }
 

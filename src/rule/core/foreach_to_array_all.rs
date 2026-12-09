@@ -35,7 +35,7 @@ impl Rule for ForeachToArrayAll {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return true;
+            return false;
         }
         foreachcallback::rewrite(
             context.arena,

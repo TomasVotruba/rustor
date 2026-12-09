@@ -73,7 +73,7 @@ impl Rule for CallUserFuncToMethodCall {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let plans = self.plan(root);
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {

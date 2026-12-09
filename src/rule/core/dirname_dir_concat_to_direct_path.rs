@@ -21,44 +21,46 @@ impl Rule for DirnameDirConcatToDirectPath {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::ExprBinaryConcat(concat) = node {
-                rewrite(arena, &mut concat.left, &mut concat.right);
+                changed |= rewrite(arena, &mut concat.left, &mut concat.right);
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn rewrite<'a>(arena: &'a Arena, left: &mut Option<Node<'a>>, right: &mut Option<Node<'a>>) {
+/// Rewrites the concat operands, telling whether it did.
+fn rewrite<'a>(arena: &'a Arena, left: &mut Option<Node<'a>>, right: &mut Option<Node<'a>>) -> bool {
     let Some(left_node) = left.as_ref() else {
-        return;
+        return false;
     };
     let Some(call) = funccall::named(left_node, "dirname", 1) else {
-        return;
+        return false;
     };
     let Some(argument @ Node::Argument(argument_node)) = call.args.as_deref().and_then(|args| args.first()) else {
-        return;
+        return false;
     };
     let Some(Node::ScalarMagicConstant(constant)) = &argument_node.expr else {
-        return;
+        return false;
     };
     if !text(constant.value).eq_ignore_ascii_case("__DIR__") {
-        return;
+        return false;
     }
     let Some(Node::ScalarString(literal)) = right else {
-        return;
+        return false;
     };
     let quoted = literal.value.unwrap_or_default();
     if literal.minus_tkn.is_some() || !starts_with_single_separator(quoted) {
-        return;
+        return false;
     }
     if !comment_text(argument).is_empty()
         || !token_comments(call.open_parenthesis_tkn).is_empty()
         || !token_comments(call.close_parenthesis_tkn).is_empty()
     {
-        return;
+        return false;
     }
 
     let trivia = leading_token(left_node).and_then(|leading| leading.free_floating);
@@ -80,6 +82,7 @@ fn rewrite<'a>(arena: &'a Arena, left: &mut Option<Node<'a>>, right: &mut Option
         literal.string_tkn = Some(token);
         literal.value = token.value;
     }
+    true
 }
 
 /// Whether a quoted literal's content starts with exactly one `/`, or with

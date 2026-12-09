@@ -38,77 +38,82 @@ impl Rule for ExplicitNullableParamType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return true;
+            return false;
         }
         let allows_dnf_types = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 2)));
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::Parameter(parameter) = node
                 && parameter.default_value.as_ref().is_some_and(is_null_constant)
                 && let Some(parameter_type) = parameter.r#type.take()
             {
-                parameter.r#type = Some(mark(arena, parameter_type, allows_dnf_types));
+                let (parameter_type, marked) = mark(arena, parameter_type, allows_dnf_types);
+                parameter.r#type = Some(parameter_type);
+                changed |= marked;
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn mark<'a>(arena: &'a Arena, mut parameter_type: Node<'a>, allows_dnf_types: bool) -> Node<'a> {
+fn mark<'a>(arena: &'a Arena, mut parameter_type: Node<'a>, allows_dnf_types: bool) -> (Node<'a>, bool) {
     match &mut parameter_type {
         Node::Union(union) => {
-            if !union.types.as_deref().is_some_and(has_nullable_member) {
-                union
-                    .types
-                    .get_or_insert_with(|| Vec::new_in(arena))
-                    .push(null_identifier(arena));
+            if union.types.as_deref().is_some_and(has_nullable_member) {
+                return (parameter_type, false);
             }
-            return parameter_type;
+            union
+                .types
+                .get_or_insert_with(|| Vec::new_in(arena))
+                .push(null_identifier(arena));
+            return (parameter_type, true);
         }
         Node::Intersection(_) => {
             if allows_dnf_types {
                 return nullable_intersection(arena, parameter_type);
             }
-            return parameter_type;
+            return (parameter_type, false);
         }
         _ => {}
     }
     if !accepts_marker(&parameter_type) {
-        return parameter_type;
+        return (parameter_type, false);
     }
     let Some(leading) = nodewalk::leading_token(&parameter_type) else {
-        return parameter_type;
+        return (parameter_type, false);
     };
     // the `?` takes over the type's leading trivia
     let question = tokens::with_trivia(arena, tokens::char_token(arena, b'?'), leading.free_floating);
     nodewalk::set_leading_trivia(arena, &mut parameter_type, None);
-    Nullable {
+    let nullable = Nullable {
         question_tkn: Some(question),
         expr: Some(parameter_type),
         ..Default::default()
     }
-    .node(arena)
+    .node(arena);
+    (nullable, true)
 }
 
 /// Wraps an intersection in parentheses and unions it with null.
-fn nullable_intersection<'a>(arena: &'a Arena, mut node: Node<'a>) -> Node<'a> {
+fn nullable_intersection<'a>(arena: &'a Arena, mut node: Node<'a>) -> (Node<'a>, bool) {
     let Node::Intersection(intersection) = &mut node else {
-        return node;
+        return (node, false);
     };
     if intersection.open_parenthesis_tkn.is_some() {
-        return node;
+        return (node, false);
     }
     let Some(first) = intersection.types.as_mut().and_then(|types| types.first_mut()) else {
-        return node;
+        return (node, false);
     };
     if !accepts_marker(first) {
-        return node;
+        return (node, false);
     }
     let Some(leading) = nodewalk::leading_token(first) else {
-        return node;
+        return (node, false);
     };
     let open = tokens::with_trivia(arena, tokens::char_token(arena, b'('), leading.free_floating);
     nodewalk::set_leading_trivia(arena, first, None);
@@ -118,11 +123,12 @@ fn nullable_intersection<'a>(arena: &'a Arena, mut node: Node<'a>) -> Node<'a> {
     let mut types = Vec::new_in(arena);
     types.push(node);
     types.push(null_identifier(arena));
-    Union {
+    let union = Union {
         types: Some(types),
         ..Default::default()
     }
-    .node(arena)
+    .node(arena);
+    (union, true)
 }
 
 fn null_identifier<'a>(arena: &'a Arena) -> Node<'a> {

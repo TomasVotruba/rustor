@@ -45,12 +45,13 @@ impl Rule for CleanupUnneededNullsafeOperator {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let eligible = eligible_calls(root);
         if eligible.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
 
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -67,6 +68,7 @@ impl Rule for CleanupUnneededNullsafeOperator {
             if let Some(nullsafe) = call.object_operator_tkn {
                 operator = tokens::with_trivia(arena, operator, nullsafe.free_floating);
             }
+            changed = true;
             Some(
                 ExprMethodCall {
                     position: call.position,
@@ -84,7 +86,7 @@ impl Rule for CleanupUnneededNullsafeOperator {
                 .node(arena),
             )
         });
-        true
+        changed
     }
 }
 

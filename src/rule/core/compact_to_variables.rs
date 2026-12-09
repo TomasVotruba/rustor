@@ -45,7 +45,7 @@ impl Rule for CompactToVariables {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return true;
+            return false;
         }
         let mut replacements = HashMap::new();
         inspect(root, &mut |node| {
@@ -66,14 +66,16 @@ impl Rule for CompactToVariables {
             true
         });
         if replacements.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             let names = replacements.get(&node_id(node))?;
             let leading = leading_token(node).and_then(|token| token.free_floating);
+            changed = true;
             Some(build_array(context.arena, names, leading))
         });
-        true
+        changed
     }
 }
 

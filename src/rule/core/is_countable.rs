@@ -28,13 +28,16 @@ impl Rule for IsCountable {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            arrayorinstance::fold(arena, node, "Countable", "is_countable")
+            let folded = arrayorinstance::fold(arena, node, "Countable", "is_countable");
+            changed |= folded.is_some();
+            folded
         });
-        true
+        changed
     }
 }
 

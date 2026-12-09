@@ -35,10 +35,11 @@ impl Rule for ArrayFirstLast {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let written = written_fetches(root);
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprArrayDimFetch(fetch) = node else {
                 return None;
@@ -46,9 +47,11 @@ impl Rule for ArrayFirstLast {
             if written.contains(&fetch_key(fetch)) || has_comment(fetch) {
                 return None;
             }
-            as_key_lookup(arena, fetch).or_else(|| as_values_lookup(arena, fetch))
+            let replacement = as_key_lookup(arena, fetch).or_else(|| as_values_lookup(arena, fetch));
+            changed |= replacement.is_some();
+            replacement
         });
-        true
+        changed
     }
 }
 

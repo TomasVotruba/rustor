@@ -49,7 +49,7 @@ impl Rule for BinaryOpBetweenNumberAndString {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return true;
+            return false;
         }
         let mut zeros = HashMap::new();
         {
@@ -57,8 +57,9 @@ impl Rule for BinaryOpBetweenNumberAndString {
             walk(root, &resolver, &HashSet::new(), &mut zeros);
         }
         if zeros.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Some(&zero) = zeros.get(&node_id(node))
                 && let Some((left, right)) = operands_mut(node)
@@ -67,11 +68,12 @@ impl Rule for BinaryOpBetweenNumberAndString {
                 if let Some(operand) = slot.as_ref() {
                     let trivia = leading_token(operand).and_then(|token| token.free_floating);
                     *slot = Some(zero_literal(context.arena, zero.kind, trivia));
+                    changed = true;
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 

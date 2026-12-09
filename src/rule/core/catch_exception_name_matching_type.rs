@@ -31,6 +31,7 @@ impl Rule for CatchExceptionNameMatchingType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let bound = match &*node {
                 Node::StmtFunction(function) => body_bound(slice(&function.params), &[], slice(&function.stmts)),
@@ -56,11 +57,11 @@ impl Rule for CatchExceptionNameMatchingType {
                 _ => None,
             };
             if let Some(body) = body {
-                rename_in_body(context.arena, body, &bound);
+                changed |= rename_in_body(context.arena, body, &bound);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -80,7 +81,8 @@ fn body_bound(params: &[Node<'_>], uses: &[Node<'_>], body: &[Node<'_>]) -> Opti
     Some(bound_names(params, uses, body))
 }
 
-fn rename_in_body<'a>(arena: &'a Arena, body: &mut Vec<'a, Node<'a>>, bound: &HashSet<String>) {
+fn rename_in_body<'a>(arena: &'a Arena, body: &mut Vec<'a, Node<'a>>, bound: &HashSet<String>) -> bool {
+    let mut changed = false;
     // the variables renamed so far, keyed by the name they had
     let mut renamed_from: HashMap<String, HashSet<usize>> = HashMap::new();
     let empty = HashSet::new();
@@ -101,7 +103,7 @@ fn rename_in_body<'a>(arena: &'a Arena, body: &mut Vec<'a, Node<'a>>, bound: &Ha
         let besides = renamed_from.get(old_name).unwrap_or(&empty);
         // the new name is already defined before the try
         if mentions_besides(&body[..index], &new_name, besides) {
-            return;
+            return changed;
         }
         if mentions_besides(body, &new_name, besides) || bound.contains(&new_name) {
             continue;
@@ -117,6 +119,7 @@ fn rename_in_body<'a>(arena: &'a Arena, body: &mut Vec<'a, Node<'a>>, bound: &Ha
             continue;
         }
 
+        changed = true;
         let old_name = old_name.to_string();
         let renamed = renamed_from.entry(old_name.clone()).or_default();
         if let Node::StmtTry(try_statement) = &mut body[index]
@@ -136,6 +139,7 @@ fn rename_in_body<'a>(arena: &'a Arena, body: &mut Vec<'a, Node<'a>>, bound: &Ha
             rename(arena, following, &old_name, &new_name, renamed);
         }
     }
+    changed
 }
 
 /// A try with one catch of one type into a variable, and that variable's name.

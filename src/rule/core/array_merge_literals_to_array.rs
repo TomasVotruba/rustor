@@ -36,8 +36,9 @@ impl Rule for ArrayMergeLiteralsToArray {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             if !is_mergeable(node) {
                 return None;
@@ -46,9 +47,10 @@ impl Rule for ArrayMergeLiteralsToArray {
             let Node::ExprFunctionCall(call) = node else {
                 return None;
             };
+            changed = true;
             Some(new_array(context.arena, call, leading))
         });
-        true
+        changed
     }
 }
 

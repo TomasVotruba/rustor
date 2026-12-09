@@ -59,7 +59,7 @@ impl Rule for ArrowFunctionToFirstClassCallable {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
         delegatingcall::convert(
             context.arena,

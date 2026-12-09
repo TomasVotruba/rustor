@@ -47,9 +47,10 @@ impl Rule for HttpVarsToSuperglobals {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 3)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprVariable(variable) = node else {
                 return true;
@@ -63,12 +64,13 @@ impl Rule for HttpVarsToSuperglobals {
             };
             let value: &'a str = arena.alloc_str(superglobal);
             identifier.value = Some(value.as_bytes());
+            changed = true;
             if let Some(token) = identifier.identifier_tkn {
                 identifier.identifier_tkn = Some(tokens::with_value(arena, token, superglobal));
             }
             true
         });
-        true
+        changed
     }
 }
 

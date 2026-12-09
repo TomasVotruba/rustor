@@ -68,10 +68,11 @@ impl Rule for ForeachToInArray {
             plans
         };
         if plans.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::rewrite_statements(root, &mut |statements| {
             let mut index = 0;
             while index + 1 < statements.len() {
@@ -81,15 +82,18 @@ impl Rule for ForeachToInArray {
                 };
                 if let Some(plan) = plan
                     && let Node::StmtForeach(foreach) = &mut statements[index]
-                    && let Some(replacement) = build_return(arena, foreach, plan)
                 {
-                    statements[index] = replacement;
-                    statements.remove(index + 1);
+                    // build_return may take parts of the foreach even when it gives up
+                    changed = true;
+                    if let Some(replacement) = build_return(arena, foreach, plan) {
+                        statements[index] = replacement;
+                        statements.remove(index + 1);
+                    }
                 }
                 index += 1;
             }
         });
-        true
+        changed
     }
 }
 

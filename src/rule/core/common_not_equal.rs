@@ -16,15 +16,17 @@ impl Rule for CommonNotEqual {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         walk_mut(root, &mut |node| {
             if let Node::ExprBinaryNotEqual(not_equal) = node
                 && let Some(operator) = not_equal.op_tkn.as_mut()
                 && operator.bytes() == b"<>"
             {
                 *operator = tokens::with_value(context.arena, operator, "!=");
+                changed = true;
             }
         });
-        true
+        changed
     }
 }
 

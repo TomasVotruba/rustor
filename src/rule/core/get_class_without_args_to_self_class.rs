@@ -33,8 +33,9 @@ impl Rule for GetClassWithoutArgsToSelfClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         let arena = context.arena;
         let has_parent = |class: &php_parser::ast::StmtClass<'_>| class.extends.is_some();
         classscope::walk_mut(root, &has_parent, &mut |node, scope| {
@@ -56,9 +57,10 @@ impl Rule for GetClassWithoutArgsToSelfClass {
                 return true;
             };
             *node = classscope::class_const_fetch(arena, keyword, node);
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

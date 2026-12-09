@@ -42,13 +42,13 @@ impl Rule for ArrayKeysToKeyFirstLast {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return true;
+            return false;
         }
 
         let mut rewrites = HashSet::new();
         walk(Some(root), &Names::new(), &Names::new(), &mut rewrites);
         if rewrites.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if rewrites.contains(&address(node))

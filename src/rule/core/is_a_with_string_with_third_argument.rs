@@ -37,15 +37,17 @@ impl Rule for IsAWithStringWithThirdArgument {
                 true
             });
         }
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::ExprFunctionCall(call) = node
                 && calls.contains(&address(call))
             {
                 funccall::append_true(context.arena, call);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

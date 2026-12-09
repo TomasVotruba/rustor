@@ -34,10 +34,15 @@ impl Rule for BackticksToShellExec {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return true;
+            return false;
         }
-        replace(root, &mut |node| as_shell_exec_call(context.arena, node));
-        true
+        let mut changed = false;
+        replace(root, &mut |node| {
+            let call = as_shell_exec_call(context.arena, node);
+            changed |= call.is_some();
+            call
+        });
+        changed
     }
 }
 

@@ -60,12 +60,13 @@ impl Rule for ClosureToArrowFunction {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
         // an arrow function is not a constant expression, so a closure there has to stay a closure
         let constant_closures = constant_expression_closures(root);
         let arena = context.arena;
         // the walk reaches an outer closure before its inner one, so repeat it until nothing changes
+        let mut any_changed = false;
         let mut changed = true;
         while changed {
             changed = false;
@@ -86,8 +87,9 @@ impl Rule for ClosureToArrowFunction {
                 }
                 Some(arrow_function)
             });
+            any_changed |= changed;
         }
-        true
+        any_changed
     }
 }
 

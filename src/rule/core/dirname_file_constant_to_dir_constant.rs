@@ -32,9 +32,10 @@ impl Rule for DirnameFileConstantToDirConstant {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 3)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         // the constant takes over the call's leading trivia; a comment inside
         // the call would be lost, so such a call is left alone
         nodewalk::replace(root, &mut |node| {
@@ -57,6 +58,7 @@ impl Rule for DirnameFileConstantToDirConstant {
             }
             let trivia = leading_token(node).and_then(|leading| leading.free_floating);
             let dir_token = tokens::with_trivia(arena, tokens::token(arena, TokenId::T_DIR, "__DIR__"), trivia);
+            changed = true;
             Some(
                 ScalarMagicConstant {
                     magic_const_tkn: Some(dir_token),
@@ -66,7 +68,7 @@ impl Rule for DirnameFileConstantToDirConstant {
                 .node(arena),
             )
         });
-        true
+        changed
     }
 }
 

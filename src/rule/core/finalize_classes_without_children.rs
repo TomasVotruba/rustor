@@ -67,6 +67,7 @@ impl Rule for FinalizeClassesWithoutChildren {
         let extended = class_registry.extended_class_names();
 
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -87,9 +88,10 @@ impl Rule for FinalizeClassesWithoutChildren {
                 return true;
             }
             prepend_final(arena, class);
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

@@ -29,8 +29,9 @@ impl Rule for GetCalledClassToSelfClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         let arena = context.arena;
         classscope::walk_mut(root, &classscope::is_final_or_anonymous, &mut |node, scope| {
             let Some(call) = funccall::named(node, "get_called_class", 0) else {
@@ -44,10 +45,11 @@ impl Rule for GetCalledClassToSelfClass {
             let is_final = scope.kind == Kind::Class && scope.class == Some(true);
             if is_final && !scope.in_closure {
                 *node = classscope::class_const_fetch(arena, "self", node);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

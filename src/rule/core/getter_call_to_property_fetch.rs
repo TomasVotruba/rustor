@@ -22,12 +22,13 @@ impl Rule for GetterCallToPropertyFetch {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         walk_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                rewrite_members(context.arena, class);
+                changed |= rewrite_members(context.arena, class);
             }
         });
-        true
+        changed
     }
 }
 
@@ -41,7 +42,7 @@ fn is_unextendable(class: &StmtClass<'_>) -> bool {
 
 /// Maps the class's trivial getters to their property, then replaces the
 /// calls inside its methods.
-fn rewrite_members<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+fn rewrite_members<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     let unextendable = is_unextendable(class);
     let mut property_by_getter: HashMap<String, String> = HashMap::new();
     for member in class.stmts.iter().flatten() {
@@ -62,15 +63,17 @@ fn rewrite_members<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
         property_by_getter.insert(method_name.to_string(), property_name.to_string());
     }
     if property_by_getter.is_empty() {
-        return;
+        return false;
     }
+    let mut changed = false;
     for member in class.stmts.iter_mut().flatten() {
         if let Node::StmtClassMethod(method) = member
             && let Some(body) = method.stmt.as_mut()
         {
-            replace_getter_calls(arena, body, &property_by_getter);
+            changed |= replace_getter_calls(arena, body, &property_by_getter);
         }
     }
+    changed
 }
 
 /// The property a method returns when its whole body is a single
@@ -93,10 +96,15 @@ fn single_return_property_name<'a>(method: &StmtClassMethod<'a>) -> Option<&'a s
 
 /// Swaps every eligible getter call under node for its property fetch,
 /// stopping at a nested class, whose `$this` is a different object.
-fn replace_getter_calls<'a>(arena: &'a Arena, node: &mut Node<'a>, property_by_getter: &HashMap<String, String>) {
+fn replace_getter_calls<'a>(
+    arena: &'a Arena,
+    node: &mut Node<'a>,
+    property_by_getter: &HashMap<String, String>,
+) -> bool {
     if matches!(node, Node::StmtClass(_)) {
-        return;
+        return false;
     }
+    let mut changed = false;
     for_each_child_mut(node, &mut |child| {
         if let Some(property_name) = getter_property(child, property_by_getter)
             && let Node::ExprMethodCall(call) = child
@@ -109,9 +117,11 @@ fn replace_getter_calls<'a>(arena: &'a Arena, node: &mut Node<'a>, property_by_g
             }
             .node(arena);
             *child = fetch;
+            changed = true;
         }
-        replace_getter_calls(arena, child, property_by_getter);
+        changed |= replace_getter_calls(arena, child, property_by_getter);
     });
+    changed
 }
 
 /// The property a no-argument `$this->getter()` call collapses to.
