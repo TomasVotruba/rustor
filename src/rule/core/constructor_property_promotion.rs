@@ -1533,12 +1533,9 @@ fn promoted_type_node<'a>(
         }
         PromotedType::NullableParameter => {
             let inner = parameter_type.take()?;
-            let inner_id = node_id(&inner);
             let mut inner = fully_qualified_type(arena, inner);
-            // the old type's token is cleared unless the name was rebuilt
-            if node_id(&inner) == inner_id {
-                set_leading_trivia(arena, &mut inner, None);
-            }
+            // the `?` leads now, a rebuilt name keeps the old token's trivia
+            set_leading_trivia(arena, &mut inner, None);
             Nullable {
                 question_tkn: Some(tokens::char_token(arena, b'?')),
                 expr: Some(inner),
@@ -1794,7 +1791,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -1821,7 +1820,10 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name, protected int $limit)
+    public function __construct(
+        private string $name,
+        protected int $limit,
+    )
     {
     }
 }"#,
@@ -1846,7 +1848,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -1871,7 +1875,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
         // name is set
     }
@@ -1897,7 +1903,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -1926,7 +1934,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 
@@ -1959,7 +1969,9 @@ class Repository
 {
     private array $cache = [];
 
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2055,7 +2067,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private $name)
+    public function __construct(
+        private $name,
+    )
     {
     }
 }"#,
@@ -2090,7 +2104,7 @@ class Repository
         /**
          * @Id
          */
-        public $name
+        public $name,
     )
     {
     }
@@ -2123,7 +2137,9 @@ class Repository
      * Builds it.
      * @param int[] $ids
      */
-    public function __construct(private $ids)
+    public function __construct(
+        private $ids,
+    )
     {
     }
 }"#,
@@ -2224,7 +2240,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2282,7 +2300,9 @@ class Repository
     /**
      * @param non-empty-string $name
      */
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2320,7 +2340,7 @@ class Repository
         /**
          * @Assert\NotBlank()
          */
-        private array $names
+        private array $names,
     )
     {
     }
@@ -2348,7 +2368,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2394,7 +2416,7 @@ class Repository
     public function __construct(
         /** The repository name */
         private string $name,
-        int $limit
+        int $limit,
     )
     {
     }
@@ -2452,7 +2474,9 @@ class Article
 #[ORM\Entity]
 class Article
 {
-    public function __construct(private string $content)
+    public function __construct(
+        private string $content,
+    )
     {
     }
 }"#,
@@ -2508,7 +2532,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private readonly string $name)
+    public function __construct(
+        private readonly string $name,
+    )
     {
     }
 }"#,
@@ -2532,7 +2558,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private ?string $name = null)
+    public function __construct(
+        private ?string $name = null,
+    )
     {
     }
 }"#,
@@ -2556,7 +2584,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private object $entity)
+    public function __construct(
+        private object $entity,
+    )
     {
     }
 }"#,
@@ -2595,7 +2625,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2619,7 +2651,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private(set) object $entity)
+    public function __construct(
+        private(set) object $entity,
+    )
     {
     }
 }"#,
@@ -2735,7 +2769,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private FileStorage $storage)
+    public function __construct(
+        private FileStorage $storage,
+    )
     {
     }
 }"#,
@@ -2759,7 +2795,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private \FileStorage $storage)
+    public function __construct(
+        private \FileStorage $storage,
+    )
     {
     }
 }"#,
@@ -2783,7 +2821,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private ?\FileStorage $storage = null)
+    public function __construct(
+        private ?\FileStorage $storage = null,
+    )
     {
     }
 }"#,
@@ -2842,7 +2882,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private ?string $name = null)
+    public function __construct(
+        private ?string $name = null,
+    )
     {
     }
 }"#,
@@ -2869,7 +2911,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(protected object $entity)
+    public function __construct(
+        protected object $entity,
+    )
     {
     }
 }"#,
@@ -2908,7 +2952,9 @@ class Repository
             r#"<?php
 class Repository
 {
-    public function __construct(private string $name)
+    public function __construct(
+        private string $name,
+    )
     {
     }
 }"#,
@@ -2962,7 +3008,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private string|false $name = false)
+    public function __construct(
+        private string|false $name = false,
+    )
     {
     }
 }"#,
@@ -2986,7 +3034,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private string|false|null $name = null)
+    public function __construct(
+        private string|false|null $name = null,
+    )
     {
     }
 }"#,
@@ -3025,7 +3075,9 @@ final class Repository
             r#"<?php
 final class Repository
 {
-    public function __construct(private array $names = [])
+    public function __construct(
+        private array $names = [],
+    )
     {
     }
 }"#,
@@ -3122,7 +3174,9 @@ class CopyLocaleMessage
      *     uuid?: string
      * } $identifier
      */
-    public function __construct(private array $identifier)
+    public function __construct(
+        private array $identifier,
+    )
     {
     }
 }"#,
@@ -3161,7 +3215,7 @@ class NavigationItem
         /**
          * The name being displayed in the navigation.
          */
-        protected $name
+        protected $name,
     )
     {
     }
@@ -3189,7 +3243,9 @@ class ArrayMetadata
             r#"<?php
 class ArrayMetadata
 {
-    public function __construct(private ?int $minItems)
+    public function __construct(
+        private ?int $minItems,
+    )
     {
     }
 }"#,
@@ -3229,7 +3285,10 @@ class SingleSelection
      * @param string[] $displayProperties
      * @param array{uuid?: string, locale: string} $identifier
      */
-    public function __construct(private array $displayProperties, private array $identifier)
+    public function __construct(
+        private array $displayProperties,
+        private array $identifier,
+    )
     {
     }
 }"#,
@@ -3260,7 +3319,7 @@ class SingleSelection
         /**
          * @var string[] The listed columns
          */
-        private array $displayProperties
+        private array $displayProperties,
     )
     {
     }
@@ -3305,11 +3364,13 @@ final class Setting
             r#"<?php
 final class Setting
 {
-    public function __construct(public mixed $value {
+    public function __construct(
+        public mixed $value {
         set {
             $this->value = $value;
         }
-    })
+    },
+    )
     {
     }
 }"#,
@@ -3387,7 +3448,9 @@ final class Article
             r#"<?php
 final class Article
 {
-    public function __construct(public string $content = '')
+    public function __construct(
+        public string $content = '',
+    )
     {
     }
 }"#,
