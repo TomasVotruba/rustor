@@ -1,5 +1,5 @@
-//! An extra rule, outside Rector: turns a closure into an arrow function only when the arrow function is
-//! short, so a longer closure keeps its readable multi-line form.
+//! An extra rule, outside Rector: turns a closure into an arrow function only when the line it ends up on
+//! is short, so a longer closure keeps its readable multi-line form.
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
@@ -8,10 +8,11 @@ use rustor_base::rector::{FileContext, Rule};
 
 use crate::closure_to_arrow_function;
 
-/// The longest arrow function, `fn (...) => expr`, worth converting to.
+/// The longest line, indentation not counted, an arrow function is worth converting to.
 const MAX_LENGTH: usize = 60;
 
-/// Replaces a single-return closure with an arrow function of at most 60 characters on one line.
+/// Replaces a single-return closure with an arrow function when its line, indentation not counted, stays
+/// within 60 characters.
 #[derive(Default)]
 pub struct ExtraShortClosureToArrowFunction {
     pub php_version: Option<Version>,
@@ -43,33 +44,40 @@ mod tests {
     }
 
     #[test]
-    fn converts_a_short_closure() {
+    fn converts_a_closure_whose_line_stays_short() {
         check(
-            "<?php $prices = array_map(function ($item) { return $item->price; }, $items);",
-            "<?php $prices = array_map(fn($item) => $item->price, $items);",
+            "<?php\n$prices = array_map(function ($item) { return $item->price; }, $items);",
+            "<?php\n$prices = array_map(fn($item) => $item->price, $items);",
         );
     }
 
     #[test]
-    fn converts_a_short_closure_written_over_several_lines() {
+    fn does_not_count_the_indentation() {
         check(
-            "<?php\nclass Page {\n    public function boot() {\n        Blade::extend(function ($view) {\n            return preg_replace('/\\s*@trim\\s*/m', '', $view);\n        });\n    }\n}",
-            "<?php\nclass Page {\n    public function boot() {\n        Blade::extend(fn($view) => preg_replace('/\\s*@trim\\s*/m', '', $view));\n    }\n}",
+            "<?php\nclass Provider {\n    public function register() {\n        $this->app->scoped('panel', function (): Manager {\n            return new Manager;\n        });\n    }\n}",
+            "<?php\nclass Provider {\n    public function register() {\n        $this->app->scoped('panel', fn(): Manager => new Manager);\n    }\n}",
         );
     }
 
     #[test]
-    fn converts_an_arrow_function_of_exactly_60_characters() {
-        // fn (string $name): string => strtoupper($name . '-abcdefgh') is 60 characters
+    fn converts_a_line_of_exactly_60_characters() {
+        // $upper = (fn (string $named): string => strtoupper($named)); is 60 characters
         check(
-            "<?php $upper = function (string $name): string { return strtoupper($name . '-abcdefgh'); };",
-            "<?php $upper = (fn(string $name): string => strtoupper($name . '-abcdefgh'));",
+            "<?php\n$upper = function (string $named): string { return strtoupper($named); };",
+            "<?php\n$upper = (fn(string $named): string => strtoupper($named));",
         );
     }
 
     #[test]
-    fn leaves_an_arrow_function_of_61_characters() {
-        let source = "<?php $upper = function (string $name): string { return strtoupper($name . '-abcdefghi'); };";
+    fn leaves_a_line_of_61_characters() {
+        let source = "<?php\n$uppers = function (string $named): string { return strtoupper($named); };";
+        check(source, source);
+    }
+
+    #[test]
+    fn counts_the_code_around_the_closure() {
+        let source =
+            "<?php\nBlade::extend(function ($view) {\n    return preg_replace('/\\s*@trim\\s*/m', '', $view);\n});";
         check(source, source);
     }
 
@@ -87,8 +95,7 @@ mod tests {
 
     #[test]
     fn counts_the_static_marker() {
-        let source =
-            "<?php $upper = static function (string $name): string { return strtoupper($name . '-abcdefgh'); };";
+        let source = "<?php\n$upper = static function (string $nam): string { return strtoupper($nam); };";
         check(source, source);
     }
 

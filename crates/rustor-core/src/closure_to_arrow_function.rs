@@ -2,7 +2,7 @@
 //! added, dropping the by-value `use` clause the arrow form captures automatically. Comments above the
 //! `return` move in front of the arrow function.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Arena, ExprArrowFunction, ExprClosure, IntoNode, Node};
 use php_parser::token::{Token, TokenId};
@@ -81,6 +81,11 @@ pub(crate) fn convert<'a>(
     while changed {
         changed = false;
         let assigned = assigned_closures(root);
+        let surroundings = if max_length.is_some() {
+            surrounding_lengths(root)
+        } else {
+            HashMap::new()
+        };
         nodewalk::replace(root, &mut |node| {
             let Node::ExprClosure(closure) = node else {
                 return None;
@@ -89,8 +94,12 @@ pub(crate) fn convert<'a>(
             if constant_closures.contains(&closure_address) {
                 return None;
             }
+            // the parentheses around an assigned arrow function count too
+            let surrounding = surroundings
+                .get(&closure_address)
+                .map(|length| length + if assigned.contains(&closure_address) { 2 } else { 0 });
             if let Some(max_length) = max_length
-                && !fits_on_one_line(closure, max_length)
+                && !fits_on_one_line(closure, surrounding, max_length)
             {
                 return None;
             }
@@ -107,9 +116,12 @@ pub(crate) fn convert<'a>(
     any_changed
 }
 
-/// Whether the arrow function the closure collapses to, `fn (...) => expr`, is one line of at most max_length
-/// characters.
-fn fits_on_one_line(closure: &ExprClosure<'_>, max_length: usize) -> bool {
+/// Whether the line the closure collapses to, from its first non-space character, is at most max_length
+/// characters; surrounding is the length of the rest of that line.
+fn fits_on_one_line(closure: &ExprClosure<'_>, surrounding: Option<usize>, max_length: usize) -> bool {
+    let Some(surrounding) = surrounding else {
+        return false;
+    };
     let Some([Node::StmtReturn(return_stmt)]) = closure.stmts.as_deref() else {
         return false;
     };
@@ -126,7 +138,49 @@ fn fits_on_one_line(closure: &ExprClosure<'_>, max_length: usize) -> bool {
     }
     arrow_function.push_str(" => ");
     arrow_function.push_str(&snippet::print(returned));
-    !arrow_function.contains('\n') && arrow_function.chars().count() <= max_length
+    !arrow_function.contains('\n') && surrounding + arrow_function.chars().count() <= max_length
+}
+
+/// For each closure, the length of the text sharing a line with it: before its start, from the line's first
+/// non-space character, and after its closing brace.
+fn surrounding_lengths(root: &Node<'_>) -> HashMap<usize, usize> {
+    let mut bounds: std::vec::Vec<(usize, *const Token<'_>, *const Token<'_>)> = std::vec::Vec::new();
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::ExprClosure(closure) = node
+            && let Some(first) = closure.static_tkn.or(closure.function_tkn)
+            && let Some(close) = closure.close_curly_bracket_tkn
+        {
+            bounds.push((address(closure), std::ptr::from_ref(first), std::ptr::from_ref(close)));
+        }
+        true
+    });
+    let mut source = std::vec::Vec::new();
+    let mut starts: HashMap<*const Token<'_>, usize> = HashMap::new();
+    let mut ends: HashMap<*const Token<'_>, usize> = HashMap::new();
+    nodewalk::for_each_token(root, &mut |token| {
+        for trivia in token.free_floating.unwrap_or_default() {
+            source.extend_from_slice(trivia.bytes());
+        }
+        starts.insert(std::ptr::from_ref(token), source.len());
+        source.extend_from_slice(token.bytes());
+        ends.insert(std::ptr::from_ref(token), source.len());
+    });
+    let source = String::from_utf8_lossy(&source);
+    bounds
+        .into_iter()
+        .filter_map(|(closure, first, close)| {
+            let start = *starts.get(&first)?;
+            let end = *ends.get(&close)?;
+            let before = &source.get(..start)?;
+            let before = before.rfind('\n').map_or(*before, |newline| &before[newline + 1..]);
+            let after = source.get(end..)?;
+            let after = after.find('\n').map_or(after, |newline| &after[..newline]);
+            Some((
+                closure,
+                before.trim_start().chars().count() + after.trim_end().chars().count(),
+            ))
+        })
+        .collect()
 }
 
 fn address(closure: &ExprClosure<'_>) -> usize {
