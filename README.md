@@ -97,6 +97,13 @@ reco run --dry-run --set types,dead-code,php src
 rustor run --dry-run --set types --set dead-code --set php src
 ```
 
+Every pull request is benchmarked against its base on the same laravel commit: the job fails when the median CPU time
+grows over 15% or peak memory over 20%. To compare two builds locally:
+
+```bash
+scripts/bench.py <base-binary> <head-binary> <laravel-checkout> --runs 5
+```
+
 Rector parity
 -------------
 
