@@ -225,8 +225,9 @@ impl Rule for InitializeCollectionInConstructor {
             });
         }
         if edits.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -242,6 +243,7 @@ impl Rule for InitializeCollectionInConstructor {
                     if let Node::StmtProperty(property) = property
                         && edit.stripped.contains(&(std::ptr::from_ref(&**property) as usize))
                     {
+                        changed |= property.equal_tkn.is_some() || property.expr.is_some();
                         property.equal_tkn = None;
                         property.expr = None;
                     }
@@ -282,6 +284,7 @@ impl Rule for InitializeCollectionInConstructor {
                     {
                         assigns.extend(body.stmts.take().into_iter().flatten());
                         body.stmts = Some(assigns);
+                        changed = true;
                     }
                 }
                 Target::Append(indent, call_parent) => {
@@ -300,11 +303,12 @@ impl Rule for InitializeCollectionInConstructor {
                         Some(statements) => statements.extend(members),
                         None => class.stmts = Some(members),
                     }
+                    changed = true;
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 

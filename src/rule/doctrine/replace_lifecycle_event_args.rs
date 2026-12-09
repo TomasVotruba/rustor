@@ -103,7 +103,7 @@ impl Rule for ReplaceLifecycleEventArgs {
             });
         }
         if narrowed.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);

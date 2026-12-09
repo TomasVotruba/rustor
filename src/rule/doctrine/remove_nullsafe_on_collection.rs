@@ -52,7 +52,7 @@ impl Rule for RemoveNullsafeOnCollection {
             });
         }
         if dropped.is_empty() {
-            return true;
+            return false;
         }
         replace(root, &mut |node| {
             if !dropped.contains(&node_address(node)) {

@@ -68,7 +68,7 @@ impl Rule for AssertNullOnCollectionToAssertEmpty {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

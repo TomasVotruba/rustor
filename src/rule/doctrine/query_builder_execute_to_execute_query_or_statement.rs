@@ -91,6 +91,9 @@ impl Rule for QueryBuilderExecuteToExecuteQueryOrStatement {
                 }
             });
         }
+        if renamed.is_empty() {
+            return false;
+        }
         rename_method_calls(context.arena, root, &renamed);
         true
     }
@@ -143,8 +146,11 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        QueryBuilderExecuteToExecuteQueryOrStatement::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed =
+            QueryBuilderExecuteToExecuteQueryOrStatement::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(changed || before == actual, "rule changed the tree but returned false");
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

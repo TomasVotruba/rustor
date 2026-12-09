@@ -108,9 +108,10 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
             });
         }
         if order_cases.is_empty() && strings.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| match node {
             Node::ExprArrayItem(item) => {
                 if let Some(order_case) = order_cases.get(&(std::ptr::from_ref(&**item) as usize))
@@ -121,17 +122,19 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
                     )
                 {
                     item.val = Some(snippet::replacement(arena, fetch, value));
+                    changed = true;
                 }
                 None
             }
             Node::ExprClassConstFetch(fetch) => {
                 let constant = strings.get(&(std::ptr::from_ref(&**fetch) as usize))?;
                 let literal = snippet::parse_expression(arena, &format!("'{constant}'"))?;
+                changed = true;
                 Some(snippet::replacement(arena, literal, node))
             }
             _ => None,
         });
-        true
+        changed
     }
 }
 

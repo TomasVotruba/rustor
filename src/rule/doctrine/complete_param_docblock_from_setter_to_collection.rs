@@ -40,19 +40,20 @@ impl Rule for CompleteParamDocblockFromSetterToCollection {
             }
         });
         if methods.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node {
                 let address = &**method as *const StmtClassMethod<'_> as usize;
                 if let Some((_, name, collection_type)) = methods.iter().find(|(method, _, _)| *method == address) {
-                    set_tag_type(arena, method_leading_token_mut(method), "@param", name, collection_type);
+                    changed |= set_tag_type(arena, method_leading_token_mut(method), "@param", name, collection_type);
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 

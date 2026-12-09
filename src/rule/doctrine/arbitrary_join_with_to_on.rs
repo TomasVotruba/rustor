@@ -94,7 +94,7 @@ impl Rule for ArbitraryJoinWithToOn {
             });
         }
         if condition_types.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

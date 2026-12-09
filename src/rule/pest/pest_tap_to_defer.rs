@@ -16,15 +16,17 @@ impl Rule for PestTapToDefer {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let matched = method_call_named(node, &["tap"])
                 .is_some_and(|call| call.var.as_ref().is_some_and(is_rooted_in_test_call));
             if matched && let Node::ExprMethodCall(call) = node {
                 rename_method(context.arena, call, "defer");
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

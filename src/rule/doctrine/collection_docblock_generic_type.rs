@@ -73,16 +73,17 @@ impl Rule for CollectionDocblockGenericType {
             });
         }
         if methods.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && let Some((_, item_class)) = methods
                     .iter()
                     .find(|(address, _)| *address == &**method as *const StmtClassMethod<'_> as usize)
             {
-                add_tags(
+                changed |= add_tags(
                     arena,
                     method_leading_token_mut(method),
                     &[format!("@return \\{COLLECTION_CLASS}<int, \\{item_class}>")],
@@ -90,7 +91,7 @@ impl Rule for CollectionDocblockGenericType {
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -47,14 +47,16 @@ impl Rule for MappingTypeDeprecatedName {
             false
         });
         if renamed.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ScalarString(literal) = node
                 && let Some(new_type) = renamed.get(&(std::ptr::from_ref(&**literal) as usize))
             {
                 let quoted = format!("'{new_type}'");
+                changed = true;
                 literal.value = Some(arena.alloc_str(&quoted).as_bytes());
                 if let Some(token) = literal.string_tkn {
                     literal.string_tkn = Some(tokens::with_value(arena, token, &quoted));
@@ -62,7 +64,7 @@ impl Rule for MappingTypeDeprecatedName {
             }
             true
         });
-        true
+        changed
     }
 }
 

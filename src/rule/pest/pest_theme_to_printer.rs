@@ -16,15 +16,17 @@ impl Rule for PestThemeToPrinter {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let matched = method_call_named(node, &["theme"])
                 .is_some_and(|call| call.var.as_ref().is_some_and(|var| is_function_call(var, &["pest"])));
             if matched && let Node::ExprMethodCall(call) = node {
                 rename_method(context.arena, call, "printer");
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

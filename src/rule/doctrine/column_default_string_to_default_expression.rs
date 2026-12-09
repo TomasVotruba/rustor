@@ -60,6 +60,7 @@ impl Rule for ColumnDefaultStringToDefaultExpression {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let (groups, type_node) = match node {
                 Node::StmtPropertyList(typed) => {
@@ -80,37 +81,39 @@ impl Rule for ColumnDefaultStringToDefaultExpression {
                     if let Node::Attribute(attribute) = attribute
                         && is_attribute(attribute, &[COLUMN_CLASS])
                     {
-                        refactor_column(arena, attribute, type_node);
+                        changed |= refactor_column(arena, attribute, type_node);
                     }
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn refactor_column<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>, type_node: Option<&Node<'_>>) {
+/// Replaces the default string with its expression, returning whether it did.
+fn refactor_column<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>, type_node: Option<&Node<'_>>) -> bool {
     let Some((index, class)) = default_expression(attribute, type_node) else {
-        return;
+        return false;
     };
     let Some(Node::Argument(options)) = attribute.args.iter_mut().flatten().find(|argument| {
         matches!(argument, Node::Argument(argument) if identifier_name(argument.name.as_ref()) == Some("options"))
     }) else {
-        return;
+        return false;
     };
     let Some(Node::ExprArray(array)) = options.expr.as_mut() else {
-        return;
+        return false;
     };
     let Some(Node::ExprArrayItem(item)) = array.items.as_mut().and_then(|items| items.get_mut(index)) else {
-        return;
+        return false;
     };
     let (Some(value), Some(expression)) = (item.val.as_mut(), parse_expression(arena, &format!("new \\{class}()")))
     else {
-        return;
+        return false;
     };
     let replaced = replacement(arena, expression, value);
     *value = replaced;
+    true
 }
 
 /// The index of the `'default' => '...'` options item to replace, with the expression class it becomes.

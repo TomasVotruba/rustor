@@ -74,7 +74,7 @@ impl Rule for RemoveNullLockModeFromRepositoryFind {
             });
         }
         if changed.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);

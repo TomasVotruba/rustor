@@ -25,27 +25,30 @@ impl Rule for RemoveNullableFromPrimaryKeyJoinColumn {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
-                Node::StmtPropertyList(list) => refactor(context.arena, list.attr_groups.as_mut()),
-                Node::Parameter(parameter) => refactor(context.arena, parameter.attr_groups.as_mut()),
+                Node::StmtPropertyList(list) => changed |= refactor(context.arena, list.attr_groups.as_mut()),
+                Node::Parameter(parameter) => changed |= refactor(context.arena, parameter.attr_groups.as_mut()),
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, attribute_groups: Option<&mut ArenaVec<'a, Node<'a>>>) {
+/// Returns whether it removed any `nullable:`.
+fn refactor<'a>(arena: &'a Arena, attribute_groups: Option<&mut ArenaVec<'a, Node<'a>>>) -> bool {
     let Some(attribute_groups) = attribute_groups else {
-        return;
+        return false;
     };
     let is_primary_key = has_attribute(attribute_groups, ID_ATTRIBUTE);
     let is_many_to_many = has_attribute(attribute_groups, MANY_TO_MANY_ATTRIBUTE);
     if !is_primary_key && !is_many_to_many {
-        return;
+        return false;
     }
+    let mut changed = false;
     for group in attribute_groups.iter_mut() {
         let Node::AttributeGroup(group) = group else {
             continue;
@@ -56,6 +59,7 @@ fn refactor<'a>(arena: &'a Arena, attribute_groups: Option<&mut ArenaVec<'a, Nod
             };
             if is_join_column(attribute.name.as_ref()) {
                 let removed = remove_nullable(arena, &mut attribute.args, &mut attribute.separator_tkns);
+                changed |= removed;
                 if removed && attribute.args.as_ref().is_none_or(|args| args.is_empty()) {
                     attribute.args = None;
                     attribute.open_parenthesis_tkn = None;
@@ -64,15 +68,17 @@ fn refactor<'a>(arena: &'a Arena, attribute_groups: Option<&mut ArenaVec<'a, Nod
                 continue;
             }
             if is_many_to_many && is_name(attribute.name.as_ref(), JOIN_TABLE_ATTRIBUTE) {
-                refactor_join_table(arena, attribute);
+                changed |= refactor_join_table(arena, attribute);
             }
         }
     }
+    changed
 }
 
 /// Removes `nullable:` from each `new JoinColumn()` listed in a JoinTable's
-/// joinColumns or inverseJoinColumns.
-fn refactor_join_table<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) {
+/// joinColumns or inverseJoinColumns; returns whether it removed any.
+fn refactor_join_table<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) -> bool {
+    let mut changed = false;
     for argument in attribute.args.iter_mut().flatten() {
         let Node::Argument(argument) = argument else {
             continue;
@@ -94,10 +100,11 @@ fn refactor_join_table<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) {
                 continue;
             };
             if is_join_column(new.class.as_ref()) {
-                remove_nullable(arena, &mut new.args, &mut new.separator_tkns);
+                changed |= remove_nullable(arena, &mut new.args, &mut new.separator_tkns);
             }
         }
     }
+    changed
 }
 
 fn is_join_column(name: Option<&Node<'_>>) -> bool {

@@ -55,7 +55,7 @@ impl Rule for RemoveIfCollectionIdenticalToNull {
             });
         }
         if changed.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if changed.contains(&node_address(node))

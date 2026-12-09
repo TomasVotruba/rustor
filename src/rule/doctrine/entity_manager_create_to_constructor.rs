@@ -96,18 +96,20 @@ impl Rule for EntityManagerCreateToConstructor {
             });
         }
         if replacements.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
                 return None;
             };
             let code = replacements.get(&(std::ptr::from_ref(&**call) as usize))?;
             let replacement = snippet::parse_expression(arena, code)?;
+            changed = true;
             Some(snippet::replacement(arena, replacement, node))
         });
-        true
+        changed
     }
 }
 

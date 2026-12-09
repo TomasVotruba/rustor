@@ -76,8 +76,9 @@ impl Rule for SplitDeleteUpdateAliasArg {
             });
         }
         if splits.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
             let Node::ExprMethodCall(call) = node else {
@@ -102,6 +103,7 @@ impl Rule for SplitDeleteUpdateAliasArg {
                 }
                 _ => return true,
             }
+            changed = true;
             let alias_literal = String::from_utf8_lossy(&encode(split.alias.as_bytes(), b'\'')).into_owned();
             let token = tokens::with_trivia(
                 arena,
@@ -128,7 +130,7 @@ impl Rule for SplitDeleteUpdateAliasArg {
             call.separator_tkns = Some(separators);
             true
         });
-        true
+        changed
     }
 }
 

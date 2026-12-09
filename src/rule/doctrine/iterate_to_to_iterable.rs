@@ -85,7 +85,7 @@ impl Rule for IterateToToIterable {
             });
         }
         if calls.is_empty() && methods.is_empty() && entity_reads.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

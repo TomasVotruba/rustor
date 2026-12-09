@@ -70,35 +70,42 @@ impl Rule for RemoveNewArrayCollectionOutsideConstructor {
                 true
             });
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if methods.contains(&node_address(node))
                 && let Node::StmtClassMethod(method) = node
             {
-                remove_resets(context.arena, method);
+                changed |= remove_resets(context.arena, method);
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Drops the top-level `$x->y = new ArrayCollection();` statements of a method
-/// that is neither abstract, the constructor, nor a remove/clear method.
-fn remove_resets<'a>(arena: &'a php_parser::ast::Arena, method: &mut StmtClassMethod<'a>) {
+/// that is neither abstract, the constructor, nor a remove/clear method; returns whether it dropped any.
+fn remove_resets<'a>(arena: &'a php_parser::ast::Arena, method: &mut StmtClassMethod<'a>) -> bool {
     if has_modifier(method, "abstract") {
-        return;
+        return false;
     }
     let Some(name) = identifier_name(method.name.as_ref()) else {
-        return;
+        return false;
     };
     if name.eq_ignore_ascii_case("__construct") || name.contains("remove") || name.contains("clear") {
-        return;
+        return false;
     }
+    let mut removed = false;
     if let Some(Node::StmtStmtList(body)) = method.stmt.as_mut()
         && let Some(statements) = body.stmts.as_mut()
     {
-        remove_statements(arena, statements, &mut is_empty_collection_reset);
+        remove_statements(arena, statements, &mut |statement| {
+            let reset = is_empty_collection_reset(statement);
+            removed |= reset;
+            reset
+        });
     }
+    removed
 }
 
 /// Whether the statement is `$x->y = new ArrayCollection();`.

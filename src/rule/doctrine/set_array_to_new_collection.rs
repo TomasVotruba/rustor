@@ -104,12 +104,14 @@ impl Rule for SetArrayToNewCollection {
             });
         }
         if wrapped.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             if !wrapped.remove(&node_address(node)) {
                 return None;
             }
+            changed = true;
             let expr = std::mem::replace(node, ScalarLnumber::default().node(arena));
             let trivia = leading_token(&expr).and_then(|token| token.free_floating);
             let value = if is_constant(&expr, "null") {
@@ -126,7 +128,7 @@ impl Rule for SetArrayToNewCollection {
             set_leading_trivia(arena, &mut collection, trivia);
             Some(collection)
         });
-        true
+        changed
     }
 }
 

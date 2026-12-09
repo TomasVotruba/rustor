@@ -61,7 +61,7 @@ impl Rule for EmptyOnCollectionToIsEmptyCall {
             });
         }
         if matched.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         replace(root, &mut |node| {

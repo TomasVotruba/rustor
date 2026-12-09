@@ -7,7 +7,8 @@ use php_parser::ast::Node;
 
 use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
-use crate::rule::internal::doctrine::remove_configuration_calls;
+use crate::rule::internal::doctrine::{is_method, remove_configuration_calls};
+use crate::rule::internal::nodewalk::inspect;
 
 /// Removes `setLazyGhostObjectEnabled()` and
 /// `setRejectIdCollisionInIdentityMap()` statements.
@@ -31,12 +32,20 @@ impl Rule for RemoveNoOpConfigurationMethodCall {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        remove_configuration_calls(
-            context.arena,
-            root,
-            self.class_registry.as_deref(),
-            &["setLazyGhostObjectEnabled", "setRejectIdCollisionInIdentityMap"],
-        );
+        let methods = ["setLazyGhostObjectEnabled", "setRejectIdCollisionInIdentityMap"];
+        let mut called = false;
+        inspect(root, &mut |node| {
+            if let Node::ExprMethodCall(call) = node
+                && is_method(call, &methods)
+            {
+                called = true;
+            }
+            !called
+        });
+        if !called {
+            return false;
+        }
+        remove_configuration_calls(context.arena, root, self.class_registry.as_deref(), &methods);
         true
     }
 }
@@ -66,8 +75,10 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        RemoveNoOpConfigurationMethodCall::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed = RemoveNoOpConfigurationMethodCall::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(changed || before == actual, "rule changed the tree but returned false");
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

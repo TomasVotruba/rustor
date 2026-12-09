@@ -16,6 +16,7 @@ impl Rule for PestRemoveCoversNothing {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         replace(root, &mut |node| {
             while is_removable(node) {
                 let Node::ExprMethodCall(call) = node else {
@@ -25,10 +26,11 @@ impl Rule for PestRemoveCoversNothing {
                     break;
                 };
                 *node = var;
+                changed = true;
             }
             None
         });
-        true
+        changed
     }
 }
 

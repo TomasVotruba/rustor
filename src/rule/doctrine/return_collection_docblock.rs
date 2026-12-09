@@ -44,18 +44,19 @@ impl Rule for ReturnCollectionDocblock {
             });
         }
         if documented.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
             if let Node::StmtClassMethod(method) = node
                 && let Some(var_type) = documented.remove(&address)
             {
-                set_tag_type(arena, method_leading_token_mut(method), "@return", "", &var_type);
+                changed |= set_tag_type(arena, method_leading_token_mut(method), "@return", "", &var_type);
             }
             true
         });
-        true
+        changed
     }
 }
 

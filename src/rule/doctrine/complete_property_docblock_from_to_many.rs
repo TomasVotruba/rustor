@@ -96,7 +96,7 @@ impl Rule for CompletePropertyDocblockFromToMany {
             });
         }
         if types.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Node::StmtPropertyList(list) = node else {

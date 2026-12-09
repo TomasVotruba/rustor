@@ -28,6 +28,7 @@ impl Rule for CorrectDefaultTypesOnEntityProperty {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let corrected = {
                 let Node::StmtPropertyList(list) = &*node else {
@@ -69,10 +70,11 @@ impl Rule for CorrectDefaultTypesOnEntityProperty {
                 && let Some(replacement) = snippet::parse_expression(arena, &corrected)
             {
                 property.expr = Some(snippet::replacement(arena, replacement, default));
+                changed = true;
             }
             false
         });
-        true
+        changed
     }
 }
 

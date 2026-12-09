@@ -57,7 +57,7 @@ impl Rule for AddDependentFixtureInterface {
             });
         }
         if classes.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node

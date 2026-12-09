@@ -21,6 +21,7 @@ impl Rule for DefaultCollectionKey {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
+        let mut changed = false;
         each_method_mut(root, &mut |method| {
             if has_modifier(method, "abstract") {
                 return;
@@ -28,7 +29,7 @@ impl Rule for DefaultCollectionKey {
             let Some(carrier) = method_leading_token_mut(method) else {
                 return;
             };
-            rewrite_doc_tags(context.arena, carrier, &mut |tag| {
+            changed |= rewrite_doc_tags(context.arena, carrier, &mut |tag| {
                 if tag.name != "@param" && (tag.name != "@return" || !tag.first) {
                     return false;
                 }
@@ -44,7 +45,7 @@ impl Rule for DefaultCollectionKey {
                 true
             });
         });
-        true
+        changed
     }
 }
 

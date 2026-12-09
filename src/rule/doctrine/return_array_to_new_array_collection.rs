@@ -52,8 +52,9 @@ impl Rule for ReturnArrayToNewArrayCollection {
             });
         }
         if wrapped.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
             if let Node::StmtReturn(statement) = node
@@ -61,10 +62,11 @@ impl Rule for ReturnArrayToNewArrayCollection {
                 && let Some(expr) = statement.expr.take()
             {
                 statement.expr = Some(new_array_collection(arena, expr));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

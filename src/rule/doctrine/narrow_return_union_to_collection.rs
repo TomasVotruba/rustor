@@ -74,10 +74,11 @@ impl Rule for NarrowReturnUnionToCollection {
             });
         }
 
+        let mut changed = false;
         each_method_mut(root, &mut |method| {
             let native_collection = is_name(method.return_type.as_ref(), COLLECTION_CLASS);
             if let Some(carrier) = method_leading_token_mut(method) {
-                rewrite_doc_tags(arena, carrier, &mut |tag| {
+                changed |= rewrite_doc_tags(arena, carrier, &mut |tag| {
                     tag.name == "@return" && tag.first && narrow_collection_union(tag, native_collection, &imports)
                 });
             }
@@ -103,9 +104,10 @@ impl Rule for NarrowReturnUnionToCollection {
             };
             if let Some(narrowed) = narrowed {
                 method.return_type = Some(narrowed);
+                changed = true;
             }
         });
-        true
+        changed
     }
 }
 

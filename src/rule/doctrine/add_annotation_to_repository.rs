@@ -27,6 +27,7 @@ impl Rule for AddAnnotationToRepository {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -40,14 +41,14 @@ impl Rule for AddAnnotationToRepository {
             if doc_comment(class_leading_token(class)).is_some_and(|(_, comment)| count_tags(comment, "@extends") > 0) {
                 return true;
             }
-            add_tags(
+            changed |= add_tags(
                 context.arena,
                 class_leading_token_mut(class),
                 &[format!("@extends \\{repository_class}<\\{entity_class}>")],
             );
             true
         });
-        true
+        changed
     }
 }
 

@@ -101,6 +101,9 @@ impl Rule for RemoveIsArrayOnCollection {
                 _ => {}
             });
         }
+        if branches.is_empty() && ternaries.is_empty() {
+            return false;
+        }
 
         if !branches.is_empty() {
             ifunwrap::rewrite(context.arena, root, &mut |if_node| {

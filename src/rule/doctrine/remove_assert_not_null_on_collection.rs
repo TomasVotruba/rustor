@@ -61,7 +61,7 @@ impl Rule for RemoveAssertNotNullOnCollection {
             });
         }
         if removed.is_empty() {
-            return true;
+            return false;
         }
         rewrite_statements(root, &mut |statements| {
             remove_statements(context.arena, statements, &mut |statement| {

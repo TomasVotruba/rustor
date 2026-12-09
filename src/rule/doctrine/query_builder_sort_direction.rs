@@ -156,14 +156,17 @@ impl Rule for QueryBuilderSortDirection {
             });
         }
         if directions.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let direction_case = directions.remove(&node_address(node))?;
-            sort_direction_fetch(arena, direction_case, node)
+            let fetch = sort_direction_fetch(arena, direction_case, node);
+            changed |= fetch.is_some();
+            fetch
         });
-        true
+        changed
     }
 }
 

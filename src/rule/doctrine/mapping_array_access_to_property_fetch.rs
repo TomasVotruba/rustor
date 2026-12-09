@@ -175,7 +175,7 @@ impl Rule for MappingArrayAccessToPropertyFetch {
             });
         }
         if replacements.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         replace(root, &mut |node| {

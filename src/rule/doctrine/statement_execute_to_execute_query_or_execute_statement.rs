@@ -74,6 +74,9 @@ impl Rule for StatementExecuteToExecuteQueryOrExecuteStatement {
                 _ => {}
             });
         }
+        if renamed.is_empty() {
+            return false;
+        }
         rename_method_calls(context.arena, root, &renamed);
         true
     }

@@ -55,6 +55,9 @@ impl Rule for TransactionalToWrapInTransaction {
                 }
             });
         }
+        if renamed.is_empty() {
+            return false;
+        }
         rename_method_calls(context.arena, root, &renamed);
         true
     }

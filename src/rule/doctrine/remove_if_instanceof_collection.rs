@@ -100,6 +100,9 @@ impl Rule for RemoveIfInstanceofCollection {
                 }
             });
         }
+        if ifs.is_empty() && expressions.is_empty() {
+            return false;
+        }
 
         if ifs.values().any(|change| matches!(change, IfChange::IsEmpty)) {
             inspect_mut(root, &mut |node| {
