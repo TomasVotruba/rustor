@@ -465,6 +465,21 @@ impl Registry {
             .any(|interface_fqn| self.is_subtype_of_seen(interface_fqn, ancestor_fqn, seen))
     }
 
+    /// The parents of the class, nearest first, through collected declarations.
+    /// The last one may be a class the registry does not hold.
+    pub fn parent_names(&self, class_fqn: &str) -> Vec<&str> {
+        let mut parents: Vec<&str> = Vec::new();
+        let mut current = self.unambiguous(class_fqn);
+        while let Some(data) = current
+            && !data.parent.is_empty()
+            && !parents.contains(&data.parent.as_str())
+        {
+            parents.push(&data.parent);
+            current = self.unambiguous(&data.parent);
+        }
+        parents
+    }
+
     /// The `@return` types the ancestors of the class - parents and interfaces,
     /// through any number of collected declarations - document for the method.
     /// Unknown or ambiguous ancestors are skipped.
@@ -1185,6 +1200,18 @@ class Service
     fn has_unresolved_trait_reference() {
         let registry = registry("<?php\nclass Service\n{\n    use HasCache;\n}");
         assert!(registry.has_unresolved_trait_reference());
+    }
+
+    #[test]
+    fn parent_names_end_at_unknown_class() {
+        let registry = registry(
+            "<?php\nnamespace App;\nuse Vendor\\TestCase;\nclass BaseTest extends TestCase {}\nclass ChildTest extends BaseTest {}",
+        );
+        assert_eq!(
+            registry.parent_names("App\\ChildTest"),
+            ["App\\BaseTest", "Vendor\\TestCase"]
+        );
+        assert!(registry.parent_names("Vendor\\TestCase").is_empty());
     }
 
     #[test]

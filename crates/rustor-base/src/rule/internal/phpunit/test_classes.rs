@@ -15,7 +15,8 @@ use super::{TEST_CASE_CLASS, extends_test_case};
 
 /// Answers which classes of one file are PHPUnit test cases: a class whose
 /// parent ends in `TestCase`, or one the registry proves extends
-/// PHPUnit\Framework\TestCase through collected classes. The registry is
+/// PHPUnit\Framework\TestCase or a class ending in `TestCase`, e.g. a vendor
+/// one, through collected classes. The registry is
 /// asked up front for the classes the file declares and calls statically.
 #[derive(Debug, Default)]
 pub struct TestClasses {
@@ -39,7 +40,15 @@ impl TestClasses {
     /// Like [`TestClasses::new`], with the project-wide class hierarchy answering.
     pub fn with_class_registry(root: &Node<'_>, class_registry: Option<&crate::classresolver::Registry>) -> Self {
         match class_registry {
-            Some(registry) => Self::collect(root, &|class_fqn| registry.is_subtype_of(class_fqn, TEST_CASE_CLASS)),
+            Some(registry) => Self::collect(root, &|class_fqn| {
+                registry.is_subtype_of(class_fqn, TEST_CASE_CLASS)
+                    || registry.parent_names(class_fqn).iter().any(|parent| {
+                        parent
+                            .rsplit('\\')
+                            .next()
+                            .is_some_and(|name| name.ends_with("TestCase"))
+                    })
+            }),
             None => Self::new(root, None),
         }
     }
@@ -165,5 +174,22 @@ mod tests {
             });
             assert_eq!(names, expected, "{source}");
         }
+    }
+
+    #[test]
+    fn recognizes_grandchild_of_vendor_test_case() {
+        let source = r"<?php
+namespace App;
+use Orchestra\Testbench\TestCase;
+class BaseTest extends TestCase {}
+class ChildTest extends BaseTest {}
+class Service extends Base {}";
+        let recognized = with_root(source, |_, root| {
+            let mut registry = crate::classresolver::Registry::new();
+            registry.collect(root);
+            let test_classes = TestClasses::with_class_registry(root, Some(&registry));
+            ["App\\ChildTest", "App\\Service"].map(|class_fqn| test_classes.test_case_subclasses.contains(class_fqn))
+        });
+        assert_eq!(recognized, [true, false]);
     }
 }
