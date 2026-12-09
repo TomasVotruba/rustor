@@ -45,6 +45,11 @@ impl CallCollector {
         });
     }
 
+    /// Folds in a collector of other files.
+    pub fn merge(&mut self, other: CallCollector) {
+        self.names.extend(other.names);
+    }
+
     fn is_called(&self, lower_name: &str) -> bool {
         self.names.contains(lower_name)
     }

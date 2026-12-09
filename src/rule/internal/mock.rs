@@ -67,6 +67,11 @@ impl Collector {
         });
     }
 
+    /// Folds in a collector of other files.
+    pub fn merge(&mut self, other: Collector) {
+        self.mocked.extend(other.mocked);
+    }
+
     /// Whether any collected file mocks the class.
     pub fn is_mocked(&self, class_fqn: &str) -> bool {
         self.mocked.contains(class_fqn)

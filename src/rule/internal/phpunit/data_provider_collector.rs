@@ -45,6 +45,15 @@ impl DataProviderCollector {
         });
     }
 
+    /// Folds in a collector of files that come after the ones collected here.
+    pub fn merge(&mut self, other: DataProviderCollector) {
+        self.parents.extend(other.parents);
+        self.providers.extend(other.providers);
+        for (key, count) in other.seen {
+            *self.seen.entry(key).or_default() += count;
+        }
+    }
+
     /// The providers the tests of the class's ancestors name, lowercased; none
     /// when an ancestor is declared twice.
     pub fn inherited_provider_names(&self, class_name: &str) -> Option<HashSet<String>> {

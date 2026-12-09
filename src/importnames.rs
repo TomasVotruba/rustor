@@ -100,6 +100,16 @@ impl Convention {
         }
     }
 
+    /// Folds in the counts of other files.
+    pub fn merge(&mut self, other: Convention) {
+        for (namespace, count) in other.imported {
+            *self.imported.entry(namespace).or_default() += count;
+        }
+        for (namespace, count) in other.qualified {
+            *self.qualified.entry(namespace).or_default() += count;
+        }
+    }
+
     fn counts(&self, namespace: &str) -> (usize, usize) {
         let key = namespace.to_ascii_lowercase();
         (
@@ -636,6 +646,17 @@ mod tests {
         assert!(!convention(&[importing, qualifying]).prefers_import("PHPUnit\\Framework\\Attributes"));
         assert!(!convention(&[qualifying]).prefers_import("PHPUnit\\Framework\\Attributes"));
         assert!(!convention(&[importing]).prefers_import("Other"));
+    }
+
+    #[test]
+    fn merge_adds_the_counts() {
+        let importing = "<?php\nnamespace A;\nuse PHPUnit\\Framework\\Attributes\\Test;\n";
+        let qualifying = "<?php\nnamespace A;\n#[\\PHPUnit\\Framework\\Attributes\\Test]\nfunction a() {}\n";
+        let mut merged = convention(&[importing, importing]);
+        merged.merge(convention(&[qualifying]));
+        assert!(merged.prefers_import("PHPUnit\\Framework\\Attributes"));
+        merged.merge(convention(&[qualifying]));
+        assert!(!merged.prefers_import("PHPUnit\\Framework\\Attributes"));
     }
 
     #[test]

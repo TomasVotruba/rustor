@@ -152,6 +152,26 @@ impl ParentCollector {
         });
     }
 
+    /// Folds in a collector of files that come after the ones collected here, renumbering its methods after these.
+    pub fn merge(&mut self, other: ParentCollector) {
+        for (key, mut class) in other.classes {
+            for method in &mut class.methods {
+                if let Some(MethodInfo {
+                    key: MethodKey::Project(id),
+                    ..
+                }) = Arc::get_mut(method)
+                {
+                    *id += self.next_id;
+                }
+            }
+            self.classes.insert(key, class);
+        }
+        for (key, count) in other.seen {
+            *self.seen.entry(key).or_default() += count;
+        }
+        self.next_id += other.next_id;
+    }
+
     /// The recorded class of the name, when declared once.
     fn class(&self, name: &str) -> Option<&ProjectClass> {
         if self.seen.get(name) != Some(&1) {
@@ -715,7 +735,7 @@ fn drop_trailing_comment<'a>(arena: &'a Arena, next: &mut &'a Token<'a>) {
 mod tests {
     use std::sync::Arc;
 
-    use super::{AddDoesNotPerformAssertionToNonAssertingTest, ParentCollector};
+    use super::{AddDoesNotPerformAssertionToNonAssertingTest, MethodKey, ParentCollector};
     use crate::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
@@ -1679,6 +1699,29 @@ class TestInAnnotationWithTestAttribute extends \PHPUnit\Framework\TestCase
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn merge_numbers_the_later_methods_after_the_earlier_ones() {
+        let collect = |source: &str| {
+            let mut parents = ParentCollector::new();
+            with_root(source, |_, root| parents.collect(root));
+            parents
+        };
+        let mut merged = collect("<?php\nabstract class First extends TestCase { function a() {} function b() {} }");
+        merged.merge(collect(
+            "<?php\nabstract class Second extends TestCase { function c() {} }",
+        ));
+
+        let keys = |name: &str| -> Vec<MethodKey> {
+            merged
+                .class(name)
+                .map(|class| class.methods.iter().map(|method| method.key).collect())
+                .unwrap_or_default()
+        };
+        assert!(keys("first") == [MethodKey::Project(1), MethodKey::Project(2)]);
+        assert!(keys("second") == [MethodKey::Project(3)]);
+        assert_eq!(merged.next_id, 3);
     }
 
     #[test]

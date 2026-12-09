@@ -215,6 +215,48 @@ impl Collector {
         self.collect_from(Some(path), root);
     }
 
+    /// Folds in a collector of files that come after the ones collected here, as if collected here.
+    pub fn merge(&mut self, other: Collector) {
+        for (name, declared) in other.classes {
+            match self.classes.entry(name) {
+                Entry::Occupied(mut existing) => {
+                    existing.insert(Class {
+                        ambiguous: true,
+                        ..Class::default()
+                    });
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(declared);
+                }
+            }
+        }
+        for (name, count) in other.traits {
+            *self.traits.entry(name).or_default() += count;
+        }
+        self.trait_properties.extend(other.trait_properties);
+        for (name, function) in other.functions {
+            match self.functions.entry(name) {
+                Entry::Occupied(mut declared) => {
+                    declared.insert(None);
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(function);
+                }
+            }
+        }
+        for (name, methods) in other.trait_methods {
+            match self.trait_methods.entry(name) {
+                Entry::Occupied(mut declared) => {
+                    declared.insert(None);
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(methods);
+                }
+            }
+        }
+        self.namespaced_constants.extend(other.namespaced_constants);
+    }
+
     fn collect_from(&mut self, path: Option<&Path>, root: &Node<'_>) {
         let imports = crate::rule::internal::docclass::collect(root);
         inspect(root, &mut |node| {
@@ -2357,6 +2399,22 @@ class Mixed extends Base { use Helps; }"#]);
         assert!(!collector.is_trait(r"App\Service"));
         assert!(!collector.is_trait(r"App\Twice"));
         assert!(!collector.is_trait(r"App\Missing"));
+    }
+
+    #[test]
+    fn merge_matches_collecting_in_one_collector() {
+        let first = "<?php\nnamespace App;\ntrait Logs {}\ntrait Twice {}\nclass Once { public function run(int $id) {} }\nclass Dup {}\nfunction twice() {}";
+        let second = "<?php\nnamespace App;\ntrait Twice {}\nclass Dup {}\nfunction twice() {}\nfunction once() {}";
+        let mut merged = collect(&[first]);
+        merged.merge(collect(&[second]));
+
+        assert!(merged.is_trait(r"App\Logs"));
+        assert!(!merged.is_trait(r"App\Twice"));
+        assert!(merged.is_class(r"App\Once"));
+        assert!(merged.method(r"App\Once", "run").is_some());
+        assert!(!merged.is_class(r"App\Dup"));
+        assert!(merged.function(r"App\twice").is_none());
+        assert!(merged.function(r"App\once").is_some());
     }
 
     #[test]
