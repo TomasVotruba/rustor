@@ -156,8 +156,8 @@ fn retag_own_class_returns<'a>(context: &FileContext<'a>, root: &mut Node<'a>, t
     });
 }
 
-/// The comment with its `@return` type swapped for `static` when it names
-/// `self` or the class, None when it does not.
+/// The comment with each `@return` union member naming `self` or the class
+/// swapped for `static`, None when no member does.
 fn retag_comment(comment: &str, short_name: &str, class_fqn: &str) -> Option<String> {
     let mut changed = false;
     let lines: Vec<String> = comment
@@ -166,23 +166,49 @@ fn retag_comment(comment: &str, short_name: &str, class_fqn: &str) -> Option<Str
             let Some(return_tag) = docblock::parse_return_line(line) else {
                 return line.to_string();
             };
-            let named = return_tag.r#type.trim_start_matches('\\');
-            let own = ["self", short_name, class_fqn]
-                .iter()
-                .any(|name| !name.is_empty() && named.eq_ignore_ascii_case(name));
+            let Some(retyped) = retype(&return_tag.r#type, short_name, class_fqn) else {
+                return line.to_string();
+            };
             let Some(tag_end) = line.find("@return").map(|start| start + "@return".len()) else {
                 return line.to_string();
             };
             let (head, tail) = line.split_at(tag_end);
-            if !own || !tail.trim_start().starts_with(return_tag.r#type.as_str()) {
+            if !tail.trim_start().starts_with(return_tag.r#type.as_str()) {
                 return line.to_string();
             }
             changed = true;
             let gap = tail.len() - tail.trim_start().len();
-            format!("{head}{}static{}", &tail[..gap], &tail[gap + return_tag.r#type.len()..])
+            format!(
+                "{head}{}{retyped}{}",
+                &tail[..gap],
+                &tail[gap + return_tag.r#type.len()..]
+            )
         })
         .collect();
     changed.then(|| lines.join("\n"))
+}
+
+/// The union with members naming `self` or the class turned into one `static`,
+/// None when no member does.
+fn retype(type_text: &str, short_name: &str, class_fqn: &str) -> Option<String> {
+    let is_own = |member: &str| {
+        let member = member.trim_start_matches('\\');
+        ["self", short_name, class_fqn]
+            .iter()
+            .any(|name| !name.is_empty() && member.eq_ignore_ascii_case(name))
+    };
+    let members: Vec<&str> = type_text.split('|').collect();
+    if !members.iter().any(|member| is_own(member)) {
+        return None;
+    }
+    let mut retyped: Vec<&str> = Vec::new();
+    for member in members {
+        let member = if is_own(member) { "static" } else { member };
+        if !retyped.contains(&member) {
+            retyped.push(member);
+        }
+    }
+    Some(retyped.join("|"))
 }
 
 /// Whether a return yields the current object or a new one of the class,
@@ -622,7 +648,7 @@ abstract class Subscriber
 }"#
                 .to_string(),
             ),
-            // rewrites a `@return` naming the class or self to static, which the native type would contradict
+            // rewrites a `@return` naming the class or self to static, union members included, which the native type would contradict
             (
                 r#"<?php
 namespace App;
@@ -632,7 +658,7 @@ class Timer
     /**
      * Starts a timer.
      *
-     * @return Timer the timer
+     * @return $this|Timer the timer
      */
     public function start(string $name)
     {
@@ -656,7 +682,7 @@ class Timer
     /**
      * Starts a timer.
      *
-     * @return static the timer
+     * @return $this|static the timer
      */
     public function start(string $name): static
     {
