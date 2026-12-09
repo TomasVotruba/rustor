@@ -58,7 +58,7 @@ impl Rule for EregToPreg {
             return false;
         }
         if !calls_ereg_function(root) {
-            return;
+            return false;
         }
         let mut literal_patterns = HashSet::new();
         for (function, _) in PREG_BY_EREG {
