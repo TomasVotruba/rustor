@@ -52,16 +52,16 @@ pub struct Property<'p, 'a> {
 pub type Resolve<'r> = dyn for<'p, 'a> Fn(Property<'p, 'a>) -> Option<String> + 'r;
 
 /// Types every eligible property under root whose JMS type resolve maps to a
-/// native type.
+/// native type, reporting whether it typed any.
 pub fn apply<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
     php_version: Option<Version>,
     class_registry: Option<&Registry>,
     resolve: &Resolve<'_>,
-) {
+) -> bool {
     if php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
-        return;
+        return false;
     }
     let file_wide;
     let class_registry = match class_registry {
@@ -73,6 +73,7 @@ pub fn apply<'a>(
     };
     let imports = docclass::collect(root);
 
+    let mut changed = false;
     inspect_mut(root, &mut |node| {
         if let Node::StmtClass(class) = node {
             let statements = class.stmts.as_deref().unwrap_or_default();
@@ -121,11 +122,13 @@ pub fn apply<'a>(
                 };
                 if let Node::StmtPropertyList(list) = statement {
                     add_nullable_type(arena, list, &type_name);
+                    changed = true;
                 }
             }
         }
         true
     });
+    changed
 }
 
 /// The first argument of the property's JMS Type attribute. A property also

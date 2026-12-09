@@ -56,8 +56,7 @@ impl Rule for AddPrivatePropertyGetRepositoryType {
             self.php_version,
             self.class_registry.as_deref(),
             &|expr| setupvartype::method_name(expr).is_some_and(|name| name == "getrepository"),
-        );
-        true
+        )
     }
 }
 

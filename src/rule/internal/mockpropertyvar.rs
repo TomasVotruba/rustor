@@ -31,21 +31,23 @@ pub struct Options {
 }
 
 /// Documents the eligible properties of every test case under root.
-pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, options: &Options) {
+pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, options: &Options) -> bool {
+    let mut changed = false;
     inspect_mut(root, &mut |node| {
         if !matches!(node, Node::StmtClass(_)) {
             return true;
         }
         if matches!(node, Node::StmtClass(class) if extends_test_case(class)) {
-            refactor_class(arena, node, options);
+            changed |= refactor_class(arena, node, options);
         }
         false
     });
+    changed
 }
 
-fn refactor_class<'a>(arena: &'a Arena, class_node: &mut Node<'a>, options: &Options) {
+fn refactor_class<'a>(arena: &'a Arena, class_node: &mut Node<'a>, options: &Options) -> bool {
     let Node::StmtClass(class) = &*class_node else {
-        return;
+        return false;
     };
     let created_classes = set_up_doubles(class, options.create_method);
     let writes = (!created_classes.is_empty()).then(|| propertywrite::collect(class_node));
@@ -57,8 +59,9 @@ fn refactor_class<'a>(arena: &'a Arena, class_node: &mut Node<'a>, options: &Opt
         .any(|statement| matches!(statement, Node::StmtTraitUse(_)));
 
     let Node::StmtClass(class) = class_node else {
-        return;
+        return false;
     };
+    let mut changed = false;
     for statement in class.stmts.iter_mut().flatten() {
         let Node::StmtPropertyList(list) = statement else {
             continue;
@@ -125,7 +128,7 @@ fn refactor_class<'a>(arena: &'a Arena, class_node: &mut Node<'a>, options: &Opt
 
         let carrier = property_leading_token_mut(list);
         let (Some((var_line, type_text)), Some((doc_index, _))) = (var_tag, doc) else {
-            add_tags(arena, carrier, &[format!("@var {intersection}")]);
+            changed |= add_tags(arena, carrier, &[format!("@var {intersection}")]);
             continue;
         };
         let line = &lines[var_line];
@@ -145,8 +148,10 @@ fn refactor_class<'a>(arena: &'a Arena, class_node: &mut Node<'a>, options: &Opt
         );
         if let Some(carrier) = carrier {
             update(arena, carrier, doc_index, &lines.join("\n"));
+            changed = true;
         }
     }
+    changed
 }
 
 /// Each property a top-level `setUp()` statement assigns a
