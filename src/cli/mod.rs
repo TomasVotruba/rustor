@@ -18,6 +18,7 @@ use crate::composer;
 use crate::coverage::{self, Counts, Position, Tally};
 use crate::importnames::{self, Convention, FileImports, ImportNames};
 use crate::rector::Rector;
+use crate::rectorskip::{self, RuleSkips};
 use crate::registry::ProjectCollector;
 use crate::set;
 
@@ -156,23 +157,36 @@ fn run_sets(
                 (project, convention)
             },
         );
-    let php_version = paths
-        .first()
-        .and_then(|path| importnames::project_root(path))
-        .and_then(|root| composer::min_php_version(&root));
+    let project_root = paths.first().and_then(|path| importnames::project_root(path));
+    let php_version = project_root.as_deref().and_then(composer::min_php_version);
     match php_version {
         Some(version) => eprintln!("php version: {version} - from require.php in composer.json"),
         None => eprintln!("php version: unrestricted - no require.php in composer.json"),
     }
     project.set_php_version(php_version);
     let data = project.finish();
-    let rector = Rector::new(set::rules(set_names, rule_names, &data)?);
+    let rules = set::rules(set_names, rule_names, &data)?;
+    let known_rules: Vec<&'static str> = rules.iter().map(|rule| rule.name()).collect();
+    let skips = project_root
+        .as_deref()
+        .and_then(rectorskip::read)
+        .map(|skips| skips.resolve(&known_rules))
+        .unwrap_or_default();
+    if !skips.is_empty() {
+        eprintln!("{}", skips.describe());
+    }
+    let rector = Rector::new(
+        rules
+            .into_iter()
+            .filter(|rule| !skips.skips_rule(rule.name()))
+            .collect(),
+    );
     let decision = import_decision(import_flag, paths, convention);
 
     // second pass: apply the rules, results stay in path order
     let outcomes: Vec<Outcome> = sources
         .par_iter()
-        .map(|(path, source)| process(&rector, path, source, &decision))
+        .map(|(path, source)| process(&rector, path, source, &decision, &skips))
         .collect();
 
     let mut changed_files = 0;
@@ -405,8 +419,12 @@ fn print_into(node: &Node<'_>, out: &mut Vec<u8>) {
     }
 }
 
-/// Applies the rules to the source of the file at path, then imports the names they added as decided.
-pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNames) -> Outcome {
+/// Applies the rules to the source of the file at path, but those rector.php skips, then imports the names they added
+/// as decided.
+pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNames, skips: &RuleSkips) -> Outcome {
+    if skips.skips_file(path) {
+        return Outcome::Unchanged;
+    }
     let arena = Arena::new();
     let Some(mut root) = parse_source(&arena, source) else {
         return Outcome::Skipped("parse error");
@@ -414,7 +432,9 @@ pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNam
     if print(&root) != source {
         return Outcome::Skipped("printer does not round-trip");
     }
-    let rules = rector.process_tracked(&arena, &mut root, path, source, &print_into);
+    let rules = rector.process_tracked(&arena, &mut root, path, source, &print_into, &|rule_name| {
+        skips.skips_rule_in(rule_name, path)
+    });
     if rules.is_empty() {
         return Outcome::Unchanged;
     }
@@ -451,9 +471,13 @@ mod tests {
     #[test]
     fn changes_file_and_names_rule() {
         let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
-        let Outcome::Changed { output, rules, .. } =
-            process(&rector, Path::new("test.php"), SOURCE.as_bytes(), &never())
-        else {
+        let Outcome::Changed { output, rules, .. } = process(
+            &rector,
+            Path::new("test.php"),
+            SOURCE.as_bytes(),
+            &never(),
+            &RuleSkips::default(),
+        ) else {
             panic!("expected a change");
         };
         assert_eq!(rules, vec!["assert-not-operator"]);
@@ -469,11 +493,23 @@ mod tests {
     fn leaves_unchanged_and_broken_files() {
         let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
         assert_eq!(
-            process(&rector, Path::new("test.php"), b"<?php echo 1;\n", &never()),
+            process(
+                &rector,
+                Path::new("test.php"),
+                b"<?php echo 1;\n",
+                &never(),
+                &RuleSkips::default()
+            ),
             Outcome::Unchanged
         );
         assert_eq!(
-            process(&rector, Path::new("test.php"), b"<?php function (\n", &never()),
+            process(
+                &rector,
+                Path::new("test.php"),
+                b"<?php function (\n",
+                &never(),
+                &RuleSkips::default()
+            ),
             Outcome::Skipped("parse error")
         );
     }
