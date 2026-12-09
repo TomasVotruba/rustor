@@ -51,8 +51,7 @@ impl Rule for AddJmsScalarPropertyType {
             self.php_version,
             self.class_registry.as_deref(),
             &scalar_type,
-        );
-        true
+        )
     }
 }
 

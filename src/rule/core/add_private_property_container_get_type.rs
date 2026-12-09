@@ -59,8 +59,7 @@ impl Rule for AddPrivatePropertyContainerGetType {
             self.php_version,
             self.class_registry.as_deref(),
             &is_container_get,
-        );
-        true
+        )
     }
 }
 

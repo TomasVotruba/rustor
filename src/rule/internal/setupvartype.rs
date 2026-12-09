@@ -25,16 +25,16 @@ use crate::rule::internal::propertywrite;
 use crate::rule::internal::tokens;
 
 /// Types the eligible properties under root whose `setUp()` assignment
-/// is_target accepts.
+/// is_target accepts, reporting whether it typed any.
 pub fn apply<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
     php_version: Option<Version>,
     class_registry: Option<&Registry>,
     is_target: &dyn Fn(&Node<'_>) -> bool,
-) {
+) -> bool {
     if php_version.is_some_and(|version| version.less(&Version::new(7, 4))) {
-        return;
+        return false;
     }
     let file_wide;
     let class_registry = match class_registry {
@@ -46,12 +46,14 @@ pub fn apply<'a>(
     };
     let imports = docclass::collect(root);
 
+    let mut changed = false;
     inspect_mut(root, &mut |node| {
         if matches!(node, Node::StmtClass(_)) {
-            type_class(arena, node, class_registry, &imports, is_target);
+            changed |= type_class(arena, node, class_registry, &imports, is_target);
         }
         true
     });
+    changed
 }
 
 /// A property to type: its statement index, the class and whether the `@var`
@@ -68,25 +70,29 @@ fn type_class<'a>(
     class_registry: &Registry,
     imports: &Imports,
     is_target: &dyn Fn(&Node<'_>) -> bool,
-) {
+) -> bool {
     let typings = typings(class_node, class_registry, imports, is_target);
     let Node::StmtClass(class) = class_node else {
-        return;
+        return false;
     };
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return false;
     };
+    let mut changed = false;
     for typing in typings {
         let Some(statement) = statements.get_mut(typing.index) else {
             continue;
         };
         if let Node::StmtPropertyList(list) = statement {
             add_property_type(arena, list, &format!("\\{}", typing.class_name));
+            changed = true;
         }
         if typing.drop_tag {
             docblock::remove_tags(arena, leading_token_mut(statement), |tag| tag.name == "@var");
+            changed = true;
         }
     }
+    changed
 }
 
 fn typings(

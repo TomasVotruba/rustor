@@ -53,8 +53,7 @@ impl Rule for AddJmsObjectPropertyType {
             self.php_version,
             self.class_registry.as_deref(),
             &object_type,
-        );
-        true
+        )
     }
 }
 

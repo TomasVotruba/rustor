@@ -57,8 +57,7 @@ impl Rule for AddPrivatePropertyDocblockSetupType {
             self.php_version,
             self.class_registry.as_deref(),
             &|_| true,
-        );
-        true
+        )
     }
 }
 

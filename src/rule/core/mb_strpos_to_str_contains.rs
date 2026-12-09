@@ -38,8 +38,7 @@ impl Rule for MbStrposToStrContains {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        apply_with(root, context, self.php_version, &FUNCTIONS);
-        true
+        apply_with(root, context, self.php_version, &FUNCTIONS)
     }
 }
 
