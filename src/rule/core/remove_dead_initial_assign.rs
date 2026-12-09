@@ -1,6 +1,8 @@
 //! Removes an assignment of a side-effect-free literal to a plain `$var` when
 //! a later statement in the same block unconditionally overwrites it before
-//! any read. A superglobal is left alone.
+//! any read. A superglobal or a variable taken by reference is left alone.
+
+use std::collections::HashSet;
 
 use php_parser::ast::{Node, Vec};
 
@@ -25,6 +27,7 @@ impl Rule for RemoveDeadInitialAssign {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
         let arena = context.arena;
+        let referenced = referenced_variables(root);
         inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::Root(node) => &mut node.stmts,
@@ -42,7 +45,9 @@ impl Rule for RemoveDeadInitialAssign {
             let dropped: std::vec::Vec<bool> = (0..statements.len())
                 .map(|index| {
                     literal_store_target(&statements[index]).is_some_and(|name| {
-                        comment_text(&statements[index]).is_empty() && overwritten_before_read(statements, index, name)
+                        !referenced.contains(name)
+                            && comment_text(&statements[index]).is_empty()
+                            && overwritten_before_read(statements, index, name)
                     })
                 })
                 .collect();
@@ -58,6 +63,26 @@ impl Rule for RemoveDeadInitialAssign {
             true
         });
     }
+}
+
+/// The variable names captured by reference in a closure `use` or bound by a
+/// reference assignment; a closure can read such a variable any time later.
+fn referenced_variables<'a>(root: &Node<'a>) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    inspect(root, &mut |node| {
+        match node {
+            Node::ExprClosureUse(closure_use) if closure_use.ampersand_tkn.is_some() => {
+                names.extend(closure_use.var.as_ref().and_then(variable_name));
+            }
+            Node::ExprAssignReference(assign) => {
+                names.extend(assign.var.as_ref().and_then(variable_name));
+                names.extend(assign.expr.as_ref().and_then(variable_name));
+            }
+            _ => {}
+        }
+        true
+    });
+    names
 }
 
 /// Whether the variable stored at index is reassigned by a later plain `=`
@@ -250,6 +275,18 @@ mod tests {
     #[test]
     fn keeps_a_store_captured_by_reference_in_a_later_closure() {
         let source = "<?php\nfunction run()\n{\n    $result = null;\n    $fn = function () use (&$result) {};\n    $result = 1;\n    return $result;\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_store_captured_by_reference_in_an_earlier_closure() {
+        let source = "<?php\nfunction run($field)\n{\n    $shouldTrim = false;\n    $field->trim(static function () use (&$shouldTrim): bool {\n        return $shouldTrim;\n    });\n    $shouldTrim = true;\n    expect($field->getState())->toBe('value');\n    $shouldTrim = false;\n    expect($field->getState())->toBe('value');\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_store_bound_by_reference_assignment() {
+        let source = "<?php\nfunction run($app)\n{\n    $result = null;\n    $app->bind = &$result;\n    $result = 1;\n    $app->boot();\n    $result = 2;\n}";
         check(source, source);
     }
 }
