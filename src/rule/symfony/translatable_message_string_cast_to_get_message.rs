@@ -69,7 +69,7 @@ impl Rule for TranslatableMessageStringCastToGetMessage {
                 return None;
             };
             let expr = cast.expr.take()?;
-            method_call.var = Some(dereferencable(arena, expr));
+            method_call.var = Some(dereferenceable(arena, expr));
             move_leading_trivia(arena, node, &mut call);
             Some(call)
         });
@@ -77,7 +77,7 @@ impl Rule for TranslatableMessageStringCastToGetMessage {
 }
 
 /// Wraps an expression a method cannot be called on directly, such as a `new`, in brackets.
-fn dereferencable<'a>(arena: &'a php_parser::ast::Arena, expr: Node<'a>) -> Node<'a> {
+fn dereferenceable<'a>(arena: &'a php_parser::ast::Arena, expr: Node<'a>) -> Node<'a> {
     match expr {
         Node::ExprVariable(_)
         | Node::ExprPropertyFetch(_)
