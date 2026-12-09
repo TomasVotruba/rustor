@@ -14,9 +14,10 @@ use php_parser::version::Version;
 
 use crate::classsignature::Collector;
 use crate::rector::{FileContext, Rule};
+use crate::rule::internal::funccall::single_name_part;
 use crate::rule::internal::nativefunction;
 use crate::rule::internal::nativetype::{Kind, Resolver};
-use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodeutil::{identifier_name, text};
 use crate::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use crate::rule::internal::objecttype::{self, Scope};
 use crate::rule::internal::precedence;
@@ -66,6 +67,7 @@ impl RemoveRecasting {
             if resolver.kind(operand) != kind
                 && (!knows_native_functions || native_kind(operand) != kind)
                 && member_kind != kind
+                && (kind != Kind::String || !is_throwing_json_encode(operand))
             {
                 return true;
             }
@@ -262,6 +264,50 @@ fn native_kind(operand: &Node<'_>) -> Kind {
         .unwrap_or_default()
 }
 
+/// Whether the node is a `json_encode()` call whose flags bitwise-or in `JSON_THROW_ON_ERROR`, so it never
+/// returns false - like PHPStan's JsonThrowOnErrorDynamicReturnTypeExtension.
+fn is_throwing_json_encode(operand: &Node<'_>) -> bool {
+    let Node::ExprFunctionCall(call) = operand else {
+        return false;
+    };
+    if !single_name_part(call.function.as_ref())
+        .is_some_and(|part| text(part.value).eq_ignore_ascii_case("json_encode"))
+    {
+        return false;
+    }
+    let mut flags = None;
+    for (position, argument) in call.args.iter().flatten().enumerate() {
+        let Node::Argument(argument) = argument else {
+            return false;
+        };
+        if argument.variadic_tkn.is_some() {
+            return false;
+        }
+        let is_flags = match identifier_name(argument.name.as_ref()) {
+            Some(name) => name == "flags",
+            None => position == 1,
+        };
+        if is_flags {
+            flags = argument.expr.as_ref();
+        }
+    }
+    flags.is_some_and(contains_json_throw_on_error)
+}
+
+/// Whether the flags are `JSON_THROW_ON_ERROR`, or a bitwise or of flags including it.
+fn contains_json_throw_on_error(flags: &Node<'_>) -> bool {
+    match flags {
+        Node::ExprConstFetch(fetch) => {
+            single_name_part(fetch.r#const.as_ref()).is_some_and(|part| text(part.value) == "JSON_THROW_ON_ERROR")
+        }
+        Node::ExprBinaryBitwiseOr(or) => {
+            or.left.as_ref().is_some_and(contains_json_throw_on_error)
+                || or.right.as_ref().is_some_and(contains_json_throw_on_error)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +370,22 @@ mod tests {
         check(
             "<?php\nfunction run(string $name)\n{\n    $short = (string) substr($name, 0, 3);\n    return (int) strlen($name);\n}",
             "<?php\nfunction run(string $name)\n{\n    $short = substr($name, 0, 3);\n    return strlen($name);\n}",
+        );
+    }
+
+    #[test]
+    fn removes_a_cast_of_json_encode_with_the_throw_on_error_flag() {
+        check(
+            "<?php\nfunction run($output, $client)\n{\n    $output->writeln((string) json_encode([\n        'client_id' => $client->getPublicId(),\n    ], \\JSON_PRETTY_PRINT | \\JSON_THROW_ON_ERROR));\n    return (string) json_encode($client, flags: JSON_THROW_ON_ERROR);\n}",
+            "<?php\nfunction run($output, $client)\n{\n    $output->writeln(json_encode([\n        'client_id' => $client->getPublicId(),\n    ], \\JSON_PRETTY_PRINT | \\JSON_THROW_ON_ERROR));\n    return json_encode($client, flags: JSON_THROW_ON_ERROR);\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_cast_of_json_encode_that_may_return_false() {
+        check(
+            "<?php\nfunction run($data, int $flags)\n{\n    $a = (string) json_encode($data);\n    $b = (string) json_encode($data, JSON_PRETTY_PRINT);\n    $c = (string) json_encode($data, $flags);\n    $d = (string) json_encode($data, JSON_PRETTY_PRINT & JSON_THROW_ON_ERROR);\n    $e = (string) json_encode($data, 0, JSON_THROW_ON_ERROR);\n}",
+            "<?php\nfunction run($data, int $flags)\n{\n    $a = (string) json_encode($data);\n    $b = (string) json_encode($data, JSON_PRETTY_PRINT);\n    $c = (string) json_encode($data, $flags);\n    $d = (string) json_encode($data, JSON_PRETTY_PRINT & JSON_THROW_ON_ERROR);\n    $e = (string) json_encode($data, 0, JSON_THROW_ON_ERROR);\n}",
         );
     }
 
@@ -411,6 +473,13 @@ mod tests {
     fn keeps_native_function_cast_before_php80() {
         let source = "<?php\nfunction run(string $name)\n{\n    return (string) substr($name, 0, 3);\n}";
         assert_rule(&RemoveRecasting::with_version(Version::new(7, 4)), source, source);
+    }
+
+    #[test]
+    fn removes_a_json_encode_cast_with_the_throw_on_error_flag_before_php80() {
+        let source = "<?php\nfunction run($data)\n{\n    return (string) json_encode($data, JSON_THROW_ON_ERROR);\n}";
+        let expected = "<?php\nfunction run($data)\n{\n    return json_encode($data, JSON_THROW_ON_ERROR);\n}";
+        assert_rule(&RemoveRecasting::with_version(Version::new(7, 3)), source, expected);
     }
 
     const OTHER: &str = "<?php\nnamespace Lib;\n\nclass Result\n{\n    public int $count = 1;\n    public ?int $maybeCount = null;\n\n    public function text(): string\n    {\n        return '';\n    }\n\n    public function maybe(): ?string\n    {\n        return null;\n    }\n}";
