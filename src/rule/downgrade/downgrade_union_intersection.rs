@@ -25,7 +25,7 @@ impl Rule for DowngradeUnionIntersection {
         "downgrade-union-intersection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut with_ancestor = HashSet::new();
         objecttype::walk(root, &mut |node, scope| {
             if matches!(node, Node::StmtClassMethod(_)) && has_ancestor(scope) {
@@ -93,6 +93,7 @@ impl Rule for DowngradeUnionIntersection {
             }
             true
         });
+        true
     }
 }
 

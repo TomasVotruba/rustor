@@ -32,7 +32,7 @@ impl Rule for RemoveArgumentFromDefaultParentCall {
         "remove-argument-from-default-parent-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -60,6 +60,7 @@ impl Rule for RemoveArgumentFromDefaultParentCall {
             }
             true
         });
+        true
     }
 }
 

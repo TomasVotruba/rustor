@@ -15,7 +15,7 @@ impl Rule for LowercaseCast {
         "lowercase-cast"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let cast_tkn = match node {
@@ -37,6 +37,7 @@ impl Rule for LowercaseCast {
             }
             true
         });
+        true
     }
 }
 

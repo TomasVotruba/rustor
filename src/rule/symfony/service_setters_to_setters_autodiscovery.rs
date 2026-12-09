@@ -56,9 +56,9 @@ impl Rule for ServiceSettersToSettersAutodiscovery {
         "service-setters-to-setters-autodiscovery"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(config_path) = context.path.and_then(absolute) else {
-            return;
+            return true;
         };
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         inspect(root, &mut |node| {
@@ -70,7 +70,7 @@ impl Rule for ServiceSettersToSettersAutodiscovery {
             true
         });
         if plans.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -95,6 +95,7 @@ impl Rule for ServiceSettersToSettersAutodiscovery {
             statements.push(load);
             true
         });
+        true
     }
 }
 

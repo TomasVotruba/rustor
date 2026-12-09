@@ -30,14 +30,14 @@ impl Rule for RemoveDeadZeroAndOneOperation {
         "remove-dead-zero-and-one-operation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans = HashMap::new();
         {
             let resolver = Resolver::new(root);
             plan_children(&resolver, root, &mut plans);
         }
         if plans.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |child| {
@@ -50,6 +50,7 @@ impl Rule for RemoveDeadZeroAndOneOperation {
             tighten_brackets(arena, &mut result);
             Some(result)
         });
+        true
     }
 }
 

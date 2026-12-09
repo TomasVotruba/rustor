@@ -69,9 +69,9 @@ impl Rule for AddClosureReturnType {
         "add-closure-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !self.allows(7, 0) {
-            return;
+            return true;
         }
         let object_allowed = self.allows(7, 2);
         let static_allowed = self.allows(8, 0);
@@ -128,6 +128,7 @@ impl Rule for AddClosureReturnType {
             closure.return_type = Some(methodreturn::type_identifier(context.arena, &type_name));
             true
         });
+        true
     }
 }
 

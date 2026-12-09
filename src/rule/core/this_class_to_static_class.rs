@@ -27,12 +27,12 @@ impl Rule for ThisClassToStaticClass {
         "this-class-to-static-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         // a class body names its fetches; traits, enums, interfaces and
@@ -56,6 +56,7 @@ impl Rule for ThisClassToStaticClass {
             fetch.class = Some(classscope::keyword(arena, keyword, trivia));
             true
         });
+        true
     }
 }
 

@@ -21,7 +21,7 @@ impl Rule for DataProviderArrayItemsNewlined {
         "data-provider-array-items-newlined"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -48,6 +48,7 @@ impl Rule for DataProviderArrayItemsNewlined {
             }
             true
         });
+        true
     }
 }
 

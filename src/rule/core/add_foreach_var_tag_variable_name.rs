@@ -36,7 +36,7 @@ impl Rule for AddForeachVarTagVariableName {
         "add-foreach-var-tag-variable-name"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtForeach(foreach) = node else {
@@ -71,6 +71,7 @@ impl Rule for AddForeachVarTagVariableName {
             }
             true
         });
+        true
     }
 }
 

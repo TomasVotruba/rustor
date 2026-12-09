@@ -35,18 +35,19 @@ impl Rule for MinMaxToClamp {
         "min-max-to-clamp"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 6)))
         {
-            return;
+            return true;
         }
         let known = known_variables(root);
         replace(root, &mut |node| {
             as_clamp(context.arena, node, &known);
             None
         });
+        true
     }
 }
 

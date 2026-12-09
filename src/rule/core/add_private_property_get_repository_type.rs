@@ -40,7 +40,7 @@ impl Rule for AddPrivatePropertyGetRepositoryType {
         "add-private-property-get-repository-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         setupvartype::apply(
             context.arena,
             root,
@@ -48,6 +48,7 @@ impl Rule for AddPrivatePropertyGetRepositoryType {
             self.class_registry.as_deref(),
             &|expr| setupvartype::method_name(expr).is_some_and(|name| name == "getrepository"),
         );
+        true
     }
 }
 

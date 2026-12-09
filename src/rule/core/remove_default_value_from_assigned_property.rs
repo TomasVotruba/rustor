@@ -47,7 +47,7 @@ impl Rule for RemoveDefaultValueFromAssignedProperty {
         "remove-default-value-from-assigned-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             if !matches!(node, Node::StmtClass(_)) || is_mapped(node) {
                 return true;
@@ -57,6 +57,7 @@ impl Rule for RemoveDefaultValueFromAssignedProperty {
             }
             true
         });
+        true
     }
 }
 

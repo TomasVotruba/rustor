@@ -27,12 +27,12 @@ impl Rule for SetStateToStatic {
         "set-state-to-static"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
@@ -43,6 +43,7 @@ impl Rule for SetStateToStatic {
             }
             true
         });
+        true
     }
 }
 

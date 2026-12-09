@@ -34,7 +34,7 @@ impl Rule for RemoveCoalesceAssignOnCollection {
         "doctrine-remove-coalesce-assign-on-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut removed = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -59,13 +59,14 @@ impl Rule for RemoveCoalesceAssignOnCollection {
             });
         }
         if removed.is_empty() {
-            return;
+            return true;
         }
         rewrite_statements(root, &mut |statements| {
             remove_statements(context.arena, statements, &mut |statement| {
                 removed.contains(&node_address(statement))
             });
         });
+        true
     }
 }
 

@@ -54,7 +54,7 @@ impl Rule for AssertThatToDirectAssert {
         "assert-that-to-direct-assert"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let test_classes = TestClasses::new(root, None);
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
@@ -70,6 +70,7 @@ impl Rule for AssertThatToDirectAssert {
             }
             true
         });
+        true
     }
 }
 

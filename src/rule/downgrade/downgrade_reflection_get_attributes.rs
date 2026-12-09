@@ -57,7 +57,7 @@ impl Rule for DowngradeReflectionGetAttributes {
     /// Rewrites `$reflector->getAttributes()` into
     /// `method_exists($reflector, 'getAttributes') ? $reflector->getAttributes() : []`, unless a
     /// `method_exists()` ternary already guards it.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -91,7 +91,7 @@ impl Rule for DowngradeReflectionGetAttributes {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -120,6 +120,7 @@ impl Rule for DowngradeReflectionGetAttributes {
             lead_with_space(arena, if_true);
             Some(replacement)
         });
+        true
     }
 }
 

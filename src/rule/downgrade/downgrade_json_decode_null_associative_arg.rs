@@ -28,15 +28,16 @@ impl Rule for DowngradeJsonDecodeNullAssociativeArg {
 
     /// An argument proven bool or not null is left alone, and one that could
     /// do something when evaluated too, as the ternary reads it twice.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let replacements = replacements(root);
         if replacements.is_empty() {
-            return;
+            return true;
         }
         replace_with_parent(root, &mut |node, parent| {
             let code = replacements.get(&node_id(node))?;
             replace_expression(context.arena, code, node, parent)
         });
+        true
     }
 }
 

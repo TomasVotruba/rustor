@@ -21,7 +21,7 @@ impl Rule for TaggedLocatorToAutowireLocator {
         "tagged-locator-to-autowire-locator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::Attribute(attribute) = node else {
@@ -50,6 +50,7 @@ impl Rule for TaggedLocatorToAutowireLocator {
             }
             true
         });
+        true
     }
 }
 

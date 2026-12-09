@@ -32,15 +32,16 @@ impl Rule for SimplifyEmptyArrayCheck {
         "simplify-empty-array-check"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // PHP 5.4 introduced the short `[]` array the rewrite compares against
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return;
+            return true;
         }
         nodewalk::replace(root, &mut |node| simplify(context.arena, node));
+        true
     }
 }
 

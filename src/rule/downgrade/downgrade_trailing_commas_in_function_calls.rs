@@ -16,7 +16,7 @@ impl Rule for DowngradeTrailingCommasInFunctionCalls {
         "downgrade-trailing-commas-in-function-calls"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             match node {
@@ -48,6 +48,7 @@ impl Rule for DowngradeTrailingCommasInFunctionCalls {
             }
             true
         });
+        true
     }
 }
 

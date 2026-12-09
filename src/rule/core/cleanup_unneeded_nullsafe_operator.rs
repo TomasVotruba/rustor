@@ -40,16 +40,16 @@ impl Rule for CleanupUnneededNullsafeOperator {
         "cleanup-unneeded-nullsafe-operator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let eligible = eligible_calls(root);
         if eligible.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -84,6 +84,7 @@ impl Rule for CleanupUnneededNullsafeOperator {
                 .node(arena),
             )
         });
+        true
     }
 }
 

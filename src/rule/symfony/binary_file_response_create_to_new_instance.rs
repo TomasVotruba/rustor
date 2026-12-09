@@ -20,7 +20,7 @@ impl Rule for BinaryFileResponseCreateToNewInstance {
         "binary-file-response-create-to-new-instance"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
@@ -50,6 +50,7 @@ impl Rule for BinaryFileResponseCreateToNewInstance {
             let class = call.class.take()?;
             Some(new_from_static_call(arena, call, class))
         });
+        true
     }
 }
 

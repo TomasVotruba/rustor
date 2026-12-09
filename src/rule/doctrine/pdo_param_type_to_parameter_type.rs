@@ -93,7 +93,7 @@ impl Rule for PdoParamTypeToParameterType {
         "doctrine-pdo-param-type-to-parameter-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut replacements: HashMap<usize, Node<'a>> = HashMap::new();
         {
@@ -139,9 +139,10 @@ impl Rule for PdoParamTypeToParameterType {
             });
         }
         if replacements.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| replacements.remove(&node_address(node)));
+        true
     }
 }
 

@@ -27,9 +27,9 @@ impl Rule for CompleteMissingIfElseBracket {
         "complete-missing-if-else-bracket"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if contains_inline_html(root) {
-            return;
+            return true;
         }
         let mut all_tokens = std::vec::Vec::new();
         for_each_token(root, &mut |token| all_tokens.push(token));
@@ -43,6 +43,7 @@ impl Rule for CompleteMissingIfElseBracket {
                 complete_if(context.arena, if_node, &comments);
             }
         });
+        true
     }
 }
 

@@ -19,7 +19,7 @@ impl Rule for StripTagsCallWithArray {
         "downgrade-strip-tags-call-with-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let Node::ExprFunctionCall(call) = node else {
                 return true;
@@ -45,6 +45,7 @@ impl Rule for StripTagsCallWithArray {
             }
             true
         });
+        true
     }
 }
 

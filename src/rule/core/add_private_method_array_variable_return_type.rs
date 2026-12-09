@@ -32,12 +32,12 @@ impl Rule for AddPrivateMethodArrayVariableReturnType {
         "add-private-method-array-variable-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let mut candidates: HashSet<*const StmtClassMethod<'a>> = HashSet::new();
         type_methods_matching(
@@ -64,6 +64,7 @@ impl Rule for AddPrivateMethodArrayVariableReturnType {
             }
             true
         });
+        true
     }
 }
 

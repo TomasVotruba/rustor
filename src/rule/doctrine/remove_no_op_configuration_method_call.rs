@@ -30,13 +30,14 @@ impl Rule for RemoveNoOpConfigurationMethodCall {
         "doctrine-remove-no-op-configuration-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         remove_configuration_calls(
             context.arena,
             root,
             self.class_registry.as_deref(),
             &["setLazyGhostObjectEnabled", "setRejectIdCollisionInIdentityMap"],
         );
+        true
     }
 }
 

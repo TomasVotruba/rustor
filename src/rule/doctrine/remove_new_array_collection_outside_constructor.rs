@@ -40,7 +40,7 @@ impl Rule for RemoveNewArrayCollectionOutsideConstructor {
         "doctrine-remove-new-array-collection-outside-constructor"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -78,6 +78,7 @@ impl Rule for RemoveNewArrayCollectionOutsideConstructor {
             }
             true
         });
+        true
     }
 }
 

@@ -46,7 +46,7 @@ impl Rule for AddJmsObjectPropertyType {
         "add-jms-object-property-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         jmspropertytype::apply(
             context.arena,
             root,
@@ -54,6 +54,7 @@ impl Rule for AddJmsObjectPropertyType {
             self.class_registry.as_deref(),
             &object_type,
         );
+        true
     }
 }
 

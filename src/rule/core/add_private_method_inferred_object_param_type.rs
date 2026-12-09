@@ -45,7 +45,7 @@ impl Rule for AddPrivateMethodInferredObjectParamType {
         "add-private-method-inferred-object-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let allows_object = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(7, 2)));
@@ -54,6 +54,7 @@ impl Rule for AddPrivateMethodInferredObjectParamType {
                 !is_builtin_type(type_name) || (type_name == "object" && allows_object)
             })
         });
+        true
     }
 }
 

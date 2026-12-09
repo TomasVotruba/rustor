@@ -36,7 +36,7 @@ impl Rule for AssertSameCountOnCollectionToAssertCount {
         "doctrine-assert-same-count-on-collection-to-assert-count"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = Vec::new();
         {
             let collection_types = CollectionTypes::new(root, self.class_registry.as_deref());
@@ -83,7 +83,7 @@ impl Rule for AssertSameCountOnCollectionToAssertCount {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -116,6 +116,7 @@ impl Rule for AssertSameCountOnCollectionToAssertCount {
             rename_call(arena, node, "assertCount");
             true
         });
+        true
     }
 }
 

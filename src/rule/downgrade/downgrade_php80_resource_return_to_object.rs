@@ -36,8 +36,9 @@ impl Rule for DowngradePhp80ResourceReturnToObject {
         "downgrade-php80-resource-return-to-object"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         resource_return_to_object(context.arena, root, RESOURCE_CLASSES);
+        true
     }
 }
 

@@ -37,7 +37,7 @@ impl Rule for RemoveConstructorAutowireService {
         "remove-constructor-autowire-service"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut removed = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -70,7 +70,7 @@ impl Rule for RemoveConstructorAutowireService {
             });
         }
         if removed.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| {
             if !removed.contains(&node_address(node)) {
@@ -81,6 +81,7 @@ impl Rule for RemoveConstructorAutowireService {
             };
             call.var.take()
         });
+        true
     }
 }
 

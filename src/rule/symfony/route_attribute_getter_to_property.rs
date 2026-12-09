@@ -46,13 +46,14 @@ impl Rule for RouteAttributeGetterToProperty {
         "route-attribute-getter-to-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         getters_to_properties(
             context.arena,
             root,
             self.class_registry.as_deref(),
             PROPERTY_BY_GETTER_BY_CLASS,
         );
+        true
     }
 }
 

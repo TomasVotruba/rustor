@@ -25,18 +25,19 @@ impl Rule for AddPrivateMethodObjectReturnType {
         "add-private-method-object-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return true;
         }
         let types = {
             let scopes = typescope::collect(root);
             methodreturn::private_method_types(root, &mut |returns, _| resolve_object_return(returns, &scopes))
         };
         methodreturn::add_types(context.arena, root, &types);
+        true
     }
 }
 

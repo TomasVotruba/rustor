@@ -20,16 +20,17 @@ impl Rule for TicketAnnotationToAttribute {
         "ticket-annotation-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         each_test_case_mut(root, &mut |class| refactor(arena, class));
         each_test_method_mut(root, &mut |method| refactor(arena, method));
+        true
     }
 }
 

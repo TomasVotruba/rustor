@@ -28,13 +28,14 @@ impl Rule for AssertComparisonToSpecificMethod {
         "assert-comparison-to-specific-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_assert_calls(context.arena, root, &mut |call| {
             let is_true = call.is_name(&["assertTrue"]);
             if is_true || call.is_name(&["assertFalse"]) {
                 refactor(context.arena, call.node, is_true);
             }
         });
+        true
     }
 }
 

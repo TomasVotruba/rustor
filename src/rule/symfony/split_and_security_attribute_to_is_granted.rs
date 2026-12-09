@@ -20,7 +20,7 @@ impl Rule for SplitAndSecurityAttributeToIsGranted {
         "split-and-security-attribute-to-is-granted"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_) | Node::StmtClassMethod(_)) {
@@ -28,6 +28,7 @@ impl Rule for SplitAndSecurityAttributeToIsGranted {
             }
             true
         });
+        true
     }
 }
 

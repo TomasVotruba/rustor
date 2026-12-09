@@ -34,14 +34,15 @@ impl Rule for StrposToStrStartsWith {
         "strpos-to-str-starts-with"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         nodewalk::replace(root, &mut |node| as_str_starts_with(context.arena, node));
+        true
     }
 }
 

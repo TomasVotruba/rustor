@@ -17,13 +17,13 @@ impl Rule for SortUseImports {
 
     /// Sorts the `use` blocks in the file root and inside every braced
     /// namespace, the two places imports live.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let Node::Root(file) = root else {
-            return;
+            return true;
         };
         let Some(statements) = file.stmts.as_mut() else {
-            return;
+            return true;
         };
         sort_statements(arena, statements);
         for statement in statements.iter_mut() {
@@ -34,6 +34,7 @@ impl Rule for SortUseImports {
                 sort_statements(arena, statements);
             }
         }
+        true
     }
 }
 

@@ -26,7 +26,7 @@ impl Rule for NarrowIdenticalWithConsecutive {
         "narrow-identical-with-consecutive"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let test_classes = TestClasses::new(root, None);
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
@@ -91,6 +91,7 @@ impl Rule for NarrowIdenticalWithConsecutive {
             rename_call(arena, node, if with_consecutive { "with" } else { "willReturn" });
             true
         });
+        true
     }
 }
 

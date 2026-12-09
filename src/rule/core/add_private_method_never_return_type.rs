@@ -84,12 +84,12 @@ impl Rule for AddPrivateMethodNeverReturnType {
         }
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return true;
         }
         match self.mode {
             Mode::Function => type_functions(context.arena, root),
@@ -109,6 +109,7 @@ impl Rule for AddPrivateMethodNeverReturnType {
                 });
             }
         }
+        true
     }
 }
 

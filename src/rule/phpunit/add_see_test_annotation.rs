@@ -23,10 +23,10 @@ impl Rule for AddSeeTestAnnotation {
         "add-see-test-annotation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let tags = see_tags(root);
         if tags.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
@@ -36,6 +36,7 @@ impl Rule for AddSeeTestAnnotation {
             }
             true
         });
+        true
     }
 }
 

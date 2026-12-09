@@ -14,7 +14,7 @@ impl Rule for DowngradeArrayAny {
         "downgrade-array-any"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         rewrite_array_loops(
             context.arena,
             root,
@@ -26,6 +26,7 @@ impl Rule for DowngradeArrayAny {
                 needs_key: false,
             },
         );
+        true
     }
 }
 

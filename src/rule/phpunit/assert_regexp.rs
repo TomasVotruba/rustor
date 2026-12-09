@@ -36,7 +36,7 @@ impl Rule for AssertRegexp {
         "assert-regexp"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_scoped(root, false, &mut |node, in_test_case| {
             if !matches!(node, Node::StmtClassMethod(_)) {
@@ -60,6 +60,7 @@ impl Rule for AssertRegexp {
             });
             false
         });
+        true
     }
 }
 

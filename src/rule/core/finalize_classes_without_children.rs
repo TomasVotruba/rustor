@@ -43,7 +43,7 @@ impl Rule for FinalizeClassesWithoutChildren {
         "finalize-classes-without-children"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_registry;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -89,6 +89,7 @@ impl Rule for FinalizeClassesWithoutChildren {
             prepend_final(arena, class);
             true
         });
+        true
     }
 }
 

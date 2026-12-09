@@ -30,7 +30,7 @@ impl Rule for RemoveProxyConfigurationMethodCall {
         "doctrine-remove-proxy-configuration-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         remove_configuration_calls(
             context.arena,
             root,
@@ -42,6 +42,7 @@ impl Rule for RemoveProxyConfigurationMethodCall {
                 "enableNativeLazyObjects",
             ],
         );
+        true
     }
 }
 

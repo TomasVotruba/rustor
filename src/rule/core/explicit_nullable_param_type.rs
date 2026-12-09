@@ -33,12 +33,12 @@ impl Rule for ExplicitNullableParamType {
         "explicit-nullable-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return true;
         }
         let allows_dnf_types = self
             .php_version
@@ -53,6 +53,7 @@ impl Rule for ExplicitNullableParamType {
             }
             true
         });
+        true
     }
 }
 

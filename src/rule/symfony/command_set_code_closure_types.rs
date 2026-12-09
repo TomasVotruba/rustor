@@ -66,7 +66,7 @@ impl Rule for CommandSetCodeClosureTypes {
         "command-set-code-closure-types"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut plans: HashMap<usize, Return> = HashMap::new();
         {
@@ -110,7 +110,7 @@ impl Rule for CommandSetCodeClosureTypes {
             });
         }
         if plans.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Some(plan) = plans.remove(&node_address(node)) else {
@@ -133,6 +133,7 @@ impl Rule for CommandSetCodeClosureTypes {
             }
             true
         });
+        true
     }
 }
 

@@ -69,7 +69,7 @@ impl Rule for ConvertStaticToSelf {
         "convert-static-to-self"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -82,6 +82,7 @@ impl Rule for ConvertStaticToSelf {
             }
             true
         });
+        true
     }
 }
 

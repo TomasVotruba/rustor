@@ -18,7 +18,7 @@ impl Rule for AddVarArrayDocFromConstructorParam {
         "add-var-array-doc-from-constructor-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let mut writes = VarWrites::default();
         localcallee::each_class(root, &mut |class_node, class| {
@@ -69,6 +69,7 @@ impl Rule for AddVarArrayDocFromConstructorParam {
             }
         });
         arraydoc::write_var_tags(context.arena, root, &writes);
+        true
     }
 }
 

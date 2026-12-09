@@ -28,7 +28,7 @@ impl Rule for MappingTypeDeprecatedName {
         "doctrine-mapping-type-deprecated-name"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // type literals to rewrite, by string address, with the new type
         let mut renamed: HashMap<usize, &'static str> = HashMap::new();
         inspect(root, &mut |node| {
@@ -47,7 +47,7 @@ impl Rule for MappingTypeDeprecatedName {
             false
         });
         if renamed.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -62,6 +62,7 @@ impl Rule for MappingTypeDeprecatedName {
             }
             true
         });
+        true
     }
 }
 

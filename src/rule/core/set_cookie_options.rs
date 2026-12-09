@@ -44,12 +44,12 @@ impl Rule for SetCookieOptions {
         "set-cookie-options"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return;
+            return true;
         }
         let mut foldable = HashSet::new();
         {
@@ -65,7 +65,7 @@ impl Rule for SetCookieOptions {
             });
         }
         if foldable.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -76,6 +76,7 @@ impl Rule for SetCookieOptions {
             }
             true
         });
+        true
     }
 }
 

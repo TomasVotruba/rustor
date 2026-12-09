@@ -16,7 +16,7 @@ impl Rule for MockObjectVarToStub {
         "mock-object-var-to-stub"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         each_test_case_mut(root, &mut |class_node| {
             let Node::StmtClass(class) = class_node else {
                 return;
@@ -43,6 +43,7 @@ impl Rule for MockObjectVarToStub {
                 }
             }
         });
+        true
     }
 }
 

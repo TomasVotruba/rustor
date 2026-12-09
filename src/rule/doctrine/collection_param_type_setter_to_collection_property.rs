@@ -39,7 +39,7 @@ impl Rule for CollectionParamTypeSetterToCollectionProperty {
         "doctrine-collection-param-type-setter-to-collection-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods = Vec::new();
         {
             let detector = CollectionTypes::new(root, self.class_registry.as_deref());
@@ -96,7 +96,7 @@ impl Rule for CollectionParamTypeSetterToCollectionProperty {
             });
         }
         if methods.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -133,6 +133,7 @@ impl Rule for CollectionParamTypeSetterToCollectionProperty {
             parameter.r#type = Some(fully_qualified_name(arena, COLLECTION_CLASS, leading));
             true
         });
+        true
     }
 }
 

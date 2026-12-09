@@ -17,7 +17,7 @@ impl Rule for AssertFalseStrposToContains {
         "assert-false-strpos-to-contains"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_assert_calls(context.arena, root, &mut |call| {
             let method = if call.is_name(&["assertNotFalse"]) {
                 "assertStringContainsString"
@@ -54,6 +54,7 @@ impl Rule for AssertFalseStrposToContains {
                 call.rename(&format!("{method}{suffix}"));
             }
         });
+        true
     }
 }
 

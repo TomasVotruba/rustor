@@ -50,7 +50,7 @@ impl Rule for ThrowWithPreviousException {
         "throw-with-previous-exception"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtCatch(catch) = node else {
@@ -85,6 +85,7 @@ impl Rule for ThrowWithPreviousException {
             }
             true
         });
+        true
     }
 }
 

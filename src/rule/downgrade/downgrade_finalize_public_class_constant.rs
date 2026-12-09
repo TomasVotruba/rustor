@@ -17,7 +17,7 @@ impl Rule for DowngradeFinalizePublicClassConstant {
         "downgrade-finalize-public-class-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassConstList(constant_list) = node {
@@ -25,6 +25,7 @@ impl Rule for DowngradeFinalizePublicClassConstant {
             }
             true
         });
+        true
     }
 }
 

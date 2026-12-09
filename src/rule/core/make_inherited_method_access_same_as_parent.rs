@@ -60,7 +60,7 @@ impl Rule for MakeInheritedMethodAccessSameAsParent {
         "make-inherited-method-access-same-as-parent"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local_registry;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -117,7 +117,7 @@ impl Rule for MakeInheritedMethodAccessSameAsParent {
         }
         drop(classes);
         if changes.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -136,6 +136,7 @@ impl Rule for MakeInheritedMethodAccessSameAsParent {
             }
             true
         });
+        true
     }
 }
 

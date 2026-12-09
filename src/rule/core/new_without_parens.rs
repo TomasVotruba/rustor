@@ -15,7 +15,7 @@ impl Rule for NewWithoutParens {
         "new-without-parens"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprNew(new) = node else {
@@ -32,6 +32,7 @@ impl Rule for NewWithoutParens {
             new.close_parenthesis_tkn = Some(tokens::char_token(arena, b')'));
             true
         });
+        true
     }
 }
 

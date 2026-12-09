@@ -20,9 +20,10 @@ impl Rule for LogicalToBoolean {
         "logical-to-boolean"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| replace_logical(arena, node));
+        true
     }
 }
 

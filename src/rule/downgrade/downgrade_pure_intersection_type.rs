@@ -14,7 +14,7 @@ impl Rule for DowngradePureIntersectionType {
         "downgrade-pure-intersection-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         each_function_like(root, &mut |function_like| {
             for index in 0..function_like.params().len() {
@@ -39,6 +39,7 @@ impl Rule for DowngradePureIntersectionType {
                 function_like.move_return_type_to_doc(arena, &doc_type);
             }
         });
+        true
     }
 }
 

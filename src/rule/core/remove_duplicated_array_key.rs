@@ -33,7 +33,7 @@ impl Rule for RemoveDuplicatedArrayKey {
         "remove-duplicated-array-key"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // every array written to rather than read: the left side of an
         // assignment and the value of a foreach, where each item assigns
         let mut destructuring = HashSet::new();
@@ -56,6 +56,7 @@ impl Rule for RemoveDuplicatedArrayKey {
             }
             true
         });
+        true
     }
 }
 

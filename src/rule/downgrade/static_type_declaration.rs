@@ -40,7 +40,7 @@ impl Rule for StaticTypeDeclaration {
         "downgrade-static-type-declaration"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let (statements, class_name) = match node {
@@ -69,6 +69,7 @@ impl Rule for StaticTypeDeclaration {
             }
             true
         });
+        true
     }
 }
 

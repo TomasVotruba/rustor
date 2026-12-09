@@ -49,7 +49,7 @@ impl Rule for EntityManagerCreateToConstructor {
         "doctrine-entity-manager-create-to-constructor"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut replacements: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -96,7 +96,7 @@ impl Rule for EntityManagerCreateToConstructor {
             });
         }
         if replacements.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -107,6 +107,7 @@ impl Rule for EntityManagerCreateToConstructor {
             let replacement = snippet::parse_expression(arena, code)?;
             Some(snippet::replacement(arena, replacement, node))
         });
+        true
     }
 }
 

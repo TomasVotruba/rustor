@@ -19,7 +19,7 @@ impl Rule for SimplifyForeachInstanceOf {
         "simplify-foreach-instance-of"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut asserts = HashSet::new();
         inspect_assert_calls(arena, root, &mut |call| {
@@ -28,7 +28,7 @@ impl Rule for SimplifyForeachInstanceOf {
             }
         });
         if asserts.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| {
             let Node::StmtForeach(foreach) = node else {
@@ -44,6 +44,7 @@ impl Rule for SimplifyForeachInstanceOf {
             };
             simplify(arena, foreach, &asserts)
         });
+        true
     }
 }
 

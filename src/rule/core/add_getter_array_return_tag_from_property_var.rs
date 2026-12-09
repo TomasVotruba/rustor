@@ -41,7 +41,7 @@ impl Rule for AddGetterArrayReturnTagFromPropertyVar {
         "add-getter-array-return-tag-from-property-var"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut return_types: HashMap<usize, String> = HashMap::new();
         inspect(root, &mut |node| {
             if let Node::StmtClass(class) = node
@@ -58,7 +58,7 @@ impl Rule for AddGetterArrayReturnTagFromPropertyVar {
             true
         });
         if return_types.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
@@ -74,6 +74,7 @@ impl Rule for AddGetterArrayReturnTagFromPropertyVar {
             }
             true
         });
+        true
     }
 }
 

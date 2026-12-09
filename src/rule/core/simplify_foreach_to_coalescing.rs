@@ -46,7 +46,7 @@ impl Rule for SimplifyForeachToCoalescing {
         "simplify-foreach-to-coalescing"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let native_arrays = collect_native_arrays(root);
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
@@ -80,6 +80,7 @@ impl Rule for SimplifyForeachToCoalescing {
                 index += 1;
             }
         });
+        true
     }
 }
 

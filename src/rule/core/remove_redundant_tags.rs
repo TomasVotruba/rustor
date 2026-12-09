@@ -75,7 +75,7 @@ impl Rule for RemoveRedundantTags {
         }
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let final_class_methods = final_class_methods(root);
         let method_classes = method_classes(root);
         let local_registry;
@@ -134,6 +134,7 @@ impl Rule for RemoveRedundantTags {
             }
             true
         });
+        true
     }
 }
 

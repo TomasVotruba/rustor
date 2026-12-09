@@ -32,14 +32,15 @@ impl Rule for SubstrToStrEndsWith {
         "substr-to-str-ends-with"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         nodewalk::replace(root, &mut |node| as_str_ends_with(context.arena, node));
+        true
     }
 }
 

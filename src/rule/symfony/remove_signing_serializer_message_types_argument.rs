@@ -26,7 +26,7 @@ impl Rule for RemoveSigningSerializerMessageTypesArgument {
         "remove-signing-serializer-message-types-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut found = HashSet::new();
         {
@@ -52,7 +52,7 @@ impl Rule for RemoveSigningSerializerMessageTypesArgument {
             });
         }
         if found.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if found.contains(&node_address(node))
@@ -68,6 +68,7 @@ impl Rule for RemoveSigningSerializerMessageTypesArgument {
             }
             true
         });
+        true
     }
 }
 

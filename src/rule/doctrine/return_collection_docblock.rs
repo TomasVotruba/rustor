@@ -28,7 +28,7 @@ impl Rule for ReturnCollectionDocblock {
         "doctrine-return-collection-docblock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut documented: HashMap<usize, String> = HashMap::new();
         {
@@ -44,7 +44,7 @@ impl Rule for ReturnCollectionDocblock {
             });
         }
         if documented.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -55,6 +55,7 @@ impl Rule for ReturnCollectionDocblock {
             }
             true
         });
+        true
     }
 }
 

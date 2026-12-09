@@ -21,10 +21,10 @@ impl Rule for UseIdenticalOverEqualWithSameType {
         "use-identical-over-equal-with-same-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let same_typed = same_typed_comparisons(root);
         if same_typed.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         let operator = |original: Option<&Token<'a>>, id: TokenId, value: &str| {
@@ -60,6 +60,7 @@ impl Rule for UseIdenticalOverEqualWithSameType {
                 _ => None,
             }
         });
+        true
     }
 }
 

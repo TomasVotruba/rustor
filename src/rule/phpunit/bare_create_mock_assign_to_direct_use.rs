@@ -41,7 +41,7 @@ impl Rule for BareCreateMockAssignToDirectUse {
         "bare-create-mock-assign-to-direct-use"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let abstract_classes = abstract_class_names(root);
         inspect_mut(root, &mut |node| {
@@ -83,6 +83,7 @@ impl Rule for BareCreateMockAssignToDirectUse {
             }
             true
         });
+        true
     }
 }
 

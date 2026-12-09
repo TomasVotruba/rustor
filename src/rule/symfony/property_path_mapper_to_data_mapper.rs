@@ -16,7 +16,7 @@ impl Rule for PropertyPathMapperToDataMapper {
         "property-path-mapper-to-data-mapper"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             let Node::ExprNew(new_mapper) = node else {
@@ -35,6 +35,7 @@ impl Rule for PropertyPathMapperToDataMapper {
                 Err(original) => Some(original),
             }
         });
+        true
     }
 }
 

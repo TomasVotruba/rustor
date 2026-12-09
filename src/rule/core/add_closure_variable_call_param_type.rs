@@ -31,13 +31,13 @@ impl Rule for AddClosureVariableCallParamType {
         "add-closure-variable-call-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // a typed closure parameter proves the class of an argument in a closure
         // nested in it, so repeat until nothing changes, as typing in walk order does
         loop {
             let decisions = decide(root);
             if decisions.is_empty() {
-                return;
+                return true;
             }
             apply_types(context.arena, root, &decisions);
         }

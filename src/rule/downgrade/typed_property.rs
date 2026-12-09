@@ -23,7 +23,7 @@ impl Rule for TypedProperty {
         "downgrade-typed-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         each_class_property(root, &mut |property, self_class| {
             let Some(type_node) = &property.r#type else {
@@ -57,6 +57,7 @@ impl Rule for TypedProperty {
             }
             property.r#type = None;
         });
+        true
     }
 }
 

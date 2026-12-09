@@ -17,7 +17,7 @@ impl Rule for UseSpecificWithMethod {
         "use-specific-with-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_test_classes(root, &mut |node| {
             if call_arguments(node, &["with"]).is_none() {
@@ -52,6 +52,7 @@ impl Rule for UseSpecificWithMethod {
             }
             true
         });
+        true
     }
 }
 

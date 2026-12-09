@@ -45,7 +45,7 @@ impl Rule for RedispatchMessageToTransportNamesStamp {
         "redispatch-message-to-transport-names-stamp"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut calls = HashSet::new();
         {
@@ -73,7 +73,7 @@ impl Rule for RedispatchMessageToTransportNamesStamp {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
@@ -127,6 +127,7 @@ impl Rule for RedispatchMessageToTransportNamesStamp {
             append_to_list(arena, &mut call.args, &mut call.separator_tkns, stamps_argument);
             true
         });
+        true
     }
 }
 

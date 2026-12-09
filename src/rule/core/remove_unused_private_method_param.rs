@@ -28,7 +28,7 @@ impl Rule for RemoveUnusedPrivateMethodParam {
         "remove-unused-private-method-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = &*node else {
@@ -45,6 +45,7 @@ impl Rule for RemoveUnusedPrivateMethodParam {
             remove_private_method_params(arena, node, paramremove::unused_params);
             true
         });
+        true
     }
 }
 

@@ -48,7 +48,7 @@ impl Rule for AddPrivateMethodExactClassParamType {
         "add-private-method-exact-class-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let union_allowed = self
             .php_version
@@ -61,6 +61,7 @@ impl Rule for AddPrivateMethodExactClassParamType {
                     .map(|type_name| imports.qualify_type(&type_name))
             })
         });
+        true
     }
 }
 

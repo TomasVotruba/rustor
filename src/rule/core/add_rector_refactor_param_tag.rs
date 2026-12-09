@@ -43,7 +43,7 @@ impl Rule for AddRectorRefactorParamTag {
         "add-rector-refactor-param-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut tags: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -80,7 +80,7 @@ impl Rule for AddRectorRefactorParamTag {
             });
         }
         if tags.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
@@ -90,6 +90,7 @@ impl Rule for AddRectorRefactorParamTag {
             }
             true
         });
+        true
     }
 }
 

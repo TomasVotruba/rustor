@@ -76,7 +76,7 @@ impl Rule for AssertTrueFalseToSpecificMethod {
         "assert-true-false-to-specific-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::new(root, None);
         let object_variables = collect_object_variables(root);
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
@@ -91,6 +91,7 @@ impl Rule for AssertTrueFalseToSpecificMethod {
             refactor(context.arena, node, positive, &object_variables);
             true
         });
+        true
     }
 }
 

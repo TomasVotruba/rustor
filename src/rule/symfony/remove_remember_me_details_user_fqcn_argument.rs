@@ -44,7 +44,7 @@ impl Rule for RemoveRememberMeDetailsUserFqcnArgument {
         "remove-remember-me-details-user-fqcn-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut drops: HashMap<usize, Vec<usize>> = HashMap::new();
         {
@@ -87,7 +87,7 @@ impl Rule for RemoveRememberMeDetailsUserFqcnArgument {
             });
         }
         if drops.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Some(drop) = drops.get(&node_address(node))
@@ -103,6 +103,7 @@ impl Rule for RemoveRememberMeDetailsUserFqcnArgument {
             }
             true
         });
+        true
     }
 }
 

@@ -35,7 +35,7 @@ impl Rule for DowngradeIteratorCountToArray {
         "downgrade-iterator-count-to-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut wrapped = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -69,7 +69,7 @@ impl Rule for DowngradeIteratorCountToArray {
             });
         }
         if wrapped.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -106,6 +106,7 @@ impl Rule for DowngradeIteratorCountToArray {
             }
             false
         });
+        true
     }
 }
 

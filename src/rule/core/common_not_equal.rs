@@ -15,7 +15,7 @@ impl Rule for CommonNotEqual {
         "common-not-equal"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         walk_mut(root, &mut |node| {
             if let Node::ExprBinaryNotEqual(not_equal) = node
                 && let Some(operator) = not_equal.op_tkn.as_mut()
@@ -24,6 +24,7 @@ impl Rule for CommonNotEqual {
                 *operator = tokens::with_value(context.arena, operator, "!=");
             }
         });
+        true
     }
 }
 

@@ -31,10 +31,10 @@ impl Rule for SingleMockPropertyType {
         "single-mock-property-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let narrowed = narrowed_properties(root);
         if narrowed.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -61,6 +61,7 @@ impl Rule for SingleMockPropertyType {
             }
             true
         });
+        true
     }
 }
 

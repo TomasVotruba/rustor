@@ -41,12 +41,12 @@ impl Rule for ArrayKeyFirstLast {
         "array-key-first-last"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return;
+            return true;
         }
 
         let mut runs_by_variable: HashMap<String, Vec<Run>> = HashMap::new();
@@ -61,7 +61,7 @@ impl Rule for ArrayKeyFirstLast {
             }
         });
         if runs_by_variable.is_empty() {
-            return;
+            return true;
         }
 
         let readers = pointer_reads(root);
@@ -80,7 +80,7 @@ impl Rule for ArrayKeyFirstLast {
             }
         }
         if removed.is_empty() {
-            return;
+            return true;
         }
 
         inspect_mut(root, &mut |node| {
@@ -96,6 +96,7 @@ impl Rule for ArrayKeyFirstLast {
                 removed.contains(&address(statement))
             });
         });
+        true
     }
 }
 

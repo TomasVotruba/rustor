@@ -37,7 +37,7 @@ impl Rule for DowngradeEnumToConstantListClass {
         "downgrade-enum-to-constant-list-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node {
@@ -51,6 +51,7 @@ impl Rule for DowngradeEnumToConstantListClass {
             };
             class_from_enum(arena, declaration)
         });
+        true
     }
 }
 

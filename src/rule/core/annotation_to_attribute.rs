@@ -125,13 +125,13 @@ impl Rule for AnnotationToAttribute {
         "annotation-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.conversions.is_empty()
             || self
                 .php_version
                 .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         let imports = docclass::collect(root);
@@ -162,7 +162,7 @@ impl Rule for AnnotationToAttribute {
             true
         });
         if conversions.is_empty() {
-            return;
+            return true;
         }
 
         let uses: HashMap<usize, String> = renames
@@ -215,6 +215,7 @@ impl Rule for AnnotationToAttribute {
             }
             true
         });
+        true
     }
 }
 

@@ -16,7 +16,7 @@ impl Rule for RemoveDeadContinue {
         "remove-dead-continue"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let body = match node {
                 Node::StmtWhile(node) => &mut node.stmt,
@@ -28,6 +28,7 @@ impl Rule for RemoveDeadContinue {
             trim_body(body.as_mut());
             true
         });
+        true
     }
 }
 

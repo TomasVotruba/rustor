@@ -57,7 +57,7 @@ impl Rule for NarrowArrayCollectionToCollection {
         "doctrine-narrow-array-collection-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
         let mut methods = MethodChanges::new();
@@ -139,6 +139,7 @@ impl Rule for NarrowArrayCollectionToCollection {
             }
             true
         });
+        true
     }
 }
 

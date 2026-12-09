@@ -35,7 +35,7 @@ impl Rule for SpecificAssertInternalType {
         "specific-assert-internal-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_assert_calls(arena, root, &mut |call| {
             let negated = call.is_name(&["assertNotInternalType"]);
@@ -68,6 +68,7 @@ impl Rule for SpecificAssertInternalType {
                 );
             }
         });
+        true
     }
 }
 

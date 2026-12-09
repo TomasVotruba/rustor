@@ -34,13 +34,14 @@ impl Rule for PreparedValueToEarlyReturn {
         "prepared-value-to-early-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         returnscope::rewrite(
             root,
             &mut |statements, unsafe_names| rewrite(arena, statements, unsafe_names),
             &blocks_dropped_default,
         );
+        true
     }
 }
 

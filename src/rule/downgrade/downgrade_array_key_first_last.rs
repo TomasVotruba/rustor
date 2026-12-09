@@ -48,7 +48,7 @@ impl Rule for DowngradeArrayKeyFirstLast {
     /// Moving the pointer is unsafe when the code reads it, so an array the
     /// same function passes to a pointer function is left alone, as is a call
     /// in a loop condition, evaluated more than once.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut scopes = Scopes::default();
         scopes.scopes.push(Scope::default());
@@ -62,6 +62,7 @@ impl Rule for DowngradeArrayKeyFirstLast {
                 }
             }
         });
+        true
     }
 }
 

@@ -90,16 +90,16 @@ impl Rule for ExplicitAttributeNamedArgs {
         "explicit-attribute-named-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let plans = self.plan(root);
         if plans.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Some(names) = plans.get(&address(node)) else {
@@ -112,6 +112,7 @@ impl Rule for ExplicitAttributeNamedArgs {
             }
             true
         });
+        true
     }
 }
 

@@ -15,7 +15,7 @@ impl Rule for PestTapToDefer {
         "pest-tap-to-defer"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let matched = method_call_named(node, &["tap"])
                 .is_some_and(|call| call.var.as_ref().is_some_and(is_rooted_in_test_call));
@@ -24,6 +24,7 @@ impl Rule for PestTapToDefer {
             }
             true
         });
+        true
     }
 }
 

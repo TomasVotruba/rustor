@@ -38,7 +38,7 @@ impl Rule for GetExtendedTypesReturnArray {
         "symfony-get-extended-types-return-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut classes = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -55,7 +55,7 @@ impl Rule for GetExtendedTypesReturnArray {
             });
         }
         if classes.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -67,6 +67,7 @@ impl Rule for GetExtendedTypesReturnArray {
             }
             true
         });
+        true
     }
 }
 

@@ -67,7 +67,7 @@ impl Rule for DowngradeArraySpread {
     /// spread value of unknown type that could do something when evaluated is
     /// left alone, as the ternary reads it twice, and so is a spread in a
     /// constant expression it cannot write out.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let constant_expressions = constant_expression_nodes(root);
         let mut classes = Vec::new();
@@ -141,6 +141,7 @@ impl Rule for DowngradeArraySpread {
             };
             replace_expression(arena, &code, node, parent)
         });
+        true
     }
 }
 

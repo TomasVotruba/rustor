@@ -45,12 +45,12 @@ impl Rule for AddPrivateMethodIntFloatParamType {
         "add-private-method-int-float-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let allows_nullable = self
             .php_version
@@ -58,6 +58,7 @@ impl Rule for AddPrivateMethodIntFloatParamType {
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|_| {
             Box::new(move |calls, index| infer_numeric_type(calls, index, allows_nullable))
         });
+        true
     }
 }
 

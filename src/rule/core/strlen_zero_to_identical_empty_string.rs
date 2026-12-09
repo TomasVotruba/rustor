@@ -28,7 +28,7 @@ impl Rule for StrlenZeroToIdenticalEmptyString {
         "strlen-zero-to-identical-empty-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // strlen() call address -> whether its value is a string already
         let mut strings: HashMap<usize, bool> = HashMap::new();
         {
@@ -44,7 +44,7 @@ impl Rule for StrlenZeroToIdenticalEmptyString {
             });
         }
         if strings.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -73,6 +73,7 @@ impl Rule for StrlenZeroToIdenticalEmptyString {
                 })
             },
         );
+        true
     }
 }
 

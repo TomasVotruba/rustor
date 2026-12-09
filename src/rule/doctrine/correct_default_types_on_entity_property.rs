@@ -25,7 +25,7 @@ impl Rule for CorrectDefaultTypesOnEntityProperty {
         "doctrine-correct-default-types-on-entity-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
         inspect_mut(root, &mut |node| {
@@ -72,6 +72,7 @@ impl Rule for CorrectDefaultTypesOnEntityProperty {
             }
             false
         });
+        true
     }
 }
 

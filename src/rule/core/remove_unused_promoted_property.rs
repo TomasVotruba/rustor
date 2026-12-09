@@ -33,7 +33,7 @@ impl Rule for RemoveUnusedPromotedProperty {
         "remove-unused-promoted-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
@@ -43,6 +43,7 @@ impl Rule for RemoveUnusedPromotedProperty {
             }
             true
         });
+        true
     }
 }
 

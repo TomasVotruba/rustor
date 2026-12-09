@@ -25,7 +25,7 @@ impl Rule for RemoveCollectionPerClassInheritanceType {
         "doctrine-remove-collection-per-class-inheritance-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -58,6 +58,7 @@ impl Rule for RemoveCollectionPerClassInheritanceType {
             }
             true
         });
+        true
     }
 }
 

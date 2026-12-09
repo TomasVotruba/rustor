@@ -16,7 +16,7 @@ impl Rule for DowngradeNewMethodCallWithoutParentheses {
         "downgrade-new-method-call-without-parentheses"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             if let Some(slot) = dereferenced_field(node)
                 && matches!(slot, Some(Node::ExprNew(_)))
@@ -26,6 +26,7 @@ impl Rule for DowngradeNewMethodCallWithoutParentheses {
             }
             true
         });
+        true
     }
 }
 

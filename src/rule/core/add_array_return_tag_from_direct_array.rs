@@ -58,7 +58,7 @@ impl Rule for AddArrayReturnTagFromDirectArray {
         "add-array-return-tag-from-direct-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let tags = {
             let root: &Node<'a> = root;
             let file_wide;
@@ -76,7 +76,7 @@ impl Rule for AddArrayReturnTagFromDirectArray {
             collect_tags(root, &guard)
         };
         if tags.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let (key, carrier) = match node {
@@ -95,6 +95,7 @@ impl Rule for AddArrayReturnTagFromDirectArray {
             }
             true
         });
+        true
     }
 }
 

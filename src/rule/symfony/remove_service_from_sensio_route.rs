@@ -17,7 +17,7 @@ impl Rule for RemoveServiceFromSensioRoute {
         "remove-service-from-sensio-route"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
         inspect_mut(root, &mut |node| {
@@ -26,6 +26,7 @@ impl Rule for RemoveServiceFromSensioRoute {
             }
             true
         });
+        true
     }
 }
 

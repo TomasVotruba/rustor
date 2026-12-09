@@ -40,7 +40,7 @@ impl Rule for AssertContainsOnlyMethodCall {
         "assert-contains-only-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         classscope::walk_mut(root, &|class| extends_test_case(class), &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             if matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_))
@@ -50,6 +50,7 @@ impl Rule for AssertContainsOnlyMethodCall {
             }
             true
         });
+        true
     }
 }
 

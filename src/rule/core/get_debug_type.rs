@@ -27,12 +27,12 @@ impl Rule for GetDebugType {
         "get-debug-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
@@ -48,6 +48,7 @@ impl Rule for GetDebugType {
             }
             Some(condition)
         });
+        true
     }
 }
 

@@ -36,12 +36,12 @@ impl Rule for IssetVariableTernaryToNullCoalesce {
         "isset-variable-ternary-to-null-coalesce"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         let statement_indents = ternary_statement_indents(root);
@@ -51,6 +51,7 @@ impl Rule for IssetVariableTernaryToNullCoalesce {
             }
             null_check_coalesce(arena, node, &statement_indents)
         });
+        true
     }
 }
 

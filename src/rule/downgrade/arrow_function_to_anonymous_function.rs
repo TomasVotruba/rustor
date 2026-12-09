@@ -39,10 +39,10 @@ impl Rule for ArrowFunctionToAnonymousFunction {
     /// function that reaches variables dynamically, holds an anonymous class
     /// or a multiline string, is left alone, and so is every arrow function
     /// around it.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let layouts = layouts(root);
         if layouts.is_empty() {
-            return;
+            return true;
         }
         loop {
             let mut changed = false;
@@ -60,7 +60,7 @@ impl Rule for ArrowFunctionToAnonymousFunction {
                 Some(replacement)
             });
             if !changed {
-                return;
+                return true;
             }
         }
     }

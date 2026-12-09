@@ -16,7 +16,7 @@ impl Rule for SplitGroupedClassConstants {
         "split-grouped-class-constants"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::rewrite_statements(root, &mut |statements| {
             let splittable = |statement: &Node<'_>| matches!(statement, Node::StmtClassConstList(constant_list) if is_splittable(constant_list));
@@ -34,6 +34,7 @@ impl Rule for SplitGroupedClassConstants {
                 }
             }
         });
+        true
     }
 }
 

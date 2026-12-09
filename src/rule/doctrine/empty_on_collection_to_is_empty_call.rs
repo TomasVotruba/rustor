@@ -40,7 +40,7 @@ impl Rule for EmptyOnCollectionToIsEmptyCall {
         "doctrine-empty-on-collection-to-is-empty-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut matched = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -61,7 +61,7 @@ impl Rule for EmptyOnCollectionToIsEmptyCall {
             });
         }
         if matched.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -85,6 +85,7 @@ impl Rule for EmptyOnCollectionToIsEmptyCall {
                 .node(arena),
             )
         });
+        true
     }
 }
 

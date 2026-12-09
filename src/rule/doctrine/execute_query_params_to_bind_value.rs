@@ -49,7 +49,7 @@ impl Rule for ExecuteQueryParamsToBindValue {
         "doctrine-execute-query-params-to-bind-value"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut candidates = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -85,7 +85,7 @@ impl Rule for ExecuteQueryParamsToBindValue {
             });
         }
         if candidates.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
@@ -112,6 +112,7 @@ impl Rule for ExecuteQueryParamsToBindValue {
                 statements.push(statement);
             }
         });
+        true
     }
 }
 

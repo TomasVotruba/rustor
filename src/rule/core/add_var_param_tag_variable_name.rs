@@ -18,7 +18,7 @@ impl Rule for AddVarParamTagVariableName {
         "add-var-param-tag-variable-name"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
@@ -60,6 +60,7 @@ impl Rule for AddVarParamTagVariableName {
             }
             true
         });
+        true
     }
 }
 

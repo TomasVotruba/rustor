@@ -100,10 +100,10 @@ impl Rule for WithConsecutive {
         "with-consecutive"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return true;
         }
         let scalars = scalar_variables(root);
         let arena = context.arena;
@@ -124,6 +124,7 @@ impl Rule for WithConsecutive {
             }
             true
         });
+        true
     }
 }
 

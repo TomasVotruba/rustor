@@ -17,7 +17,7 @@ impl Rule for DowngradeClamp {
         "downgrade-clamp"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             let positions = positions(node)?;
@@ -35,6 +35,7 @@ impl Rule for DowngradeClamp {
             funccall::adopt_leading_trivia(arena, &mut replacement, node);
             Some(replacement)
         });
+        true
     }
 }
 

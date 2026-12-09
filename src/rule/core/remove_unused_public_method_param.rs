@@ -135,7 +135,7 @@ impl Rule for RemoveUnusedPublicMethodParam {
         "remove-unused-public-method-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_wide;
         let collector = match self.collector.as_deref() {
             Some(collector) => collector,
@@ -188,6 +188,7 @@ impl Rule for RemoveUnusedPublicMethodParam {
             }
             true
         });
+        true
     }
 }
 

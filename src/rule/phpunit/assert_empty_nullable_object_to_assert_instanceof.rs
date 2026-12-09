@@ -24,10 +24,10 @@ impl Rule for AssertEmptyNullableObjectToAssertInstanceof {
         "assert-empty-nullable-object-to-assert-instanceof"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let classes = nullable_classes(root);
         if classes.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_assert_calls(arena, root, &mut |call| {
@@ -41,6 +41,7 @@ impl Rule for AssertEmptyNullableObjectToAssertInstanceof {
                 call.rename("assertInstanceOf");
             }
         });
+        true
     }
 }
 

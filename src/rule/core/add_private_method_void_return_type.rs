@@ -24,14 +24,15 @@ impl Rule for AddPrivateMethodVoidReturnType {
         "add-private-method-void-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return true;
         }
         type_methods(context.arena, root, &|method| is_private(method));
+        true
     }
 }
 

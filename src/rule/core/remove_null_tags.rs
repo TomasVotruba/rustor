@@ -26,7 +26,7 @@ impl Rule for RemoveNullTags {
         "remove-null-tags"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             match node {
@@ -43,6 +43,7 @@ impl Rule for RemoveNullTags {
             }
             true
         });
+        true
     }
 }
 

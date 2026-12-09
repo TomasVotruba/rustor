@@ -18,8 +18,9 @@ impl Rule for ConvertArrayShapeDocblock {
         "convert-array-shape-docblock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         commentwalk::edit(context.arena, root, &mut rewrite_comment);
+        true
     }
 }
 

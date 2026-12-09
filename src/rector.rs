@@ -11,7 +11,8 @@ pub trait Rule: Send + Sync {
     fn name(&self) -> &'static str;
 
     /// Runs the refactoring over the root, mutating it in place.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>);
+    /// Returns false only when the tree surely stayed unchanged, true when it may have changed.
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool;
 }
 
 /// What every rule applied to one file shares: the arena new nodes and tokens
@@ -76,7 +77,9 @@ impl Rector {
         let mut current = Vec::with_capacity(source.len());
         let mut changed_by_rules = Vec::new();
         for rule in &self.rules {
-            rule.apply(root, &context);
+            if !rule.apply(root, &context) {
+                continue;
+            }
             print_into(root, &mut current);
             if current != previous {
                 changed_by_rules.push(rule.name());

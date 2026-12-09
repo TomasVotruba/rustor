@@ -26,12 +26,12 @@ impl Rule for StaticToSelfOnFinalClass {
         "static-to-self-on-final-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         classscope::walk_mut(root, &classscope::has_final_modifier, &mut |node, scope| {
@@ -52,6 +52,7 @@ impl Rule for StaticToSelfOnFinalClass {
             fetch.class = Some(classscope::keyword(arena, "self", trivia));
             true
         });
+        true
     }
 }
 

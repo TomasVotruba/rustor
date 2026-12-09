@@ -14,11 +14,12 @@ impl Rule for SimplifyFuncGetArgsCount {
         "simplify-func-get-args-count"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         nodewalk::replace(root, &mut |node| {
             simplify(context.arena, node);
             None
         });
+        true
     }
 }
 

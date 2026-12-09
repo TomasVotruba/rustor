@@ -17,7 +17,7 @@ impl Rule for TimeFuncCallToCarbon {
         "time-func-call-to-carbon"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
             let trivia = nodewalk::leading_token(node).and_then(|leading| leading.free_floating);
@@ -29,6 +29,7 @@ impl Rule for TimeFuncCallToCarbon {
             }
             None
         });
+        true
     }
 }
 

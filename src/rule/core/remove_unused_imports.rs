@@ -21,19 +21,19 @@ impl Rule for RemoveUnusedImports {
         "remove-unused-imports"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         if !matches!(root, Node::Root(_)) {
-            return;
+            return true;
         }
         let mut used = collect_used_names(root);
         add_comment_words(arena, root, &mut used);
 
         let Node::Root(file) = root else {
-            return;
+            return true;
         };
         let Some(statements) = file.stmts.as_mut() else {
-            return;
+            return true;
         };
         prune_imports(arena, statements, &used, "");
         for statement in statements.iter_mut() {
@@ -44,6 +44,7 @@ impl Rule for RemoveUnusedImports {
                 }
             }
         }
+        true
     }
 }
 

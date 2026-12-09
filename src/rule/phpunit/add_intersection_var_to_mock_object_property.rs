@@ -17,13 +17,14 @@ impl Rule for AddIntersectionVarToMockObjectProperty {
         "add-intersection-var-to-mock-object-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let options = Options {
             double_class: MOCK_OBJECT_CLASS,
             create_method: "createMock",
             var_tag_fallback: false,
         };
         mockpropertyvar::apply(context.arena, root, &options);
+        true
     }
 }
 

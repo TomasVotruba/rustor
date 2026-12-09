@@ -36,12 +36,12 @@ impl Rule for RemoveReflectionSetAccessible {
         "remove-reflection-set-accessible"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return true;
         }
 
         let mut removed = HashSet::new();
@@ -59,7 +59,7 @@ impl Rule for RemoveReflectionSetAccessible {
             true
         });
         if removed.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -68,6 +68,7 @@ impl Rule for RemoveReflectionSetAccessible {
                 removed.contains(&address(statement))
             });
         });
+        true
     }
 }
 

@@ -137,7 +137,7 @@ impl Rule for MappingArrayAccessToPropertyFetch {
         "doctrine-mapping-array-access-to-property-fetch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut replacements: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -175,7 +175,7 @@ impl Rule for MappingArrayAccessToPropertyFetch {
             });
         }
         if replacements.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -193,6 +193,7 @@ impl Rule for MappingArrayAccessToPropertyFetch {
                 .node(arena),
             )
         });
+        true
     }
 }
 

@@ -19,7 +19,7 @@ impl Rule for AddReturnArrayTagForJsonDecode {
         "add-return-array-tag-for-json-decode"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut writes = TagWrites::default();
         arraydoc::each(root, &mut |function| {
             if !function.allows_array_return() {
@@ -35,6 +35,7 @@ impl Rule for AddReturnArrayTagForJsonDecode {
             writes.add(function, "@return", "", DECODED_ARRAY_TYPE.to_string());
         });
         arraydoc::write_tags(context.arena, root, &writes);
+        true
     }
 }
 

@@ -39,10 +39,10 @@ impl Rule for MergeWithCallableAndWillReturn {
         "merge-with-callable-and-will-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let merges = plan(root);
         if merges.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -52,6 +52,7 @@ impl Rule for MergeWithCallableAndWillReturn {
             let merge = merges.get(&key(will_return))?;
             apply_merge(arena, will_return, merge)
         });
+        true
     }
 }
 

@@ -40,7 +40,7 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
         "downgrade-set-accessible-reflection-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut reflection_loops = HashSet::new();
         let mut return_variable_taken = false;
         {
@@ -107,6 +107,7 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
                 statements.push(statement);
             }
         });
+        true
     }
 }
 

@@ -69,9 +69,9 @@ impl Rule for EventSubscriberToAttribute {
         "event-subscriber-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !self.framework_bundle {
-            return;
+            return true;
         }
         let arena = context.arena;
         let own_registry;
@@ -124,6 +124,7 @@ impl Rule for EventSubscriberToAttribute {
                 class.implements_tkn = None;
             }
         });
+        true
     }
 }
 

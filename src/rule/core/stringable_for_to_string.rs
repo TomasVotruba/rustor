@@ -59,12 +59,12 @@ impl Rule for StringableForToString {
         "stringable-for-to-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let own_signatures;
         let signatures = match &self.signatures {
@@ -123,6 +123,7 @@ impl Rule for StringableForToString {
             }
             true
         });
+        true
     }
 }
 

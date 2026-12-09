@@ -38,7 +38,7 @@ impl Rule for InArrayOnCollectionToContainsCall {
         "doctrine-in-array-on-collection-to-contains-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut matched = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -69,7 +69,7 @@ impl Rule for InArrayOnCollectionToContainsCall {
             });
         }
         if matched.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -91,6 +91,7 @@ impl Rule for InArrayOnCollectionToContainsCall {
             contained.push(needle);
             Some(new_method_call(arena, receiver, "contains", Some(contained), None))
         });
+        true
     }
 }
 

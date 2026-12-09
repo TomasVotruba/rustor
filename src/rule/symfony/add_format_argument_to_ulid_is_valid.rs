@@ -19,7 +19,7 @@ impl Rule for AddFormatArgumentToUlidIsValid {
         "add-format-argument-to-ulid-is-valid"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
@@ -44,6 +44,7 @@ impl Rule for AddFormatArgumentToUlidIsValid {
             append_to_list(arena, &mut call.args, &mut call.separator_tkns, argument);
             true
         });
+        true
     }
 }
 

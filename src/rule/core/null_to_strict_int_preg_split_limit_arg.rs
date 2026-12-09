@@ -34,12 +34,12 @@ impl Rule for NullToStrictIntPregSplitLimitArg {
         "null-to-strict-int-preg-split-limit-arg"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return true;
         }
 
         let mut null_variables: HashSet<usize> =
@@ -66,6 +66,7 @@ impl Rule for NullToStrictIntPregSplitLimitArg {
             }
             true
         });
+        true
     }
 }
 

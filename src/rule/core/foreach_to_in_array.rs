@@ -44,7 +44,7 @@ impl Rule for ForeachToInArray {
         "foreach-to-in-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let plans = {
             let root: &Node<'a> = root;
             let mut enclosing = HashMap::new();
@@ -68,7 +68,7 @@ impl Rule for ForeachToInArray {
             plans
         };
         if plans.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -89,6 +89,7 @@ impl Rule for ForeachToInArray {
                 index += 1;
             }
         });
+        true
     }
 }
 

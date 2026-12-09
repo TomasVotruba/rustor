@@ -44,7 +44,7 @@ impl Rule for PublicDataProviderClassMethod {
         "public-data-provider-class-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut picked = HashSet::new();
         {
             let mut registry = Registry::new();
@@ -62,7 +62,7 @@ impl Rule for PublicDataProviderClassMethod {
             });
         }
         if picked.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
@@ -76,6 +76,7 @@ impl Rule for PublicDataProviderClassMethod {
             }
             true
         });
+        true
     }
 }
 

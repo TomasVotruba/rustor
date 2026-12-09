@@ -33,7 +33,7 @@ impl Rule for ExceptionAnnotationToExpectException {
         "exception-annotation-to-expect-exception"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         each_test_case_mut(root, &mut |class| {
             let Node::StmtClass(class) = class else {
@@ -43,6 +43,7 @@ impl Rule for ExceptionAnnotationToExpectException {
                 refactor(context.arena, statement, &imports);
             }
         });
+        true
     }
 }
 

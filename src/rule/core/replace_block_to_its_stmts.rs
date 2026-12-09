@@ -21,12 +21,13 @@ impl Rule for ReplaceBlockToItsStmts {
         "replace-block-to-its-stmts"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
             let all = std::mem::replace(statements, Vec::new_in(arena));
             *statements = flatten(arena, all);
         });
+        true
     }
 }
 

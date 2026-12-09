@@ -27,7 +27,7 @@ impl Rule for DollarCurlyToCurlyDollar {
         "dollar-curly-to-curly-dollar"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let parts = match node {
@@ -44,6 +44,7 @@ impl Rule for DollarCurlyToCurlyDollar {
             }
             true
         });
+        true
     }
 }
 

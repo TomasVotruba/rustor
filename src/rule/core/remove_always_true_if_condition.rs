@@ -27,7 +27,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
         "remove-always-true-if-condition"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let in_trait = trait_ifs(root);
 
@@ -84,7 +84,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
             });
         }
         if unwrapped.is_empty() {
-            return;
+            return true;
         }
         ifunwrap::rewrite(arena, root, &mut |if_node| {
             if unwrapped.contains(&address(if_node)) {
@@ -93,6 +93,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
                 Branch::Keep
             }
         });
+        true
     }
 }
 

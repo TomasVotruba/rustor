@@ -72,12 +72,12 @@ impl Rule for RenameFunction {
         "rename-function"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.old_to_new_function.is_empty() {
-            return;
+            return true;
         }
         let Node::Root(file) = root else {
-            return;
+            return true;
         };
         let arena = context.arena;
         let declared_functions = collect_declared_functions(file);
@@ -89,6 +89,7 @@ impl Rule for RenameFunction {
                 true
             });
         });
+        true
     }
 }
 

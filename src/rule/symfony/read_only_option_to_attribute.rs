@@ -33,7 +33,7 @@ impl Rule for ReadOnlyOptionToAttribute {
         "read-only-option-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut calls = HashSet::new();
         {
@@ -48,7 +48,7 @@ impl Rule for ReadOnlyOptionToAttribute {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if calls.contains(&node_address(node))
@@ -60,6 +60,7 @@ impl Rule for ReadOnlyOptionToAttribute {
             }
             true
         });
+        true
     }
 }
 

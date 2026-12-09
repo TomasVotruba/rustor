@@ -25,7 +25,7 @@ impl Rule for MockObjectArgCreateStubToCreateMock {
         "mock-object-arg-create-stub-to-create-mock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renamed = HashSet::new();
         each_test_case(root, &mut |class| {
             let methods = class_methods(class);
@@ -34,7 +34,7 @@ impl Rule for MockObjectArgCreateStubToCreateMock {
             }
         });
         if renamed.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::ExprMethodCall(call) if renamed.contains(&address(call))) {
@@ -42,6 +42,7 @@ impl Rule for MockObjectArgCreateStubToCreateMock {
             }
             true
         });
+        true
     }
 }
 

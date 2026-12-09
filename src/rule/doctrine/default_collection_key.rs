@@ -19,7 +19,7 @@ impl Rule for DefaultCollectionKey {
         "doctrine-default-collection-key"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         each_method_mut(root, &mut |method| {
             if has_modifier(method, "abstract") {
@@ -44,6 +44,7 @@ impl Rule for DefaultCollectionKey {
                 true
             });
         });
+        true
     }
 }
 

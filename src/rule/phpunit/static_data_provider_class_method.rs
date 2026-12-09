@@ -40,7 +40,7 @@ impl Rule for StaticDataProviderClassMethod {
         "static-data-provider-class-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local;
         let collector = match &self.providers {
             Some(providers) => providers.as_ref(),
@@ -53,7 +53,7 @@ impl Rule for StaticDataProviderClassMethod {
         };
         let providers = static_providers(root, collector);
         if providers.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
@@ -65,6 +65,7 @@ impl Rule for StaticDataProviderClassMethod {
             }
             true
         });
+        true
     }
 }
 

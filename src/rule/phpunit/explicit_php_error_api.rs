@@ -31,7 +31,7 @@ impl Rule for ExplicitPhpErrorApi {
         "explicit-php-error-api"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_assert_calls(context.arena, root, &mut |call| {
             if !call.is_name(&["expectException"]) {
                 return;
@@ -56,6 +56,7 @@ impl Rule for ExplicitPhpErrorApi {
                 *parts.separator_tkns = None;
             }
         });
+        true
     }
 }
 

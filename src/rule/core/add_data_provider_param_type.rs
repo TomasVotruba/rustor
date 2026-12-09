@@ -64,13 +64,13 @@ impl Rule for AddDataProviderParamType {
         "add-data-provider-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let allows = |major, minor| {
             self.php_version
                 .is_none_or(|version| !version.less(&Version::new(major, minor)))
         };
         if !allows(7, 0) {
-            return;
+            return true;
         }
         let local;
         let class_registry = match &self.class_registry {
@@ -104,6 +104,7 @@ impl Rule for AddDataProviderParamType {
             }
             true
         });
+        true
     }
 }
 

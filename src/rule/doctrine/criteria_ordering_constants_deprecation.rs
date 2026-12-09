@@ -45,7 +45,7 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
         "doctrine-criteria-ordering-constants-deprecation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // array items whose value becomes an Order case, by item address
         let mut order_cases: HashMap<usize, &'static str> = HashMap::new();
         // Criteria constant fetches that become a string, by fetch address
@@ -108,7 +108,7 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
             });
         }
         if order_cases.is_empty() && strings.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| match node {
@@ -131,6 +131,7 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
             }
             _ => None,
         });
+        true
     }
 }
 

@@ -33,7 +33,7 @@ impl Rule for RemoveDoubleAssign {
         "remove-double-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // one variable scope per visit: the file, a function, a method, a closure
         inspect_mut(root, &mut |node| {
@@ -58,6 +58,7 @@ impl Rule for RemoveDoubleAssign {
             }
             true
         });
+        true
     }
 }
 

@@ -24,7 +24,7 @@ impl Rule for TestWithToDataProvider {
         "test-with-to-data-provider"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -38,6 +38,7 @@ impl Rule for TestWithToDataProvider {
             }
             true
         });
+        true
     }
 }
 

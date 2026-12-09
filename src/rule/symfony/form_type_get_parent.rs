@@ -48,7 +48,7 @@ impl Rule for FormTypeGetParent {
         "form-type-get-parent"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut classes: HashMap<usize, &'static str> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -87,7 +87,7 @@ impl Rule for FormTypeGetParent {
             });
         }
         if classes.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -99,6 +99,7 @@ impl Rule for FormTypeGetParent {
             }
             true
         });
+        true
     }
 }
 

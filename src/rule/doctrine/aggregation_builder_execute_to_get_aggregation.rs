@@ -39,7 +39,7 @@ impl Rule for AggregationBuilderExecuteToGetAggregation {
         "doctrine-aggregation-builder-execute-to-get-aggregation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut execute_calls = HashSet::new();
         {
             let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
@@ -61,7 +61,7 @@ impl Rule for AggregationBuilderExecuteToGetAggregation {
             });
         }
         if execute_calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -75,6 +75,7 @@ impl Rule for AggregationBuilderExecuteToGetAggregation {
             let call = std::mem::replace(node, ExprVariable::default().node(arena));
             Some(new_method_call(arena, call, "getIterator", None, None))
         });
+        true
     }
 }
 

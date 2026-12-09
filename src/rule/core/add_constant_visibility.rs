@@ -21,7 +21,7 @@ impl Rule for AddConstantVisibility {
         "add-constant-visibility"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassConstList(list) = node
                 && !visibility::has(list.modifiers.as_deref())
@@ -30,6 +30,7 @@ impl Rule for AddConstantVisibility {
             }
             true
         });
+        true
     }
 }
 

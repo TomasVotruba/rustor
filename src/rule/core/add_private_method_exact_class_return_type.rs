@@ -261,13 +261,13 @@ impl Rule for AddPrivateMethodExactClassReturnType {
         }
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.below(7, 0) {
-            return;
+            return true;
         }
         if self.mode == Mode::Function {
             self.type_functions(root, context);
-            return;
+            return true;
         }
 
         let types = {
@@ -322,6 +322,7 @@ impl Rule for AddPrivateMethodExactClassReturnType {
             types
         };
         add_types(context.arena, root, &types);
+        true
     }
 }
 

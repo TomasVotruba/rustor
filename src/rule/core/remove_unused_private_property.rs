@@ -26,7 +26,7 @@ impl Rule for RemoveUnusedPrivateProperty {
         "remove-unused-private-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             if !matches!(node, Node::StmtClass(_)) {
@@ -88,6 +88,7 @@ impl Rule for RemoveUnusedPrivateProperty {
             }
             true
         });
+        true
     }
 }
 

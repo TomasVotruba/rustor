@@ -43,7 +43,7 @@ impl Rule for RemoveAnnotatedClassesToCompile {
         "remove-annotated-classes-to-compile"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // each matched class, and whether it is an extension rather than a kernel
         let mut classes = HashMap::new();
@@ -66,7 +66,7 @@ impl Rule for RemoveAnnotatedClassesToCompile {
             });
         }
         if classes.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Some(&is_extension) = classes.get(&node_address(node)) else {
@@ -99,6 +99,7 @@ impl Rule for RemoveAnnotatedClassesToCompile {
             }
             true
         });
+        true
     }
 }
 

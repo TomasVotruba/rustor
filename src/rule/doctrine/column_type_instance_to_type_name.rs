@@ -20,7 +20,7 @@ impl Rule for ColumnTypeInstanceToTypeName {
         "doctrine-column-type-instance-to-type-name"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_column) = node else {
@@ -51,6 +51,7 @@ impl Rule for ColumnTypeInstanceToTypeName {
             *slot = replacement(arena, type_name, &static_call);
             true
         });
+        true
     }
 }
 

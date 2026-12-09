@@ -122,7 +122,7 @@ impl Rule for LocallyCalledStaticMethodToNonStatic {
         "locally-called-static-method-to-non-static"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         match root {
             Node::Root(file) => {
@@ -132,6 +132,7 @@ impl Rule for LocallyCalledStaticMethodToNonStatic {
             }
             _ => self.walk_statements(arena, std::slice::from_mut(root), String::new()),
         }
+        true
     }
 }
 

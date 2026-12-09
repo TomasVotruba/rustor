@@ -19,8 +19,9 @@ impl Rule for DowngradeNullCoalescingOperator {
         "downgrade-null-coalescing-operator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         replace(root, &mut |node| as_assign(context.arena, node));
+        true
     }
 }
 

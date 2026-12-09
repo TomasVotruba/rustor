@@ -117,7 +117,7 @@ impl Rule for FormTypeInstanceToClassConst {
         "form-type-instance-to-class-const"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changes: HashMap<usize, Change> = HashMap::new();
         let mut entries: HashMap<usize, String> = HashMap::new();
         {
@@ -149,7 +149,7 @@ impl Rule for FormTypeInstanceToClassConst {
             });
         }
         if changes.is_empty() && entries.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -169,6 +169,7 @@ impl Rule for FormTypeInstanceToClassConst {
             }
             true
         });
+        true
     }
 }
 

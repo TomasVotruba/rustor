@@ -16,7 +16,7 @@ impl Rule for DowngradeFinalProperty {
         "downgrade-final-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::StmtPropertyList(property) = node else {
@@ -32,6 +32,7 @@ impl Rule for DowngradeFinalProperty {
             add_final_tag(arena, leading_token_mut(node), &indent);
             true
         });
+        true
     }
 }
 

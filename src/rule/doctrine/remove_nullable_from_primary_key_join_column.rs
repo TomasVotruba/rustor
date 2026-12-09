@@ -24,7 +24,7 @@ impl Rule for RemoveNullableFromPrimaryKeyJoinColumn {
         "doctrine-remove-nullable-from-primary-key-join-column"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtPropertyList(list) => refactor(context.arena, list.attr_groups.as_mut()),
@@ -33,6 +33,7 @@ impl Rule for RemoveNullableFromPrimaryKeyJoinColumn {
             }
             true
         });
+        true
     }
 }
 

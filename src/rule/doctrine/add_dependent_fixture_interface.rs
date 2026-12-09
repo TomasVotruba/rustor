@@ -43,7 +43,7 @@ impl Rule for AddDependentFixtureInterface {
         "doctrine-add-dependent-fixture-interface"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut classes = Vec::new();
         {
             let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
@@ -57,7 +57,7 @@ impl Rule for AddDependentFixtureInterface {
             });
         }
         if classes.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
@@ -67,6 +67,7 @@ impl Rule for AddDependentFixtureInterface {
             }
             true
         });
+        true
     }
 }
 

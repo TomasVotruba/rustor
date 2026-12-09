@@ -42,7 +42,7 @@ impl Rule for FixClassCaseSensitivityVarDocblock {
         "fix-class-case-sensitivity-var-docblock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut declared = HashMap::new();
         nodewalk::inspect(root, &mut |node| {
             if matches!(
@@ -72,6 +72,7 @@ impl Rule for FixClassCaseSensitivityVarDocblock {
             }
             true
         });
+        true
     }
 }
 

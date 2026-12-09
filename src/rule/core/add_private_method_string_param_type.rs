@@ -43,16 +43,17 @@ impl Rule for AddPrivateMethodStringParamType {
         "add-private-method-string-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|_| {
             same_argument_type(classify_string_argument)
         });
+        true
     }
 }
 

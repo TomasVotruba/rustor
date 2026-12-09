@@ -25,10 +25,10 @@ impl Rule for AssertEqualsParameterToSpecificMethodsType {
         "assert-equals-parameter-to-specific-methods-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if calls.contains(node) {
@@ -36,6 +36,7 @@ impl Rule for AssertEqualsParameterToSpecificMethodsType {
             }
             true
         });
+        true
     }
 }
 

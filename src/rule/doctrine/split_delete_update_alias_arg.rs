@@ -44,7 +44,7 @@ impl Rule for SplitDeleteUpdateAliasArg {
         "doctrine-split-delete-update-alias-arg"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut splits: HashMap<usize, Split> = HashMap::new();
         {
@@ -76,7 +76,7 @@ impl Rule for SplitDeleteUpdateAliasArg {
             });
         }
         if splits.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -128,6 +128,7 @@ impl Rule for SplitDeleteUpdateAliasArg {
             call.separator_tkns = Some(separators);
             true
         });
+        true
     }
 }
 

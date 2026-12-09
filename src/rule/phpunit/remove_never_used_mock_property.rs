@@ -26,10 +26,10 @@ impl Rule for RemoveNeverUsedMockProperty {
         "remove-never-used-mock-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let candidates = candidate_properties(root);
         if candidates.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -69,6 +69,7 @@ impl Rule for RemoveNeverUsedMockProperty {
             }
             true
         });
+        true
     }
 }
 

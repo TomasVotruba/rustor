@@ -33,7 +33,7 @@ impl Rule for CacheableSupportsMethodToGetSupportedTypes {
         "cacheable-supports-method-to-get-supported-types"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
@@ -41,6 +41,7 @@ impl Rule for CacheableSupportsMethodToGetSupportedTypes {
             }
             true
         });
+        true
     }
 }
 

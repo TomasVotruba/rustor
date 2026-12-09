@@ -52,7 +52,7 @@ impl Rule for RequestIsMain {
         "request-is-main"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut picked: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -85,7 +85,7 @@ impl Rule for RequestIsMain {
             });
         }
         if picked.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         let method_name = self.method_name();
@@ -106,6 +106,7 @@ impl Rule for RequestIsMain {
             }
             Some(call)
         });
+        true
     }
 }
 

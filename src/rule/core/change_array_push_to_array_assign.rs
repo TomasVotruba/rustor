@@ -32,7 +32,7 @@ impl Rule for ChangeArrayPushToArrayAssign {
         "change-array-push-to-array-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
             if !statements.iter().any(is_convertible) {
@@ -47,6 +47,7 @@ impl Rule for ChangeArrayPushToArrayAssign {
                 }
             }
         });
+        true
     }
 }
 

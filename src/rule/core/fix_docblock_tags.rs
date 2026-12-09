@@ -20,7 +20,7 @@ impl Rule for FixDocblockTags {
         "fix-docblock-tags"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         commentwalk::edit(arena, root, &mut normalize_tags);
 
@@ -41,6 +41,7 @@ impl Rule for FixDocblockTags {
             }
             true
         });
+        true
     }
 }
 

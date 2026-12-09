@@ -15,7 +15,7 @@ impl Rule for ListLongToShort {
         "list-long-to-short"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprList(list) = node else {
@@ -34,6 +34,7 @@ impl Rule for ListLongToShort {
             }
             true
         });
+        true
     }
 }
 

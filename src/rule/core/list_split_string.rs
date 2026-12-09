@@ -30,12 +30,12 @@ impl Rule for ListSplitString {
         "list-split-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
 
         // a variable is known to hold a string only right after a statement
@@ -81,6 +81,7 @@ impl Rule for ListSplitString {
             }
             true
         });
+        true
     }
 }
 

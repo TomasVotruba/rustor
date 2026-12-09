@@ -25,13 +25,13 @@ impl Rule for ColonAfterSwitchCase {
         "colon-after-switch-case"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .as_ref()
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return true;
         }
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtCase(switch_case) = node
@@ -42,6 +42,7 @@ impl Rule for ColonAfterSwitchCase {
             }
             true
         });
+        true
     }
 }
 

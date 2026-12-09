@@ -23,7 +23,7 @@ impl Rule for RemoveUnusedConstructorParam {
         "remove-unused-constructor-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let named_news = collect_named_argument_news(root);
         nodewalk::inspect_mut(root, &mut |node| {
@@ -32,6 +32,7 @@ impl Rule for RemoveUnusedConstructorParam {
             }
             true
         });
+        true
     }
 }
 

@@ -29,7 +29,7 @@ impl Rule for RemoveRedundantTypeCheck {
         "remove-redundant-type-check"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut reduced = HashSet::new();
         {
             let resolver = Resolver::new(root);
@@ -46,7 +46,7 @@ impl Rule for RemoveRedundantTypeCheck {
             });
         }
         if reduced.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| {
             if !reduced.contains(&address(node)) {
@@ -58,6 +58,7 @@ impl Rule for RemoveRedundantTypeCheck {
                 _ => None,
             }
         });
+        true
     }
 }
 

@@ -15,7 +15,7 @@ impl Rule for CurlyOffsetToSquareBracket {
         "curly-offset-to-square-bracket"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprArrayDimFetch(fetch) = node else {
@@ -38,6 +38,7 @@ impl Rule for CurlyOffsetToSquareBracket {
             fetch.close_bracket_tkn = Some(swap(close, b']'));
             true
         });
+        true
     }
 }
 

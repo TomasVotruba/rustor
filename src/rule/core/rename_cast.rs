@@ -91,9 +91,9 @@ impl Rule for RenameCast {
         "rename-cast"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.rename_casts.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -127,6 +127,7 @@ impl Rule for RenameCast {
             }
             true
         });
+        true
     }
 }
 

@@ -17,7 +17,7 @@ impl Rule for GroupSequenceValueKeyToList {
         "group-sequence-value-key-to-list"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
@@ -42,6 +42,7 @@ impl Rule for GroupSequenceValueKeyToList {
             replace_expr(arena, argument, groups);
             true
         });
+        true
     }
 }
 

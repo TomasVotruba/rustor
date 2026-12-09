@@ -34,7 +34,7 @@ impl Rule for DowngradeIsEnum {
         "downgrade-is-enum"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -69,7 +69,7 @@ impl Rule for DowngradeIsEnum {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
@@ -87,6 +87,7 @@ impl Rule for DowngradeIsEnum {
             set_leading_trivia(arena, &mut replacement, trivia);
             Some(replacement)
         });
+        true
     }
 }
 

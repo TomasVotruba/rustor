@@ -46,7 +46,7 @@ impl Rule for ColumnTypeToTypesConstant {
         "doctrine-column-type-to-types-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let groups = match node {
@@ -68,6 +68,7 @@ impl Rule for ColumnTypeToTypesConstant {
             }
             true
         });
+        true
     }
 }
 

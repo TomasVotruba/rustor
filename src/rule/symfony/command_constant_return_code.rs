@@ -42,7 +42,7 @@ impl Rule for CommandConstantReturnCode {
         "command-constant-return-code"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut methods = HashSet::new();
         {
@@ -63,7 +63,7 @@ impl Rule for CommandConstantReturnCode {
             });
         }
         if methods.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if !methods.contains(&node_address(node)) {
@@ -85,6 +85,7 @@ impl Rule for CommandConstantReturnCode {
             }
             true
         });
+        true
     }
 }
 

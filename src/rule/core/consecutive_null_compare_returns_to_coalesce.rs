@@ -134,14 +134,15 @@ impl Rule for ConsecutiveNullCompareReturnsToCoalesce {
         "consecutive-null-compare-returns-to-coalesce"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.before(7) {
-            return;
+            return true;
         }
         let by_reference = notnullreturn::by_reference_ifs(root);
         nodewalk::rewrite_statements(root, &mut |statements| {
             self.fold(context.arena, statements, &by_reference)
         });
+        true
     }
 }
 

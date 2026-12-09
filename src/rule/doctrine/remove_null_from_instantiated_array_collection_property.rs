@@ -24,7 +24,7 @@ impl Rule for RemoveNullFromInstantiatedArrayCollectionProperty {
         "doctrine-remove-null-from-instantiated-array-collection-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // property list address -> whether its type becomes Collection
         let mut changed: HashMap<usize, bool> = HashMap::new();
@@ -60,7 +60,7 @@ impl Rule for RemoveNullFromInstantiatedArrayCollectionProperty {
             });
         }
         if changed.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -80,6 +80,7 @@ impl Rule for RemoveNullFromInstantiatedArrayCollectionProperty {
             }
             true
         });
+        true
     }
 }
 

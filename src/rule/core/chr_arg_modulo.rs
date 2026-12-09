@@ -34,12 +34,12 @@ impl Rule for ChrArgModulo {
         "chr-arg-modulo"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return true;
         }
         let known_variables: HashMap<usize, i64> = literalvariable::arguments(root, "chr", 1, 0, &is_out_of_range)
             .into_iter()
@@ -68,6 +68,7 @@ impl Rule for ChrArgModulo {
             }
             true
         });
+        true
     }
 }
 

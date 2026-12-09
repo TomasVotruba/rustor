@@ -15,7 +15,7 @@ impl Rule for DowngradeExitNamedArgument {
         "downgrade-exit-named-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Some((call, _)) = global_call_mut(node, &["exit", "die"]) else {
@@ -36,6 +36,7 @@ impl Rule for DowngradeExitNamedArgument {
             argument.colon_tkn = None;
             true
         });
+        true
     }
 }
 

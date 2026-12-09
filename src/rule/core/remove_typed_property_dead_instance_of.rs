@@ -101,7 +101,7 @@ impl Rule for RemoveTypedPropertyDeadInstanceOf {
         "remove-typed-property-dead-instance-of"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut dead = HashMap::new();
         inspect(root, &mut |node| {
             if matches!(node, Node::StmtClass(_)) {
@@ -110,11 +110,12 @@ impl Rule for RemoveTypedPropertyDeadInstanceOf {
             true
         });
         if dead.is_empty() {
-            return;
+            return true;
         }
         ifunwrap::rewrite(context.arena, root, &mut |if_node| {
             dead.get(&address(if_node)).copied().unwrap_or_default()
         });
+        true
     }
 }
 

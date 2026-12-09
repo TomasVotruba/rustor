@@ -27,12 +27,12 @@ impl Rule for RemoveRedundantReadonlyOnReadonlyClass {
         "remove-redundant-readonly-on-readonly-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 2)))
         {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
@@ -42,6 +42,7 @@ impl Rule for RemoveRedundantReadonlyOnReadonlyClass {
             }
             true
         });
+        true
     }
 }
 

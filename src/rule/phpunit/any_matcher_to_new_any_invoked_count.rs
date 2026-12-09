@@ -22,7 +22,7 @@ impl Rule for AnyMatcherToNewAnyInvokedCount {
         "any-matcher-to-new-any-invoked-count"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         classscope::walk_mut(root, &|class| extends_test_case(class), &mut |node, scope| {
             let Node::ExprAssign(assign) = node else {
@@ -45,6 +45,7 @@ impl Rule for AnyMatcherToNewAnyInvokedCount {
             assign.expr = Some(replacement);
             true
         });
+        true
     }
 }
 

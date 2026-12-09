@@ -211,7 +211,7 @@ impl Rule for InitializeCollectionInConstructor {
         "doctrine-initialize-collection-in-constructor"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut edits: HashMap<usize, ClassEdit> = HashMap::new();
         {
@@ -225,7 +225,7 @@ impl Rule for InitializeCollectionInConstructor {
             });
         }
         if edits.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -304,6 +304,7 @@ impl Rule for InitializeCollectionInConstructor {
             }
             true
         });
+        true
     }
 }
 

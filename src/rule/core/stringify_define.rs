@@ -58,12 +58,12 @@ impl Rule for StringifyDefine {
         "stringify-define"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return true;
         }
         let string_constants = file_string_constants(root);
         let arena = context.arena;
@@ -107,6 +107,7 @@ impl Rule for StringifyDefine {
             );
             true
         });
+        true
     }
 }
 

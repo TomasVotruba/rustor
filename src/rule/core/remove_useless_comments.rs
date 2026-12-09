@@ -20,7 +20,7 @@ impl Rule for RemoveUselessComments {
         "remove-useless-comments"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         commentwalk::edit_with_id(arena, root, &mut edit_comment);
 
@@ -69,6 +69,7 @@ impl Rule for RemoveUselessComments {
             }
             true
         });
+        true
     }
 }
 

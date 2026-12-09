@@ -26,7 +26,7 @@ impl Rule for RemoveAndTrue {
         "remove-and-true"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let conditions = collect_conditions(root);
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -59,6 +59,7 @@ impl Rule for RemoveAndTrue {
             }
             and.left.take()
         });
+        true
     }
 }
 

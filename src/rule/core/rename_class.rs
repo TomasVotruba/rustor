@@ -182,9 +182,9 @@ impl Rule for RenameClass {
         "rename-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.new_by_old.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         let final_classes = collect_final_classes(root);
@@ -234,6 +234,7 @@ impl Rule for RenameClass {
         if !renamed_old.is_empty() {
             imports::remove_renamed_imports(arena, root, &renamed_old);
         }
+        true
     }
 }
 

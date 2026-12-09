@@ -28,7 +28,7 @@ impl Rule for NumberCompareToMax {
         "number-compare-to-max"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut picked = HashSet::new();
         {
             let resolver = nativetype::Resolver::new(root);
@@ -40,7 +40,7 @@ impl Rule for NumberCompareToMax {
             });
         }
         if picked.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -58,6 +58,7 @@ impl Rule for NumberCompareToMax {
             set_leading_trivia(arena, &mut call, trivia);
             Some(call)
         });
+        true
     }
 }
 

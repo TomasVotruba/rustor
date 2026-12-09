@@ -25,7 +25,7 @@ impl Rule for MergePhpstanDocTagIntoNative {
         "merge-phpstan-doc-tag-into-native"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let carrier = match node {
@@ -51,6 +51,7 @@ impl Rule for MergePhpstanDocTagIntoNative {
             }
             true
         });
+        true
     }
 }
 

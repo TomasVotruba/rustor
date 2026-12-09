@@ -23,7 +23,7 @@ impl Rule for MoveParamTagVariableBeforeDescription {
         "move-param-tag-variable-before-description"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         walk_mut(root, &mut |node| match node {
             Node::StmtClassMethod(method) => {
@@ -39,6 +39,7 @@ impl Rule for MoveParamTagVariableBeforeDescription {
             }
             _ => {}
         });
+        true
     }
 }
 

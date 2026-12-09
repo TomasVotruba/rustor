@@ -35,7 +35,7 @@ impl Rule for DowngradeMixedTypeDeclaration {
         "downgrade-mixed-type-declaration"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut will_change = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -78,6 +78,7 @@ impl Rule for DowngradeMixedTypeDeclaration {
             }
             function.write_tags(arena);
         });
+        true
     }
 }
 

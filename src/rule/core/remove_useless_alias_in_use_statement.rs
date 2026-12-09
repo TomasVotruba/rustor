@@ -14,12 +14,12 @@ impl Rule for RemoveUselessAliasInUseStatement {
         "remove-useless-alias-in-use-statement"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let Node::Root(file) = root else {
-            return;
+            return true;
         };
         let Some(statements) = file.stmts.as_mut() else {
-            return;
+            return true;
         };
         remove_useless_aliases(statements);
         for statement in statements.iter_mut() {
@@ -29,6 +29,7 @@ impl Rule for RemoveUselessAliasInUseStatement {
                 remove_useless_aliases(statements);
             }
         }
+        true
     }
 }
 

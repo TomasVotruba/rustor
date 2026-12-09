@@ -24,7 +24,7 @@ impl Rule for SingleWithConsecutiveToWith {
         "single-with-consecutive-to-with"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_test_classes(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) {
@@ -62,6 +62,7 @@ impl Rule for SingleWithConsecutiveToWith {
             rewrite_call_in_place(arena, node, "with", arguments);
             true
         });
+        true
     }
 }
 

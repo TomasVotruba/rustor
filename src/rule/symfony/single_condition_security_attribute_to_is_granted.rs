@@ -16,7 +16,7 @@ impl Rule for SingleConditionSecurityAttributeToIsGranted {
         "single-condition-security-attribute-to-is-granted"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::AttributeGroup(group) = node else {
@@ -46,6 +46,7 @@ impl Rule for SingleConditionSecurityAttributeToIsGranted {
             }
             false
         });
+        true
     }
 }
 

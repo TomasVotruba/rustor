@@ -40,13 +40,13 @@ impl Rule for UseClassKeywordForClassNameResolution {
     }
 
     /// Rewrites each single-quoted string naming a known class followed by `::`.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // PHP 5.6 allows a concatenation in a constant expression
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 6)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         let declared_names = collect_declared_names(root);
@@ -72,6 +72,7 @@ impl Rule for UseClassKeywordForClassNameResolution {
                 build_concat(arena, pieces, trivia)
             },
         );
+        true
     }
 }
 

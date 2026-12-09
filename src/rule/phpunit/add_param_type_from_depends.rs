@@ -37,10 +37,10 @@ impl Rule for AddParamTypeFromDepends {
         "add-param-type-from-depends"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let types = parameter_types(root);
         if types.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -54,6 +54,7 @@ impl Rule for AddParamTypeFromDepends {
             }
             false
         });
+        true
     }
 }
 

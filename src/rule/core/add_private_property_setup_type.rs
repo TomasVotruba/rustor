@@ -92,12 +92,12 @@ impl Rule for AddPrivatePropertySetupType {
         "add-private-property-setup-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return true;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -119,6 +119,7 @@ impl Rule for AddPrivatePropertySetupType {
             }
             true
         });
+        true
     }
 }
 

@@ -31,12 +31,12 @@ impl Rule for RemoveCrawlerUseHtml5ParserArgument {
         "remove-crawler-use-html5-parser-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -58,6 +58,7 @@ impl Rule for RemoveCrawlerUseHtml5ParserArgument {
             }
             true
         });
+        true
     }
 }
 

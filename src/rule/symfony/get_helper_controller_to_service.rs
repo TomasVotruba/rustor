@@ -148,9 +148,9 @@ impl Rule for GetHelperControllerToService {
         "get-helper-controller-to-service"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.php_version.is_some_and(|version| version.less(&PHP_80)) {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -162,6 +162,7 @@ impl Rule for GetHelperControllerToService {
             }
             true
         });
+        true
     }
 }
 

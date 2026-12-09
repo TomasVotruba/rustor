@@ -24,7 +24,7 @@ impl Rule for RepeatedOrEqualToInArray {
         "repeated-or-equal-to-in-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let constant_expressions = inarraychain::constant_expressions(root);
         nodewalk::replace(root, &mut |node| {
@@ -35,6 +35,7 @@ impl Rule for RepeatedOrEqualToInArray {
             set_leading_trivia(arena, &mut call, leading_trivia);
             Some(call)
         });
+        true
     }
 }
 

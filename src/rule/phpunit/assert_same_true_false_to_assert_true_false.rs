@@ -16,7 +16,7 @@ impl Rule for AssertSameTrueFalseToAssertTrueFalse {
         "assert-same-true-false-to-assert-true-false"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_assert_calls(context.arena, root, &mut |call| {
             if !call.is_name(&["assertSame"]) {
                 return;
@@ -41,6 +41,7 @@ impl Rule for AssertSameTrueFalseToAssertTrueFalse {
                 call.rename(method);
             }
         });
+        true
     }
 }
 

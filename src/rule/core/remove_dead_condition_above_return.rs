@@ -25,7 +25,7 @@ impl Rule for RemoveDeadConditionAboveReturn {
         "remove-dead-condition-above-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
             let mut dead = HashSet::new();
@@ -43,6 +43,7 @@ impl Rule for RemoveDeadConditionAboveReturn {
                 dead.contains(&(position - 1))
             });
         });
+        true
     }
 }
 

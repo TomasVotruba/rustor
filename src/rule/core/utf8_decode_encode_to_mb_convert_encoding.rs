@@ -32,12 +32,12 @@ impl Rule for Utf8DecodeEncodeToMbConvertEncoding {
         "utf8-decode-encode-to-mb-convert-encoding"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 2)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
@@ -76,6 +76,7 @@ impl Rule for Utf8DecodeEncodeToMbConvertEncoding {
             funccall::rename(arena, call, "mb_convert_encoding");
             true
         });
+        true
     }
 }
 

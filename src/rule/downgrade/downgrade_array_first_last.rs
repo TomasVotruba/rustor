@@ -18,7 +18,7 @@ impl Rule for DowngradeArrayFirstLast {
 
     /// Rewrites each call whose argument can be read twice; any other argument, such as a call, would run twice
     /// and is declined.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             if !rewritable(node) {
@@ -46,6 +46,7 @@ impl Rule for DowngradeArrayFirstLast {
             funccall::adopt_leading_trivia(arena, &mut fetch, node);
             Some(fetch)
         });
+        true
     }
 }
 

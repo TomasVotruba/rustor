@@ -14,7 +14,7 @@ impl Rule for RemoveEmptyDocblockOpeningLine {
         "remove-empty-docblock-opening-line"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         commentwalk::edit(
             context.arena,
             root,
@@ -23,6 +23,7 @@ impl Rule for RemoveEmptyDocblockOpeningLine {
                 None => Edit::Keep,
             },
         );
+        true
     }
 }
 

@@ -41,12 +41,12 @@ impl Rule for OrdSingleByte {
         "ord-single-byte"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return true;
         }
 
         let known_variables: HashSet<usize> = literalvariable::arguments(root, "ord", 1, 0, &is_multi_byte_string)
@@ -74,6 +74,7 @@ impl Rule for OrdSingleByte {
             narrow_argument(arena, argument);
             true
         });
+        true
     }
 }
 

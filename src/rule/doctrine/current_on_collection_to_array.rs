@@ -37,7 +37,7 @@ impl Rule for CurrentOnCollectionToArray {
         "doctrine-current-on-collection-to-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut matched = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -57,7 +57,7 @@ impl Rule for CurrentOnCollectionToArray {
             });
         }
         if matched.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -69,6 +69,7 @@ impl Rule for CurrentOnCollectionToArray {
             }
             true
         });
+        true
     }
 }
 

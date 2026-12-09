@@ -24,7 +24,7 @@ impl Rule for CompleteParamDocblockFromSetterToCollection {
         "doctrine-complete-param-docblock-from-setter-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let mut methods = Vec::new();
         each_class(root, &mut |class_node, class| {
@@ -40,7 +40,7 @@ impl Rule for CompleteParamDocblockFromSetterToCollection {
             }
         });
         if methods.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -52,6 +52,7 @@ impl Rule for CompleteParamDocblockFromSetterToCollection {
             }
             true
         });
+        true
     }
 }
 

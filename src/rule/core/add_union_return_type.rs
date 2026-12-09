@@ -57,9 +57,9 @@ impl Rule for AddUnionReturnType {
         "add-union-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.below(8, 0) {
-            return;
+            return true;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -114,6 +114,7 @@ impl Rule for AddUnionReturnType {
             }
             true
         });
+        true
     }
 }
 

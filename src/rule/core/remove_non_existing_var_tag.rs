@@ -47,7 +47,7 @@ impl Rule for RemoveNonExistingVarTag {
         "remove-non-existing-var-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut edits = Edits::default();
         prune_scope(root, &mut edits);
         inspect(root, &mut |node| {
@@ -57,7 +57,7 @@ impl Rule for RemoveNonExistingVarTag {
             true
         });
         if edits.docblocks.is_empty() && edits.blocks.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -76,6 +76,7 @@ impl Rule for RemoveNonExistingVarTag {
             }
             true
         });
+        true
     }
 }
 

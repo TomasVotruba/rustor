@@ -182,7 +182,7 @@ impl Rule for WebLinkStringRelationsToConstants {
         "symfony-web-link-string-relations-to-constants"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // the constant of each first argument to rewrite, by argument address
         let mut constants: HashMap<usize, String> = HashMap::new();
         {
@@ -226,7 +226,7 @@ impl Rule for WebLinkStringRelationsToConstants {
             });
         }
         if constants.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -245,6 +245,7 @@ impl Rule for WebLinkStringRelationsToConstants {
             argument.expr = Some(fetch);
             true
         });
+        true
     }
 }
 

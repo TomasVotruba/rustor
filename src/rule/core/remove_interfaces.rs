@@ -69,9 +69,9 @@ impl Rule for RemoveInterfaces {
         "remove-interfaces"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.removed_interfaces.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -92,6 +92,7 @@ impl Rule for RemoveInterfaces {
             }
             true
         });
+        true
     }
 }
 

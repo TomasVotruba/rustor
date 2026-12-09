@@ -44,7 +44,7 @@ impl Rule for AddPrivatePropertyContainerGetType {
         "add-private-property-container-get-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         setupvartype::apply(
             context.arena,
             root,
@@ -52,6 +52,7 @@ impl Rule for AddPrivatePropertyContainerGetType {
             self.class_registry.as_deref(),
             &is_container_get,
         );
+        true
     }
 }
 

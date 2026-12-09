@@ -18,7 +18,7 @@ impl Rule for DateTimeMethodCallToCarbon {
         "date-time-method-call-to-carbon"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
@@ -43,6 +43,7 @@ impl Rule for DateTimeMethodCallToCarbon {
             }
             true
         });
+        true
     }
 }
 

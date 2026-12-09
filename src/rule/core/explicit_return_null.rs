@@ -29,7 +29,7 @@ impl Rule for ExplicitReturnNull {
         "explicit-return-null"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut never_functions = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
             if let Node::StmtFunction(function) = node
@@ -75,6 +75,7 @@ impl Rule for ExplicitReturnNull {
             }
             true
         });
+        true
     }
 }
 

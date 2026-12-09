@@ -22,7 +22,7 @@ impl Rule for DowngradeNullsafeToTernaryOperator {
         "downgrade-nullsafe-to-ternary-operator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let counter = Cell::new(0);
         // whether each picked chain top needs brackets, by node id
@@ -54,6 +54,7 @@ impl Rule for DowngradeNullsafeToTernaryOperator {
                 }
             },
         );
+        true
     }
 }
 

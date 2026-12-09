@@ -139,9 +139,9 @@ impl Rule for RemoveNullArgOnNullDefaultParam {
         "remove-null-arg-on-null-default-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Node::Root(file) = root else {
-            return;
+            return true;
         };
         let mut drops: HashMap<usize, Vec<usize>> = HashMap::new();
         {
@@ -174,7 +174,7 @@ impl Rule for RemoveNullArgOnNullDefaultParam {
             }
         }
         if drops.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -215,6 +215,7 @@ impl Rule for RemoveNullArgOnNullDefaultParam {
             }
             true
         });
+        true
     }
 }
 

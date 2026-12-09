@@ -19,7 +19,7 @@ impl Rule for ParseFile {
         "symfony-parse-file"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
@@ -47,6 +47,7 @@ impl Rule for ParseFile {
             argument.expr = Some(file_get_contents(arena, path));
             true
         });
+        true
     }
 }
 

@@ -56,7 +56,7 @@ impl Rule for ReplaceLifecycleEventArgs {
         "doctrine-replace-lifecycle-event-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut narrowed: HashMap<usize, &str> = HashMap::new();
         {
@@ -103,7 +103,7 @@ impl Rule for ReplaceLifecycleEventArgs {
             });
         }
         if narrowed.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -119,6 +119,7 @@ impl Rule for ReplaceLifecycleEventArgs {
             }
             true
         });
+        true
     }
 }
 

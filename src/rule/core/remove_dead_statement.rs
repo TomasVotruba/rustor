@@ -33,10 +33,11 @@ impl Rule for RemoveDeadStatement {
         "remove-dead-statement"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let analysis = Analysis::new(root);
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| analysis.clean(arena, statements));
+        true
     }
 }
 

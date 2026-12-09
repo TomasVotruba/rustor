@@ -21,10 +21,10 @@ impl Rule for ArrayExplicitBoolCompare {
         "array-explicit-bool-compare"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arrays = array_conditions(root);
         if arrays.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -37,6 +37,7 @@ impl Rule for ArrayExplicitBoolCompare {
             *condition = condition.take().map(|condition| explicit(arena, condition, &arrays));
             true
         });
+        true
     }
 }
 

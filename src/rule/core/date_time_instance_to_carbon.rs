@@ -19,7 +19,7 @@ impl Rule for DateTimeInstanceToCarbon {
         "date-time-instance-to-carbon"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
             let Node::ExprNew(new_expr) = &*node else {
@@ -33,6 +33,7 @@ impl Rule for DateTimeInstanceToCarbon {
             let text = carboncall::single_string(arguments)?;
             carboncall::from_date_time_string(arena, class_name, text, node)
         });
+        true
     }
 }
 

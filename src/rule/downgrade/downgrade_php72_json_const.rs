@@ -18,8 +18,9 @@ impl Rule for DowngradePhp72JsonConst {
 
     /// Replaces each flag with 0 or drops it from a `|` chain, except under an `if (defined(...))` check of one
     /// of them.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         remove_constants(context.arena, root, CONSTANTS);
+        true
     }
 }
 

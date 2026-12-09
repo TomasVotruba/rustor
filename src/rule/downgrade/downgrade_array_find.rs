@@ -13,7 +13,7 @@ impl Rule for DowngradeArrayFind {
         "downgrade-array-find"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         rewrite_array_loops(
             context.arena,
             root,
@@ -25,6 +25,7 @@ impl Rule for DowngradeArrayFind {
                 needs_key: false,
             },
         );
+        true
     }
 }
 

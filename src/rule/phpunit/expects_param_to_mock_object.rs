@@ -24,7 +24,7 @@ impl Rule for ExpectsParamToMockObject {
     }
 
     /// Retypes the parameters of private methods in test cases.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         each_test_case_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
@@ -35,6 +35,7 @@ impl Rule for ExpectsParamToMockObject {
                 }
             }
         });
+        true
     }
 }
 

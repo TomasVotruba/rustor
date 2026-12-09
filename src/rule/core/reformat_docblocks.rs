@@ -41,7 +41,7 @@ impl Rule for ReformatDocblocks {
         "reformat-docblocks"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         commentwalk::edit(context.arena, root, &mut |comment| {
             let mut reformatted = comment.to_string();
             if let Some(promoted) = promote_to_doc_block(&reformatted) {
@@ -56,6 +56,7 @@ impl Rule for ReformatDocblocks {
                 Edit::Rewrite(reformatted)
             }
         });
+        true
     }
 }
 

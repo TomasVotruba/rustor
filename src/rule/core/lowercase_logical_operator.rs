@@ -15,7 +15,7 @@ impl Rule for LowercaseLogicalOperator {
         "lowercase-logical-operator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let operator = match node {
                 Node::ExprBinaryLogicalAnd(node) => &mut node.op_tkn,
@@ -29,6 +29,7 @@ impl Rule for LowercaseLogicalOperator {
             }
             true
         });
+        true
     }
 }
 

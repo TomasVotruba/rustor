@@ -36,11 +36,11 @@ impl Rule for PropertyExistsWithoutAssert {
         "property-exists-without-assert"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtExpression(statement) = node
@@ -57,6 +57,7 @@ impl Rule for PropertyExistsWithoutAssert {
             }
             true
         });
+        true
     }
 }
 

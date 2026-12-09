@@ -42,7 +42,7 @@ impl Rule for PrivatizeFinalClassProtectedConstants {
         "privatize-final-class-protected-constants"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -68,6 +68,7 @@ impl Rule for PrivatizeFinalClassProtectedConstants {
             }
             true
         });
+        true
     }
 }
 

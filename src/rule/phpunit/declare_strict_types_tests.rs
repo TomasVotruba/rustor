@@ -22,20 +22,21 @@ impl Rule for DeclareStrictTypesTests {
         "declare-strict-types-tests"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let Node::Root(file) = root else {
-            return;
+            return true;
         };
         if file.stmts.as_ref().is_none_or(|statements| statements.is_empty()) || !is_test_file(file) {
-            return;
+            return true;
         }
         strictdeclare::add(context.arena, file, true);
+        true
     }
 }
 

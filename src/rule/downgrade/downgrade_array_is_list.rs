@@ -50,9 +50,9 @@ impl Rule for DowngradeArrayIsList {
         "downgrade-array-is-list"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if uses_variable(root, VARIABLE_NAME) {
-            return;
+            return true;
         }
         let arena = context.arena;
         let mut guarded = guarded_calls(root);
@@ -92,6 +92,7 @@ impl Rule for DowngradeArrayIsList {
                 statements.push(statement);
             }
         });
+        true
     }
 }
 

@@ -25,12 +25,12 @@ impl Rule for WrapVariableVariableNameInCurlyBraces {
         "wrap-variable-variable-name-in-curly-braces"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -47,6 +47,7 @@ impl Rule for WrapVariableVariableNameInCurlyBraces {
             variable.close_curly_bracket_tkn = Some(char_token(arena, b'}'));
             true
         });
+        true
     }
 }
 

@@ -29,7 +29,7 @@ impl Rule for PropertyCreateMockToCreateStub {
     /// MockObject (alone, nullable or in an intersection), is the only one in
     /// its declaration, and no method calls on it or passes it to a MockObject
     /// or unresolved parameter. Abstract and base test classes are skipped.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         let mut properties = HashSet::new();
         let tree: &Node<'a> = root;
@@ -66,7 +66,7 @@ impl Rule for PropertyCreateMockToCreateStub {
             }
         });
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -86,6 +86,7 @@ impl Rule for PropertyCreateMockToCreateStub {
             }
             true
         });
+        true
     }
 }
 

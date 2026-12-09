@@ -51,7 +51,7 @@ impl Rule for AddInstanceofAssertForNullableInstance {
         "add-instanceof-assert-for-nullable-instance"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && extends_test_case(class)
@@ -60,6 +60,7 @@ impl Rule for AddInstanceofAssertForNullableInstance {
             }
             true
         });
+        true
     }
 }
 

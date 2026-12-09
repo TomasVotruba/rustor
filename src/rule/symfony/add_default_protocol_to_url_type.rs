@@ -56,7 +56,7 @@ impl Rule for AddDefaultProtocolToUrlType {
         "add-default-protocol-to-url-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changes: HashMap<usize, Change> = HashMap::new();
         {
@@ -88,7 +88,7 @@ impl Rule for AddDefaultProtocolToUrlType {
             });
         }
         if changes.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -110,6 +110,7 @@ impl Rule for AddDefaultProtocolToUrlType {
             }
             true
         });
+        true
     }
 }
 

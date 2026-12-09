@@ -44,7 +44,7 @@ impl Rule for RootNodeTreeBuilder {
         "symfony-root-node-tree-builder"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // the address of each root() call, with the address of the new expression taking its arguments
         let mut moves: HashMap<usize, usize> = HashMap::new();
         {
@@ -85,7 +85,7 @@ impl Rule for RootNodeTreeBuilder {
             });
         }
         if moves.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         let mut taken: HashMap<usize, Arguments<'a>> = HashMap::new();
@@ -109,6 +109,7 @@ impl Rule for RootNodeTreeBuilder {
             }
             true
         });
+        true
     }
 }
 

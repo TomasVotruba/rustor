@@ -26,7 +26,7 @@ impl Rule for SingleInArrayToCompare {
         "single-in-array-to-compare"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // slots whose comparison needs brackets under their parent
         let bracketed: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
@@ -51,6 +51,7 @@ impl Rule for SingleInArrayToCompare {
                 })
             },
         );
+        true
     }
 }
 

@@ -55,12 +55,12 @@ impl Rule for ClosureToArrowFunction {
         "closure-to-arrow-function"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return true;
         }
         // an arrow function is not a constant expression, so a closure there has to stay a closure
         let constant_closures = constant_expression_closures(root);
@@ -87,6 +87,7 @@ impl Rule for ClosureToArrowFunction {
                 Some(arrow_function)
             });
         }
+        true
     }
 }
 

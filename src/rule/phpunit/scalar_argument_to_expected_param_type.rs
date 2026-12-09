@@ -67,10 +67,10 @@ impl Rule for ScalarArgumentToExpectedParamType {
         "scalar-argument-to-expected-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let replacements = self.replacements(root);
         if replacements.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -107,6 +107,7 @@ impl Rule for ScalarArgumentToExpectedParamType {
             argument.expr = Some(new);
             true
         });
+        true
     }
 }
 

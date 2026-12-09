@@ -15,7 +15,7 @@ impl Rule for NewArrayItemConcatAssignToAssign {
         "new-array-item-concat-assign-to-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
             let Node::ExprAssignConcat(concat_assign) = node else {
@@ -39,6 +39,7 @@ impl Rule for NewArrayItemConcatAssignToAssign {
                 .node(arena),
             )
         });
+        true
     }
 }
 

@@ -26,7 +26,7 @@ impl Rule for NarrowParamUnionToCollection {
         "doctrine-narrow-param-union-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         each_method_mut(root, &mut |method| {
             let mut native_collections = HashMap::new();
@@ -49,6 +49,7 @@ impl Rule for NarrowParamUnionToCollection {
                 tag.name == "@param" && narrow_collection_union(tag, native_collection, &imports)
             });
         });
+        true
     }
 }
 

@@ -41,7 +41,7 @@ impl Rule for AddPrivatePropertyDocblockSetupType {
         "add-private-property-docblock-setup-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         setupvartype::apply(
             context.arena,
             root,
@@ -49,6 +49,7 @@ impl Rule for AddPrivatePropertyDocblockSetupType {
             self.class_registry.as_deref(),
             &|_| true,
         );
+        true
     }
 }
 

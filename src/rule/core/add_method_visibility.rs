@@ -21,7 +21,7 @@ impl Rule for AddMethodVisibility {
         "add-method-visibility"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && !visibility::has(method.modifiers.as_deref())
@@ -30,6 +30,7 @@ impl Rule for AddMethodVisibility {
             }
             true
         });
+        true
     }
 }
 

@@ -36,8 +36,9 @@ impl Rule for OneToOneAndIndexPositionalArgsToNamedArgs {
         "doctrine-one-to-one-and-index-positional-args-to-named-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         rename_innermost_first(root, context);
+        true
     }
 }
 

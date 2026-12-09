@@ -123,10 +123,10 @@ impl Rule for AssertEqualsToSame {
         "assert-equals-to-same"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let renames = self.renames(root);
         if renames.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Some(name) = renames.get(&call_key(node)) {
@@ -134,6 +134,7 @@ impl Rule for AssertEqualsToSame {
             }
             true
         });
+        true
     }
 }
 

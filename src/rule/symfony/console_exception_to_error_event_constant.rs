@@ -21,7 +21,7 @@ impl Rule for ConsoleExceptionToErrorEventConstant {
         "console-exception-to-error-event-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             let matched = match node {
@@ -44,6 +44,7 @@ impl Rule for ConsoleExceptionToErrorEventConstant {
             crate::rule::internal::nodewalk::set_leading_trivia(arena, &mut replacement, trivia);
             Some(replacement)
         });
+        true
     }
 }
 

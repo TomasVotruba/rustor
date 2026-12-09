@@ -16,7 +16,7 @@ impl Rule for SplitGroupedProperties {
         "split-grouped-properties"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::rewrite_statements(root, &mut |statements| {
             let splittable = |statement: &Node<'_>| matches!(statement, Node::StmtPropertyList(property_list) if is_splittable(property_list));
@@ -34,6 +34,7 @@ impl Rule for SplitGroupedProperties {
                 }
             }
         });
+        true
     }
 }
 

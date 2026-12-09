@@ -46,7 +46,7 @@ impl Rule for VoidMethodWithCallbackToWillReturnCallback {
         "void-method-with-callback-to-will-return-callback"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local;
         let signatures = match &self.signatures {
             Some(signatures) => &**signatures,
@@ -88,7 +88,7 @@ impl Rule for VoidMethodWithCallbackToWillReturnCallback {
             true
         });
         if flips.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -99,6 +99,7 @@ impl Rule for VoidMethodWithCallbackToWillReturnCallback {
             }
             true
         });
+        true
     }
 }
 

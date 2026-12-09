@@ -179,12 +179,12 @@ impl Rule for ClassStringToClassConstant {
         "class-string-to-class-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return;
+            return true;
         }
         let plans = {
             let facts = Facts {
@@ -197,7 +197,7 @@ impl Rule for ClassStringToClassConstant {
             plans
         };
         if plans.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -240,6 +240,7 @@ impl Rule for ClassStringToClassConstant {
                 .node(arena),
             )
         });
+        true
     }
 }
 

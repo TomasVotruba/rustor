@@ -65,9 +65,9 @@ impl Rule for ChangeMethodVisibility {
         "change-method-visibility"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.visibilities.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -97,6 +97,7 @@ impl Rule for ChangeMethodVisibility {
             }
             true
         });
+        true
     }
 }
 

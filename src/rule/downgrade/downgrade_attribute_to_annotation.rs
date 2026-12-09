@@ -178,9 +178,9 @@ impl Rule for DowngradeAttributeToAnnotation {
         "downgrade-attribute-to-annotation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.tag_by_attribute.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -226,6 +226,7 @@ impl Rule for DowngradeAttributeToAnnotation {
             }
             true
         });
+        true
     }
 }
 

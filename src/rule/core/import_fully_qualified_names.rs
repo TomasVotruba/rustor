@@ -79,13 +79,13 @@ impl Rule for ImportFullyQualifiedNames {
         "import-fully-qualified-names"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !matches!(root, Node::Root(_)) {
-            return;
+            return true;
         }
         if !self.remove_unused_imports {
             self.import_names(context.arena, root);
-            return;
+            return true;
         }
 
         let remover = RemoveUnusedImports;
@@ -95,10 +95,11 @@ impl Rule for ImportFullyQualifiedNames {
             remover.apply(root, context);
             let current = printed(root);
             if current == previous {
-                return;
+                return true;
             }
             previous = current;
         }
+        true
     }
 }
 

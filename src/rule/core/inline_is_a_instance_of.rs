@@ -27,7 +27,7 @@ impl Rule for InlineIsAInstanceOf {
         "inline-is-a-instance-of"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -35,7 +35,7 @@ impl Rule for InlineIsAInstanceOf {
             collect_calls(tree, &scopes, &mut calls);
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
@@ -50,6 +50,7 @@ impl Rule for InlineIsAInstanceOf {
                 instance_of
             })
         });
+        true
     }
 }
 

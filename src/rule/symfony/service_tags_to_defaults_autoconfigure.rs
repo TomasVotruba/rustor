@@ -30,7 +30,7 @@ impl Rule for ServiceTagsToDefaultsAutoconfigure {
         "service-tags-to-defaults-autoconfigure"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // closure address -> (tag call addresses, defaults already configured)
         let mut closures: HashMap<usize, (HashSet<usize>, bool)> = HashMap::new();
         inspect(root, &mut |node| {
@@ -69,7 +69,7 @@ impl Rule for ServiceTagsToDefaultsAutoconfigure {
             true
         });
         if closures.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -95,6 +95,7 @@ impl Rule for ServiceTagsToDefaultsAutoconfigure {
             }
             true
         });
+        true
     }
 }
 

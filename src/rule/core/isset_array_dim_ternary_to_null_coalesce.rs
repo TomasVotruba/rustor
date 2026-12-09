@@ -30,17 +30,18 @@ impl Rule for IssetArrayDimTernaryToNullCoalesce {
         "isset-array-dim-ternary-to-null-coalesce"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
             issetcoalesce::convert(arena, node, &is_array_dim_fetch)
         });
+        true
     }
 }
 

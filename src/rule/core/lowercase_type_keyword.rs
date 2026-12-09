@@ -23,7 +23,7 @@ impl Rule for LowercaseTypeKeyword {
         "lowercase-type-keyword"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let type_node = match node {
@@ -39,6 +39,7 @@ impl Rule for LowercaseTypeKeyword {
             lower_type(arena, type_node);
             true
         });
+        true
     }
 }
 

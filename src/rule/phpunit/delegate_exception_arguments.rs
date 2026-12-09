@@ -19,7 +19,7 @@ impl Rule for DelegateExceptionArguments {
         "delegate-exception-arguments"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         each_test_case_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -59,6 +59,7 @@ impl Rule for DelegateExceptionArguments {
                 }
             });
         });
+        true
     }
 }
 

@@ -30,7 +30,7 @@ impl Rule for RemoveNextSameValueCondition {
         "remove-next-same-value-condition"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
             let mut index = 0;
@@ -44,6 +44,7 @@ impl Rule for RemoveNextSameValueCondition {
                 index += 1;
             }
         });
+        true
     }
 }
 

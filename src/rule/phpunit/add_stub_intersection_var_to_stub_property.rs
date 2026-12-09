@@ -17,7 +17,7 @@ impl Rule for AddStubIntersectionVarToStubProperty {
         "add-stub-intersection-var-to-stub-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         mockpropertyvar::apply(
             context.arena,
             root,
@@ -27,6 +27,7 @@ impl Rule for AddStubIntersectionVarToStubProperty {
                 var_tag_fallback: true,
             },
         );
+        true
     }
 }
 

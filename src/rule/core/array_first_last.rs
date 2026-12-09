@@ -30,12 +30,12 @@ impl Rule for ArrayFirstLast {
         "array-first-last"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         let written = written_fetches(root);
@@ -48,6 +48,7 @@ impl Rule for ArrayFirstLast {
             }
             as_key_lookup(arena, fetch).or_else(|| as_values_lookup(arena, fetch))
         });
+        true
     }
 }
 

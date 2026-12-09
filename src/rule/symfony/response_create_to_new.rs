@@ -23,7 +23,7 @@ impl Rule for ResponseCreateToNew {
         "response-create-to-new"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
@@ -42,6 +42,7 @@ impl Rule for ResponseCreateToNew {
             let class = fully_qualified_name(arena, class_name, None);
             Some(new_from_static_call(arena, call, class))
         });
+        true
     }
 }
 

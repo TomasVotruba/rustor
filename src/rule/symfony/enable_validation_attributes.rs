@@ -20,7 +20,7 @@ impl Rule for EnableValidationAttributes {
         "enable-validation-attributes"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
@@ -62,6 +62,7 @@ impl Rule for EnableValidationAttributes {
             enable_attributes.val = Some(replacement);
             true
         });
+        true
     }
 }
 

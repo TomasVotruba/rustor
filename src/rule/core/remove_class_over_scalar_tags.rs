@@ -43,7 +43,7 @@ impl Rule for RemoveClassOverScalarTags {
         "remove-class-over-scalar-tags"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut aliases = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
             let carrier = match node {
@@ -82,6 +82,7 @@ impl Rule for RemoveClassOverScalarTags {
             }
             true
         });
+        true
     }
 }
 

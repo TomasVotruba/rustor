@@ -23,7 +23,7 @@ impl Rule for InlineIfToExplicitIf {
         "inline-if-to-explicit-if"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // only a statement list: a braceless if body followed by an else would
         // hand that else to the new if
@@ -34,6 +34,7 @@ impl Rule for InlineIfToExplicitIf {
                 }
             }
         });
+        true
     }
 }
 

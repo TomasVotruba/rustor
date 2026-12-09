@@ -16,7 +16,7 @@ impl Rule for AddVarArrayDocFromGetterReturn {
         "add-var-array-doc-from-getter-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let mut writes = VarWrites::default();
         localcallee::each_class(root, &mut |_, class| {
@@ -37,6 +37,7 @@ impl Rule for AddVarArrayDocFromGetterReturn {
             }
         });
         arraydoc::write_var_tags(context.arena, root, &writes);
+        true
     }
 }
 

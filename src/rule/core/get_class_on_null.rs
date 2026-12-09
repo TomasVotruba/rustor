@@ -43,16 +43,16 @@ impl Rule for GetClassOnNull {
         "get-class-on-null"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return true;
         }
         let mut guarded = guarded_calls(root);
         if guarded.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
@@ -77,6 +77,7 @@ impl Rule for GetClassOnNull {
                 ternary
             })
         });
+        true
     }
 }
 

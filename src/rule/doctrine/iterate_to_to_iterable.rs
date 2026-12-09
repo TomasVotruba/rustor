@@ -47,7 +47,7 @@ impl Rule for IterateToToIterable {
         "doctrine-iterate-to-to-iterable"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         let mut methods = HashSet::new();
         let mut entity_reads = HashSet::new();
@@ -85,7 +85,7 @@ impl Rule for IterateToToIterable {
             });
         }
         if calls.is_empty() && methods.is_empty() && entity_reads.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -114,12 +114,13 @@ impl Rule for IterateToToIterable {
             true
         });
         if entity_reads.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| match node {
             Node::ExprArrayDimFetch(fetch) if entity_reads.contains(&address(&**fetch)) => fetch.var.take(),
             _ => None,
         });
+        true
     }
 }
 

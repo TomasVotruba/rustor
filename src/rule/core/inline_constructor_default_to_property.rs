@@ -27,13 +27,14 @@ impl Rule for InlineConstructorDefaultToProperty {
         "inline-constructor-default-to-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
                 inline_defaults(context.arena, class);
             }
             true
         });
+        true
     }
 }
 

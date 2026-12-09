@@ -23,7 +23,7 @@ impl Rule for AddVarArrayDocFromDimFetchAssign {
         "add-var-array-doc-from-dim-fetch-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let literals = Literals {
             imports: Some(&imports),
@@ -56,6 +56,7 @@ impl Rule for AddVarArrayDocFromDimFetchAssign {
             }
         });
         arraydoc::write_var_tags(context.arena, root, &writes);
+        true
     }
 }
 

@@ -42,7 +42,7 @@ impl Rule for ChangeCompositeExpressionAddMultipleWithWith {
         "doctrine-composite-expression-add-multiple-to-with"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = Vec::new();
         {
             let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
@@ -73,7 +73,7 @@ impl Rule for ChangeCompositeExpressionAddMultipleWithWith {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -97,6 +97,7 @@ impl Rule for ChangeCompositeExpressionAddMultipleWithWith {
             argument.variadic_tkn = Some(ellipsis);
             true
         });
+        true
     }
 }
 

@@ -25,7 +25,7 @@ impl Rule for RepeatedAndNotEqualToNotInArray {
         "repeated-and-not-equal-to-not-in-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let constant_expressions = inarraychain::constant_expressions(root);
         nodewalk::replace(root, &mut |node| {
@@ -36,6 +36,7 @@ impl Rule for RepeatedAndNotEqualToNotInArray {
             set_leading_trivia(arena, &mut call, leading_trivia);
             Some(funccall::negated(arena, call))
         });
+        true
     }
 }
 

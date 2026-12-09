@@ -47,7 +47,7 @@ impl Rule for MessageSubscriberInterfaceToAttribute {
         "message-subscriber-interface-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -81,6 +81,7 @@ impl Rule for MessageSubscriberInterfaceToAttribute {
             remove_implements(arena, class, MESSAGE_SUBSCRIBER_INTERFACE);
             true
         });
+        true
     }
 }
 

@@ -52,7 +52,7 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
 
     /// Rewrites each `$constants = $reflectionClass->getConstants(FILTER);` statement, `$reflectionClass` proven
     /// a ReflectionClass and FILTER made of ReflectionClassConstant visibility constants.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut rewrites = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -64,7 +64,7 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
             });
         }
         if rewrites.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -90,6 +90,7 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
                 }
             }
         });
+        true
     }
 }
 

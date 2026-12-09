@@ -21,7 +21,7 @@ impl Rule for CorrectNearMatchParamTagName {
         "correct-near-match-param-tag-name"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
@@ -42,6 +42,7 @@ impl Rule for CorrectNearMatchParamTagName {
             }
             true
         });
+        true
     }
 }
 

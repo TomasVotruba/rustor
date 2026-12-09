@@ -39,7 +39,7 @@ impl Rule for ReplaceFetchAllMethodCall {
         "doctrine-replace-fetch-all-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // call address -> the new name, and whether the arguments go
         let mut changed: HashMap<usize, (&str, bool)> = HashMap::new();
@@ -89,7 +89,7 @@ impl Rule for ReplaceFetchAllMethodCall {
             });
         }
         if changed.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -104,6 +104,7 @@ impl Rule for ReplaceFetchAllMethodCall {
             }
             true
         });
+        true
     }
 }
 

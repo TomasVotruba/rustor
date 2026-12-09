@@ -21,7 +21,7 @@ impl Rule for DowngradeListReferenceAssignment {
 
     /// A destructuring with an item other than a plain variable or nested list, or a key other than a literal, is
     /// left alone.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
             if !statements.iter().any(rewritable) {
@@ -35,6 +35,7 @@ impl Rule for DowngradeListReferenceAssignment {
                 }
             }
         });
+        true
     }
 }
 

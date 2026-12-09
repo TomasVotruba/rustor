@@ -42,7 +42,7 @@ impl Rule for RedirectToRoute {
         "redirect-to-route"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut redirects = HashSet::new();
         {
@@ -59,7 +59,7 @@ impl Rule for RedirectToRoute {
             });
         }
         if redirects.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| {
             if !redirects.contains(&node_address(node)) {
@@ -86,6 +86,7 @@ impl Rule for RedirectToRoute {
             move_leading_trivia(arena, node, &mut replacement);
             Some(replacement)
         });
+        true
     }
 }
 

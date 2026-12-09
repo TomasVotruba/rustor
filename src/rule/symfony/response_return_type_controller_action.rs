@@ -128,7 +128,7 @@ impl Rule for ResponseReturnTypeControllerAction {
         "response-return-type-controller-action"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut types: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -181,7 +181,7 @@ impl Rule for ResponseReturnTypeControllerAction {
             });
         }
         if types.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -195,6 +195,7 @@ impl Rule for ResponseReturnTypeControllerAction {
             }
             true
         });
+        true
     }
 }
 

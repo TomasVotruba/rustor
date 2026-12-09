@@ -51,7 +51,7 @@ impl Rule for NarrowReturnUnionToCollection {
         "doctrine-narrow-return-union-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
         let mut narrowable = HashSet::new();
@@ -105,6 +105,7 @@ impl Rule for NarrowReturnUnionToCollection {
                 method.return_type = Some(narrowed);
             }
         });
+        true
     }
 }
 

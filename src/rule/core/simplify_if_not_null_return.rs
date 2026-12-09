@@ -18,7 +18,7 @@ impl Rule for SimplifyIfNotNullReturn {
         "simplify-if-not-null-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let by_reference = notnullreturn::by_reference_ifs(root);
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
@@ -31,6 +31,7 @@ impl Rule for SimplifyIfNotNullReturn {
                 index += 1;
             }
         });
+        true
     }
 }
 

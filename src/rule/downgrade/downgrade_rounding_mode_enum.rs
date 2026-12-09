@@ -27,7 +27,7 @@ impl Rule for DowngradeRoundingModeEnum {
         "downgrade-rounding-mode-enum"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Some((call, _)) = global_call_mut(node, &["round"]) else {
@@ -70,6 +70,7 @@ impl Rule for DowngradeRoundingModeEnum {
             );
             true
         });
+        true
     }
 }
 

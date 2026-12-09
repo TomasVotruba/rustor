@@ -117,9 +117,9 @@ impl Rule for AddReturnTypeDeclaration {
         "add-return-type-declaration"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.declarations.is_empty() {
-            return;
+            return true;
         }
 
         let mut decisions: Vec<(usize, usize, String)> = Vec::new();
@@ -147,7 +147,7 @@ impl Rule for AddReturnTypeDeclaration {
             });
         }
         if decisions.is_empty() {
-            return;
+            return true;
         }
 
         inspect_mut(root, &mut |node| {
@@ -159,6 +159,7 @@ impl Rule for AddReturnTypeDeclaration {
             }
             true
         });
+        true
     }
 }
 

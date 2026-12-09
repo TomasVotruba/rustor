@@ -21,12 +21,13 @@ impl Rule for GetterCallToPropertyFetch {
         "getter-call-to-property-fetch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         walk_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
                 rewrite_members(context.arena, class);
             }
         });
+        true
     }
 }
 

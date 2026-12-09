@@ -32,12 +32,12 @@ impl Rule for GetClassToClassConstant {
         "get-class-to-class-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         let method_level_calls = argumentless_calls_in_methods(root);
@@ -67,6 +67,7 @@ impl Rule for GetClassToClassConstant {
                 .node(arena),
             )
         });
+        true
     }
 }
 

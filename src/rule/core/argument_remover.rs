@@ -164,9 +164,9 @@ impl Rule for ArgumentRemover {
         "argument-remover"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.removals.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
 
@@ -251,7 +251,7 @@ impl Rule for ArgumentRemover {
         }
 
         if method_removals.is_empty() {
-            return;
+            return true;
         }
         let method_removals: HashMap<usize, Vec<usize>> = method_removals.into_iter().collect();
         let mut parameter_removals: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -267,7 +267,7 @@ impl Rule for ArgumentRemover {
             true
         });
         if parameter_removals.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Some(removed) = parameter_removals.get(&address(node))
@@ -283,6 +283,7 @@ impl Rule for ArgumentRemover {
             }
             true
         });
+        true
     }
 }
 

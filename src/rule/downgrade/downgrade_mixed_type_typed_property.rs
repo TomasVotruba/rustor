@@ -16,7 +16,7 @@ impl Rule for DowngradeMixedTypeTypedProperty {
         "downgrade-mixed-type-typed-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         each_class_property(root, &mut |property, class_name| {
             let is_mixed = match &property.r#type {
@@ -27,6 +27,7 @@ impl Rule for DowngradeMixedTypeTypedProperty {
                 move_property_type_to_doc(arena, property, class_name);
             }
         });
+        true
     }
 }
 

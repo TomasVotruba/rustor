@@ -183,7 +183,7 @@ impl Rule for RemoveEmptyClassMethod {
         "remove-empty-class-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
@@ -191,6 +191,7 @@ impl Rule for RemoveEmptyClassMethod {
             }
             true
         });
+        true
     }
 }
 

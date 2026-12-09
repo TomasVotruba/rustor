@@ -55,7 +55,7 @@ impl Rule for CommandConfigureToAttribute {
         "command-configure-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut commands = HashSet::new();
         {
@@ -73,7 +73,7 @@ impl Rule for CommandConfigureToAttribute {
             });
         }
         if commands.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if commands.contains(&node_address(node)) {
@@ -81,6 +81,7 @@ impl Rule for CommandConfigureToAttribute {
             }
             true
         });
+        true
     }
 }
 

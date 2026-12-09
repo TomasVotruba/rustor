@@ -50,10 +50,10 @@ impl Rule for DowngradeJsonValidate {
         "downgrade-json-validate"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let plans = plans(root);
         if plans.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
@@ -104,6 +104,7 @@ impl Rule for DowngradeJsonValidate {
                 statements.push(statement);
             }
         });
+        true
     }
 }
 

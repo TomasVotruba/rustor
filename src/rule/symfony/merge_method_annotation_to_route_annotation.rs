@@ -22,7 +22,7 @@ impl Rule for MergeMethodAnnotationToRouteAnnotation {
         "merge-method-annotation-to-route-annotation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut comments: HashMap<usize, (usize, String)> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -39,7 +39,7 @@ impl Rule for MergeMethodAnnotationToRouteAnnotation {
             });
         }
         if comments.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -48,6 +48,7 @@ impl Rule for MergeMethodAnnotationToRouteAnnotation {
             }
             true
         });
+        true
     }
 }
 

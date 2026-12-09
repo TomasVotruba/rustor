@@ -157,13 +157,13 @@ impl Rule for NestedAnnotationToAttribute {
         "nested-annotation-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.nestings.is_empty()
             || self
                 .php_version
                 .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let imports = docclass::collect(root);
         let renderer = Renderer {
@@ -190,6 +190,7 @@ impl Rule for NestedAnnotationToAttribute {
             doctrineannotation::append_groups(arena, node, groups);
             true
         });
+        true
     }
 }
 

@@ -38,7 +38,7 @@ impl Rule for SetParametersArrayToCollection {
         "doctrine-set-parameters-array-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // address of the replaced expression -> the code replacing it
         let mut replacements: HashMap<usize, String> = HashMap::new();
@@ -60,7 +60,7 @@ impl Rule for SetParametersArrayToCollection {
             });
         }
         if replacements.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| {
             let code = replacements.remove(&node_address(node))?;
@@ -68,6 +68,7 @@ impl Rule for SetParametersArrayToCollection {
             move_leading_trivia(arena, node, &mut replacement);
             Some(replacement)
         });
+        true
     }
 }
 

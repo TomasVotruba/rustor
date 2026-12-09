@@ -80,18 +80,18 @@ impl Rule for StringCallableToFirstClassCallable {
         "string-callable-to-first-class-callable"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return true;
         }
         let Node::Root(root) = root else {
-            return;
+            return true;
         };
         let Some(statements) = root.stmts.as_mut() else {
-            return;
+            return true;
         };
         let arena = context.arena;
         for (indices, scope) in regions(statements) {
@@ -106,6 +106,7 @@ impl Rule for StringCallableToFirstClassCallable {
                 }
             }
         }
+        true
     }
 }
 

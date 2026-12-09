@@ -14,11 +14,12 @@ impl Rule for RemoveExtraDocblockAsterisk {
         "remove-extra-docblock-asterisk"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         commentwalk::edit(context.arena, root, &mut |comment| match collapse_close(comment) {
             Some(fixed) => Edit::Rewrite(fixed),
             None => Edit::Keep,
         });
+        true
     }
 }
 

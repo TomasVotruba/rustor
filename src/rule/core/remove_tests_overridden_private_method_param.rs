@@ -42,7 +42,7 @@ impl Rule for RemoveTestsOverriddenPrivateMethodParam {
         "remove-tests-overridden-private-method-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -66,6 +66,7 @@ impl Rule for RemoveTestsOverriddenPrivateMethodParam {
             remove_private_method_params(arena, node, overridden_param_indexes);
             true
         });
+        true
     }
 }
 

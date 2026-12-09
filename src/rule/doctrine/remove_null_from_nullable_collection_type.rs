@@ -57,7 +57,7 @@ impl Rule for RemoveNullFromNullableCollectionType {
         "doctrine-remove-null-from-nullable-collection-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changes: HashMap<usize, Change> = HashMap::new();
         {
@@ -95,7 +95,7 @@ impl Rule for RemoveNullFromNullableCollectionType {
             });
         }
         if changes.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -122,6 +122,7 @@ impl Rule for RemoveNullFromNullableCollectionType {
             }
             true
         });
+        true
     }
 }
 

@@ -50,7 +50,7 @@ impl Rule for RemoveUselessVarTag {
         "remove-useless-var-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let self_factories = collect_self_factories(root);
         let imports = docclass::collect(root);
@@ -72,6 +72,7 @@ impl Rule for RemoveUselessVarTag {
             }
             true
         });
+        true
     }
 }
 

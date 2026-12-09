@@ -32,7 +32,7 @@ impl Rule for ChangeIfElseValueAssignToEarlyReturn {
         "change-if-else-value-assign-to-early-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         returnscope::rewrite(
             root,
@@ -40,6 +40,7 @@ impl Rule for ChangeIfElseValueAssignToEarlyReturn {
             // a `finally` runs after the return and may read the dropped write
             &|node| matches!(node, Node::StmtFinally(_)),
         );
+        true
     }
 }
 

@@ -16,7 +16,7 @@ impl Rule for DowngradeReadonlyClass {
         "downgrade-readonly-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && class.name.is_some()
@@ -25,6 +25,7 @@ impl Rule for DowngradeReadonlyClass {
             }
             true
         });
+        true
     }
 }
 

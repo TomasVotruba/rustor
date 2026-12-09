@@ -80,9 +80,9 @@ impl Rule for EntityDocumentCreateMockToDirectNew {
         "entity-document-create-mock-to-direct-new"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(signatures) = self.signatures.as_deref() else {
-            return;
+            return true;
         };
         let test_classes = TestClasses::new(root, None);
         let mut plan = Plan::default();
@@ -101,9 +101,10 @@ impl Rule for EntityDocumentCreateMockToDirectNew {
             false
         });
         if plan.new_instances.is_empty() {
-            return;
+            return true;
         }
         apply_plan(context.arena, root, &plan);
+        true
     }
 }
 

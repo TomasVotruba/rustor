@@ -27,9 +27,9 @@ impl Rule for NewlineBeforeNewAssignSet {
     /// Walks the top-level statements of every method, function and closure.
     /// A file mixing PHP with inline HTML is left alone, since a blank line
     /// there is output.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if contains_inline_html(root) {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -47,6 +47,7 @@ impl Rule for NewlineBeforeNewAssignSet {
             }
             true
         });
+        true
     }
 }
 

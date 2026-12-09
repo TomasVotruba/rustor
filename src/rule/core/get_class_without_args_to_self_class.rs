@@ -28,12 +28,12 @@ impl Rule for GetClassWithoutArgsToSelfClass {
         "get-class-without-args-to-self-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         let has_parent = |class: &php_parser::ast::StmtClass<'_>| class.extends.is_some();
@@ -58,6 +58,7 @@ impl Rule for GetClassWithoutArgsToSelfClass {
             *node = classscope::class_const_fetch(arena, keyword, node);
             true
         });
+        true
     }
 }
 

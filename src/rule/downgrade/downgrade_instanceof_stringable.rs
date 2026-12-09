@@ -24,10 +24,10 @@ impl Rule for DowngradeInstanceofStringable {
     /// Rewrites every `instanceof \Stringable` into
     /// `is_object($value) && method_exists($value, '__toString')`, dropping the
     /// is_object() check when the value is a typed object.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let objects = typed_objects(root);
         if objects.is_empty() {
-            return;
+            return true;
         }
         replace_with_parent(root, &mut |node, parent| {
             let &is_object = objects.get(&node_id(node))?;
@@ -50,6 +50,7 @@ impl Rule for DowngradeInstanceofStringable {
                 parent,
             )
         });
+        true
     }
 }
 

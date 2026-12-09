@@ -103,7 +103,7 @@ impl Rule for RemoveDeadInstanceOfAssert {
         "remove-dead-instance-of-assert"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut method_properties: HashMap<usize, HashMap<String, String>> = HashMap::new();
         let mut dead = HashSet::new();
         inspect(root, &mut |node| {
@@ -139,12 +139,13 @@ impl Rule for RemoveDeadInstanceOfAssert {
             true
         });
         if dead.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
             remove_statements(arena, statements, &mut |statement| dead.contains(&address(statement)));
         });
+        true
     }
 }
 

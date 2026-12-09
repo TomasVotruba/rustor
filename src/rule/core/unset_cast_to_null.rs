@@ -30,12 +30,12 @@ impl Rule for UnsetCastToNull {
         "unset-cast-to-null"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
@@ -46,6 +46,7 @@ impl Rule for UnsetCastToNull {
             Node::ExprCastUnset(cast) if cast.expr.is_some() => Some(null_fetch(arena, cast.cast_tkn)),
             _ => None,
         });
+        true
     }
 }
 

@@ -15,7 +15,7 @@ impl Rule for SimplifyQuoteEscape {
         "simplify-quote-escape"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ScalarString(string) = node else {
@@ -47,6 +47,7 @@ impl Rule for SimplifyQuoteEscape {
             string.value = replaced.value;
             true
         });
+        true
     }
 }
 

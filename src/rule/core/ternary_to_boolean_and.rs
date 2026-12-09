@@ -18,10 +18,10 @@ impl Rule for TernaryToBooleanAnd {
         "ternary-to-boolean-and"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let bool_ternaries = bool_ternaries(root);
         if bool_ternaries.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
@@ -63,6 +63,7 @@ impl Rule for TernaryToBooleanAnd {
                 .node(arena),
             )
         });
+        true
     }
 }
 

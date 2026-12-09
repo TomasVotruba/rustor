@@ -31,18 +31,19 @@ impl Rule for TestWithAnnotationToAttribute {
         "test-with-annotation-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         each_test_method_mut(root, &mut |node| {
             if matches!(node, Node::StmtClassMethod(method) if is_test_method(method)) {
                 refactor(context.arena, node);
             }
         });
+        true
     }
 }
 

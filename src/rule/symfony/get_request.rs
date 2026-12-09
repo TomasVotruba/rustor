@@ -67,7 +67,7 @@ impl Rule for GetRequest {
         "symfony-get-request"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut actions: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -92,7 +92,7 @@ impl Rule for GetRequest {
             });
         }
         if actions.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -103,6 +103,7 @@ impl Rule for GetRequest {
             }
             true
         });
+        true
     }
 }
 

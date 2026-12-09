@@ -28,14 +28,15 @@ impl Rule for SensitiveHereNowDoc {
         "sensitive-here-now-doc"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return;
+            return true;
         }
         walk(context.arena, root, "");
+        true
     }
 }
 

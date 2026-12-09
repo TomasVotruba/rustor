@@ -17,7 +17,7 @@ impl Rule for DowngradeDynamicClassConstFetch {
         "downgrade-dynamic-class-const-fetch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             let node: &Node<'a> = node;
@@ -36,6 +36,7 @@ impl Rule for DowngradeDynamicClassConstFetch {
             set_leading_trivia(arena, &mut replacement, trivia);
             Some(replacement)
         });
+        true
     }
 }
 

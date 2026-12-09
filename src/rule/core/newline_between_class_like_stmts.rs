@@ -23,7 +23,7 @@ impl Rule for NewlineBetweenClassLikeStmts {
         "newline-between-class-like-stmts"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let members = match node {
@@ -43,6 +43,7 @@ impl Rule for NewlineBetweenClassLikeStmts {
             }
             true
         });
+        true
     }
 }
 

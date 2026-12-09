@@ -31,12 +31,12 @@ impl Rule for EachAssignToKeyCurrent {
         "each-assign-to-key-current"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::rewrite_statements(root, &mut |statements| {
@@ -52,6 +52,7 @@ impl Rule for EachAssignToKeyCurrent {
                 }
             }
         });
+        true
     }
 }
 

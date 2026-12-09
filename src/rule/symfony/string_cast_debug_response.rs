@@ -42,7 +42,7 @@ impl Rule for StringCastDebugResponse {
         "string-cast-debug-response"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -78,7 +78,7 @@ impl Rule for StringCastDebugResponse {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -111,6 +111,7 @@ impl Rule for StringCastDebugResponse {
             );
             true
         });
+        true
     }
 }
 

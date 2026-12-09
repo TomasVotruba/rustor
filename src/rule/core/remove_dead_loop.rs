@@ -62,7 +62,7 @@ impl Rule for RemoveDeadLoop {
         "remove-dead-loop"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let marks = mark(root);
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -81,6 +81,7 @@ impl Rule for RemoveDeadLoop {
             }
             true
         });
+        true
     }
 }
 

@@ -34,12 +34,12 @@ impl Rule for RemoveFinfoBufferContextArg {
         "remove-finfo-buffer-context-arg"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return true;
         }
 
         let mut method_calls = HashSet::new();
@@ -64,6 +64,7 @@ impl Rule for RemoveFinfoBufferContextArg {
             }
             true
         });
+        true
     }
 }
 

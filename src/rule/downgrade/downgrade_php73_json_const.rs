@@ -24,7 +24,7 @@ impl Rule for DowngradePhp73JsonConst {
         "downgrade-php73-json-const"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let guarded = defined_guarded(root, CONSTANTS);
         let in_try = in_try_block(root);
@@ -45,6 +45,7 @@ impl Rule for DowngradePhp73JsonConst {
             }
         });
         remove_constants(arena, root, CONSTANTS);
+        true
     }
 }
 

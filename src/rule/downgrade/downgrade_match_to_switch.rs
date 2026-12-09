@@ -44,7 +44,7 @@ impl Rule for DowngradeMatchToSwitch {
         "downgrade-match-to-switch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let match_name_taken = uses_variable(root, "$match");
         rewrite_statements(root, &mut |statements| {
@@ -53,6 +53,7 @@ impl Rule for DowngradeMatchToSwitch {
                 statements.extend(downgrade_statement(arena, statement, match_name_taken));
             }
         });
+        true
     }
 }
 

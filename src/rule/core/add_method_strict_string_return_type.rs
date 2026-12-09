@@ -57,12 +57,12 @@ impl Rule for AddMethodStrictStringReturnType {
         "add-method-strict-string-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let parameter_types = method_parameter_types(root);
         let no_types = HashMap::new();
@@ -91,6 +91,7 @@ impl Rule for AddMethodStrictStringReturnType {
             }
             Some("string".to_string())
         });
+        true
     }
 }
 

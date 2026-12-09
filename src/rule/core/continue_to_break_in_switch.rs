@@ -27,13 +27,13 @@ impl Rule for ContinueToBreakInSwitch {
         "continue-to-break-in-switch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .as_ref()
             .is_some_and(|version| version.less(&Version::new(5, 2)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
@@ -44,6 +44,7 @@ impl Rule for ContinueToBreakInSwitch {
             }
             true
         });
+        true
     }
 }
 

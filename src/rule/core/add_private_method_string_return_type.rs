@@ -47,18 +47,18 @@ impl Rule for AddPrivateMethodStringReturnType {
         "add-private-method-string-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .as_ref()
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let mut resolve = every_return(classify_string_return);
         if !self.public_protected {
             type_methods(context.arena, root, &mut resolve);
-            return;
+            return true;
         }
         let accepted = public_protected_methods(root, None);
         type_methods_matching(
@@ -67,6 +67,7 @@ impl Rule for AddPrivateMethodStringReturnType {
             &mut |method| accepted.contains(&std::ptr::from_ref(method)),
             &mut resolve,
         );
+        true
     }
 }
 

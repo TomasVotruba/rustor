@@ -14,11 +14,12 @@ impl Rule for SimplifyInArrayValues {
         "simplify-in-array-values"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         nodewalk::inspect_mut(root, &mut |node| {
             unwrap_haystack(context.arena, node);
             true
         });
+        true
     }
 }
 

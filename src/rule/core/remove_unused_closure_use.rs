@@ -15,7 +15,7 @@ impl Rule for RemoveUnusedClosureUse {
         "remove-unused-closure-use"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::ExprClosure(closure) = node {
@@ -23,6 +23,7 @@ impl Rule for RemoveUnusedClosureUse {
             }
             true
         });
+        true
     }
 }
 

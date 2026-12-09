@@ -42,7 +42,7 @@ impl Rule for GetNestedExceptionsToGetWrappedExceptions {
         "get-nested-exceptions-to-get-wrapped-exceptions"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut calls = HashSet::new();
         {
@@ -71,7 +71,7 @@ impl Rule for GetNestedExceptionsToGetWrappedExceptions {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
@@ -97,6 +97,7 @@ impl Rule for GetNestedExceptionsToGetWrappedExceptions {
             argument.expr = Some(call);
             Some(wrapper)
         });
+        true
     }
 }
 

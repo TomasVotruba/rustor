@@ -23,7 +23,7 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
         "downgrade-proc-open-array-command-arg"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut commands = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -35,7 +35,7 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
             });
         }
         if commands.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -52,6 +52,7 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
             }
             true
         });
+        true
     }
 }
 

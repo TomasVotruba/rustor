@@ -29,10 +29,10 @@ impl Rule for OneUsePerLine {
 
     /// Splits the multi-name imports in the file root and inside every braced
     /// namespace, the two places import statements live.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let Node::Root(root_node) = root else {
-            return;
+            return true;
         };
         if let Some(statements) = root_node.stmts.as_mut() {
             expand_statements(arena, statements);
@@ -54,6 +54,7 @@ impl Rule for OneUsePerLine {
             }
             true
         });
+        true
     }
 }
 

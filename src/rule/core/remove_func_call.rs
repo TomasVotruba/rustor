@@ -42,9 +42,9 @@ impl Rule for RemoveFuncCall {
         "remove-func-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.removed_functions.is_empty() {
-            return;
+            return true;
         }
 
         let mut removed_calls = HashSet::new();
@@ -54,7 +54,7 @@ impl Rule for RemoveFuncCall {
             }
         });
         if removed_calls.is_empty() {
-            return;
+            return true;
         }
 
         // only a call standing as its own statement goes; one inside a condition
@@ -67,6 +67,7 @@ impl Rule for RemoveFuncCall {
                         if removed_calls.contains(&(std::ptr::from_ref(&call.attributes) as usize))))
             });
         });
+        true
     }
 }
 

@@ -37,7 +37,7 @@ impl Rule for DowngradeNewInInitializer {
         "downgrade-new-in-initializer"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut indents = HashMap::new();
         line_indents(root, "", &mut indents);
@@ -88,6 +88,7 @@ impl Rule for DowngradeNewInInitializer {
             }
             true
         });
+        true
     }
 }
 

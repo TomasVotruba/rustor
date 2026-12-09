@@ -47,7 +47,7 @@ impl Rule for RemoveCsvEncoderEscapeChar {
         "remove-csv-encoder-escape-char"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut picked = HashSet::new();
         let mut arrays: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -107,6 +107,7 @@ impl Rule for RemoveCsvEncoderEscapeChar {
             });
         }
         remove_fluent_calls(arena, root, &picked);
+        true
     }
 }
 

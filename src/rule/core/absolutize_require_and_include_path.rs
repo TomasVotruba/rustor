@@ -20,7 +20,7 @@ impl Rule for AbsolutizeRequireAndIncludePath {
         "absolutize-require-and-include-path"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let path = match node {
@@ -33,6 +33,7 @@ impl Rule for AbsolutizeRequireAndIncludePath {
             *path = path.take().map(|path| absolutize(arena, path));
             true
         });
+        true
     }
 }
 

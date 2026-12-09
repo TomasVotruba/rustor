@@ -101,7 +101,7 @@ impl Rule for DowngradeNamedArgument {
         "downgrade-named-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changes: HashMap<usize, Change<'a>> = HashMap::new();
         {
@@ -131,7 +131,7 @@ impl Rule for DowngradeNamedArgument {
             });
         }
         if changes.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Some(change) = changes.remove(&node_id(node)) else {
@@ -146,6 +146,7 @@ impl Rule for DowngradeNamedArgument {
             }
             true
         });
+        true
     }
 }
 

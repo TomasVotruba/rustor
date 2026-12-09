@@ -42,7 +42,7 @@ impl Rule for CookieConstructorDefaults {
         "cookie-constructor-defaults"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changes: HashMap<usize, (bool, bool)> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -73,7 +73,7 @@ impl Rule for CookieConstructorDefaults {
             });
         }
         if changes.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -94,6 +94,7 @@ impl Rule for CookieConstructorDefaults {
             }
             true
         });
+        true
     }
 }
 

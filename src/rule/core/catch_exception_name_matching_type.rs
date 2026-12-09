@@ -30,7 +30,7 @@ impl Rule for CatchExceptionNameMatchingType {
         "catch-exception-name-matching-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let bound = match &*node {
                 Node::StmtFunction(function) => body_bound(slice(&function.params), &[], slice(&function.stmts)),
@@ -60,6 +60,7 @@ impl Rule for CatchExceptionNameMatchingType {
             }
             true
         });
+        true
     }
 }
 

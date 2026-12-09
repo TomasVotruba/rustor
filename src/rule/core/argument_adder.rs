@@ -162,9 +162,9 @@ impl Rule for ArgumentAdder {
         "argument-adder"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.additions.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
 
@@ -264,7 +264,7 @@ impl Rule for ArgumentAdder {
             }
         }
         if plans.is_empty() {
-            return;
+            return true;
         }
 
         inspect_mut(root, &mut |node| {
@@ -289,6 +289,7 @@ impl Rule for ArgumentAdder {
             }
             true
         });
+        true
     }
 }
 

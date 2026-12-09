@@ -41,7 +41,7 @@ impl Rule for ChangeStringCollectionOptionToConstant {
         "change-string-collection-option-to-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut classes: HashMap<usize, &'static str> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -75,7 +75,7 @@ impl Rule for ChangeStringCollectionOptionToConstant {
             });
         }
         if classes.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -87,6 +87,7 @@ impl Rule for ChangeStringCollectionOptionToConstant {
             }
             true
         });
+        true
     }
 }
 

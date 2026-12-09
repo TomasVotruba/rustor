@@ -120,12 +120,12 @@ impl Rule for AddMethodPropertyParamType {
         "add-method-property-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return true;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -159,7 +159,7 @@ impl Rule for AddMethodPropertyParamType {
             true
         });
         if decisions.is_empty() {
-            return;
+            return true;
         }
 
         inspect_mut(root, &mut |node| {
@@ -176,6 +176,7 @@ impl Rule for AddMethodPropertyParamType {
             }
             true
         });
+        true
     }
 }
 

@@ -38,7 +38,7 @@ impl Rule for NestedOptionsSetDefaultToSetOptions {
         "nested-options-set-default-to-set-options"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut calls = HashSet::new();
         {
@@ -67,7 +67,7 @@ impl Rule for NestedOptionsSetDefaultToSetOptions {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if calls.contains(&node_address(node))
@@ -78,6 +78,7 @@ impl Rule for NestedOptionsSetDefaultToSetOptions {
             }
             true
         });
+        true
     }
 }
 

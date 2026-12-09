@@ -17,7 +17,7 @@ impl Rule for TernaryConditionVariableAssignment {
         "ternary-condition-variable-assignment"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtExpression(statement) = node
@@ -28,6 +28,7 @@ impl Rule for TernaryConditionVariableAssignment {
             }
             true
         });
+        true
     }
 }
 

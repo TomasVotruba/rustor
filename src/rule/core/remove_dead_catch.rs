@@ -31,7 +31,7 @@ impl Rule for RemoveDeadCatch {
         "remove-dead-catch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::StmtTry(try_node) = node else {
@@ -57,6 +57,7 @@ impl Rule for RemoveDeadCatch {
             );
             true
         });
+        true
     }
 }
 

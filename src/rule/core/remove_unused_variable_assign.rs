@@ -80,7 +80,7 @@ impl Rule for RemoveUnusedVariableAssign {
         "remove-unused-variable-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let remover = Remover {
             test_case_methods: test_case_methods(root),
             has_no_discard: has_no_discard_attribute(root),
@@ -121,6 +121,7 @@ impl Rule for RemoveUnusedVariableAssign {
             });
             true
         });
+        true
     }
 }
 

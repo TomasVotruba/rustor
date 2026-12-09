@@ -25,12 +25,12 @@ impl Rule for MktimeWithoutArgsToTime {
         "mktime-without-args-to-time"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if funccall::named(node, "mktime", 0).is_some()
@@ -40,6 +40,7 @@ impl Rule for MktimeWithoutArgsToTime {
             }
             true
         });
+        true
     }
 }
 

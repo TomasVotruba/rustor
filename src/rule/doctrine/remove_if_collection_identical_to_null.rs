@@ -34,7 +34,7 @@ impl Rule for RemoveIfCollectionIdenticalToNull {
         "doctrine-remove-if-collection-identical-to-null"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -55,7 +55,7 @@ impl Rule for RemoveIfCollectionIdenticalToNull {
             });
         }
         if changed.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if changed.contains(&node_address(node))
@@ -77,6 +77,7 @@ impl Rule for RemoveIfCollectionIdenticalToNull {
             }
             true
         });
+        true
     }
 }
 

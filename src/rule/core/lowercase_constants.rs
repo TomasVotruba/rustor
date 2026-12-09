@@ -15,7 +15,7 @@ impl Rule for LowercaseConstants {
         "lowercase-constants"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprConstFetch(fetch) = node else {
@@ -39,6 +39,7 @@ impl Rule for LowercaseConstants {
             }
             true
         });
+        true
     }
 }
 

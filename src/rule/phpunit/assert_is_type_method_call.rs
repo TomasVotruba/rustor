@@ -18,7 +18,7 @@ impl Rule for AssertIsTypeMethodCall {
         "assert-is-type-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         walk_mut(root, &extends_test_case, &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             if matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_))
@@ -28,6 +28,7 @@ impl Rule for AssertIsTypeMethodCall {
             }
             true
         });
+        true
     }
 }
 

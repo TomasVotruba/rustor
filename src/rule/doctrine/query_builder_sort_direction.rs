@@ -104,7 +104,7 @@ impl Rule for QueryBuilderSortDirection {
         "doctrine-query-builder-sort-direction"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut directions: HashMap<usize, &'static str> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -156,13 +156,14 @@ impl Rule for QueryBuilderSortDirection {
             });
         }
         if directions.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
             let direction_case = directions.remove(&node_address(node))?;
             sort_direction_fetch(arena, direction_case, node)
         });
+        true
     }
 }
 

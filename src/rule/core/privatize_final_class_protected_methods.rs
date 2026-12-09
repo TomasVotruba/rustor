@@ -55,7 +55,7 @@ impl Rule for PrivatizeFinalClassProtectedMethods {
         "privatize-final-class-protected-methods"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -96,6 +96,7 @@ impl Rule for PrivatizeFinalClassProtectedMethods {
             }
             true
         });
+        true
     }
 }
 

@@ -19,7 +19,7 @@ impl Rule for RemoveUselessUnionReturnTag {
         "remove-useless-union-return-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let return_type = match node {
                 Node::StmtClassMethod(method) => method.return_type.as_ref(),
@@ -51,6 +51,7 @@ impl Rule for RemoveUselessUnionReturnTag {
             });
             true
         });
+        true
     }
 }
 

@@ -19,16 +19,17 @@ impl Rule for AlternativeIfToBracket {
         "alternative-if-to-bracket"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut has_inline_html = false;
         nodewalk::inspect(root, &mut |node| {
             has_inline_html |= matches!(node, Node::StmtInlineHtml(_));
             !has_inline_html
         });
         if has_inline_html {
-            return;
+            return true;
         }
         convert_innermost_first(context.arena, root);
+        true
     }
 }
 

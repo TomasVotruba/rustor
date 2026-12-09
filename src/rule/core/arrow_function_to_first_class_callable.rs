@@ -54,12 +54,12 @@ impl Rule for ArrowFunctionToFirstClassCallable {
         "arrow-function-to-first-class-callable"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return true;
         }
         delegatingcall::convert(
             context.arena,
@@ -69,6 +69,7 @@ impl Rule for ArrowFunctionToFirstClassCallable {
             self.class_registry.as_deref(),
             self.collector.as_deref(),
         );
+        true
     }
 }
 

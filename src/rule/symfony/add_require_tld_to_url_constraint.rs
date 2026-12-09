@@ -46,9 +46,9 @@ impl Rule for AddRequireTldToUrlConstraint {
         "add-require-tld-to-url-constraint"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !self.enabled {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -80,6 +80,7 @@ impl Rule for AddRequireTldToUrlConstraint {
             }
             true
         });
+        true
     }
 }
 

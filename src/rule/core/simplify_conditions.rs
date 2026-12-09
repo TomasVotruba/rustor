@@ -27,7 +27,7 @@ impl Rule for SimplifyConditions {
         "simplify-conditions"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let int_orderings = int_orderings(root);
         let arena = context.arena;
         // whether each picked node, by address, needs parentheses in its slot
@@ -48,6 +48,7 @@ impl Rule for SimplifyConditions {
                 simplify(arena, node, wrap)
             },
         );
+        true
     }
 }
 

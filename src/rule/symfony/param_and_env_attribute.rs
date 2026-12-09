@@ -26,7 +26,7 @@ impl Rule for ParamAndEnvAttribute {
         "param-and-env-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -61,6 +61,7 @@ impl Rule for ParamAndEnvAttribute {
             }
             true
         });
+        true
     }
 }
 

@@ -22,7 +22,7 @@ impl Rule for AssertSameBoolNullToSpecificMethod {
         "assert-same-bool-null-to-specific-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_assert_calls(context.arena, root, &mut |call| {
             let is_same = call.is_name(&["assertSame"]);
             if !is_same && !call.is_name(&["assertNotSame"]) {
@@ -47,6 +47,7 @@ impl Rule for AssertSameBoolNullToSpecificMethod {
                 call.rename(if is_same { same } else { not_same });
             }
         });
+        true
     }
 }
 

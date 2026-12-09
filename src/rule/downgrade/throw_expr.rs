@@ -26,7 +26,7 @@ impl Rule for ThrowExpr {
         "downgrade-throw-expr"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         convert_arrow_functions(arena, root, "");
         let arg_name_taken = uses_variable(root, "$arg");
@@ -40,6 +40,7 @@ impl Rule for ThrowExpr {
                 }
             }
         });
+        true
     }
 }
 

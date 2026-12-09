@@ -44,7 +44,7 @@ impl Rule for RemoveUnusedRequestParam {
         "remove-unused-request-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut drops: HashMap<usize, Vec<usize>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -100,7 +100,7 @@ impl Rule for RemoveUnusedRequestParam {
             });
         }
         if drops.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -118,6 +118,7 @@ impl Rule for RemoveUnusedRequestParam {
             }
             false
         });
+        true
     }
 }
 

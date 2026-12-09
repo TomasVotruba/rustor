@@ -82,7 +82,7 @@ impl Rule for ApplicationAddToAddCommand {
         "application-add-to-add-command"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         {
             let local_collector;
@@ -120,7 +120,7 @@ impl Rule for ApplicationAddToAddCommand {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -141,6 +141,7 @@ impl Rule for ApplicationAddToAddCommand {
             }
             true
         });
+        true
     }
 }
 

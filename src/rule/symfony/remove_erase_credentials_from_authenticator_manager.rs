@@ -20,7 +20,7 @@ impl Rule for RemoveEraseCredentialsFromAuthenticatorManager {
         "remove-erase-credentials-from-authenticator-manager"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
@@ -59,6 +59,7 @@ impl Rule for RemoveEraseCredentialsFromAuthenticatorManager {
             }
             true
         });
+        true
     }
 }
 

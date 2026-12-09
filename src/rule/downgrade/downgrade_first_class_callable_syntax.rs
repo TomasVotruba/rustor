@@ -19,13 +19,14 @@ impl Rule for DowngradeFirstClassCallableSyntax {
         "downgrade-first-class-callable-syntax"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             let callback = callback_of(node)?;
             let parsed = parse_expression(arena, &format!("\\Closure::fromCallable({callback})"))?;
             Some(replacement(arena, parsed, node))
         });
+        true
     }
 }
 

@@ -70,7 +70,7 @@ impl Rule for ConsoleExecuteReturnInt {
         "symfony-console-execute-return-int"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
@@ -97,7 +97,7 @@ impl Rule for ConsoleExecuteReturnInt {
             });
         }
         if plans.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Some(plan) = plans.remove(&node_address(node))
@@ -107,6 +107,7 @@ impl Rule for ConsoleExecuteReturnInt {
             }
             true
         });
+        true
     }
 }
 

@@ -15,7 +15,7 @@ impl Rule for RemoveSelfAssign {
         "remove-self-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let statements = match node {
@@ -33,6 +33,7 @@ impl Rule for RemoveSelfAssign {
             }
             true
         });
+        true
     }
 }
 

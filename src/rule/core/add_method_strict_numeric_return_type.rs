@@ -51,12 +51,12 @@ impl Rule for AddMethodStrictNumericReturnType {
         "add-method-strict-numeric-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let parameter_types = methodreturn::method_parameter_types(root);
         let built;
@@ -92,6 +92,7 @@ impl Rule for AddMethodStrictNumericReturnType {
             }
             type_name.map(str::to_string)
         });
+        true
     }
 }
 

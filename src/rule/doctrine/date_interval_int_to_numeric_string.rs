@@ -63,7 +63,7 @@ impl Rule for DateIntervalIntToNumericString {
         "doctrine-date-interval-int-to-numeric-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // interval arguments to rewrite, by argument address, with their value
         let mut intervals: HashMap<usize, i64> = HashMap::new();
         {
@@ -94,7 +94,7 @@ impl Rule for DateIntervalIntToNumericString {
             });
         }
         if intervals.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -107,6 +107,7 @@ impl Rule for DateIntervalIntToNumericString {
             }
             true
         });
+        true
     }
 }
 

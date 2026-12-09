@@ -51,9 +51,9 @@ impl Rule for ContainerGetNameToTypeInTests {
         "container-get-name-to-type-in-tests"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(service_map) = self.service_map.as_deref() else {
-            return;
+            return true;
         };
         let mut classes: HashMap<usize, String> = HashMap::new();
         {
@@ -93,7 +93,7 @@ impl Rule for ContainerGetNameToTypeInTests {
             });
         }
         if classes.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -110,6 +110,7 @@ impl Rule for ContainerGetNameToTypeInTests {
             }
             true
         });
+        true
     }
 }
 

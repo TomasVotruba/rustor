@@ -61,9 +61,9 @@ impl Rule for VersionCompareToConstant {
     }
 
     /// Without a known project PHP version nothing is provably past, so nothing is rewritten.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(php_version) = self.php_version else {
-            return;
+            return true;
         };
         let arena = context.arena;
         // slots whose comparison needs brackets under their parent
@@ -91,6 +91,7 @@ impl Rule for VersionCompareToConstant {
                 })
             },
         );
+        true
     }
 }
 

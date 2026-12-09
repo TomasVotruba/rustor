@@ -24,7 +24,7 @@ impl Rule for ReplaceSensioRouteAnnotationWithSymfony {
         "replace-sensio-route-annotation-with-symfony"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
         inspect_mut(root, &mut |node| {
@@ -39,6 +39,7 @@ impl Rule for ReplaceSensioRouteAnnotationWithSymfony {
             }
             true
         });
+        true
     }
 }
 

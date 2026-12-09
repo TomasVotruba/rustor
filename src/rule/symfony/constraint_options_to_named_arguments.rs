@@ -34,7 +34,7 @@ impl Rule for ConstraintOptionsToNamedArguments {
         "constraint-options-to-named-arguments"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
@@ -71,6 +71,7 @@ impl Rule for ConstraintOptionsToNamedArguments {
             to_named_arguments(arena, new_expr);
             true
         });
+        true
     }
 }
 

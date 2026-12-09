@@ -24,7 +24,7 @@ impl Rule for SimplerWithIsInstanceOf {
         "simpler-with-is-instance-of"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_test_classes(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) || call_arguments(node, &["with"]).is_none() {
@@ -52,6 +52,7 @@ impl Rule for SimplerWithIsInstanceOf {
             }
             true
         });
+        true
     }
 }
 

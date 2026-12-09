@@ -118,7 +118,7 @@ impl Rule for AddReturnArrayTagForCommonObject {
         "add-return-array-tag-for-common-object"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut writes = TagWrites::default();
         arraydoc::each(root, &mut |function| {
             let return_tag = arraydoc::tag_type(function.carrier, "@return", "").unwrap_or_default();
@@ -136,6 +136,7 @@ impl Rule for AddReturnArrayTagForCommonObject {
             }
         });
         arraydoc::write_tags(context.arena, root, &writes);
+        true
     }
 }
 

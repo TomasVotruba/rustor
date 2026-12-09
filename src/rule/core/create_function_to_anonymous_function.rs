@@ -62,12 +62,12 @@ impl Rule for CreateFunctionToAnonymousFunction {
         "create-function-to-anonymous-function"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         let mut closures = HashMap::new();
@@ -77,12 +77,13 @@ impl Rule for CreateFunctionToAnonymousFunction {
             self.collect(arena, root, "", &scopes, &mut closures);
         }
         if closures.is_empty() {
-            return;
+            return true;
         }
         nodewalk::replace(root, &mut |node| match node {
             Node::ExprFunctionCall(call) => closures.remove(&address(call)),
             _ => None,
         });
+        true
     }
 }
 

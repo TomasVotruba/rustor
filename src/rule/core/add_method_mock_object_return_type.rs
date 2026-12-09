@@ -51,16 +51,16 @@ impl Rule for AddMethodMockObjectReturnType {
         "add-method-mock-object-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         let test_case_bodies = test_case_method_bodies(root);
         if test_case_bodies.is_empty() {
-            return;
+            return true;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -85,6 +85,7 @@ impl Rule for AddMethodMockObjectReturnType {
             }
             Some(MOCK_OBJECT_TYPE.to_string())
         });
+        true
     }
 }
 

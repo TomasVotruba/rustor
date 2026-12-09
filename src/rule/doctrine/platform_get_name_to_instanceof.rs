@@ -51,7 +51,7 @@ impl Rule for PlatformGetNameToInstanceof {
         "doctrine-platform-get-name-to-instanceof"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut replacements: HashMap<usize, Node<'a>> = HashMap::new();
         {
@@ -103,9 +103,10 @@ impl Rule for PlatformGetNameToInstanceof {
             });
         }
         if replacements.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| replacements.remove(&node_address(node)));
+        true
     }
 }
 

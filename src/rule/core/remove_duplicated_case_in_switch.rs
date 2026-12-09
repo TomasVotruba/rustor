@@ -18,7 +18,7 @@ impl Rule for RemoveDuplicatedCaseInSwitch {
         "remove-duplicated-case-in-switch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtSwitch(switch) = node {
                 if can_reorder(switch.cases.as_deref().unwrap_or_default()) {
@@ -29,6 +29,7 @@ impl Rule for RemoveDuplicatedCaseInSwitch {
             }
             true
         });
+        true
     }
 }
 

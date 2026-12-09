@@ -58,12 +58,12 @@ impl Rule for ClosureFromCallableToFirstClassCallable {
         "closure-from-callable-to-first-class-callable"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return true;
         }
         let objects = object_parameter_uses(root);
         let arena = context.arena;
@@ -80,6 +80,7 @@ impl Rule for ClosureFromCallableToFirstClassCallable {
             set_leading_trivia(arena, &mut replacement, trivia);
             Some(replacement)
         });
+        true
     }
 }
 

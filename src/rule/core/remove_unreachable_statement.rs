@@ -19,12 +19,13 @@ impl Rule for RemoveUnreachableStatement {
         "remove-unreachable-statement"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         walk_mut(root, &mut |node| {
             if let Some(Some(statements)) = statements_mut(node) {
                 trim(statements);
             }
         });
+        true
     }
 }
 

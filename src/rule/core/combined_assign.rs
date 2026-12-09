@@ -30,8 +30,9 @@ impl Rule for CombinedAssign {
         "combined-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         replace(root, &mut |node| combine(context.arena, node));
+        true
     }
 }
 

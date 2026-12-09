@@ -64,12 +64,12 @@ impl Rule for AddBehatContextStaticPropertyType {
         "add-behat-context-static-property-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return true;
         }
         let class_registry = self.class_registry.as_deref();
         let imports = docclass::collect(root);
@@ -95,7 +95,7 @@ impl Rule for AddBehatContextStaticPropertyType {
             });
         }
         if typings.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -121,6 +121,7 @@ impl Rule for AddBehatContextStaticPropertyType {
             }
             false
         });
+        true
     }
 }
 

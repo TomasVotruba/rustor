@@ -70,7 +70,7 @@ impl Rule for GetCurrencyBundleMethodCallsToIntl {
         "symfony-get-currency-bundle-method-calls-to-intl"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // each call to replace, with the new class and method
         let mut replacements: HashMap<usize, (&'static str, &'static str)> = HashMap::new();
         {
@@ -105,13 +105,14 @@ impl Rule for GetCurrencyBundleMethodCallsToIntl {
             });
         }
         if replacements.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
             let (new_class, new_method) = replacements.get(&node_address(node)).copied()?;
             to_static_call(arena, node, new_class, new_method)
         });
+        true
     }
 }
 

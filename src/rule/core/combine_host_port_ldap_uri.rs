@@ -35,12 +35,12 @@ impl Rule for CombineHostPortLdapUri {
         "combine-host-port-ldap-uri"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Some(fold) = fold_of(node)
@@ -63,6 +63,7 @@ impl Rule for CombineHostPortLdapUri {
             }
             true
         });
+        true
     }
 }
 

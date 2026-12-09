@@ -17,7 +17,7 @@ impl Rule for ShortScalarDocblockType {
         "short-scalar-docblock-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         commentwalk::edit(context.arena, root, &mut |comment| {
             let mut changed = false;
             let lines: Vec<String> = comment
@@ -40,6 +40,7 @@ impl Rule for ShortScalarDocblockType {
                 Edit::Keep
             }
         });
+        true
     }
 }
 

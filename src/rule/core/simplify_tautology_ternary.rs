@@ -19,10 +19,10 @@ impl Rule for SimplifyTautologyTernary {
         "simplify-tautology-ternary"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let decisions = decide(root);
         if decisions.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
@@ -41,6 +41,7 @@ impl Rule for SimplifyTautologyTernary {
             }
             Some(kept)
         });
+        true
     }
 }
 

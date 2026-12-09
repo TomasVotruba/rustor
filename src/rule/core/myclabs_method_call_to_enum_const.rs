@@ -94,16 +94,16 @@ impl Rule for MyCLabsMethodCallToEnumConst {
         "myclabs-method-call-to-enum-const"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return true;
         }
         let plans = self.plans(root);
         if plans.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -131,6 +131,7 @@ impl Rule for MyCLabsMethodCallToEnumConst {
                 Some(replacement)
             },
         );
+        true
     }
 }
 

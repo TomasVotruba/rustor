@@ -28,7 +28,7 @@ impl Rule for DowngradeHashAlgorithmXxHash {
         "downgrade-hash-algorithm-xx-hash"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let guarded = version_guarded_calls(root);
         inspect_mut(root, &mut |node| {
@@ -57,6 +57,7 @@ impl Rule for DowngradeHashAlgorithmXxHash {
             }
             true
         });
+        true
     }
 }
 

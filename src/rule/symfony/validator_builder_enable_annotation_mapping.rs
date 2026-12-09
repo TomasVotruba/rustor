@@ -41,7 +41,7 @@ impl Rule for ValidatorBuilderEnableAnnotationMapping {
         "validator-builder-enable-annotation-mapping"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -77,7 +77,7 @@ impl Rule for ValidatorBuilderEnableAnnotationMapping {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -105,6 +105,7 @@ impl Rule for ValidatorBuilderEnableAnnotationMapping {
             setter_call.var = Some(std::mem::replace(node, ExprVariable::default().node(arena)));
             Some(setter)
         });
+        true
     }
 }
 

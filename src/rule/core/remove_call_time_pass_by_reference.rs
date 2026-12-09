@@ -25,12 +25,12 @@ impl Rule for RemoveCallTimePassByReference {
         "remove-call-time-pass-by-reference"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Node::Argument(argument) = node else {
@@ -44,6 +44,7 @@ impl Rule for RemoveCallTimePassByReference {
             argument.ampersand_tkn = None;
             true
         });
+        true
     }
 }
 

@@ -200,7 +200,7 @@ impl Rule for GetFiltersAndFunctionsToAsTwigAttribute {
         "get-filters-and-functions-to-as-twig-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Vec<MethodConversions>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -216,7 +216,7 @@ impl Rule for GetFiltersAndFunctionsToAsTwigAttribute {
             });
         }
         if plans.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -242,6 +242,7 @@ impl Rule for GetFiltersAndFunctionsToAsTwigAttribute {
             }
             true
         });
+        true
     }
 }
 

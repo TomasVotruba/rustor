@@ -38,7 +38,7 @@ impl Rule for RemoveNullLockModeFromRepositoryFind {
         "doctrine-remove-null-lock-mode-from-repository-find"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // call address -> whether a lock version stays
         let mut changed: HashMap<usize, bool> = HashMap::new();
@@ -74,7 +74,7 @@ impl Rule for RemoveNullLockModeFromRepositoryFind {
             });
         }
         if changed.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -112,6 +112,7 @@ impl Rule for RemoveNullLockModeFromRepositoryFind {
             }
             true
         });
+        true
     }
 }
 

@@ -22,7 +22,7 @@ impl Rule for AddVoteArgumentToVoteOnAttribute {
         "add-vote-argument-to-vote-on-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -40,6 +40,7 @@ impl Rule for AddVoteArgumentToVoteOnAttribute {
             append_to_list(arena, &mut method.params, &mut method.separator_tkns, parameter);
             true
         });
+        true
     }
 }
 

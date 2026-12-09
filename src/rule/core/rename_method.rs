@@ -298,9 +298,9 @@ impl Rule for RenameMethod {
         "rename-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.renames.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         let mut renamed: HashMap<usize, String> = HashMap::new();
@@ -348,7 +348,7 @@ impl Rule for RenameMethod {
             });
         }
         if renamed.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Node::Identifier(identifier) = node
@@ -362,7 +362,7 @@ impl Rule for RenameMethod {
             true
         });
         if keyed_calls.is_empty() {
-            return;
+            return true;
         }
         replace(root, &mut |node| {
             let array_key = keyed_calls.remove(&call_address(node)?)?;
@@ -378,6 +378,7 @@ impl Rule for RenameMethod {
                 .node(arena),
             )
         });
+        true
     }
 }
 

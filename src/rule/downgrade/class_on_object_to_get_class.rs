@@ -16,7 +16,7 @@ impl Rule for ClassOnObjectToGetClass {
         "downgrade-class-on-object-to-get-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         replace(root, &mut |node| {
             let Node::ExprClassConstFetch(fetch) = node else {
                 return None;
@@ -29,6 +29,7 @@ impl Rule for ClassOnObjectToGetClass {
             let object = fetch.class.take()?;
             Some(get_class(context.arena, object))
         });
+        true
     }
 }
 

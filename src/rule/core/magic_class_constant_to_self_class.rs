@@ -27,12 +27,12 @@ impl Rule for MagicClassConstantToSelfClass {
         "magic-class-constant-to-self-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         classscope::walk_mut(root, &|_| (), &mut |node, scope| {
@@ -44,6 +44,7 @@ impl Rule for MagicClassConstantToSelfClass {
             }
             false
         });
+        true
     }
 }
 

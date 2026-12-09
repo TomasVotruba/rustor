@@ -17,7 +17,7 @@ impl Rule for RemoveUselessReadonlyTag {
         "remove-useless-readonly-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let readonly = match node {
                 Node::StmtClass(class) => has_modifier(class.modifiers.as_deref(), "readonly"),
@@ -32,6 +32,7 @@ impl Rule for RemoveUselessReadonlyTag {
             }
             true
         });
+        true
     }
 }
 

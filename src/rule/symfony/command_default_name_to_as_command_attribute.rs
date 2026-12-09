@@ -47,7 +47,7 @@ impl Rule for CommandDefaultNameToAsCommandAttribute {
         "command-default-name-to-as-command-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut classes: HashMap<usize, Moved> = HashMap::new();
         {
@@ -73,7 +73,7 @@ impl Rule for CommandDefaultNameToAsCommandAttribute {
             });
         }
         if classes.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Some(moved) = classes.get(&node_address(node)) else {
@@ -114,6 +114,7 @@ impl Rule for CommandDefaultNameToAsCommandAttribute {
             append_groups(arena, node, vec![group]);
             true
         });
+        true
     }
 }
 

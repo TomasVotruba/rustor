@@ -16,7 +16,7 @@ impl Rule for ElseIfToElseif {
         "else-if-to-elseif"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::StmtIf(statement) = node else {
@@ -48,6 +48,7 @@ impl Rule for ElseIfToElseif {
             }
             true
         });
+        true
     }
 }
 

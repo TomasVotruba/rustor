@@ -16,8 +16,9 @@ impl Rule for ReplaceMultipleBooleanNot {
         "replace-multiple-boolean-not"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         nodewalk::replace(root, &mut |node| collapse(context.arena, node));
+        true
     }
 }
 

@@ -45,12 +45,12 @@ impl Rule for AllowMockObjectsForDataProvider {
         "allow-mock-objects-for-data-provider"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -71,6 +71,7 @@ impl Rule for AllowMockObjectsForDataProvider {
             }
             true
         });
+        true
     }
 }
 

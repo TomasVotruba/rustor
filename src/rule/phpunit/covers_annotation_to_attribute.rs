@@ -52,12 +52,12 @@ impl Rule for CoversAnnotationToAttribute {
         "covers-annotation-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         let mut traits = HashSet::new();
         inspect(root, &mut |node| {
@@ -77,6 +77,7 @@ impl Rule for CoversAnnotationToAttribute {
                     .is_some_and(|collector| collector.is_trait(&name))
         };
         each_test_case_mut(root, &mut |class| refactor(context.arena, class, &is_trait));
+        true
     }
 }
 

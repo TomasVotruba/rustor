@@ -19,7 +19,7 @@ impl Rule for DowngradeNumberFormatNoFourthArg {
     }
 
     /// Appends `','` to every `number_format()` call with three positional arguments.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             if named(node, "number_format", 3).is_none() {
@@ -50,6 +50,7 @@ impl Rule for DowngradeNumberFormatNoFourthArg {
                 .push(tokens::char_token(arena, b','));
             true
         });
+        true
     }
 }
 

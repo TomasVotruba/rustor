@@ -14,7 +14,7 @@ impl Rule for RemoveReturnTypeFromClone {
         "downgrade-remove-return-type-from-clone"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -28,6 +28,7 @@ impl Rule for RemoveReturnTypeFromClone {
             }
             true
         });
+        true
     }
 }
 

@@ -20,7 +20,7 @@ impl Rule for ParentTestClassConstructor {
         "parent-test-class-constructor"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let indent = format!("{}    ", indentation(node));
@@ -43,6 +43,7 @@ impl Rule for ParentTestClassConstructor {
             class.stmts = Some(members);
             true
         });
+        true
     }
 }
 

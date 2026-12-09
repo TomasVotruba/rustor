@@ -18,7 +18,7 @@ impl Rule for OrderByAttributeSortDirection {
         "doctrine-order-by-attribute-sort-direction"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             let Node::Attribute(attribute) = node else {
                 return true;
@@ -53,6 +53,7 @@ impl Rule for OrderByAttributeSortDirection {
             }
             false
         });
+        true
     }
 }
 

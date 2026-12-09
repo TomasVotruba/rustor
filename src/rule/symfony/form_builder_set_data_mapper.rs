@@ -51,7 +51,7 @@ impl Rule for FormBuilderSetDataMapper {
         "form-builder-set-data-mapper"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut arguments: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -90,7 +90,7 @@ impl Rule for FormBuilderSetDataMapper {
             });
         }
         if arguments.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -106,6 +106,7 @@ impl Rule for FormBuilderSetDataMapper {
             }
             true
         });
+        true
     }
 }
 

@@ -44,12 +44,12 @@ impl Rule for BinaryOpBetweenNumberAndString {
         "binary-op-between-number-and-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return true;
         }
         let mut zeros = HashMap::new();
         {
@@ -57,7 +57,7 @@ impl Rule for BinaryOpBetweenNumberAndString {
             walk(root, &resolver, &HashSet::new(), &mut zeros);
         }
         if zeros.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Some(&zero) = zeros.get(&node_id(node))
@@ -71,6 +71,7 @@ impl Rule for BinaryOpBetweenNumberAndString {
             }
             true
         });
+        true
     }
 }
 

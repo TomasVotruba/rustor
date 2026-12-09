@@ -50,7 +50,7 @@ impl Rule for TwigSimpleFunctionAndFilter {
         "twig-simple-function-and-filter"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut extensions: HashSet<String> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -62,7 +62,7 @@ impl Rule for TwigSimpleFunctionAndFilter {
             });
         }
         if extensions.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         each_class_mut(root, &mut |class, class_name| {
@@ -84,6 +84,7 @@ impl Rule for TwigSimpleFunctionAndFilter {
                 }
             }
         });
+        true
     }
 }
 

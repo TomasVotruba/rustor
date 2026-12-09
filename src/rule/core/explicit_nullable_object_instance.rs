@@ -70,7 +70,7 @@ impl Rule for ExplicitNullableObjectInstance {
         "explicit-nullable-object-instance"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let plans = {
             let tree: &Node<'a> = root;
             let checker = Checker {
@@ -89,13 +89,14 @@ impl Rule for ExplicitNullableObjectInstance {
             plans
         };
         if plans.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
             let plan = plans.get(&address(node)?)?;
             apply_plan(arena, node, plan)
         });
+        true
     }
 }
 

@@ -51,7 +51,7 @@ impl Rule for AuthorizationCheckerIsGrantedExtractor {
         "symfony-authorization-checker-is-granted-extractor"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         {
             let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
@@ -70,7 +70,7 @@ impl Rule for AuthorizationCheckerIsGrantedExtractor {
             });
         }
         if calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         let bracketed: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());
@@ -97,6 +97,7 @@ impl Rule for AuthorizationCheckerIsGrantedExtractor {
                 Some(if wrapped { wrap(arena, chain) } else { chain })
             },
         );
+        true
     }
 }
 

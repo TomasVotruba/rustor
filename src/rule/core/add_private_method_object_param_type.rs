@@ -38,18 +38,19 @@ impl Rule for AddPrivateMethodObjectParamType {
         "add-private-method-object-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return true;
         }
         let treats_as_final = |class: &StmtClass<'a>| self.treat_classes_as_final && !is_abstract(class);
         methodparam::type_parameters(context.arena, root, &treats_as_final, &|class| {
             let scopes = typescope::collect(class);
             Box::new(move |calls, index| infer_object(calls, index, &scopes))
         });
+        true
     }
 }
 

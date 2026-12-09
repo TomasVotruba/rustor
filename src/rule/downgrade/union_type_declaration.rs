@@ -45,7 +45,7 @@ impl Rule for UnionTypeDeclaration {
         "downgrade-union-type-declaration"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut visited: HashMap<usize, MethodReturn> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -95,6 +95,7 @@ impl Rule for UnionTypeDeclaration {
             }
             function.write_tags(arena);
         });
+        true
     }
 }
 

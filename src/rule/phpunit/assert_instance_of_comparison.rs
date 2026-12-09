@@ -18,7 +18,7 @@ impl Rule for AssertInstanceOfComparison {
         "assert-instance-of-comparison"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_assert_calls(arena, root, &mut |call| {
             if call.is_name(&["assertSame", "assertEquals"]) {
@@ -31,6 +31,7 @@ impl Rule for AssertInstanceOfComparison {
                 refactor_instance_of(arena, call, "assertNotInstanceOf");
             }
         });
+        true
     }
 }
 

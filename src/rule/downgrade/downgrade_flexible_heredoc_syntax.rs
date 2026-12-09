@@ -26,10 +26,10 @@ impl Rule for DowngradeFlexibleHeredocSyntax {
     /// re-escaped the way its printer writes it, so `\n` turns into a real line
     /// break; interpolations stay as written. A heredoc with an interpolation
     /// spanning lines is left alone.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut printer = Printer::new(std::vec::Vec::new());
         if printer.print(root).is_err() {
-            return;
+            return true;
         }
         let source = printer.into_inner();
         let arena = context.arena;
@@ -39,6 +39,7 @@ impl Rule for DowngradeFlexibleHeredocSyntax {
             }
             true
         });
+        true
     }
 }
 

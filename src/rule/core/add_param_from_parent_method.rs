@@ -43,7 +43,7 @@ impl Rule for AddParamFromParentMethod {
         "add-param-from-parent-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_collector;
         let collector = match self.collector.as_deref() {
             Some(collector) => collector,
@@ -107,6 +107,7 @@ impl Rule for AddParamFromParentMethod {
             }
             true
         });
+        true
     }
 }
 

@@ -37,18 +37,18 @@ impl Rule for ArrayKeysToKeyFirstLast {
         "array-keys-to-key-first-last"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return;
+            return true;
         }
 
         let mut rewrites = HashSet::new();
         walk(Some(root), &Names::new(), &Names::new(), &mut rewrites);
         if rewrites.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if rewrites.contains(&address(node))
@@ -58,6 +58,7 @@ impl Rule for ArrayKeysToKeyFirstLast {
             }
             true
         });
+        true
     }
 }
 

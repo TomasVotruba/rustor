@@ -50,7 +50,7 @@ impl Rule for CovariantReturnType {
         "downgrade-covariant-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changes = HashMap::new();
         inspect(root, &mut |node| {
             let (attributes, statements, parent_name) = match node {
@@ -75,7 +75,7 @@ impl Rule for CovariantReturnType {
             true
         });
         if changes.is_empty() {
-            return;
+            return true;
         }
 
         let arena = context.arena;
@@ -99,6 +99,7 @@ impl Rule for CovariantReturnType {
             method.return_type = Some(type_node(arena, &change.widened, trivia));
             true
         });
+        true
     }
 }
 

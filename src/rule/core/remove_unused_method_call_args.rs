@@ -51,7 +51,7 @@ impl Rule for RemoveUnusedMethodCallArgs {
         "remove-unused-method-call-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let file_wide_registry;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -94,6 +94,7 @@ impl Rule for RemoveUnusedMethodCallArgs {
             trim_function_calls(root, &functions);
         }
         trim_native_calls(root);
+        true
     }
 }
 

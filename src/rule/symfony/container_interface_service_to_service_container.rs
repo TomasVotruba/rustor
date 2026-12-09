@@ -28,7 +28,7 @@ impl Rule for ContainerInterfaceServiceToServiceContainer {
         "container-interface-service-to-service-container"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         funcname::calls(root, &mut |call, name| {
             let name = name.strip_prefix('\\').unwrap_or(&name);
@@ -51,7 +51,7 @@ impl Rule for ContainerInterfaceServiceToServiceContainer {
             }
         });
         if calls.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
@@ -71,6 +71,7 @@ impl Rule for ContainerInterfaceServiceToServiceContainer {
             }
             true
         });
+        true
     }
 }
 

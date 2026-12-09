@@ -49,12 +49,12 @@ impl Rule for AddPublicMethodVoidReturnType {
         "add-public-method-void-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return true;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -68,6 +68,7 @@ impl Rule for AddPublicMethodVoidReturnType {
         type_methods(context.arena, root, &|method| {
             is_public(method) && !overridden.contains(&std::ptr::from_ref(method))
         });
+        true
     }
 }
 

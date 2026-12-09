@@ -34,9 +34,9 @@ impl Rule for AssertIssetToSpecificMethod {
         "assert-isset-to-specific-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !has_isset(root) {
-            return;
+            return true;
         }
         let typed = typed_dim_fetches(root);
         inspect_assert_calls(context.arena, root, &mut |call| {
@@ -91,6 +91,7 @@ impl Rule for AssertIssetToSpecificMethod {
                 "assertArrayNotHasKey"
             });
         });
+        true
     }
 }
 

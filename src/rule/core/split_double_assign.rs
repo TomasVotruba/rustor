@@ -20,7 +20,7 @@ impl Rule for SplitDoubleAssign {
         "split-double-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
             if !statements.iter().any(|statement| splittable(statement).is_some()) {
@@ -34,6 +34,7 @@ impl Rule for SplitDoubleAssign {
                 }
             }
         });
+        true
     }
 }
 

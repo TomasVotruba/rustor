@@ -31,12 +31,12 @@ impl Rule for RemoveUnusedVariableInCatch {
         "remove-unused-variable-in-catch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if matches!(
@@ -47,6 +47,7 @@ impl Rule for RemoveUnusedVariableInCatch {
             }
             true
         });
+        true
     }
 }
 

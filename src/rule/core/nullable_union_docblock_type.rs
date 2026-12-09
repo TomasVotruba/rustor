@@ -15,8 +15,9 @@ impl Rule for NullableUnionDocblockType {
         "nullable-union-docblock-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         commentwalk::edit(context.arena, root, &mut fix_nullable_unions);
+        true
     }
 }
 

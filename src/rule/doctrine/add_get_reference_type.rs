@@ -47,7 +47,7 @@ impl Rule for AddGetReferenceType {
         "doctrine-add-get-reference-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_collector;
         let collector = match &self.collector {
             Some(collector) => &**collector,
@@ -70,7 +70,7 @@ impl Rule for AddGetReferenceType {
             });
         }
         if references.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -98,6 +98,7 @@ impl Rule for AddGetReferenceType {
                 .push(tokens::char_token(arena, b','));
             true
         });
+        true
     }
 }
 

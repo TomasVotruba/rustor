@@ -24,7 +24,7 @@ impl Rule for GetMockBuilderToCreateMock {
         "get-mock-builder-to-create-mock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         each_test_case_mut(root, &mut |class| {
             let Node::StmtClass(class) = class else {
@@ -41,6 +41,7 @@ impl Rule for GetMockBuilderToCreateMock {
                 true
             });
         });
+        true
     }
 }
 

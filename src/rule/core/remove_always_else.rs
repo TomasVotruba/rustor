@@ -30,7 +30,7 @@ impl Rule for RemoveAlwaysElse {
         "remove-always-else"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // every if made from an elseif, by address, with the statement count of
         // the body it took the place of
@@ -53,7 +53,7 @@ impl Rule for RemoveAlwaysElse {
             true
         });
         if promoted.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             if let Some(replaced_count) = promoted.get(&address(node))
@@ -63,6 +63,7 @@ impl Rule for RemoveAlwaysElse {
             }
             true
         });
+        true
     }
 }
 

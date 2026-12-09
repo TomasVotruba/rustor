@@ -188,7 +188,7 @@ impl Rule for RemoveDeadInstanceOf {
         "remove-dead-instance-of"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut dead = Dead::default();
         inspect(root, &mut |node| {
             match node {
@@ -236,11 +236,12 @@ impl Rule for RemoveDeadInstanceOf {
             });
         }
         if dead.branches.is_empty() {
-            return;
+            return true;
         }
         ifunwrap::rewrite(arena, root, &mut |if_node| {
             dead.branches.get(&address(if_node)).copied().unwrap_or_default()
         });
+        true
     }
 }
 

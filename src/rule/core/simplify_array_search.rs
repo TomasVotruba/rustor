@@ -17,7 +17,7 @@ impl Rule for SimplifyArraySearch {
         "simplify-array-search"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace(root, &mut |node| {
             let (left, right, negate) = match node {
@@ -41,6 +41,7 @@ impl Rule for SimplifyArraySearch {
                 .node(arena),
             )
         });
+        true
     }
 }
 

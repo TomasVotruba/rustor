@@ -98,13 +98,13 @@ impl Rule for StaticCallToFuncCall {
         "static-call-to-func-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.replacements.is_empty() {
-            return;
+            return true;
         }
         let functions = self.plan(root);
         if functions.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
@@ -129,6 +129,7 @@ impl Rule for StaticCallToFuncCall {
                 .node(arena),
             )
         });
+        true
     }
 }
 

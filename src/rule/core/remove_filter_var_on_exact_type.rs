@@ -28,7 +28,7 @@ impl Rule for RemoveFilterVarOnExactType {
         "remove-filter-var-on-exact-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwrapped = HashSet::new();
         {
             let resolver = Resolver::new(root);
@@ -41,7 +41,7 @@ impl Rule for RemoveFilterVarOnExactType {
             });
         }
         if unwrapped.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -55,6 +55,7 @@ impl Rule for RemoveFilterVarOnExactType {
             adopt_leading_trivia(arena, &mut value, node);
             Some(value)
         });
+        true
     }
 }
 

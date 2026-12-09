@@ -20,7 +20,7 @@ impl Rule for PropertyAccessorCreationBooleanToFlags {
         "property-accessor-creation-boolean-to-flags"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_accessor) = node else {
@@ -53,6 +53,7 @@ impl Rule for PropertyAccessorCreationBooleanToFlags {
             *expr = flags;
             true
         });
+        true
     }
 }
 

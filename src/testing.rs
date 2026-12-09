@@ -21,11 +21,21 @@ pub fn apply_and_print_as(rule: &dyn Rule, source: &str, version: Version) -> St
     let mut root = result.root.expect("root node");
 
     let context = FileContext::new(&arena, &mut root);
-    rule.apply(&mut root, &context);
+    let before = print_bytes(&root);
+    let maybe_changed = rule.apply(&mut root, &context);
+    let after = print_bytes(&root);
+    assert!(
+        maybe_changed || after == before,
+        "{} changed the tree but returned false",
+        rule.name()
+    );
+    String::from_utf8(after).expect("utf-8")
+}
 
+fn print_bytes(root: &php_parser::ast::Node<'_>) -> Vec<u8> {
     let mut printer = Printer::new(Vec::new());
-    printer.print(&root).expect("print");
-    String::from_utf8(printer.into_inner()).expect("utf-8")
+    printer.print(root).expect("print");
+    printer.into_inner()
 }
 
 pub fn assert_rule(rule: &dyn Rule, source: &str, expected: &str) {

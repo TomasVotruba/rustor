@@ -23,11 +23,11 @@ impl Rule for AddProphecyTrait {
         "add-prophecy-trait"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return true;
         }
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -48,6 +48,7 @@ impl Rule for AddProphecyTrait {
                 .insert(0, trait_use);
             true
         });
+        true
     }
 }
 

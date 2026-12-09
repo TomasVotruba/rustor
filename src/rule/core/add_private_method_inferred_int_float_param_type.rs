@@ -44,16 +44,17 @@ impl Rule for AddPrivateMethodInferredIntFloatParamType {
         "add-private-method-inferred-int-float-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return true;
         }
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
             inferparam::inferrer(class, |type_name| type_name == "int" || type_name == "float")
         });
+        true
     }
 }
 

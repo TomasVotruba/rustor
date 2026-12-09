@@ -38,7 +38,7 @@ impl Rule for ExtractArrayArgOnQueryBuilderSelect {
         "doctrine-extract-array-arg-on-query-builder-select"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut spread_calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -73,7 +73,7 @@ impl Rule for ExtractArrayArgOnQueryBuilderSelect {
             });
         }
         if spread_calls.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -111,6 +111,7 @@ impl Rule for ExtractArrayArgOnQueryBuilderSelect {
             call.separator_tkns = Some(separators);
             true
         });
+        true
     }
 }
 

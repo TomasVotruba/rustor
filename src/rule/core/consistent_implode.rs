@@ -25,7 +25,7 @@ impl Rule for ConsistentImplode {
         "consistent-implode"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         inspect_mut(root, &mut |node| {
             for name in ["implode", "join"] {
                 if funccall::named(node, name, 1).is_some() {
@@ -43,6 +43,7 @@ impl Rule for ConsistentImplode {
             }
             true
         });
+        true
     }
 }
 

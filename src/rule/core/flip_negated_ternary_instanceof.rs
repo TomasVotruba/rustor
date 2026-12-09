@@ -16,12 +16,13 @@ impl Rule for FlipNegatedTernaryInstanceof {
         "flip-negated-ternary-instanceof"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         walk_mut(root, &mut |node| {
             if let Node::ExprTernary(ternary) = node {
                 flip(context.arena, ternary);
             }
         });
+        true
     }
 }
 

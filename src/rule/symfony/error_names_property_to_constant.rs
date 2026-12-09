@@ -44,7 +44,7 @@ impl Rule for ErrorNamesPropertyToConstant {
         "error-names-property-to-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -73,6 +73,7 @@ impl Rule for ErrorNamesPropertyToConstant {
             replace_property(arena, class);
             true
         });
+        true
     }
 }
 

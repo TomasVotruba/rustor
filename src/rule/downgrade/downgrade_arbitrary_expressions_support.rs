@@ -28,7 +28,7 @@ impl Rule for DowngradeArbitraryExpressionsSupport {
         "downgrade-arbitrary-expressions-support"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut taken = downgrade::variable_names(root);
         rewrite_statements(root, &mut |statements| {
@@ -56,6 +56,7 @@ impl Rule for DowngradeArbitraryExpressionsSupport {
                 index += count;
             }
         });
+        true
     }
 }
 

@@ -20,7 +20,7 @@ impl Rule for VarTagAboveMethodToParamReturn {
         "var-tag-above-method-to-param-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -44,6 +44,7 @@ impl Rule for VarTagAboveMethodToParamReturn {
             }
             true
         });
+        true
     }
 }
 

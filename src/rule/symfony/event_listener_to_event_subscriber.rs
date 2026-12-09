@@ -115,10 +115,10 @@ impl Rule for EventListenerToEventSubscriber {
         "event-listener-to-event-subscriber"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let events_by_class = self.events_by_class();
         if events_by_class.is_empty() {
-            return;
+            return true;
         }
         let arena = context.arena;
         each_class_mut(root, &mut |class, class_name| {
@@ -129,6 +129,7 @@ impl Rule for EventListenerToEventSubscriber {
                 self.refactor(arena, class, class_events);
             }
         });
+        true
     }
 }
 

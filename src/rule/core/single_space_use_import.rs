@@ -15,12 +15,12 @@ impl Rule for SingleSpaceUseImport {
         "single-space-use-import"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Node::Root(file) = root else {
-            return;
+            return true;
         };
         let Some(statements) = file.stmts.as_mut() else {
-            return;
+            return true;
         };
         normalize_statements(context.arena, statements);
         for statement in statements.iter_mut() {
@@ -31,6 +31,7 @@ impl Rule for SingleSpaceUseImport {
                 normalize_statements(context.arena, statements);
             }
         }
+        true
     }
 }
 

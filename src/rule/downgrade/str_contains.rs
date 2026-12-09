@@ -15,7 +15,7 @@ impl Rule for StrContains {
     }
 
     /// Rewrites every `str_contains()` call, folding a negation into `=== false`.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         replace_with_parent(root, &mut |node, parent| {
             let (operator, expr) = match &*node {
@@ -31,6 +31,7 @@ impl Rule for StrContains {
             let code = format!("strpos({haystack}, {needle}) {operator} false");
             replace_expression(arena, &code, node, parent)
         });
+        true
     }
 }
 
