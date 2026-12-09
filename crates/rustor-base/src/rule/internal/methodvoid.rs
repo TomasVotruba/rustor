@@ -182,7 +182,7 @@ fn is_test_method(class: &StmtClass<'_>, method: &StmtClassMethod<'_>) -> bool {
 }
 
 /// Whether the statements return a value or yield, in their own scope.
-fn returns_value_or_yields(statements: &[Node<'_>]) -> bool {
+pub fn returns_value_or_yields(statements: &[Node<'_>]) -> bool {
     statements
         .iter()
         .any(|statement| collect_returns(statement).iter().any(|node| node.expr.is_some()))

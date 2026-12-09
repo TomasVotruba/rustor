@@ -259,6 +259,12 @@ pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 registry(),
             ),
         ),
+        Box::new(
+            add_tests_void_return_type_where_no_return::AddTestsVoidReturnTypeWhereNoReturn::with_registry(
+                data.php_version,
+                registry(),
+            ),
+        ),
         Box::new(add_closure_void_return_type::AddClosureVoidReturnType::new(
             data.php_version,
         )),
