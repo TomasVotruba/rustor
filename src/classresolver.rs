@@ -14,6 +14,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use crate::classsignature::{self, Method};
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use crate::rule::internal::methodreturn::collect_returns;
+use crate::rule::internal::methodvoid::takes_void;
 use crate::rule::internal::nodeutil::{identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
 
@@ -26,6 +27,8 @@ pub struct Override {
     pub method: Method,
     /// Whether the body returns a value or yields in its own scope.
     pub returns_value: bool,
+    /// Whether the void rules type it, visibility aside, see [`takes_void`].
+    pub takes_void: bool,
 }
 
 #[derive(Debug, Default)]
@@ -163,8 +166,10 @@ impl Registry {
                 method_name.to_string(),
                 modifiers_visibility(method.modifiers.as_deref()),
             );
-            data.overrides
-                .insert(method_name.to_string(), override_of(class_fqn, method_name, method));
+            data.overrides.insert(
+                method_name.to_string(),
+                override_of(class_fqn, method_name, node, method),
+            );
 
             // a variadic swallows any argument count, so it is left unrecorded
             if is_variadic(method.params.as_deref()) {
@@ -556,7 +561,7 @@ fn doc_returns(stmts: &[Node<'_>]) -> HashMap<String, String> {
     doc_returns
 }
 
-fn override_of(class_fqn: &str, method_name: &str, node: &StmtClassMethod<'_>) -> Override {
+fn override_of(class_fqn: &str, method_name: &str, class: &StmtClass<'_>, node: &StmtClassMethod<'_>) -> Override {
     let method = classsignature::method(node).unwrap_or_else(|| Method {
         name: method_name.to_string(),
         visibility: modifiers_visibility(node.modifiers.as_deref()).to_string(),
@@ -566,6 +571,7 @@ fn override_of(class_fqn: &str, method_name: &str, node: &StmtClassMethod<'_>) -
         class_fqn: class_fqn.to_string(),
         method,
         returns_value: returns_value(node),
+        takes_void: takes_void(class, node),
     }
 }
 

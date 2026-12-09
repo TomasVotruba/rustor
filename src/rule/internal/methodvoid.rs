@@ -14,6 +14,7 @@ use super::methodnever::{body_statements, extends_short_name, never_returns, yie
 use super::methodreturn::{add_type, collect_returns};
 use super::nodeutil::{has_modifier, has_return_docblock, identifier_name, is_return_type_forbidden};
 use super::nodewalk::{inspect, inspect_mut};
+use crate::classresolver::{Override, Registry};
 
 /// Framework base classes by short name, with the methods whose non-void
 /// return type they fix: Symfony's `Command::execute(): int`.
@@ -49,6 +50,31 @@ fn is_typeable<'a>(method: &StmtClassMethod<'a>, accept: &dyn Fn(&StmtClassMetho
         return false;
     }
     !has_return_docblock(method) && !is_return_type_forbidden(method) && !returns_value_or_yields(body_statements(body))
+}
+
+/// Whether the void rules type the method declared in the class, visibility
+/// and subclasses aside: what a parent relies on when a subclass overrides it.
+pub fn takes_void(class: &StmtClass<'_>, method: &StmtClassMethod<'_>) -> bool {
+    if !is_typeable(method, &|_| true) || is_overridable_hook(class, method) || is_contract_method(class, method) {
+        return false;
+    }
+    let sealed = has_final_modifier(class) || has_modifier(method, "final");
+    sealed
+        || method
+            .stmt
+            .as_ref()
+            .is_none_or(|body| !never_returns(body_statements(body)))
+}
+
+/// Whether a subclass override keeps `void` on its parent legal: it declares
+/// `void`, or the same rule types it, which needs a visibility accept allows.
+pub fn override_keeps_void(r#override: &Override, class_registry: &Registry, accept: impl Fn(&str) -> bool) -> bool {
+    if r#override.method.return_type.text.eq_ignore_ascii_case("void") {
+        return true;
+    }
+    r#override.takes_void
+        && accept(&r#override.method.visibility)
+        && !class_registry.uses_unresolved_trait(&r#override.class_fqn)
 }
 
 /// Whether a method throwing on every path belongs to the never rules: any
@@ -92,15 +118,9 @@ fn contract_methods<'a>(root: &Node<'a>) -> HashSet<*const StmtClassMethod<'a>> 
         let Node::StmtClass(class) = node else {
             return true;
         };
-        let Some(parent_name) = extends_short_name(class) else {
-            return true;
-        };
-        let Some((_, contract)) = FRAMEWORK_CONTRACTS.iter().find(|(name, _)| *name == parent_name) else {
-            return true;
-        };
         for statement in class.stmts.iter().flatten() {
             if let Node::StmtClassMethod(method) = statement
-                && identifier_name(method.name.as_ref()).is_some_and(|name| contract.contains(&name))
+                && is_contract_method(class, method)
             {
                 methods.insert(std::ptr::from_ref(&**method));
             }
@@ -108,6 +128,17 @@ fn contract_methods<'a>(root: &Node<'a>) -> HashSet<*const StmtClassMethod<'a>> 
         true
     });
     methods
+}
+
+/// Whether the method overrides a framework contract fixing a non-void return
+/// type.
+fn is_contract_method(class: &StmtClass<'_>, method: &StmtClassMethod<'_>) -> bool {
+    let Some(parent_name) = extends_short_name(class) else {
+        return false;
+    };
+    FRAMEWORK_CONTRACTS.iter().any(|(name, contract)| {
+        *name == parent_name && identifier_name(method.name.as_ref()).is_some_and(|method| contract.contains(&method))
+    })
 }
 
 /// Whether a method declares `private`.
