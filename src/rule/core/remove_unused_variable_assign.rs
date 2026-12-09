@@ -1,13 +1,13 @@
-//! Drops a top-level `$var = expr;` statement of a function or method when the
-//! variable is named nowhere else in it. A side-effect-free value goes with the
-//! statement; a call to a built-in known to return no object stays as a bare
-//! statement. Any other value is left alone, unless the assignment ends the
-//! body: a call or ternary then stays as a bare statement, provided the file
-//! declares nothing `#[\NoDiscard]` and no built-in marked so is called. A
-//! side-effect-free last write of a plain local read before goes too. In a
-//! direct PHPUnit test case an unused `$this->createMock()`/`createStub()`
-//! goes entirely. A body that may reach the variable by a computed name is
-//! left alone.
+//! Drops a top-level `$var = expr;` statement of a function or method when no
+//! later statement reads the variable. A side-effect-free value goes with the
+//! statement when the variable is named nowhere else; a call to a built-in
+//! known to return no object stays as a bare statement. A call, `new` or
+//! ternary stays as a bare statement too, provided the file declares nothing
+//! `#[\NoDiscard]`, no built-in marked so is called, and the file declares no
+//! `__destruct()` unless the assignment ends the body. A side-effect-free last
+//! write of a plain local read before goes too. In a direct PHPUnit test case
+//! an unused `$this->createMock()`/`createStub()` goes entirely. A body that
+//! may reach the variable by a computed name is left alone.
 
 use std::collections::HashSet;
 
@@ -84,6 +84,7 @@ impl Rule for RemoveUnusedVariableAssign {
         let remover = Remover {
             test_case_methods: test_case_methods(root),
             has_no_discard: has_no_discard_attribute(root),
+            has_destructor: declares_destructor(root),
         };
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
@@ -126,6 +127,7 @@ impl Rule for RemoveUnusedVariableAssign {
 struct Remover {
     test_case_methods: HashSet<usize>,
     has_no_discard: bool,
+    has_destructor: bool,
 }
 
 impl Remover {
@@ -161,22 +163,19 @@ impl Remover {
                 continue;
             }
             let value = assign.expr.as_ref();
-            if variablescope::count_variable(function, name) != 1 {
-                // a last write of a side-effect-free value nothing reads after
-                if sideeffect::pure(value)
-                    && ends_body(statements, index)
-                    && nodewalk::comment_text(statement).is_empty()
-                    && !mentions_variable(&statements[index + 1..], name)
-                    && is_plain_local(function, name)
-                    && !holds_builtin_object(function, name)
-                {
-                    dropped.insert(index);
-                }
-                continue;
-            }
-
+            let only_mention = variablescope::count_variable(function, name) == 1;
             if sideeffect::pure(value) {
-                if nodewalk::comment_text(statement).is_empty() {
+                let droppable = if only_mention {
+                    nodewalk::comment_text(statement).is_empty()
+                } else {
+                    // a last write of a side-effect-free value nothing reads after
+                    ends_body(statements, index)
+                        && nodewalk::comment_text(statement).is_empty()
+                        && !mentions_variable(&statements[index + 1..], name)
+                        && is_plain_local(function, name)
+                        && !holds_builtin_object(function, name)
+                };
+                if droppable {
                     dropped.insert(index);
                 }
                 continue;
@@ -184,15 +183,22 @@ impl Remover {
             let Some(value) = value else {
                 continue;
             };
-            if self.test_case_methods.contains(&address(function)) && is_mock_creation(value) {
+            if only_mention && self.test_case_methods.contains(&address(function)) && is_mock_creation(value) {
                 if nodewalk::comment_text(statement).is_empty() {
                     dropped.insert(index);
                 }
                 continue;
             }
+            // a mock outside a direct test case may still belong to one, whose unused mock goes entirely
+            if is_mock_creation(value) && !ends_body(statements, index) {
+                continue;
+            }
+            if !only_mention && (reads_variable(&statements[index + 1..], name) || !is_plain_local(function, name)) {
+                continue;
+            }
             let keeps_value = is_value_call(value)
                 || !self.has_no_discard
-                    && ends_body(statements, index)
+                    && (!self.has_destructor || ends_body(statements, index))
                     && !nodewalk::comment_text(statement).contains(name)
                     && is_discardable_value(value);
             if keeps_value {
@@ -281,6 +287,23 @@ fn mentions_variable(statements: &[Node<'_>], name: &str) -> bool {
         .any(|statement| variablescope::count_variable(statement, name) != 0)
 }
 
+/// Whether the statements mention the variable other than as the target of a
+/// plain `=` assignment.
+fn reads_variable(statements: &[Node<'_>], name: &str) -> bool {
+    statements.iter().any(|statement| {
+        let mut writes = 0;
+        nodewalk::inspect(statement, &mut |node| {
+            if let Node::ExprAssign(assign) = node
+                && variable_name(assign.var.as_ref()) == Some(name)
+            {
+                writes += 1;
+            }
+            true
+        });
+        variablescope::count_variable(statement, name) > writes
+    })
+}
+
 /// Whether a variable lives only in the function's own scope: no by-reference
 /// parameter, `global`, `static` or reference binding shares its storage.
 fn is_plain_local(function: &Node<'_>, name: &str) -> bool {
@@ -337,7 +360,7 @@ fn ends_body(statements: &[Node<'_>], index: usize) -> bool {
     matches!(&statements[index + 1], Node::StmtReturn(return_node) if sideeffect::pure(return_node.expr.as_ref()))
 }
 
-/// Whether the value is, under casts, a call or a ternary, which keeps its
+/// Whether the value is, under casts, a call, a `new` or a ternary, which keeps its
 /// effects as a bare statement, calling no built-in marked `#[\NoDiscard]` and
 /// no callee by a computed name.
 fn is_discardable_value(node: &Node<'_>) -> bool {
@@ -348,6 +371,7 @@ fn is_discardable_value(node: &Node<'_>) -> bool {
             | Node::ExprNullsafeMethodCall(_)
             | Node::ExprStaticCall(_)
             | Node::ExprFunctionCall(_)
+            | Node::ExprNew(_)
             | Node::ExprTernary(_)
     ) {
         return false;
@@ -446,6 +470,22 @@ fn has_no_discard_attribute(root: &Node<'_>) -> bool {
         if let Node::Attribute(attribute) = node
             && funccall::single_name_part(attribute.name.as_ref())
                 .is_some_and(|part| nodeutil::text(part.value).eq_ignore_ascii_case("NoDiscard"))
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+/// Whether the file declares a `__destruct()` method, whose object an unused
+/// variable may keep alive on purpose.
+fn declares_destructor(root: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtClassMethod(method) = node
+            && nodeutil::identifier_name(method.name.as_ref())
+                .is_some_and(|name| name.eq_ignore_ascii_case("__destruct"))
         {
             found = true;
         }
@@ -567,7 +607,7 @@ function run()
     }
 
     #[test]
-    fn keeps_a_user_call_that_may_return_an_object_with_a_destructor() {
+    fn keeps_a_call_when_the_file_declares_a_destructor() {
         check(
             r#"<?php
 class SomeClass
@@ -577,6 +617,18 @@ class SomeClass
         $lock = $this->createLock();
         echo 'locked';
     }
+
+    private function createLock(): SomeLock
+    {
+        return new SomeLock();
+    }
+}
+
+class SomeLock
+{
+    public function __destruct()
+    {
+    }
 }"#,
             r#"<?php
 class SomeClass
@@ -585,23 +637,195 @@ class SomeClass
     {
         $lock = $this->createLock();
         echo 'locked';
+    }
+
+    private function createLock(): SomeLock
+    {
+        return new SomeLock();
+    }
+}
+
+class SomeLock
+{
+    public function __destruct()
+    {
     }
 }"#,
         );
     }
 
     #[test]
-    fn keeps_a_new_instance() {
+    fn keeps_a_call_ending_the_body_as_a_bare_statement_when_the_file_declares_a_destructor() {
+        check(
+            r#"<?php
+class SomeClass
+{
+    public function run($db)
+    {
+        $value = $db->query();
+    }
+
+    public function __destruct()
+    {
+    }
+}"#,
+            r#"<?php
+class SomeClass
+{
+    public function run($db)
+    {
+        $db->query();
+    }
+
+    public function __destruct()
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_before_other_statements_as_a_bare_statement() {
+        check(
+            r#"<?php
+class SomeTest
+{
+    public function testHowto()
+    {
+        $client = $this->getTestClient();
+
+        $crawler = $client->request('GET', '/developer/howto/first-app');
+        $this->assertSame(200, $client->getResponse()->getStatusCode());
+    }
+}"#,
+            r#"<?php
+class SomeTest
+{
+    public function testHowto()
+    {
+        $client = $this->getTestClient();
+
+        $client->request('GET', '/developer/howto/first-app');
+        $this->assertSame(200, $client->getResponse()->getStatusCode());
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_reassigning_a_variable_read_before_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($client)
+{
+    $crawler = $client->request('GET', '/new');
+    $form = $crawler->filter('form')->form();
+
+    $crawler = $client->submit($form);
+
+    echo $client->getResponse()->getStatusCode();
+}"#,
+            r#"<?php
+function run($client)
+{
+    $crawler = $client->request('GET', '/new');
+    $form = $crawler->filter('form')->form();
+
+    $client->submit($form);
+
+    echo $client->getResponse()->getStatusCode();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_multi_line_call_chain_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($em)
+{
+    $user = $em
+        ->getRepository(User::class)
+        ->findOneByUserName('admin');
+    $em->flush();
+}"#,
+            r#"<?php
+function run($em)
+{
+    $em
+        ->getRepository(User::class)
+        ->findOneByUserName('admin');
+    $em->flush();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_overwritten_later_as_a_bare_statement() {
+        check(
+            r#"<?php
+function run($client)
+{
+    ob_start();
+    $crawler = $client->request('GET', '/export/all.pdf');
+    ob_end_clean();
+
+    ob_start();
+    $crawler = $client->request('GET', '/export/tag_entries.pdf');
+    ob_end_clean();
+}"#,
+            r#"<?php
+function run($client)
+{
+    ob_start();
+    $client->request('GET', '/export/all.pdf');
+    ob_end_clean();
+
+    ob_start();
+    $client->request('GET', '/export/tag_entries.pdf');
+    ob_end_clean();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_reassigned_call_read_later() {
+        check(
+            r#"<?php
+function run($client)
+{
+    $crawler = $client->request('GET', '/');
+    $crawler = $client->followRedirect();
+    echo $crawler->html();
+}"#,
+            r#"<?php
+function run($client)
+{
+    $crawler = $client->request('GET', '/');
+    $crawler = $client->followRedirect();
+    echo $crawler->html();
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_new_instance_as_a_bare_statement() {
         check(
             r#"<?php
 function run()
 {
-    $object = new HeavyClass();
+    $user = new User();
+    $entry = new Entry($user);
+
+    echo 'done';
 }"#,
             r#"<?php
 function run()
 {
-    $object = new HeavyClass();
+    $user = new User();
+    new Entry($user);
+
+    echo 'done';
 }"#,
         );
     }
@@ -718,7 +942,7 @@ function run()
             r#"<?php
 function run()
 {
-    $lock = acquire();
+    acquire();
     $lock = null;
     work();
 }"#,
@@ -910,7 +1134,7 @@ function run($params)
     }
 
     #[test]
-    fn keeps_a_user_call_followed_by_a_return_with_a_side_effect() {
+    fn keeps_a_user_call_followed_by_a_return_with_a_side_effect_as_a_bare_statement() {
         check(
             r#"<?php
 function run($db)
@@ -922,7 +1146,7 @@ function run($db)
             r#"<?php
 function run($db)
 {
-    $value = $db->query();
+    $db->query();
 
     return $db->close();
 }"#,
