@@ -34,7 +34,7 @@ impl Rule for SingleMockPropertyType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let narrowed = narrowed_properties(root);
         if narrowed.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

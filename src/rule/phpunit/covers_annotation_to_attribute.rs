@@ -57,7 +57,7 @@ impl Rule for CoversAnnotationToAttribute {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let mut traits = HashSet::new();
         inspect(root, &mut |node| {
@@ -76,8 +76,9 @@ impl Rule for CoversAnnotationToAttribute {
                     .as_ref()
                     .is_some_and(|collector| collector.is_trait(&name))
         };
-        each_test_case_mut(root, &mut |class| refactor(context.arena, class, &is_trait));
-        true
+        let mut changed = false;
+        each_test_case_mut(root, &mut |class| changed |= refactor(context.arena, class, &is_trait));
+        changed
     }
 }
 
@@ -98,7 +99,7 @@ impl Attributes {
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, class_node: &mut Node<'a>, is_trait: &dyn Fn(&str) -> bool) {
+fn refactor<'a>(arena: &'a Arena, class_node: &mut Node<'a>, is_trait: &dyn Fn(&str) -> bool) -> bool {
     let mut collected = Attributes::default();
     // the class itself as None, a method by its statement index
     let mut changed: Vec<(Option<usize>, DocTags)> = Vec::new();
@@ -138,7 +139,7 @@ fn refactor<'a>(arena: &'a Arena, class_node: &mut Node<'a>, is_trait: &dyn Fn(&
     }
 
     let Node::StmtClass(class) = &*class_node else {
-        return;
+        return false;
     };
     for (index, statement) in class.stmts.iter().flatten().enumerate() {
         if !matches!(statement, Node::StmtClassMethod(_)) {
@@ -169,11 +170,11 @@ fn refactor<'a>(arena: &'a Arena, class_node: &mut Node<'a>, is_trait: &dyn Fn(&
         }
     }
     if changed.is_empty() {
-        return;
+        return false;
     }
 
     let Some(groups) = parse_attributes(arena, &collected.texts) else {
-        return;
+        return false;
     };
     for (index, mut doc_tags) in changed {
         match index {
@@ -188,6 +189,7 @@ fn refactor<'a>(arena: &'a Arena, class_node: &mut Node<'a>, is_trait: &dyn Fn(&
         }
     }
     append_attributes(arena, class_node, groups);
+    true
 }
 
 fn named(doc_tags: &DocTags, name: &str) -> Vec<Tag> {

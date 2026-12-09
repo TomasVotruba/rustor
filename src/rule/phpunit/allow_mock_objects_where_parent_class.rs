@@ -34,11 +34,11 @@ impl Rule for AllowMockObjectsWhereParentClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let marked = type_test_cases(root);
         if marked.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node

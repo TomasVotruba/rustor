@@ -104,8 +104,8 @@ impl AnnotationWithValueToAttribute {
     }
 
     /// Converts the tags of a class or method, returning the groups that go on
-    /// its class.
-    fn refactor<'a>(&self, arena: &'a Arena, node: &mut Node<'a>, is_class: bool) -> Vec<Node<'a>> {
+    /// its class, marking changed when it rewrites node.
+    fn refactor<'a>(&self, arena: &'a Arena, node: &mut Node<'a>, is_class: bool, changed: &mut bool) -> Vec<Node<'a>> {
         let Some(mut doc_tags) = DocTags::read(node) else {
             return Vec::new();
         };
@@ -119,6 +119,7 @@ impl AnnotationWithValueToAttribute {
         let Some(class_groups) = parse_attributes(arena, &class_texts) else {
             return Vec::new();
         };
+        *changed = true;
         doc_tags.write(arena, node);
         append_attributes(arena, node, own_groups);
         class_groups
@@ -165,15 +166,16 @@ impl Rule for AnnotationWithValueToAttribute {
                 .php_version
                 .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         each_test_case_mut(root, &mut |class_node| {
-            let mut class_groups = self.refactor(arena, class_node, true);
+            let mut class_groups = self.refactor(arena, class_node, true, &mut changed);
             if let Node::StmtClass(class) = class_node {
                 for statement in class.stmts.iter_mut().flatten() {
                     if matches!(statement, Node::StmtClassMethod(_)) {
-                        class_groups.extend(self.refactor(arena, statement, false));
+                        class_groups.extend(self.refactor(arena, statement, false, &mut changed));
                     }
                 }
             }
@@ -181,7 +183,7 @@ impl Rule for AnnotationWithValueToAttribute {
                 append_attributes(arena, class_node, class_groups);
             }
         });
-        true
+        changed
     }
 }
 

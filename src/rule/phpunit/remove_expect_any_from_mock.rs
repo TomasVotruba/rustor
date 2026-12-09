@@ -52,8 +52,9 @@ impl Rule for RemoveExpectAnyFromMock {
             true
         });
         if removed.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace_with_parent(
             root,
             &mut |child, parent| {
@@ -64,12 +65,16 @@ impl Rule for RemoveExpectAnyFromMock {
                     && chained.var.as_ref().map(method_call_key) == Some(method_call_key(child))
                     && identifier_name(chained.method.as_ref()) == Some("method")
             },
-            &mut |child| match child {
-                Node::ExprMethodCall(call) => call.var.take(),
-                _ => None,
+            &mut |child| {
+                let replacement = match child {
+                    Node::ExprMethodCall(call) => call.var.take(),
+                    _ => None,
+                };
+                changed |= replacement.is_some();
+                replacement
             },
         );
-        true
+        changed
     }
 }
 

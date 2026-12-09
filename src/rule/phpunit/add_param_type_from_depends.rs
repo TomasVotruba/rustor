@@ -40,9 +40,10 @@ impl Rule for AddParamTypeFromDepends {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let types = parameter_types(root);
         if types.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -51,10 +52,11 @@ impl Rule for AddParamTypeFromDepends {
                 && let Some(Node::Parameter(parameter)) = method.params.as_deref_mut().and_then(<[Node<'a>]>::first_mut)
             {
                 add_type(arena, parameter, type_name);
+                changed = true;
             }
             false
         });
-        true
+        changed
     }
 }
 

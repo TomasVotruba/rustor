@@ -34,7 +34,7 @@ impl Rule for MockObjectArgCreateStubToCreateMock {
             }
         });
         if renamed.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::ExprMethodCall(call) if renamed.contains(&address(call))) {

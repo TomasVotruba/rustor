@@ -40,6 +40,7 @@ impl Rule for PreferPhpunitThisCall {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -51,6 +52,7 @@ impl Rule for PreferPhpunitThisCall {
             if !calls.is_empty() {
                 replace(node, &mut |child| match child {
                     Node::ExprStaticCall(call) if calls.contains(&(&**call as *const _ as usize)) => {
+                        changed = true;
                         Some(this_call(arena, call))
                     }
                     _ => None,
@@ -58,7 +60,7 @@ impl Rule for PreferPhpunitThisCall {
             }
             true
         });
-        true
+        changed
     }
 }
 

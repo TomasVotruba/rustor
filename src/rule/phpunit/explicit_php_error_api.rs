@@ -32,6 +32,7 @@ impl Rule for ExplicitPhpErrorApi {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_assert_calls(context.arena, root, &mut |call| {
             if !call.is_name(&["expectException"]) {
                 return;
@@ -51,12 +52,13 @@ impl Rule for ExplicitPhpErrorApi {
                 return;
             };
             call.rename(new_name);
+            changed = true;
             if let Some(parts) = call_of(call.node) {
                 *parts.args = None;
                 *parts.separator_tkns = None;
             }
         });
-        true
+        changed
     }
 }
 

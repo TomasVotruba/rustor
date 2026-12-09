@@ -31,18 +31,20 @@ impl Rule for RequiresAnnotationToAttribute {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
-        each_test_case_mut(root, &mut |class| refactor(arena, class));
-        each_test_method_mut(root, &mut |method| refactor(arena, method));
-        true
+        let mut changed = false;
+        each_test_case_mut(root, &mut |class| changed |= refactor(arena, class));
+        each_test_method_mut(root, &mut |method| changed |= refactor(arena, method));
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+/// Whether it changed the node.
+fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     let Some(mut doc_tags) = DocTags::read(node) else {
-        return;
+        return false;
     };
     let tags: Vec<_> = doc_tags.named("requires").into_iter().cloned().collect();
     let mut texts = Vec::new();
@@ -61,13 +63,14 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         }
     }
     if texts.is_empty() {
-        return;
+        return false;
     }
     let Some(groups) = parse_attributes(arena, &texts) else {
-        return;
+        return false;
     };
     doc_tags.write(arena, node);
     append_attributes(arena, node, groups);
+    true
 }
 
 /// The attribute text a `@requires` value maps to.

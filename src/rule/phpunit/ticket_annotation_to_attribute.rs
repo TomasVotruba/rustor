@@ -25,36 +25,39 @@ impl Rule for TicketAnnotationToAttribute {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
-        each_test_case_mut(root, &mut |class| refactor(arena, class));
-        each_test_method_mut(root, &mut |method| refactor(arena, method));
-        true
+        let mut changed = false;
+        each_test_case_mut(root, &mut |class| changed |= refactor(arena, class));
+        each_test_method_mut(root, &mut |method| changed |= refactor(arena, method));
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+/// Whether the node changed.
+fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     let Some(mut doc_tags) = DocTags::read(node) else {
-        return;
+        return false;
     };
     let mut texts = Vec::new();
     let tags: Vec<_> = doc_tags.named("ticket").into_iter().cloned().collect();
     for tag in &tags {
         let Some(value) = one_line_value(tag) else {
-            return;
+            return false;
         };
         texts.push(attribute("Ticket", &[quoted_string(value)]));
         doc_tags.remove(tag);
     }
     if texts.is_empty() {
-        return;
+        return false;
     }
     let Some(groups) = parse_attributes(arena, &texts) else {
-        return;
+        return false;
     };
     doc_tags.write(arena, node);
     append_attributes(arena, node, groups);
+    true
 }
 
 #[cfg(test)]

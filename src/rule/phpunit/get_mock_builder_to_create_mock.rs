@@ -26,6 +26,7 @@ impl Rule for GetMockBuilderToCreateMock {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_test_case_mut(root, &mut |class| {
             let Node::StmtClass(class) = class else {
                 return;
@@ -34,6 +35,7 @@ impl Rule for GetMockBuilderToCreateMock {
                 if !is_builder_chain(node) {
                     return true;
                 }
+                changed = true;
                 if let Some(mut builder) = take_builder(node) {
                     rename_call(arena, &mut builder, "createMock");
                     *node = builder;
@@ -41,7 +43,7 @@ impl Rule for GetMockBuilderToCreateMock {
                 true
             });
         });
-        true
+        changed
     }
 }
 

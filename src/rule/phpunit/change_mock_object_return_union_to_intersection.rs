@@ -33,31 +33,32 @@ impl Rule for ChangeMockObjectReturnUnionToIntersection {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && extends_test_case(class)
             {
                 for statement in class.stmts.iter_mut().flatten() {
                     if let Node::StmtClassMethod(method) = statement {
-                        rewrite_return_tag(arena, method);
+                        changed |= rewrite_return_tag(arena, method);
                     }
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn rewrite_return_tag<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
+fn rewrite_return_tag<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) -> bool {
     let Some(carrier) = docblock::method_leading_token_mut(method) else {
-        return;
+        return false;
     };
     let Some((doc_index, comment)) = docblock::doc_comment(Some(carrier)) else {
-        return;
+        return false;
     };
     if docblock::count_tags(comment, "@return") != 1 {
-        return;
+        return false;
     }
     let mut lines: Vec<String> = comment.split('\n').map(str::to_string).collect();
     for index in 0..lines.len() {
@@ -65,12 +66,13 @@ fn rewrite_return_tag<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
             continue;
         };
         let Some(intersection) = to_intersection(&tag.r#type) else {
-            return;
+            return false;
         };
         lines[index] = lines[index].replacen(&tag.r#type, &intersection, 1);
         docblock::update(arena, carrier, doc_index, &lines.join("\n"));
-        return;
+        return true;
     }
+    false
 }
 
 /// Joins a union of plain class names holding a mock member with `&`; any

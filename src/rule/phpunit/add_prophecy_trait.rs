@@ -27,8 +27,9 @@ impl Rule for AddProphecyTrait {
         let arena = context.arena;
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -46,9 +47,10 @@ impl Rule for AddProphecyTrait {
                 .stmts
                 .get_or_insert_with(|| Vec::new_in(arena))
                 .insert(0, trait_use);
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

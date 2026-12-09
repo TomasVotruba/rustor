@@ -53,7 +53,7 @@ impl Rule for StaticDataProviderClassMethod {
         };
         let providers = static_providers(root, collector);
         if providers.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node

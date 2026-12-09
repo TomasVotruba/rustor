@@ -55,9 +55,10 @@ impl Rule for DependsAnnotationToAttribute {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.php_version.is_some_and(|version| version < Version::new(8, 0)) {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         let codeception = OnceCell::new();
         let codeception =
             || *codeception.get_or_init(|| self.codeception || context.path.is_some_and(runs_codeception));
@@ -86,9 +87,10 @@ impl Rule for DependsAnnotationToAttribute {
                 };
                 doc_tags.write(arena, method);
                 append_attributes(arena, method, groups);
+                changed = true;
             }
         });
-        true
+        changed
     }
 }
 

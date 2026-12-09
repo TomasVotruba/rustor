@@ -20,6 +20,7 @@ impl Rule for NoSetupWithParentCallOverride {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -41,12 +42,12 @@ impl Rule for NoSetupWithParentCallOverride {
                     continue;
                 }
                 if has_parent_call(method, name) {
-                    remove_override(arena, statement);
+                    changed |= remove_override(arena, statement);
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -74,13 +75,13 @@ fn has_parent_call(method: &StmtClassMethod<'_>, name: &str) -> bool {
     })
 }
 
-fn remove_override<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+fn remove_override<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     let Some(leading) = leading_token(node) else {
-        return;
+        return false;
     };
     let leading_trivia = leading.free_floating;
     let Node::StmtClassMethod(method) = node else {
-        return;
+        return false;
     };
     let mut changed = false;
     if let Some(groups) = method.attr_groups.as_mut() {
@@ -92,7 +93,7 @@ fn remove_override<'a>(arena: &'a Arena, node: &mut Node<'a>) {
             }
         }
         if !changed {
-            return;
+            return false;
         }
         groups.retain(|group| match group {
             Node::AttributeGroup(group) => !group.attrs.as_deref().unwrap_or_default().is_empty(),
@@ -100,7 +101,7 @@ fn remove_override<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         });
     }
     if !changed {
-        return;
+        return false;
     }
     // Rector reprints the method, dropping the blank lines in its body
     collapse_tree(arena, node);
@@ -109,6 +110,7 @@ fn remove_override<'a>(arena: &'a Arena, node: &mut Node<'a>) {
     if leading_token(node).is_some_and(|new_leading| !std::ptr::eq(new_leading, leading)) {
         set_leading_trivia(arena, node, leading_trivia);
     }
+    true
 }
 
 /// Drops every Override attribute from the group, with the separator that

@@ -114,16 +114,18 @@ impl Rule for TestListenerToHooks {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && implements_test_listener(class)
                 && let Some(hooks) = convertible_hooks(class)
             {
                 refactor(arena, class, &hooks);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

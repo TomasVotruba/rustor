@@ -24,9 +24,10 @@ impl Rule for AssertEqualsFloatToEqualsWithDelta {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_assert_calls(arena, root, &mut |call| {
             if !call.is_name(&["assertEquals", "assertSame"]) {
                 return;
@@ -56,9 +57,10 @@ impl Rule for AssertEqualsFloatToEqualsWithDelta {
                 expressions
             }) {
                 call.rename("assertEqualsWithDelta");
+                changed = true;
             }
         });
-        true
+        changed
     }
 }
 

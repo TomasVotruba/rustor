@@ -38,6 +38,7 @@ impl Rule for AssertRegexp {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_scoped(root, false, &mut |node, in_test_case| {
             if !matches!(node, Node::StmtClassMethod(_)) {
                 return true;
@@ -54,46 +55,47 @@ impl Rule for AssertRegexp {
                     && let Some(call) = &mut statement.expr
                     && is_test_case_call(call, child_in_test_case)
                 {
-                    refactor(arena, call, &variable_counts);
+                    changed |= refactor(arena, call, &variable_counts);
                 }
                 true
             });
             false
         });
-        true
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, variable_counts: &HashMap<String, usize>) {
+/// Whether the call changed.
+fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, variable_counts: &HashMap<String, usize>) -> bool {
     let Some(name) = call_name(call) else {
-        return;
+        return false;
     };
     let Some((_, asserts_match)) = EXPECTS_MATCH
         .iter()
         .find(|(comparison, _)| name.eq_ignore_ascii_case(comparison))
     else {
-        return;
+        return false;
     };
     let Some(arguments) = call_positional_arguments(call) else {
-        return;
+        return false;
     };
     if arguments.len() < 2 {
-        return;
+        return false;
     }
     let Some(Node::ExprFunctionCall(preg_match)) = &arguments[1].expr else {
-        return;
+        return false;
     };
     if !funccall::single_name_part(preg_match.function.as_ref())
         .is_some_and(|part| text(part.value).eq_ignore_ascii_case("preg_match"))
     {
-        return;
+        return false;
     }
     if !has_movable_arguments(preg_match, variable_counts) {
-        return;
+        return false;
     }
     let loose = name.to_ascii_lowercase().contains("equals");
     let Some(expected) = arguments[0].expr.as_ref().and_then(|expr| expected_value(expr, loose)) else {
-        return;
+        return false;
     };
 
     let new_name = if expected == *asserts_match {
@@ -104,19 +106,19 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, variable_counts: &HashMap
     rename_call(arena, call, new_name);
 
     let Some(parts) = call_of(call) else {
-        return;
+        return true;
     };
     let Some(assert_arguments) = parts.args else {
-        return;
+        return true;
     };
     let Some(Node::Argument(second)) = assert_arguments.get_mut(1) else {
-        return;
+        return true;
     };
     let Some(Node::ExprFunctionCall(preg_match)) = &mut second.expr else {
-        return;
+        return true;
     };
     let Some(preg_arguments) = preg_match.args.take() else {
-        return;
+        return true;
     };
     for (index, mut preg_argument) in preg_arguments.into_iter().take(2).enumerate() {
         if let Node::Argument(argument) = &mut preg_argument
@@ -133,6 +135,7 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, variable_counts: &HashMap
         }
         assert_arguments[index] = preg_argument;
     }
+    true
 }
 
 /// Whether the pattern and subject arguments of a preg_match() call can move

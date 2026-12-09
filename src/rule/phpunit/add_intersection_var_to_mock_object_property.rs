@@ -7,7 +7,8 @@ use php_parser::ast::Node;
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::mockpropertyvar::{self, Options};
-use crate::rule::internal::phpunit::MOCK_OBJECT_CLASS;
+use crate::rule::internal::nodewalk::inspect;
+use crate::rule::internal::phpunit::{MOCK_OBJECT_CLASS, extends_test_case};
 
 /// Adds the intersection @var tags.
 pub struct AddIntersectionVarToMockObjectProperty;
@@ -18,6 +19,14 @@ impl Rule for AddIntersectionVarToMockObjectProperty {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut has_test_case = false;
+        inspect(root, &mut |node| {
+            has_test_case |= matches!(node, Node::StmtClass(class) if extends_test_case(class));
+            !has_test_case
+        });
+        if !has_test_case {
+            return false;
+        }
         let options = Options {
             double_class: MOCK_OBJECT_CLASS,
             create_method: "createMock",

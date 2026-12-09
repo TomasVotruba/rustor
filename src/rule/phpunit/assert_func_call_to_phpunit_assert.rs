@@ -33,16 +33,19 @@ impl Rule for AssertFuncCallToPhpunitAssert {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let static_calls = assert_calls(root);
         if static_calls.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprFunctionCall(call) = &*node else {
                 return None;
             };
             let use_static = *static_calls.get(&call_key(call))?;
-            to_assert_call(context.arena, node, use_static)
+            let replacement = to_assert_call(context.arena, node, use_static);
+            changed |= replacement.is_some();
+            replacement
         });
-        true
+        changed
     }
 }
 

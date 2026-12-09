@@ -34,7 +34,7 @@ impl Rule for NarrowUnusedSetUpDefinedProperty {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let narrowed = narrowed_properties(root);
         if narrowed.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {

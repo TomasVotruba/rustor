@@ -126,15 +126,17 @@ impl Rule for AssertEqualsToSame {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let renames = self.renames(root);
         if renames.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Some(name) = renames.get(&call_key(node)) {
                 rename_call(context.arena, node, name);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

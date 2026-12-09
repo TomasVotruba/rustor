@@ -56,7 +56,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
             });
         }
         if splits.is_empty() {
-            return true;
+            return false;
         }
         rewrite_statements(root, &mut |statements| {
             if !statements

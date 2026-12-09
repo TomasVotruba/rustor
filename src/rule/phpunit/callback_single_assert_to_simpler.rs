@@ -29,6 +29,7 @@ impl Rule for CallbackSingleAssertToSimpler {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let test_classes = TestClasses::new(root, None);
+        let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             let Node::ExprMethodCall(call) = node else {
@@ -57,10 +58,11 @@ impl Rule for CallbackSingleAssertToSimpler {
                 let mut equal_to = new_this_call(arena, "equalTo", vec![expected]);
                 set_leading_trivia(arena, &mut equal_to, leading);
                 argument.expr = Some(equal_to);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

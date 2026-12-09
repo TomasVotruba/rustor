@@ -19,21 +19,24 @@ impl Rule for RemoveOverrideFinalConstructTestCase {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && extends_test_case(class)
                 && let Some(statements) = &mut class.stmts
+                && statements.iter().any(is_removable_statement)
             {
-                remove_statements(
-                    arena,
-                    statements,
-                    &mut |statement| matches!(statement, Node::StmtClassMethod(method) if is_removable_constructor(method)),
-                );
+                changed = true;
+                remove_statements(arena, statements, &mut |statement| is_removable_statement(statement));
             }
             true
         });
-        true
+        changed
     }
+}
+
+fn is_removable_statement(statement: &Node<'_>) -> bool {
+    matches!(statement, Node::StmtClassMethod(method) if is_removable_constructor(method))
 }
 
 fn is_removable_constructor(method: &StmtClassMethod<'_>) -> bool {

@@ -36,20 +36,22 @@ impl Rule for TestWithAnnotationToAttribute {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         each_test_method_mut(root, &mut |node| {
             if matches!(node, Node::StmtClassMethod(method) if is_test_method(method)) {
-                refactor(context.arena, node);
+                changed |= refactor(context.arena, node);
             }
         });
-        true
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+/// Whether the method changed.
+fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     let Some(mut doc_tags) = DocTags::read(node) else {
-        return;
+        return false;
     };
     let tags: std::vec::Vec<_> = doc_tags
         .named("testWith")
@@ -58,25 +60,25 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         .cloned()
         .collect();
     if tags.is_empty() {
-        return;
+        return false;
     }
 
     let mut texts = std::vec::Vec::new();
     for tag in &tags {
         for line in tag.description.trim().split('\n') {
             let Some(printed) = print_json(line.trim()) else {
-                return;
+                return false;
             };
             texts.push(attribute("TestWith", &[printed]));
         }
         doc_tags.remove(tag);
     }
     let Some(groups) = parse_attributes(arena, &texts) else {
-        return;
+        return false;
     };
     let keyword_indentation = indentation(node);
     let Node::StmtClassMethod(method) = &*node else {
-        return;
+        return false;
     };
     let had_attributes = !method.attr_groups.as_deref().unwrap_or_default().is_empty();
     doc_tags.write(arena, node);
@@ -84,10 +86,10 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
     // Rector puts the attributes where the docblock was, the method keeping
     // its own line's indentation
     if had_attributes || keyword_indentation.is_empty() {
-        return;
+        return true;
     }
     let Node::StmtClassMethod(method) = node else {
-        return;
+        return true;
     };
     let trivia = tokens::whitespace(arena, &format!("\n{keyword_indentation}"));
     match method
@@ -102,6 +104,7 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
             }
         }
     }
+    true
 }
 
 /// Whether PHPUnit runs the method as a test: a public `test*` method, or one

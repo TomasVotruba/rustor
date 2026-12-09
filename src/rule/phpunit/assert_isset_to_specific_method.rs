@@ -36,9 +36,10 @@ impl Rule for AssertIssetToSpecificMethod {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !has_isset(root) {
-            return true;
+            return false;
         }
         let typed = typed_dim_fetches(root);
+        let mut changed = false;
         inspect_assert_calls(context.arena, root, &mut |call| {
             if !call.is_name(&["assertTrue", "assertFalse"]) {
                 return;
@@ -85,13 +86,14 @@ impl Rule for AssertIssetToSpecificMethod {
             }) {
                 return;
             }
+            changed = true;
             call.rename(if asserts_true {
                 "assertArrayHasKey"
             } else {
                 "assertArrayNotHasKey"
             });
         });
-        true
+        changed
     }
 }
 

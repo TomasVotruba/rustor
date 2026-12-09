@@ -37,6 +37,7 @@ impl Rule for UseSpecificWillMethod {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_test_classes(root, &mut |node| {
             let Some(method) = target_method(node) else {
                 return true;
@@ -54,9 +55,10 @@ impl Rule for UseSpecificWillMethod {
                 _ => return true,
             };
             rewrite_call_in_place(arena, node, method, nested_args.into_iter().flatten().collect());
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

@@ -88,7 +88,7 @@ impl Rule for VoidMethodWithCallbackToWillReturnCallback {
             true
         });
         if flips.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

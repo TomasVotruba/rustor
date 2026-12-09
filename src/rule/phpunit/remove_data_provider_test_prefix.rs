@@ -100,6 +100,7 @@ impl Rule for RemoveDataProviderTestPrefix {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_test_case_mut(root, &mut |node| {
             let renames = match &*node {
                 Node::StmtClass(class) if self.cannot_be_extended(class) => renames(node, class),
@@ -111,6 +112,7 @@ impl Rule for RemoveDataProviderTestPrefix {
             let Node::StmtClass(class) = node else {
                 return;
             };
+            changed = true;
             for statement in class.stmts.iter_mut().flatten() {
                 let Node::StmtClassMethod(method) = statement else {
                     continue;
@@ -133,7 +135,7 @@ impl Rule for RemoveDataProviderTestPrefix {
                 }
             }
         });
-        true
+        changed
     }
 }
 

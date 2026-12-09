@@ -56,7 +56,7 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
             true
         });
         if counts.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {

@@ -45,9 +45,10 @@ impl Rule for DataProviderAnnotationToCodeceptionAttribute {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         let class_registry = self.class_registry.as_deref();
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -60,25 +61,25 @@ impl Rule for DataProviderAnnotationToCodeceptionAttribute {
                 let is_public = matches!(&*statement, Node::StmtClassMethod(method)
                     if !has_modifier(method, "private") && !has_modifier(method, "protected"));
                 if is_public {
-                    refactor(arena, statement);
+                    changed |= refactor(arena, statement);
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) {
+fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) -> bool {
     let Some(mut doc_tags) = DocTags::read(method) else {
-        return;
+        return false;
     };
     let tags: std::vec::Vec<Tag> = doc_tags.named("dataProvider").into_iter().cloned().collect();
     if tags.is_empty() {
-        return;
+        return false;
     }
     let Node::StmtClassMethod(typed) = &*method else {
-        return;
+        return false;
     };
     let mut existing: HashSet<String> = attribute_texts(typed.attr_groups.as_deref().unwrap_or_default())
         .into_iter()
@@ -86,7 +87,7 @@ fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) {
     let mut texts = std::vec::Vec::new();
     for tag in &tags {
         let Some(value) = first_word(tag) else {
-            return;
+            return false;
         };
         // Codeception reads `Foo::method` from its single argument
         let text = format!(
@@ -99,10 +100,11 @@ fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) {
         }
     }
     let Some(groups) = parse_attributes(arena, &texts) else {
-        return;
+        return false;
     };
     doc_tags.write(arena, method);
     append_attributes(arena, method, groups);
+    true
 }
 
 #[cfg(test)]

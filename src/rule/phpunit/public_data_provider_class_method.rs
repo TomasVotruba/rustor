@@ -62,7 +62,7 @@ impl Rule for PublicDataProviderClassMethod {
             });
         }
         if picked.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node

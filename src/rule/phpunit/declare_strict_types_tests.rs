@@ -27,16 +27,15 @@ impl Rule for DeclareStrictTypesTests {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let Node::Root(file) = root else {
-            return true;
+            return false;
         };
         if file.stmts.as_ref().is_none_or(|statements| statements.is_empty()) || !is_test_file(file) {
-            return true;
+            return false;
         }
-        strictdeclare::add(context.arena, file, true);
-        true
+        strictdeclare::add(context.arena, file, true)
     }
 }
 

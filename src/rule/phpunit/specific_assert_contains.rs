@@ -34,16 +34,18 @@ impl Rule for SpecificAssertContains {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let renames = collect_renames(root);
         if renames.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Some(new_name) = renames.get(&(&*node as *const Node<'a> as usize)) {
                 rename_call(arena, node, new_name);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

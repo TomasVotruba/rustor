@@ -18,16 +18,21 @@ impl Rule for RemoveEmptyTestMethod {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && extends_test_case(class)
                 && let Some(statements) = &mut class.stmts
             {
-                remove_statements(arena, statements, &mut is_empty_test_method);
+                remove_statements(arena, statements, &mut |statement| {
+                    let remove = is_empty_test_method(statement);
+                    changed |= remove;
+                    remove
+                });
             }
             true
         });
-        true
+        changed
     }
 }
 

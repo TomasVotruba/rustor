@@ -26,6 +26,7 @@ impl Rule for SimplerWithIsInstanceOf {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_test_classes(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) || call_arguments(node, &["with"]).is_none() {
                 return true;
@@ -49,10 +50,11 @@ impl Rule for SimplerWithIsInstanceOf {
                 let mut replacement = new_this_call(arena, "isInstanceOf", vec![class_name]);
                 move_leading_trivia(arena, expr, &mut replacement);
                 argument.expr = Some(replacement);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

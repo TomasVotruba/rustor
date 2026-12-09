@@ -23,7 +23,7 @@ impl Rule for ReplaceTestAnnotationWithPrefixedFunction {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let renamed = renamed_methods(root);
         if renamed.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

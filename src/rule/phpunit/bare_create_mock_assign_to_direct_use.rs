@@ -44,6 +44,7 @@ impl Rule for BareCreateMockAssignToDirectUse {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let abstract_classes = abstract_class_names(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -67,6 +68,7 @@ impl Rule for BareCreateMockAssignToDirectUse {
                         && let Some(create_mock) = plan.replacements.remove(&key(&**argument))
                     {
                         argument.expr = Some(create_mock);
+                        changed = true;
                     }
                     true
                 });
@@ -75,6 +77,7 @@ impl Rule for BareCreateMockAssignToDirectUse {
                         .iter()
                         .any(|statement| plan.removed.contains(&statement_key(statement)))
                     {
+                        changed = true;
                         remove_statements(arena, statements, &mut |statement| {
                             plan.removed.contains(&statement_key(statement))
                         });
@@ -83,7 +86,7 @@ impl Rule for BareCreateMockAssignToDirectUse {
             }
             true
         });
-        true
+        changed
     }
 }
 

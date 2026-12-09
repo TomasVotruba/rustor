@@ -28,8 +28,9 @@ impl Rule for SimplifyForeachInstanceOf {
             }
         });
         if asserts.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::StmtForeach(foreach) = node else {
                 return None;
@@ -42,9 +43,9 @@ impl Rule for SimplifyForeachInstanceOf {
             let Node::StmtForeach(foreach) = node else {
                 return None;
             };
-            simplify(arena, foreach, &asserts)
+            simplify(arena, foreach, &asserts, &mut changed)
         });
-        true
+        changed
     }
 }
 
@@ -53,7 +54,13 @@ fn address(node: &Node<'_>) -> usize {
     std::ptr::from_ref(node.attributes()) as usize
 }
 
-fn simplify<'a>(arena: &'a Arena, foreach: &mut StmtForeach<'a>, asserts: &HashSet<usize>) -> Option<Node<'a>> {
+/// Builds the folded assert, marking changed once it starts taking the loop apart.
+fn simplify<'a>(
+    arena: &'a Arena,
+    foreach: &mut StmtForeach<'a>,
+    asserts: &HashSet<usize>,
+    changed: &mut bool,
+) -> Option<Node<'a>> {
     if foreach.ampersand_tkn.is_some() {
         return None;
     }
@@ -71,6 +78,7 @@ fn simplify<'a>(arena: &'a Arena, foreach: &mut StmtForeach<'a>, asserts: &HashS
         return None;
     }
 
+    *changed = true;
     let mut iterated = foreach.expr.take()?;
     let foreach_trivia = foreach.foreach_tkn.and_then(|token| token.free_floating);
     let mut statement = take_only_statement(foreach.stmt.take()?)?;

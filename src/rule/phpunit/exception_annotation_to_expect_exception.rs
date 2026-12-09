@@ -35,31 +35,33 @@ impl Rule for ExceptionAnnotationToExpectException {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
+        let mut changed = false;
         each_test_case_mut(root, &mut |class| {
             let Node::StmtClass(class) = class else {
                 return;
             };
             for statement in class.stmts.iter_mut().flatten() {
-                refactor(context.arena, statement, &imports);
+                changed |= refactor(context.arena, statement, &imports);
             }
         });
-        true
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>, imports: &Imports) {
+/// Whether it changed the node.
+fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>, imports: &Imports) -> bool {
     let Some((_, comment)) = doctrineannotation::doc_comment(node) else {
-        return;
+        return false;
     };
     let indent = indentation(node) + "    ";
     let Node::StmtClassMethod(method) = node else {
-        return;
+        return false;
     };
     if !matches!(method.stmt, Some(Node::StmtStmtList(_))) {
-        return;
+        return false;
     }
     let Some(doc) = doctrineannotation::parse(comment) else {
-        return;
+        return false;
     };
 
     let tags = doc.tags();
@@ -68,25 +70,26 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>, imports: &Imports) {
     for (tag_name, method_name) in ANNOTATIONS {
         for tag in tags.iter().filter(|tag| tag.name == tag_name) {
             let Some(argument) = argument(tag_name, &tag.description, imports) else {
-                return;
+                return false;
             };
             calls.push(format!("$this->{method_name}({argument});"));
             converted.insert(format!("@{tag_name}"));
         }
     }
     if calls.is_empty() {
-        return;
+        return false;
     }
     let Some(mut statements) = parse_statements(arena, &calls.join("\n")) else {
-        return;
+        return false;
     };
 
     if !remove_tags(arena, method_leading_token_mut(method), |tag| {
         converted.contains(&tag.name)
     }) {
-        return;
+        return false;
     }
     prepend(arena, method, &mut statements, indent);
+    true
 }
 
 /// Puts the statements, each on its own line, ahead of the method body.

@@ -57,6 +57,7 @@ impl Rule for AssertThatToDirectAssert {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let test_classes = TestClasses::new(root, None);
+        let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             if !matches!(node, Node::ExprMethodCall(_)) {
                 return true;
@@ -67,10 +68,11 @@ impl Rule for AssertThatToDirectAssert {
             }
             if let Some(rewrite) = rewrite_of(node, &test_classes, in_test_case) {
                 refactor(arena, node, rewrite);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

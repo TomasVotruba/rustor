@@ -42,7 +42,7 @@ impl Rule for MergeWithCallableAndWillReturn {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let merges = plan(root);
         if merges.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         replace(root, &mut |node| {

@@ -27,19 +27,21 @@ impl Rule for NamedArgumentForDataProvider {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && extends_test_case(class)
             {
-                refactor_class(context.arena, class);
+                changed |= refactor_class(context.arena, class);
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+/// Whether the class may have changed.
+fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     let mut plans = std::vec::Vec::new();
     for statement in class.stmts.iter().flatten() {
         let Node::StmtClassMethod(method) = statement else {
@@ -56,8 +58,9 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
         }
     }
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return false;
     };
+    let mut changed = false;
     for (index, names) in plans {
         let Some(Node::StmtClassMethod(provider)) = statements.get_mut(index) else {
             continue;
@@ -74,12 +77,13 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
                 && let Some(count) = rows.get(&array_key(array))
             {
                 for _ in 0..*count {
-                    rename_keys(arena, array, &names);
+                    changed |= rename_keys(arena, array, &names);
                 }
             }
             true
         });
     }
+    changed
 }
 
 fn is_public(method: &StmtClassMethod<'_>) -> bool {
@@ -200,14 +204,15 @@ fn array_key(array: &ExprArray<'_>) -> usize {
 /// Renames a row's string keys by position to the parameter names, keying its
 /// unkeyed items too once any item carries a string key. A row whose keys
 /// already name every parameter, or name parameters only, stays as it is.
-fn rename_keys<'a>(arena: &'a Arena, row: &mut ExprArray<'a>, parameter_names: &[String]) {
+/// Whether the row may have changed.
+fn rename_keys<'a>(arena: &'a Arena, row: &mut ExprArray<'a>, parameter_names: &[String]) -> bool {
     let mut key_names = std::vec::Vec::new();
     let mut positional_keys = std::vec::Vec::new();
     for item in items(row) {
         let key = item.key.as_ref();
         if let Some(key @ Node::ScalarString(_)) = key {
             let Some(name) = string_value(key) else {
-                return;
+                return false;
             };
             key_names.push(String::from_utf8_lossy(&name).into_owned());
         }
@@ -217,14 +222,14 @@ fn rename_keys<'a>(arena: &'a Arena, row: &mut ExprArray<'a>, parameter_names: &
         );
     }
     if key_names.is_empty() || contains_all(&key_names, parameter_names) || contains_all(parameter_names, &key_names) {
-        return;
+        return false;
     }
     let renamed = positional_keys
         .iter()
         .zip(parameter_names)
         .any(|(key, parameter)| key.as_ref().is_some_and(|key| key != parameter));
     if !renamed {
-        return;
+        return false;
     }
     let mut index = 0;
     for item in array_items_mut(row) {
@@ -246,6 +251,7 @@ fn rename_keys<'a>(arena: &'a Arena, row: &mut ExprArray<'a>, parameter_names: &
             _ => {}
         }
     }
+    true
 }
 
 fn literal_value(literal: &ScalarString<'_>) -> Option<String> {

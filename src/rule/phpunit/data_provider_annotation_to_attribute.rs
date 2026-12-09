@@ -35,8 +35,9 @@ impl Rule for DataProviderAnnotationToAttribute {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         let arena = context.arena;
         let class_registry = self.class_registry.as_deref();
         inspect_mut(root, &mut |node| {
@@ -46,24 +47,25 @@ impl Rule for DataProviderAnnotationToAttribute {
                 _ => return true,
             };
             if !codeception {
-                each_test_method_mut(node, &mut |method| refactor(arena, method));
+                each_test_method_mut(node, &mut |method| changed |= refactor(arena, method));
             }
             false
         });
-        true
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) {
+/// Whether the method changed.
+fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) -> bool {
     let Some(mut doc_tags) = DocTags::read(method) else {
-        return;
+        return false;
     };
     let tags: std::vec::Vec<Tag> = doc_tags.named("dataProvider").into_iter().cloned().collect();
     if tags.is_empty() {
-        return;
+        return false;
     }
     let Node::StmtClassMethod(typed) = &*method else {
-        return;
+        return false;
     };
     let mut existing: HashSet<String> = attribute_texts(typed.attr_groups.as_deref().unwrap_or_default())
         .iter()
@@ -72,7 +74,7 @@ fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) {
     let mut texts = std::vec::Vec::new();
     for tag in &tags {
         let Some(value) = first_word(tag) else {
-            return;
+            return false;
         };
         let text = provider_attribute(value);
         doc_tags.remove(tag);
@@ -81,10 +83,11 @@ fn refactor<'a>(arena: &'a Arena, method: &mut Node<'a>) {
         }
     }
     let Some(groups) = parse_attributes(arena, &texts) else {
-        return;
+        return false;
     };
     doc_tags.write(arena, method);
     append_attributes(arena, method, groups);
+    true
 }
 
 fn provider_attribute(value: &str) -> String {

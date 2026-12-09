@@ -28,7 +28,7 @@ impl Rule for SpecificAssertContainsWithoutIdentity {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let mut renames: HashMap<usize, &'static str> = HashMap::new();
         {
@@ -56,7 +56,7 @@ impl Rule for SpecificAssertContainsWithoutIdentity {
             });
         }
         if renames.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

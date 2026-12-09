@@ -17,6 +17,7 @@ impl Rule for MockObjectVarToStub {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         each_test_case_mut(root, &mut |class_node| {
             let Node::StmtClass(class) = class_node else {
                 return;
@@ -40,10 +41,11 @@ impl Rule for MockObjectVarToStub {
                 let updated = replace_var_types(comment);
                 if updated != comment {
                     update(context.arena, carrier, doc_index, &updated);
+                    changed = true;
                 }
             }
         });
-        true
+        changed
     }
 }
 

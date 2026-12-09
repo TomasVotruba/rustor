@@ -21,6 +21,7 @@ impl Rule for DelegateExceptionArguments {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_test_case_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
@@ -47,6 +48,7 @@ impl Rule for DelegateExceptionArguments {
                 {
                     return;
                 }
+                changed = true;
                 let all = std::mem::replace(statements, Vec::new_in(arena));
                 for mut statement in all {
                     if targets.contains(&statement_key(&statement))
@@ -59,7 +61,7 @@ impl Rule for DelegateExceptionArguments {
                 }
             });
         });
-        true
+        changed
     }
 }
 

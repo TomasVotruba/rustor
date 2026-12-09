@@ -47,7 +47,7 @@ impl Rule for ExpressionCreateMockToCreateStub {
             }
         });
         if renamed.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::ExprMethodCall(call) = node
