@@ -15,7 +15,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::methodreturn::file_registry;
-use crate::rule::internal::methodvoid::{is_overridable_hook, is_protected, type_methods};
+use crate::rule::internal::methodvoid::{is_overridable_hook, is_protected, override_keeps_void, type_methods};
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name};
 use crate::rule::internal::nodewalk::inspect;
 
@@ -132,7 +132,7 @@ fn collect_class<'a>(
 }
 
 /// Whether no subclass, scanned or not, can clash with a `void` on the method.
-/// A value-less override gets typed `void` in the same run.
+/// An override that is `void` already, or gets it in the same run, is safe.
 fn override_safe(
     class: &StmtClass<'_>,
     method: &StmtClassMethod<'_>,
@@ -152,7 +152,11 @@ fn override_safe(
     };
     class_registry
         .descendant_overrides(class_fqn, method_name)
-        .is_some_and(|overrides| !overrides.iter().any(|r#override| r#override.returns_value))
+        .is_some_and(|overrides| {
+            overrides.iter().all(|r#override| {
+                override_keeps_void(r#override, class_registry, |visibility| visibility == "protected")
+            })
+        })
 }
 
 #[cfg(test)]
@@ -695,6 +699,82 @@ final class Importer
 {
     protected function beforeImport(): void
     {
+    }
+}"#,
+            ),
+            // keeps a method a subclass overrides with a `@return` tag, which keeps the override untyped and void a fatal error
+            (
+                r#"<?php
+class Session
+{
+    protected function regenerate($destroy = false)
+    {
+        $this->regenerated = $destroy;
+    }
+}
+
+class MockSession extends Session
+{
+    /**
+     * @return void
+     */
+    protected function regenerate($destroy = false)
+    {
+        $this->didRegenerate = true;
+    }
+}"#,
+                r#"<?php
+class Session
+{
+    protected function regenerate($destroy = false)
+    {
+        $this->regenerated = $destroy;
+    }
+}
+
+class MockSession extends Session
+{
+    /**
+     * @return void
+     */
+    protected function regenerate($destroy = false)
+    {
+        $this->didRegenerate = true;
+    }
+}"#,
+            ),
+            // types a method a subclass overrides with `void` already
+            (
+                r#"<?php
+class Session
+{
+    protected function regenerate($destroy = false)
+    {
+        $this->regenerated = $destroy;
+    }
+}
+
+class MockSession extends Session
+{
+    protected function regenerate($destroy = false): void
+    {
+        $this->didRegenerate = true;
+    }
+}"#,
+                r#"<?php
+class Session
+{
+    protected function regenerate($destroy = false): void
+    {
+        $this->regenerated = $destroy;
+    }
+}
+
+class MockSession extends Session
+{
+    protected function regenerate($destroy = false): void
+    {
+        $this->didRegenerate = true;
     }
 }"#,
             ),
