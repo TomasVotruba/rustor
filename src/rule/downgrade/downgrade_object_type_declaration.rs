@@ -19,6 +19,7 @@ impl Rule for DowngradeObjectTypeDeclaration {
     /// An `offsetGet()` or `getIterator()` method is left alone: dropping its return type would need
     /// `#[\ReturnTypeWillChange]` when it implements ArrayAccess or IteratorAggregate.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = &*node
                 && let Some(Node::Identifier(identifier)) = &method.name
@@ -28,10 +29,10 @@ impl Rule for DowngradeObjectTypeDeclaration {
                     return true;
                 }
             }
-            move_type_to_doc(context.arena, node, "object");
+            changed |= move_type_to_doc(context.arena, node, "object");
             true
         });
-        true
+        changed
     }
 }
 

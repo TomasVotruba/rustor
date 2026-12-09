@@ -16,6 +16,7 @@ impl Rule for DowngradeTypedClassConst {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClassConstList(list) = node else {
                 return true;
@@ -37,10 +38,11 @@ impl Rule for DowngradeTypedClassConst {
             };
             if document_var(arena, carrier, type_node) {
                 list.r#type = None;
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

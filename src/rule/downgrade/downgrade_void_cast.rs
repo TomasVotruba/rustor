@@ -40,9 +40,10 @@ impl Rule for DowngradeVoidCast {
             });
         }
         if picked.is_empty() {
-            return true;
+            return false;
         }
 
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(name) = picked.get(&node_id(node)) else {
                 return true;
@@ -50,6 +51,7 @@ impl Rule for DowngradeVoidCast {
             let Node::StmtExpression(statement) = node else {
                 return true;
             };
+            changed = true;
             let Some(Node::ExprCastVoid(cast)) = statement.expr.take() else {
                 return true;
             };
@@ -71,7 +73,7 @@ impl Rule for DowngradeVoidCast {
             );
             true
         });
-        true
+        changed
     }
 }
 

@@ -17,6 +17,7 @@ impl Rule for DowngradeDereferenceableOperation {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprArrayDimFetch(dim_fetch) = node
                 && dim_fetch.dim.is_some()
@@ -27,10 +28,11 @@ impl Rule for DowngradeDereferenceableOperation {
                 && let Some(var) = dim_fetch.var.take()
             {
                 dim_fetch.var = Some(wrap(context.arena, var));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

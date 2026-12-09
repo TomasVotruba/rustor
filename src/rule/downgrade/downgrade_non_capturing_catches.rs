@@ -19,8 +19,7 @@ impl Rule for DowngradeNonCapturingCatches {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        name_catches(context.arena, root);
-        true
+        !name_catches(context.arena, root).is_empty()
     }
 }
 

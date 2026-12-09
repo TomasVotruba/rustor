@@ -31,22 +31,24 @@ impl Rule for DowngradePreviouslyImplementedInterface {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtInterface(interface) = node
                 && interface.extends.as_ref().is_some_and(|extends| extends.len() > 1)
             {
-                self.drop_repeated(arena, interface);
+                changed |= self.drop_repeated(arena, interface);
             }
             true
         });
-        true
+        changed
     }
 }
 
 impl DowngradePreviouslyImplementedInterface {
-    fn drop_repeated<'a>(&self, arena: &'a php_parser::ast::Arena, interface: &mut StmtInterface<'a>) {
+    /// Reports whether it dropped any interface.
+    fn drop_repeated<'a>(&self, arena: &'a php_parser::ast::Arena, interface: &mut StmtInterface<'a>) -> bool {
         let Some(extends) = interface.extends.as_ref() else {
-            return;
+            return false;
         };
         let separators = interface.extends_separator_tkns.as_deref().unwrap_or_default();
         let mut inherited: HashSet<String> = HashSet::new();
@@ -70,10 +72,10 @@ impl DowngradePreviouslyImplementedInterface {
             }
         }
         if kept_indexes.len() == extends.len() {
-            return;
+            return false;
         }
         let Some(original) = interface.extends.take() else {
-            return;
+            return false;
         };
         let mut kept = Vec::new_in(arena);
         for (index, extend) in original.into_iter().enumerate() {
@@ -83,6 +85,7 @@ impl DowngradePreviouslyImplementedInterface {
         }
         interface.extends = Some(kept);
         interface.extends_separator_tkns = Some(kept_separators);
+        true
     }
 }
 

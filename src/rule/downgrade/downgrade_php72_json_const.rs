@@ -3,7 +3,8 @@
 use php_parser::ast::Node;
 
 use crate::rector::{FileContext, Rule};
-use crate::rule::internal::downgrade::remove_constants;
+use crate::rule::internal::downgrade::{is_constant, remove_constants};
+use crate::rule::internal::nodewalk::inspect;
 
 const CONSTANTS: &[&str] = &["JSON_INVALID_UTF8_IGNORE", "JSON_INVALID_UTF8_SUBSTITUTE"];
 
@@ -19,6 +20,14 @@ impl Rule for DowngradePhp72JsonConst {
     /// Replaces each flag with 0 or drops it from a `|` chain, except under an `if (defined(...))` check of one
     /// of them.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut found = false;
+        inspect(root, &mut |node| {
+            found = found || is_constant(node, CONSTANTS);
+            !found
+        });
+        if !found {
+            return false;
+        }
         remove_constants(context.arena, root, CONSTANTS);
         true
     }

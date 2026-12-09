@@ -33,6 +33,7 @@ impl Rule for DowngradeNeverTypeDeclaration {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_function_like(root, &mut |function_like| {
             if !function_like.return_type().is_some_and(is_never) {
                 return;
@@ -40,6 +41,7 @@ impl Rule for DowngradeNeverTypeDeclaration {
             if !function_like.move_return_type_to_doc(arena, "never") {
                 return;
             }
+            changed = true;
             if function_like.method().is_some()
                 && self.parent_returns_void(function_like)
                 && let Some((return_type, colon)) = function_like.return_type_slots()
@@ -50,7 +52,7 @@ impl Rule for DowngradeNeverTypeDeclaration {
                 *return_type = Some(void);
             }
         });
-        true
+        changed
     }
 }
 

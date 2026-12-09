@@ -15,6 +15,7 @@ impl Rule for RemoveReturnTypeFromClone {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -25,10 +26,11 @@ impl Rule for RemoveReturnTypeFromClone {
             if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__clone")) {
                 method.return_type = None;
                 method.colon_tkn = None;
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

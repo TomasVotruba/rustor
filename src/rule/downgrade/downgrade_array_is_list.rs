@@ -52,10 +52,11 @@ impl Rule for DowngradeArrayIsList {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if uses_variable(root, VARIABLE_NAME) {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let mut guarded = guarded_calls(root);
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if !statements
                 .iter()
@@ -81,6 +82,7 @@ impl Rule for DowngradeArrayIsList {
                     }
                     true
                 });
+                changed = true;
                 replace_function(arena, &mut statement, call_id);
                 if leading_token(&assignment).is_some()
                     && let Some(leading) = leading_token(&statement)
@@ -92,7 +94,7 @@ impl Rule for DowngradeArrayIsList {
                 statements.push(statement);
             }
         });
-        true
+        changed
     }
 }
 

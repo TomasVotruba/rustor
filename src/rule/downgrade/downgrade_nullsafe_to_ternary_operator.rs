@@ -27,6 +27,7 @@ impl Rule for DowngradeNullsafeToTernaryOperator {
         let counter = Cell::new(0);
         // whether each picked chain top needs brackets, by node id
         let picked = RefCell::new(HashMap::new());
+        let mut changed = false;
         replace_with_parent(
             root,
             &mut |child, parent| {
@@ -45,8 +46,14 @@ impl Rule for DowngradeNullsafeToTernaryOperator {
                 let bracketed = picked.borrow_mut().remove(&node_id(node))?;
                 let top = std::mem::replace(node, ExprVariable::default().node(arena));
                 match convert(arena, top, &counter) {
-                    Ok(ternary) if bracketed => Some(precedence::wrap(arena, ternary)),
-                    Ok(ternary) => Some(ternary),
+                    Ok(ternary) if bracketed => {
+                        changed = true;
+                        Some(precedence::wrap(arena, ternary))
+                    }
+                    Ok(ternary) => {
+                        changed = true;
+                        Some(ternary)
+                    }
                     Err(top) => {
                         *node = top;
                         None
@@ -54,7 +61,7 @@ impl Rule for DowngradeNullsafeToTernaryOperator {
                 }
             },
         );
-        true
+        changed
     }
 }
 

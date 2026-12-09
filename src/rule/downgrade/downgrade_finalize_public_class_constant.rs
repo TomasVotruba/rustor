@@ -19,21 +19,22 @@ impl Rule for DowngradeFinalizePublicClassConstant {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassConstList(constant_list) = node {
-                remove_final(arena, constant_list);
+                changed |= remove_final(arena, constant_list);
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Removes the `final` modifier; when it opens the declaration, its leading trivia moves onto the token printed
-/// next.
-fn remove_final<'a>(arena: &'a Arena, constant_list: &mut StmtClassConstList<'a>) {
+/// next. Reports whether it removed it.
+fn remove_final<'a>(arena: &'a Arena, constant_list: &mut StmtClassConstList<'a>) -> bool {
     let Some(modifiers) = constant_list.modifiers.as_mut() else {
-        return;
+        return false;
     };
     let mut found = None;
     for (position, modifier) in modifiers.iter().enumerate() {
@@ -45,10 +46,10 @@ fn remove_final<'a>(arena: &'a Arena, constant_list: &mut StmtClassConstList<'a>
         }
     }
     let Some((index, final_token)) = found else {
-        return;
+        return false;
     };
     if index > 0 && !token_comments(Some(final_token)).is_empty() {
-        return;
+        return false;
     }
     if index == 0 {
         let next = if index + 1 < modifiers.len() {
@@ -60,16 +61,17 @@ fn remove_final<'a>(arena: &'a Arena, constant_list: &mut StmtClassConstList<'a>
             constant_list.const_tkn.as_mut()
         };
         let Some(next) = next else {
-            return;
+            return false;
         };
         if !token_comments(Some(next)).is_empty() {
-            return;
+            return false;
         }
         *next = tokens::with_trivia(arena, next, final_token.free_floating);
     }
     if let Some(modifiers) = constant_list.modifiers.as_mut() {
         modifiers.remove(index);
     }
+    true
 }
 
 #[cfg(test)]

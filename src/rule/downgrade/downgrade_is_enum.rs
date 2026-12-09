@@ -69,9 +69,10 @@ impl Rule for DowngradeIsEnum {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if !calls.remove(&node_id(node)) {
                 return None;
@@ -81,13 +82,14 @@ impl Rule for DowngradeIsEnum {
             };
             let var = clone(arena, call.var.as_ref()?);
             let trivia = leading_token(node).and_then(|leading| leading.free_floating);
+            changed = true;
             let call = std::mem::replace(node, ExprVariable::default().node(arena));
             let nodes = HashMap::from([("var", var), ("call", call)]);
             let mut replacement = expression(arena, "method_exists($__var, 'isEnum') ? $__call : false", nodes)?;
             set_leading_trivia(arena, &mut replacement, trivia);
             Some(replacement)
         });
-        true
+        changed
     }
 }
 

@@ -16,12 +16,13 @@ impl Rule for DowngradeUnionTypeTypedProperty {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_class_property(root, &mut |property, class_name| {
             if matches!(property.r#type, Some(Node::Union(_))) {
-                move_property_type_to_doc(arena, property, class_name);
+                changed |= move_property_type_to_doc(arena, property, class_name);
             }
         });
-        true
+        changed
     }
 }
 

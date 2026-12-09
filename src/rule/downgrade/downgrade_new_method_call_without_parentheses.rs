@@ -17,16 +17,18 @@ impl Rule for DowngradeNewMethodCallWithoutParentheses {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Some(slot) = dereferenced_field(node)
                 && matches!(slot, Some(Node::ExprNew(_)))
                 && let Some(new_expr) = slot.take()
             {
                 *slot = Some(wrap(context.arena, new_expr));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

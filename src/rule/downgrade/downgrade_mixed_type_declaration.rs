@@ -52,6 +52,7 @@ impl Rule for DowngradeMixedTypeDeclaration {
             });
         }
         let arena = context.arena;
+        let mut changed = false;
         each_function_like(root, &mut |function: &mut FunctionLike<'_, 'a>| {
             for index in 0..function.params().len() {
                 let mixed = matches!(
@@ -61,12 +62,14 @@ impl Rule for DowngradeMixedTypeDeclaration {
                 if !mixed {
                     continue;
                 }
+                changed = true;
                 if let Some(param) = function.param_mut(index) {
                     remove_param_type(arena, param);
                 }
                 function.document_param(index, "mixed");
             }
             if function.return_type().is_some_and(is_mixed) {
+                changed = true;
                 function.remove_return_type();
                 function.document_return("mixed");
                 let id = node_id(function.node);
@@ -78,7 +81,7 @@ impl Rule for DowngradeMixedTypeDeclaration {
             }
             function.write_tags(arena);
         });
-        true
+        changed
     }
 }
 

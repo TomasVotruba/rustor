@@ -19,6 +19,7 @@ impl Rule for DowngradeDynamicClassConstFetch {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let node: &Node<'a> = node;
             let Node::ExprClassConstFetch(fetch) = node else {
@@ -34,9 +35,10 @@ impl Rule for DowngradeDynamicClassConstFetch {
             let nodes = HashMap::from([("class", class), ("name", name)]);
             let mut replacement = downgrade::expression(arena, "constant($__class::class . '::' . $__name)", nodes)?;
             set_leading_trivia(arena, &mut replacement, trivia);
+            changed = true;
             Some(replacement)
         });
-        true
+        changed
     }
 }
 

@@ -123,6 +123,7 @@ impl Rule for DowngradeStreamIsatty {
             .map(|(id, scope)| (id, node_id(scope)))
             .collect();
         let mut names = ScopeNames::collect(root);
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let original = std::mem::replace(statements, Vec::new_in(arena));
             for mut statement in original {
@@ -132,11 +133,12 @@ impl Rule for DowngradeStreamIsatty {
                     && let Some(closure) = polyfill(arena, &mut statement, &calls, scope, &mut names)
                 {
                     statements.extend(closure);
+                    changed = true;
                 }
                 statements.push(statement);
             }
         });
-        true
+        changed
     }
 }
 

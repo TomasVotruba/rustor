@@ -39,9 +39,10 @@ impl Rule for DowngradeEnumToConstantListClass {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node {
-                self.downgrade_parameters(arena, method);
+                changed |= self.downgrade_parameters(arena, method);
             }
             true
         });
@@ -49,14 +50,17 @@ impl Rule for DowngradeEnumToConstantListClass {
             let Node::StmtEnum(declaration) = node else {
                 return None;
             };
-            class_from_enum(arena, declaration)
+            let class = class_from_enum(arena, declaration)?;
+            changed = true;
+            Some(class)
         });
-        true
+        changed
     }
 }
 
 impl DowngradeEnumToConstantListClass {
-    fn downgrade_parameters<'a>(&self, arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
+    /// Reports whether it changed any parameter.
+    fn downgrade_parameters<'a>(&self, arena: &'a Arena, method: &mut StmtClassMethod<'a>) -> bool {
         let mut tags = std::vec::Vec::new();
         for parameter in method.params.iter_mut().flatten() {
             let Node::Parameter(parameter) = parameter else {
@@ -96,6 +100,7 @@ impl DowngradeEnumToConstantListClass {
             tags.push(format!("@param {tag} {name}"));
         }
         add_tags(arena, method_leading_token_mut(method), &tags);
+        !tags.is_empty()
     }
 }
 

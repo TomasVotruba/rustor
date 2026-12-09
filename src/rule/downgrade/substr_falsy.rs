@@ -81,7 +81,7 @@ impl Rule for SubstrFalsy {
             });
         }
         if to_cast.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

@@ -17,6 +17,7 @@ impl Rule for ClassOnObjectToGetClass {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprClassConstFetch(fetch) = node else {
                 return None;
@@ -27,9 +28,10 @@ impl Rule for ClassOnObjectToGetClass {
                 return None;
             }
             let object = fetch.class.take()?;
+            changed = true;
             Some(get_class(context.arena, object))
         });
-        true
+        changed
     }
 }
 

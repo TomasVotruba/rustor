@@ -40,8 +40,9 @@ impl Rule for DowngradePipeOperator {
             plan(arena, tree, &scopes, &mut added, &mut codes);
         }
         if codes.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if !statements
                 .iter()
@@ -55,12 +56,15 @@ impl Rule for DowngradePipeOperator {
                     .get(&node_id(&statement))
                     .and_then(|code| statements_replacing(arena, code, &statement));
                 match replacement {
-                    Some(replacement) => statements.extend(replacement),
+                    Some(replacement) => {
+                        statements.extend(replacement);
+                        changed = true;
+                    }
                     None => statements.push(statement),
                 }
             }
         });
-        true
+        changed
     }
 }
 

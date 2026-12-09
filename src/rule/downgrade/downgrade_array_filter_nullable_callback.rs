@@ -33,7 +33,7 @@ impl Rule for DowngradeArrayFilterNullableCallback {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let changes = changes(root);
         if changes.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Some(&change) = changes.get(&node_id(node)) else {

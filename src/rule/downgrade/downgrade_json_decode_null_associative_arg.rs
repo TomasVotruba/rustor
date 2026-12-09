@@ -31,13 +31,16 @@ impl Rule for DowngradeJsonDecodeNullAssociativeArg {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let replacements = replacements(root);
         if replacements.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {
             let code = replacements.get(&node_id(node))?;
-            replace_expression(context.arena, code, node, parent)
+            let replaced = replace_expression(context.arena, code, node, parent);
+            changed |= replaced.is_some();
+            replaced
         });
-        true
+        changed
     }
 }
 

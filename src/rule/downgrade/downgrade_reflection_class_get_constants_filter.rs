@@ -64,10 +64,11 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
             });
         }
         if rewrites.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if !statements
                 .iter()
@@ -83,6 +84,7 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
                 };
                 match walk_statements(arena, &mut statement, found) {
                     Some(added) => {
+                        changed = true;
                         statements.extend(added);
                         statements.push(statement);
                     }
@@ -90,7 +92,7 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
                 }
             }
         });
-        true
+        changed
     }
 }
 

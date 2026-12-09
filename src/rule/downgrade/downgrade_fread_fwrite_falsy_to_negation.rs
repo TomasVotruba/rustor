@@ -19,8 +19,13 @@ impl Rule for DowngradeFreadFwriteFalsyToNegation {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        nodewalk::replace(root, &mut |node| as_negation(context.arena, node));
-        true
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let negation = as_negation(context.arena, node);
+            changed |= negation.is_some();
+            negation
+        });
+        changed
     }
 }
 

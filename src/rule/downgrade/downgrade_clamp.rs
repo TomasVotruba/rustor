@@ -19,10 +19,12 @@ impl Rule for DowngradeClamp {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let positions = positions(node)?;
             let (call, _) = global_call_mut(node, &["clamp"])?;
             let arguments = call.args.as_mut()?;
+            changed = true;
             let [value, mut low, mut high] = positions.map(|position| match &mut arguments[position] {
                 Node::Argument(argument) => argument.expr.take(),
                 _ => None,
@@ -35,7 +37,7 @@ impl Rule for DowngradeClamp {
             funccall::adopt_leading_trivia(arena, &mut replacement, node);
             Some(replacement)
         });
-        true
+        changed
     }
 }
 

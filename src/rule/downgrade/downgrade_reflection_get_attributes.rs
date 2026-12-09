@@ -91,10 +91,11 @@ impl Rule for DowngradeReflectionGetAttributes {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {
             let Node::ExprMethodCall(call) = &*node else {
                 return None;
@@ -107,6 +108,7 @@ impl Rule for DowngradeReflectionGetAttributes {
                 arena,
                 &format!("method_exists({reflector}, 'getAttributes') ? $call : []"),
             )?;
+            changed = true;
             let mut replacement = substitute(arena, replacement, node, parent);
             let ternary = match &mut replacement {
                 Node::ExprBrackets(brackets) => brackets.expr.as_mut()?,
@@ -120,7 +122,7 @@ impl Rule for DowngradeReflectionGetAttributes {
             lead_with_space(arena, if_true);
             Some(replacement)
         });
-        true
+        changed
     }
 }
 

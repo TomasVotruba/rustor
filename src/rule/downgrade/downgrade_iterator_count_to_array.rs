@@ -69,9 +69,10 @@ impl Rule for DowngradeIteratorCountToArray {
             });
         }
         if wrapped.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::Argument(argument) = node else {
                 return true;
@@ -91,6 +92,7 @@ impl Rule for DowngradeIteratorCountToArray {
                 return true;
             };
             let trivia = leading.free_floating;
+            changed = true;
             let nodes = HashMap::from([
                 ("checked", clone(arena, &value)),
                 ("wrapped", clone(arena, &value)),
@@ -106,7 +108,7 @@ impl Rule for DowngradeIteratorCountToArray {
             }
             false
         });
-        true
+        changed
     }
 }
 

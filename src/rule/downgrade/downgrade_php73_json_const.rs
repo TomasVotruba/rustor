@@ -10,7 +10,7 @@ use crate::rule::internal::downgrade::{
 };
 use crate::rule::internal::funccall::single_name_part;
 use crate::rule::internal::nodeutil::text;
-use crate::rule::internal::nodewalk::{indentation, rewrite_statements};
+use crate::rule::internal::nodewalk::{indentation, inspect, rewrite_statements};
 use crate::rule::internal::tokens;
 
 const CONSTANTS: &[&str] = &["JSON_THROW_ON_ERROR"];
@@ -28,6 +28,7 @@ impl Rule for DowngradePhp73JsonConst {
         let arena = context.arena;
         let guarded = defined_guarded(root, CONSTANTS);
         let in_try = in_try_block(root);
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let original = std::mem::replace(statements, Vec::new_in(arena));
             for mut statement in original {
@@ -41,11 +42,16 @@ impl Rule for DowngradePhp73JsonConst {
                 statements.push(statement);
                 if let Some(check) = check {
                     statements.extend(check);
+                    changed = true;
                 }
             }
         });
+        inspect(root, &mut |node| {
+            changed |= has_constant(node, CONSTANTS);
+            !changed
+        });
         remove_constants(arena, root, CONSTANTS);
-        true
+        changed
     }
 }
 

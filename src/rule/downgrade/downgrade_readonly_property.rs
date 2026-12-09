@@ -22,14 +22,17 @@ impl Rule for DowngradeReadonlyProperty {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtPropertyList(property) => {
                     if has_modifier(property.modifiers.as_deref(), "readonly")
                         && tag_readonly(arena, property_leading_token_mut(property))
-                        && let Some(modifiers) = property.modifiers.as_mut()
                     {
-                        remove_readonly(arena, modifiers);
+                        changed = true;
+                        if let Some(modifiers) = property.modifiers.as_mut() {
+                            remove_readonly(arena, modifiers);
+                        }
                     }
                 }
                 Node::StmtClassMethod(method) if is_constructor(method) => {
@@ -42,6 +45,7 @@ impl Rule for DowngradeReadonlyProperty {
                         {
                             continue;
                         }
+                        changed = true;
                         if let Some(modifiers) = parameter.modifiers.as_mut() {
                             remove_readonly(arena, modifiers);
                         }
@@ -51,7 +55,7 @@ impl Rule for DowngradeReadonlyProperty {
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -20,8 +20,9 @@ impl Rule for TrailingCommasInParamUse {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
-            match node {
+            changed |= match node {
                 Node::StmtClassMethod(typed) => trim_trailing_comma(
                     arena,
                     &typed.params,
@@ -41,40 +42,42 @@ impl Rule for TrailingCommasInParamUse {
                     &mut typed.close_parenthesis_tkn,
                 ),
                 Node::ExprClosure(typed) => {
-                    trim_trailing_comma(
+                    let params = trim_trailing_comma(
                         arena,
                         &typed.params,
                         &mut typed.separator_tkns,
                         &mut typed.close_parenthesis_tkn,
                     );
-                    trim_trailing_comma(
+                    let uses = trim_trailing_comma(
                         arena,
                         &typed.uses,
                         &mut typed.use_separator_tkns,
                         &mut typed.use_close_parenthesis_tkn,
                     );
+                    params || uses
                 }
-                _ => {}
-            }
+                _ => false,
+            };
             true
         });
-        true
+        changed
     }
 }
 
-/// Drops the separator after the last item, handing the trivia before it to the closing parenthesis.
+/// Drops the separator after the last item, handing the trivia before it to the closing parenthesis, reporting
+/// whether there was one.
 fn trim_trailing_comma<'a>(
     arena: &'a Arena,
     items: &Option<Vec<'a, Node<'a>>>,
     separators: &mut Option<Vec<'a, &'a Token<'a>>>,
     closing: &mut Option<&'a Token<'a>>,
-) {
+) -> bool {
     let item_count = items.as_ref().map_or(0, |items| items.len());
     let Some(separators) = separators.as_mut() else {
-        return;
+        return false;
     };
     if item_count == 0 || separators.len() < item_count {
-        return;
+        return false;
     }
     let trailing = separators[item_count - 1];
     if let Some(closing_token) = *closing
@@ -89,6 +92,7 @@ fn trim_trailing_comma<'a>(
         ));
     }
     separators.truncate(item_count - 1);
+    true
 }
 
 #[cfg(test)]

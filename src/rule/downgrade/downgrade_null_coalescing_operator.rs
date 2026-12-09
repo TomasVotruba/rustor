@@ -20,8 +20,13 @@ impl Rule for DowngradeNullCoalescingOperator {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        replace(root, &mut |node| as_assign(context.arena, node));
-        true
+        let mut changed = false;
+        replace(root, &mut |node| {
+            let replaced = as_assign(context.arena, node);
+            changed |= replaced.is_some();
+            replaced
+        });
+        changed
     }
 }
 

@@ -84,7 +84,7 @@ impl Rule for DowngradeReflectionGetType {
             });
         }
         if targets.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

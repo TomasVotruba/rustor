@@ -75,12 +75,13 @@ impl Rule for DowngradePhpToken {
             }
         }
         if replacements.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
         // whether each picked node needs brackets, by node id
         let picked = RefCell::new(HashMap::new());
+        let mut changed = false;
         replace_with_parent(
             root,
             &mut |child, parent| {
@@ -94,6 +95,7 @@ impl Rule for DowngradePhpToken {
             },
             &mut |node| {
                 let (found, bracketed) = picked.borrow_mut().remove(&node_id(node))?;
+                changed = true;
                 match found {
                     Replacement::Read(code) => {
                         let ternary = replacement(arena, parse_expression(arena, &code)?, node);
@@ -106,7 +108,7 @@ impl Rule for DowngradePhpToken {
                 }
             },
         );
-        true
+        changed
     }
 }
 

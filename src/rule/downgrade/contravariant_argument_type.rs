@@ -62,7 +62,7 @@ impl Rule for ContravariantArgumentType {
             true
         });
         if changes.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

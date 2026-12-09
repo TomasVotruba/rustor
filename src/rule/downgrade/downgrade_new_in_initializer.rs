@@ -41,6 +41,7 @@ impl Rule for DowngradeNewInInitializer {
         let arena = context.arena;
         let mut indents = HashMap::new();
         line_indents(root, "", &mut indents);
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprArrowFunction(arrow) = node else {
                 return None;
@@ -56,6 +57,7 @@ impl Rule for DowngradeNewInInitializer {
             let mut closure = to_closure(arena, arrow, &indent)?;
             set_leading_trivia(arena, &mut closure, leading);
             indents.insert(node_id(&closure), indent);
+            changed = true;
             Some(closure)
         });
         inspect_mut(root, &mut |node| {
@@ -68,27 +70,31 @@ impl Rule for DowngradeNewInInitializer {
                         Some(Node::StmtStmtList(list)) => Some((&mut list.stmts, &mut list.close_curly_bracket_tkn)),
                         _ => None,
                     };
-                    replace_new_in_params(arena, &mut function.params, body, &indent, is_constructor);
+                    changed |= replace_new_in_params(arena, &mut function.params, body, &indent, is_constructor);
                 }
-                Node::StmtFunction(function) => replace_new_in_params(
-                    arena,
-                    &mut function.params,
-                    Some((&mut function.stmts, &mut function.close_curly_bracket_tkn)),
-                    &indent,
-                    false,
-                ),
-                Node::ExprClosure(function) => replace_new_in_params(
-                    arena,
-                    &mut function.params,
-                    Some((&mut function.stmts, &mut function.close_curly_bracket_tkn)),
-                    &indent,
-                    false,
-                ),
+                Node::StmtFunction(function) => {
+                    changed |= replace_new_in_params(
+                        arena,
+                        &mut function.params,
+                        Some((&mut function.stmts, &mut function.close_curly_bracket_tkn)),
+                        &indent,
+                        false,
+                    )
+                }
+                Node::ExprClosure(function) => {
+                    changed |= replace_new_in_params(
+                        arena,
+                        &mut function.params,
+                        Some((&mut function.stmts, &mut function.close_curly_bracket_tkn)),
+                        &indent,
+                        false,
+                    )
+                }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -146,15 +152,16 @@ fn is_readonly(parameter: &Parameter<'_>) -> bool {
 
 type Body<'t, 'a> = (&'t mut Option<Vec<'a, Node<'a>>>, &'t mut Option<&'a Token<'a>>);
 
+/// Moves the `new` defaults into the body, reporting false when it left the parameters alone.
 fn replace_new_in_params<'a>(
     arena: &'a Arena,
     params: &mut Option<Vec<'a, Node<'a>>>,
     body: Option<Body<'_, 'a>>,
     indent: &str,
     is_constructor: bool,
-) {
+) -> bool {
     let Some(params) = params.as_mut() else {
-        return;
+        return false;
     };
     let mut eligible = std::vec::Vec::new();
     for (index, param) in params.iter().enumerate() {
@@ -165,12 +172,12 @@ fn replace_new_in_params<'a>(
             continue;
         }
         if is_readonly(parameter) {
-            return;
+            return false;
         }
         eligible.push(index);
     }
     if eligible.is_empty() {
-        return;
+        return false;
     }
 
     let mut body_indent = format!("{indent}    ");
@@ -198,7 +205,7 @@ fn replace_new_in_params<'a>(
         };
         let Some(null_value) = parse_expression(arena, "null") else {
             parameter.default_value = Some(default_value);
-            return;
+            return true;
         };
         parameter.default_value = Some(replacement(arena, null_value, &default_value));
         if is_constructor && let Some(type_node) = parameter.r#type.take() {
@@ -218,13 +225,13 @@ fn replace_new_in_params<'a>(
             format!("${name} ??= null;")
         };
         let Some(mut parsed) = parse_statements(arena, &code) else {
-            return;
+            return true;
         };
         if parsed.len() != 1 {
-            return;
+            return true;
         }
         let Some(mut statement) = parsed.pop() else {
-            return;
+            return true;
         };
         reindent(arena, &mut default_value, indent, &body_indent);
         if leading_token(&default_value).is_some() {
@@ -254,7 +261,7 @@ fn replace_new_in_params<'a>(
         added.push(statement);
     }
     let Some((statements, close_brace)) = body else {
-        return;
+        return true;
     };
     let statements = statements.get_or_insert_with(|| Vec::new_in(arena));
     if statements.is_empty()
@@ -270,6 +277,7 @@ fn replace_new_in_params<'a>(
     let existing = std::mem::replace(statements, Vec::new_in(arena));
     statements.extend(added);
     statements.extend(existing);
+    true
 }
 
 /// Widens a parameter type to accept null: `?Foo`, or `|null` added to a

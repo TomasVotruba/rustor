@@ -75,10 +75,11 @@ impl Rule for CovariantReturnType {
             true
         });
         if changes.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(change) = changes.get(&node_id(node)) else {
                 return true;
@@ -97,9 +98,10 @@ impl Rule for CovariantReturnType {
                 .and_then(leading_token)
                 .and_then(|token| token.free_floating);
             method.return_type = Some(type_node(arena, &change.widened, trivia));
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

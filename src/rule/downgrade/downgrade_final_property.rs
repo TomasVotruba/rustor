@@ -18,6 +18,7 @@ impl Rule for DowngradeFinalProperty {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtPropertyList(property) = node else {
                 return true;
@@ -28,11 +29,12 @@ impl Rule for DowngradeFinalProperty {
             if !remove_final_modifier(arena, modifiers) {
                 return true;
             }
+            changed = true;
             let indent = indentation(node);
             add_final_tag(arena, leading_token_mut(node), &indent);
             true
         });
-        true
+        changed
     }
 }
 

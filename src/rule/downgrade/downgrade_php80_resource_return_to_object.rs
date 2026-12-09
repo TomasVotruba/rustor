@@ -5,6 +5,7 @@ use php_parser::ast::Node;
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::downgrade::resource_return_to_object;
+use crate::rule::internal::nodewalk::inspect;
 
 /// The classes PHP 8.0 turned resources into.
 const RESOURCE_CLASSES: &[&str] = &[
@@ -37,6 +38,14 @@ impl Rule for DowngradePhp80ResourceReturnToObject {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut found = false;
+        inspect(root, &mut |node| {
+            found |= matches!(node, Node::ExprInstanceOf(_));
+            !found
+        });
+        if !found {
+            return false;
+        }
         resource_return_to_object(context.arena, root, RESOURCE_CLASSES);
         true
     }

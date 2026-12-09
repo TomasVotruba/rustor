@@ -23,10 +23,12 @@ impl Rule for DowngradeListReferenceAssignment {
     /// left alone.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if !statements.iter().any(rewritable) {
                 return;
             }
+            changed = true;
             let original = std::mem::replace(statements, Vec::new_in(arena));
             for mut statement in original {
                 match rewrite(arena, &mut statement) {
@@ -35,7 +37,7 @@ impl Rule for DowngradeListReferenceAssignment {
                 }
             }
         });
-        true
+        changed
     }
 }
 

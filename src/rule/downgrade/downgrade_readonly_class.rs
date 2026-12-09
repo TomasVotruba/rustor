@@ -17,15 +17,16 @@ impl Rule for DowngradeReadonlyClass {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && class.name.is_some()
             {
-                downgrade_readonly_class(context.arena, class);
+                changed |= downgrade_readonly_class(context.arena, class);
             }
             true
         });
-        true
+        changed
     }
 }
 

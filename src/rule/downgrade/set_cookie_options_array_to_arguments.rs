@@ -45,11 +45,14 @@ impl Rule for SetCookieOptionsArrayToArguments {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {
             let code = rewritten(node)?;
-            replace_expression(context.arena, &code, node, parent)
+            let replacement = replace_expression(context.arena, &code, node, parent);
+            changed |= replacement.is_some();
+            replacement
         });
-        true
+        changed
     }
 }
 

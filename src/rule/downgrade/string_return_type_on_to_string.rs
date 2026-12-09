@@ -30,6 +30,7 @@ impl Rule for StringReturnTypeOnToString {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -55,11 +56,12 @@ impl Rule for StringReturnTypeOnToString {
                 }
                 if self.signatures.inherited_return_type(class_name, name).is_some() {
                     add_type(arena, method, "string");
+                    changed = true;
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 

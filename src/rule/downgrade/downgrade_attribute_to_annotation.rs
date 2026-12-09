@@ -78,26 +78,26 @@ impl DowngradeAttributeToAnnotation {
         groups: &mut Option<Vec<'a, Node<'a>>>,
         following: Option<&mut &'a Token<'a>>,
         indent: &str,
-    ) {
+    ) -> bool {
         let Some(following) = following else {
-            return;
+            return false;
         };
         let Some(current) = groups.as_deref() else {
-            return;
+            return false;
         };
         if current.is_empty() {
-            return;
+            return false;
         }
 
         let mut tags = std::vec::Vec::new();
         let mut kept_by_group = vec![std::vec::Vec::new(); current.len()];
         for (group_index, group) in current.iter().enumerate() {
             let Node::AttributeGroup(group) = group else {
-                return;
+                return false;
             };
             for (attribute_index, attribute) in group.attrs.iter().flatten().enumerate() {
                 let Node::Attribute(attribute) = attribute else {
-                    return;
+                    return false;
                 };
                 let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
                 let name = resolved.strip_prefix('\\').unwrap_or(resolved).to_lowercase();
@@ -109,14 +109,14 @@ impl DowngradeAttributeToAnnotation {
                     continue;
                 };
                 let Some(annotation) = annotation_of(attribute, tag) else {
-                    return;
+                    return false;
                 };
                 tags.push(annotation);
             }
         }
 
         let Some(all) = groups.take() else {
-            return;
+            return false;
         };
         let mut kept: Vec<'a, Node<'a>> = Vec::new_in(arena);
         let mut pending: Option<Trivia<'a>> = None;
@@ -170,6 +170,7 @@ impl DowngradeAttributeToAnnotation {
         };
         add_tags(arena, carrier, &tags);
         *groups = Some(kept);
+        true
     }
 }
 
@@ -180,32 +181,33 @@ impl Rule for DowngradeAttributeToAnnotation {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.tag_by_attribute.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let indent = indentation(node);
             match node {
                 Node::StmtClass(typed) => {
                     let following = first_token(&mut typed.modifiers, &mut typed.class_tkn);
-                    self.downgrade(arena, &mut typed.attr_groups, following, &indent);
+                    changed |= self.downgrade(arena, &mut typed.attr_groups, following, &indent);
                 }
                 Node::StmtClassMethod(typed) => {
                     let following = first_token(&mut typed.modifiers, &mut typed.function_tkn);
-                    self.downgrade(arena, &mut typed.attr_groups, following, &indent);
+                    changed |= self.downgrade(arena, &mut typed.attr_groups, following, &indent);
                 }
                 Node::StmtPropertyList(typed) => {
                     let following = match typed.modifiers.as_mut().and_then(|modifiers| modifiers.first_mut()) {
                         Some(modifier) => leading_token_mut(modifier),
                         None => typed.r#type.as_mut().and_then(leading_token_mut),
                     };
-                    self.downgrade(arena, &mut typed.attr_groups, following, &indent);
+                    changed |= self.downgrade(arena, &mut typed.attr_groups, following, &indent);
                 }
                 Node::StmtInterface(typed) => {
-                    self.downgrade(arena, &mut typed.attr_groups, typed.interface_tkn.as_mut(), &indent);
+                    changed |= self.downgrade(arena, &mut typed.attr_groups, typed.interface_tkn.as_mut(), &indent);
                 }
                 Node::StmtFunction(typed) => {
-                    self.downgrade(arena, &mut typed.attr_groups, typed.function_tkn.as_mut(), &indent);
+                    changed |= self.downgrade(arena, &mut typed.attr_groups, typed.function_tkn.as_mut(), &indent);
                 }
                 Node::Parameter(typed) => {
                     let following =
@@ -220,13 +222,13 @@ impl Rule for DowngradeAttributeToAnnotation {
                         } else {
                             typed.var.as_mut().and_then(leading_token_mut)
                         };
-                    self.downgrade(arena, &mut typed.attr_groups, following, &indent);
+                    changed |= self.downgrade(arena, &mut typed.attr_groups, following, &indent);
                 }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 

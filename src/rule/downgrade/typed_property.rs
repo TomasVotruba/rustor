@@ -25,6 +25,7 @@ impl Rule for TypedProperty {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_class_property(root, &mut |property, self_class| {
             let Some(type_node) = &property.r#type else {
                 return;
@@ -47,6 +48,7 @@ impl Rule for TypedProperty {
                     return;
                 }
             }
+            changed = true;
             if matches!(property.r#type, Some(Node::Nullable(_)))
                 && let Some(Node::StmtProperty(first)) =
                     property.props.as_deref_mut().and_then(|props| props.first_mut())
@@ -57,7 +59,7 @@ impl Rule for TypedProperty {
             }
             property.r#type = None;
         });
-        true
+        changed
     }
 }
 

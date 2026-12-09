@@ -18,8 +18,9 @@ impl Rule for DowngradeTrailingCommasInFunctionCalls {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
-            match node {
+            changed |= match node {
                 Node::ExprFunctionCall(call) => remove_comma(
                     arena,
                     &call.args,
@@ -44,11 +45,11 @@ impl Rule for DowngradeTrailingCommasInFunctionCalls {
                     &mut call.separator_tkns,
                     &mut call.close_parenthesis_tkn,
                 ),
-                _ => {}
-            }
+                _ => false,
+            };
             true
         });
-        true
+        changed
     }
 }
 
@@ -57,14 +58,14 @@ fn remove_comma<'a>(
     arguments: &Option<Vec<'a, Node<'a>>>,
     separators: &mut Option<Vec<'a, &'a Token<'a>>>,
     closing: &mut Option<&'a Token<'a>>,
-) {
+) -> bool {
     let arguments = arguments.as_deref().unwrap_or_default();
     if is_first_class_callable(arguments) {
-        return;
+        return false;
     }
-    if let Some(separators) = separators {
-        remove_trailing_comma(arena, separators, arguments.len(), closing);
-    }
+    separators
+        .as_mut()
+        .is_some_and(|separators| remove_trailing_comma(arena, separators, arguments.len(), closing))
 }
 
 #[cfg(test)]

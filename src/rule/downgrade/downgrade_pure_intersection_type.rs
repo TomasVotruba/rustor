@@ -16,6 +16,7 @@ impl Rule for DowngradePureIntersectionType {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_function_like(root, &mut |function_like| {
             for index in 0..function_like.params().len() {
                 let doc_type = match &function_like.params()[index] {
@@ -28,7 +29,7 @@ impl Rule for DowngradePureIntersectionType {
                     _ => None,
                 };
                 if let Some(doc_type) = doc_type {
-                    function_like.move_param_type_to_doc(arena, index, &doc_type);
+                    changed |= function_like.move_param_type_to_doc(arena, index, &doc_type);
                 }
             }
             let doc_type = match function_like.return_type() {
@@ -36,10 +37,10 @@ impl Rule for DowngradePureIntersectionType {
                 _ => None,
             };
             if let Some(doc_type) = doc_type {
-                function_like.move_return_type_to_doc(arena, &doc_type);
+                changed |= function_like.move_return_type_to_doc(arena, &doc_type);
             }
         });
-        true
+        changed
     }
 }
 

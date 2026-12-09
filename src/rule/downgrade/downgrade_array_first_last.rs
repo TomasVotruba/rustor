@@ -20,6 +20,7 @@ impl Rule for DowngradeArrayFirstLast {
     /// and is declined.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             if !rewritable(node) {
                 return None;
@@ -44,9 +45,10 @@ impl Rule for DowngradeArrayFirstLast {
             }
             .node(arena);
             funccall::adopt_leading_trivia(arena, &mut fetch, node);
+            changed = true;
             Some(fetch)
         });
-        true
+        changed
     }
 }
 

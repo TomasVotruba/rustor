@@ -47,27 +47,30 @@ impl Rule for DowngradeMatchToSwitch {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let match_name_taken = uses_variable(root, "$match");
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let original = std::mem::replace(statements, Vec::new_in(arena));
             for statement in original {
-                statements.extend(downgrade_statement(arena, statement, match_name_taken));
+                statements.extend(downgrade_statement(arena, statement, match_name_taken, &mut changed));
             }
         });
-        true
+        changed
     }
 }
 
 /// The statements replacing one holding a match, the statement itself when
-/// left alone or changed in place.
+/// left alone or changed in place; sets `any_changed` when it changed anything.
 fn downgrade_statement<'a>(
     arena: &'a Arena,
     mut statement: Node<'a>,
     match_name_taken: bool,
+    any_changed: &mut bool,
 ) -> std::vec::Vec<Node<'a>> {
     let indent = indentation(&statement);
     if matches!(statement, Node::StmtExpression(_))
         && let Some(mut statements) = dim_fetch_match(arena, &mut statement, &indent, match_name_taken)
     {
+        *any_changed = true;
         statements.push(statement);
         return statements;
     }
@@ -92,11 +95,14 @@ fn downgrade_statement<'a>(
         }
     }
     if changed {
+        *any_changed = true;
         return vec![statement];
     }
     let Some((match_id, false)) = found else {
         return vec![statement];
     };
+    // the switch may take the match out of a binary operation even when it fails
+    *any_changed = true;
     match switch_statement(arena, &mut statement, match_id, &indent) {
         Some(statements) => statements,
         None => vec![statement],

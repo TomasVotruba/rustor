@@ -18,6 +18,7 @@ impl Rule for DowngradeOctalNumber {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ScalarLnumber(literal) = node else {
                 return true;
@@ -34,9 +35,10 @@ impl Rule for DowngradeOctalNumber {
             if let Some(token) = literal.number_tkn {
                 literal.number_tkn = Some(tokens::with_value(arena, token, downgraded));
             }
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

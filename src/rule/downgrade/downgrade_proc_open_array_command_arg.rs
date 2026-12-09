@@ -35,9 +35,10 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
             });
         }
         if commands.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::Argument(argument) = node else {
                 return true;
@@ -49,10 +50,11 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
                 && let Some(command) = argument.expr.take()
             {
                 argument.expr = Some(wrap(arena, command));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

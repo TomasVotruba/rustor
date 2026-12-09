@@ -63,6 +63,7 @@ impl Rule for UnionTypeDeclaration {
             });
         }
         let arena = context.arena;
+        let mut changed = false;
         each_function_like(root, &mut |function| {
             let Some(method_return) = visited.get(&node_id(function.node)) else {
                 return;
@@ -76,7 +77,7 @@ impl Rule for UnionTypeDeclaration {
                 };
                 if let Some(nullable) = nullable_of(union) {
                     if let Some(param) = function.param_mut(index) {
-                        set_param_type(arena, param, &nullable);
+                        changed |= set_param_type(arena, param, &nullable);
                     }
                     continue;
                 }
@@ -85,38 +86,39 @@ impl Rule for UnionTypeDeclaration {
                 };
                 if let Some(param) = function.param_mut(index) {
                     remove_param_type(arena, param);
+                    changed = true;
                 }
                 function.document_param(index, &doc);
             }
             if let Some(union @ Node::Union(_)) = function.return_type() {
                 let nullable = nullable_of(union);
                 let doc = union_doc(union);
-                downgrade_return(arena, function, nullable, doc, method_return);
+                changed |= downgrade_return(arena, function, nullable, doc, method_return);
             }
             function.write_tags(arena);
         });
-        true
+        changed
     }
 }
 
+/// Reports whether it changed the return type.
 fn downgrade_return<'a>(
     arena: &'a php_parser::ast::Arena,
     function: &mut FunctionLike<'_, 'a>,
     nullable: Option<String>,
     doc: Option<String>,
     method_return: &MethodReturn,
-) {
+) -> bool {
     if let Some(nullable) = nullable {
-        function.set_return_type(arena, &nullable);
-        return;
+        return function.set_return_type(arena, &nullable);
     }
     let Some(doc) = doc else {
-        return;
+        return false;
     };
     function.document_return(&doc);
     function.remove_return_type();
     if function.method().is_none() {
-        return;
+        return true;
     }
     if let Some(inherited) = &method_return.inherited {
         function.set_return_type(arena, inherited);
@@ -126,6 +128,7 @@ fn downgrade_return<'a>(
     {
         add_return_type_will_change(arena, method);
     }
+    true
 }
 
 impl UnionTypeDeclaration {

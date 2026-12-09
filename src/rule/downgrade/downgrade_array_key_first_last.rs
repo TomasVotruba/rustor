@@ -53,16 +53,17 @@ impl Rule for DowngradeArrayKeyFirstLast {
         let mut scopes = Scopes::default();
         scopes.scopes.push(Scope::default());
         collect_scope(root, 0, &mut scopes);
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let original = std::mem::replace(statements, Vec::new_in(arena));
             for statement in original {
-                match rewrite(arena, statement, &mut scopes) {
+                match rewrite(arena, statement, &mut scopes, &mut changed) {
                     Ok(replacement) => statements.extend(replacement),
                     Err(statement) => statements.push(statement),
                 }
             }
         });
-        true
+        changed
     }
 }
 
@@ -162,6 +163,7 @@ fn rewrite<'a>(
     arena: &'a Arena,
     mut statement: Node<'a>,
     scopes: &mut Scopes,
+    changed: &mut bool,
 ) -> Result<std::vec::Vec<Node<'a>>, Node<'a>> {
     let Some(plan) = plan(&statement) else {
         return Err(statement);
@@ -209,6 +211,7 @@ fn rewrite<'a>(
     } else {
         parse_expression(arena, &array)
     };
+    *changed = true;
     rename_call(arena, &mut statement, plan.call_id, variable);
 
     let mut result: std::vec::Vec<Node<'a>> = before.into_iter().collect();
