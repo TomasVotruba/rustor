@@ -12,11 +12,12 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 - Source: reco `rector/rule/<package>/<dir>/rule.go` and `rule_test.go`.
 - Target: `src/rule/<package>/<snake case of Name()>.rs`, declared in the package `mod.rs` (keep the list sorted).
+  Symfony rules live in their own crate: `crates/rustor-symfony/src/<snake case of Name()>.rs`, declared in its `lib.rs`.
   The struct implements `crate::rector::Rule` and returns the same `name()` as Go's `Name()`.
 - Behavior must match Go exactly: same edge cases, same printed output.
   One exception: a changed call in a chain keeps its own line, never joined to the call before.
 - Port every case of `rule_test.go` verbatim into a `#[cfg(test)] mod tests` using `crate::testing::assert_rule`.
-- Shared Go helpers from `rector/rule/internal/<pkg>/` live in `src/rule/internal/<pkg>.rs`. Port only what is used,
+- Shared Go helpers from `rector/rule/internal/<pkg>/` live in `crates/rustor-base/src/rule/internal/<pkg>.rs`. Port only what is used,
   and reuse existing helpers before adding new ones.
 
 ## Rust specifics
@@ -37,4 +38,5 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 ## Before you finish
 
-- `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass - CI runs the same checks.
+- `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass - CI runs
+  the same checks. While iterating on one crate, `cargo test -p rustor-symfony` rebuilds only that crate.
