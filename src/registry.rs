@@ -864,9 +864,12 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::dim_fetch(data.php_version)),
         Box::new(add_array_param_tag_from_callback::AddArrayParamTagFromCallback::new()),
         Box::new(add_array_return_tag_from_direct_array::AddArrayReturnTagFromDirectArray::with_registry(registry())),
-        Box::new(add_arrow_function_return_type::AddArrowFunctionReturnType::new(
-            data.php_version,
-        )),
+        Box::new(
+            add_arrow_function_return_type::AddArrowFunctionReturnType::with_collector(
+                data.php_version,
+                Some(signatures()),
+            ),
+        ),
         Box::new(
             add_behat_context_static_property_type::AddBehatContextStaticPropertyType::with_registry(
                 data.php_version,

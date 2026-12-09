@@ -2,38 +2,88 @@
 //! certain type: a literal, a cast, a comparison or boolean operator, a
 //! concatenation, `new` of a plainly or fully qualified named class, of an
 //! anonymous class (`object`) or, inside a class-like, of
-//! `self`/`parent`/`static`, or a scalar or array typed parameter the body never
-//! writes. A ternary types as the union of its branches, and `$param ?? $fallback`
+//! `self`/`parent`/`static`, or a scalar, array or class typed parameter the body
+//! never writes. A ternary types as the union of its branches, and `$param ?? $fallback`
 //! as the parameter's type, joined with the fallback's when the parameter is
 //! nullable. A key fetch `$item['key']` on the parameter of an array_map()
-//! callback types from the shape a `@param` tag gives the mapped items. A union
-//! of several non-null types needs PHP 8.0+, as does `static`. Requires PHP 7.4+.
+//! callback types from the shape a `@param` tag gives the mapped items. Calls type
+//! from the native return type they declare, as Rector reads it: a native function,
+//! a method of a native class, or a project method called on a typed parameter,
+//! `$this`, `new Foo()` or the class result of another call, and a static method
+//! of a named class. `throw` types as `never` on PHP 8.1+, `null` alone on 8.2+.
+//! A union of several non-null types needs PHP 8.0+, as do `static` and `mixed`.
+//! Requires PHP 7.4+.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use php_parser::ast::{ExprArrayDimFetch, ExprArrowFunction, ExprConstFetch, ExprNew, Node};
+use php_parser::ast::{
+    ExprArrayDimFetch, ExprArrowFunction, ExprConstFetch, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall,
+    Node,
+};
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use crate::classsignature::{Collector, Method};
 use crate::rector::{FileContext, Rule};
+use crate::rule::internal::arraydoc::class_name;
+use crate::rule::internal::boolexpr;
+use crate::rule::internal::callarg::is_first_class_callable;
 use crate::rule::internal::docblock;
 use crate::rule::internal::funccall;
 use crate::rule::internal::methodreturn::{expression_type, is_written, type_identifier, type_text};
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nativefunction;
+use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use crate::rule::internal::nodewalk::{inspect, inspect_mut};
 
 /// The shape value types a key fetch is typed with.
 const SHAPE_SCALARS: [&str; 4] = ["int", "float", "string", "bool"];
 
+/// The built-in types a declared return type may name, lowercased.
+const BUILTIN_TYPES: [&str; 12] = [
+    "int", "float", "string", "bool", "array", "mixed", "null", "false", "true", "iterable", "object", "callable",
+];
+
 /// Types arrow functions from their expression.
 #[derive(Default)]
 pub struct AddArrowFunctionReturnType {
     php_version: Option<Version>,
+    collector: Option<Arc<Collector>>,
 }
 
 impl AddArrowFunctionReturnType {
     pub fn new(php_version: Option<Version>) -> Self {
-        AddArrowFunctionReturnType { php_version }
+        AddArrowFunctionReturnType {
+            php_version,
+            collector: None,
+        }
     }
+
+    /// Also reads the return types of methods the project declares.
+    pub fn with_collector(php_version: Option<Version>, collector: Option<Arc<Collector>>) -> Self {
+        AddArrowFunctionReturnType { php_version, collector }
+    }
+
+    fn allows(&self, major: u64, minor: u64) -> bool {
+        self.php_version
+            .is_none_or(|version| !version.less(&Version::new(major, minor)))
+    }
+}
+
+/// The PHP versions the declarations need.
+#[derive(Clone, Copy)]
+struct Php {
+    php80: bool,
+    php81: bool,
+    php82: bool,
+}
+
+/// Where an arrow function sits: the named class or enum it is declared in, and
+/// whether `$this` is bound to an instance of it.
+#[derive(Default, Clone)]
+struct Scope {
+    class: Option<String>,
+    this_bound: bool,
 }
 
 impl Rule for AddArrowFunctionReturnType {
@@ -42,17 +92,18 @@ impl Rule for AddArrowFunctionReturnType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        if self
-            .php_version
-            .is_some_and(|version| version.less(&Version::new(7, 4)))
-        {
+        if !self.allows(7, 4) {
             return false;
         }
-        let php80 = self
-            .php_version
-            .is_none_or(|version| !version.less(&Version::new(8, 0)));
+        let php = Php {
+            php80: self.allows(8, 0),
+            php81: self.allows(8, 1),
+            php82: self.allows(8, 2),
+        };
         let in_class_like = class_like_arrow_functions(root);
+        let scopes = arrow_function_scopes(root);
         let shapes = callback_shapes(root);
+        let no_scope = Scope::default();
 
         let mut types = HashMap::new();
         inspect(root, &mut |node| {
@@ -61,8 +112,10 @@ impl Rule for AddArrowFunctionReturnType {
                 if let Some(type_name) = arrow_function_type(
                     arrow_function,
                     in_class_like.contains(&address),
-                    php80,
+                    php,
                     shapes.get(&address),
+                    scopes.get(&address).unwrap_or(&no_scope),
+                    self.collector.as_deref(),
                 ) {
                     types.insert(address, type_name);
                 }
@@ -90,40 +143,57 @@ impl Rule for AddArrowFunctionReturnType {
 fn arrow_function_type(
     arrow_function: &ExprArrowFunction<'_>,
     relative_allowed: bool,
-    php80: bool,
+    php: Php,
     shape: Option<&HashMap<String, String>>,
+    scope: &Scope,
+    collector: Option<&Collector>,
 ) -> Option<String> {
     if arrow_function.return_type.is_some() || arrow_function.ampersand_tkn.is_some() {
         return None;
     }
     let expr = arrow_function.expr.as_ref()?;
+    let params = arrow_function.params.as_deref().unwrap_or_default();
     let mut resolver = TypeResolver {
-        parameter_types: parameter_types(arrow_function.params.as_deref().unwrap_or_default(), expr),
+        parameter_types: parameter_types(params, expr),
+        object_parameters: object_parameter_types(params, expr),
         relative_allowed,
-        static_allowed: php80,
+        static_allowed: php.php80,
         shape_parameter: String::new(),
         shape: HashMap::new(),
+        class: scope.class.clone(),
+        this_class: (scope.this_bound && arrow_function.static_tkn.is_none())
+            .then(|| scope.class.clone())
+            .flatten(),
+        collector,
     };
     if let Some(shape) = shape {
         resolver.shape_parameter = first_untyped_parameter(arrow_function);
         resolver.shape = shape.clone();
     }
     let members = resolver.resolve(expr)?;
-    render(&members, php80)
+    render(&members, php)
 }
 
 /// Resolves an expression to the set of types it may evaluate to, "null" among
 /// them when it may be null.
-struct TypeResolver {
+struct TypeResolver<'c> {
     parameter_types: HashMap<String, String>,
+    /// Parameters declared with a class type, to that class fully qualified,
+    /// prefixed with `?` when nullable.
+    object_parameters: HashMap<String, String>,
     relative_allowed: bool,
     static_allowed: bool,
     /// Named with its `$`, receives an array of the shape; empty when none.
     shape_parameter: String,
     shape: HashMap<String, String>,
+    /// The named class or enum the arrow function is declared in.
+    class: Option<String>,
+    /// The class `$this` is an instance of, when bound.
+    this_class: Option<String>,
+    collector: Option<&'c Collector>,
 }
 
-impl TypeResolver {
+impl TypeResolver<'_> {
     fn resolve(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
         match expr {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
@@ -142,8 +212,14 @@ impl TypeResolver {
                 fallback.insert(non_null_type.to_string());
                 return Some(fallback);
             }
-            Node::ExprVariable(_) => {
-                let parameter_type = self.parameter_type(Some(expr))?;
+            Node::ExprVariable(variable) => {
+                let Some(parameter_type) = self.parameter_type(Some(expr)) else {
+                    let name = identifier_name(variable.name.as_ref())?;
+                    return self
+                        .object_parameters
+                        .get(name)
+                        .map(|type_name| nullable_members(type_name));
+                };
                 if let Some(non_null_type) = parameter_type.strip_prefix('?') {
                     return Some(HashSet::from([non_null_type.to_string(), "null".to_string()]));
                 }
@@ -156,9 +232,125 @@ impl TypeResolver {
                 }
             }
             Node::ExprNew(node) => return Some(HashSet::from([self.classify_new(expr, node)?])),
+            Node::ExprThrow(_) => return Some(HashSet::from(["never".to_string()])),
+            Node::ExprMethodCall(call) => return self.method_call_type(call),
+            Node::ExprPropertyFetch(fetch) => return self.property_fetch_type(fetch),
+            Node::ExprStaticCall(call) => return self.static_call_type(call),
+            Node::ExprFunctionCall(_) => return function_call_type(expr),
             _ => {}
         }
         Some(HashSet::from([expression_type(expr)?.to_string()]))
+    }
+
+    /// The single class, fully qualified, an expression's object is an instance
+    /// of: a class typed parameter, a bound `$this`, `new` of a named class, or a
+    /// call typed as one class.
+    fn object_class(&self, expr: &Node<'_>) -> Option<String> {
+        match expr {
+            Node::ExprBrackets(node) => self.object_class(node.expr.as_ref()?),
+            Node::ExprVariable(variable) => {
+                let name = identifier_name(variable.name.as_ref())?;
+                if name == "$this" {
+                    return self.this_class.clone();
+                }
+                self.object_parameters
+                    .get(name)
+                    .filter(|type_name| !type_name.starts_with('?'))
+                    .cloned()
+            }
+            Node::ExprNew(node) => class_name(node.class.as_ref()?),
+            Node::ExprMethodCall(_) | Node::ExprStaticCall(_) | Node::ExprPropertyFetch(_) => {
+                let members = self.resolve(expr)?;
+                let [member] = members.iter().collect::<Vec<_>>()[..] else {
+                    return None;
+                };
+                member.starts_with('\\').then(|| member.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Types `$object->method()` from the return type the object's class
+    /// declares for the method.
+    fn method_call_type(&self, call: &ExprMethodCall<'_>) -> Option<HashSet<String>> {
+        if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
+            return None;
+        }
+        let method_name = identifier_name(call.method.as_ref())?;
+        let object = call.var.as_ref()?;
+        let class = self.object_class(object)?;
+        if let Some(type_name) = nativefunction::method_return_type(&class, method_name) {
+            return Some(HashSet::from([type_name.to_string()]));
+        }
+        let method = self.collector?.declared_method(&class, method_name)?;
+        // a `static` return on `$this` stays `static`, as PHPStan types it
+        if method.return_type.text.eq_ignore_ascii_case("static") && is_this(object) {
+            return self.static_allowed.then(|| HashSet::from(["static".to_string()]));
+        }
+        self.declared_return_type(method, &class, method_name)
+    }
+
+    /// Types `$object->property` from the native type the object's class
+    /// declares for the property.
+    fn property_fetch_type(&self, fetch: &ExprPropertyFetch<'_>) -> Option<HashSet<String>> {
+        let property_name = identifier_name(fetch.prop.as_ref())?;
+        let class = self.object_class(fetch.var.as_ref()?)?;
+        let declared_type = self.collector?.property_type(&class, property_name, false)?;
+        declared_members(&declared_type.source)
+    }
+
+    /// Types `Foo::method()`, and `self::method()` or `static::method()` inside
+    /// a class, from the return type the class declares for the static method.
+    fn static_call_type(&self, call: &ExprStaticCall<'_>) -> Option<HashSet<String>> {
+        if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
+            return None;
+        }
+        let class_node = call.class.as_ref()?;
+        let class = match class_node {
+            Node::Name(_) | Node::NameFullyQualified(_) => match class_name(class_node) {
+                Some(class) => class,
+                None => {
+                    let keyword = type_text(class_node)?.to_lowercase();
+                    if keyword != "self" && keyword != "static" {
+                        return None;
+                    }
+                    self.class.clone()?
+                }
+            },
+            Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("static") => {
+                self.class.clone()?
+            }
+            _ => return None,
+        };
+        let method_name = identifier_name(call.call.as_ref())?;
+        let method = self.collector?.declared_method(&class, method_name)?;
+        if !method.is_static {
+            return None;
+        }
+        self.declared_return_type(method, &class, method_name)
+    }
+
+    /// The members of a method's native return type; `self` and `static` name
+    /// the called class when that class declares the method itself.
+    fn declared_return_type(&self, method: &Method, class: &str, method_name: &str) -> Option<HashSet<String>> {
+        let collector = self.collector?;
+        if method.returns_self || method.return_type.text.eq_ignore_ascii_case("static") {
+            if collector
+                .parent_method(class, method_name)
+                .is_some_and(|inherited| std::ptr::eq(inherited, method))
+            {
+                return None;
+            }
+            return Some(HashSet::from([class.to_string()]));
+        }
+        // PHPStan skips a native `mixed` its generic `@return` resolves to null
+        if method.return_type.text.eq_ignore_ascii_case("mixed")
+            && !method.doc_return_type.is_empty()
+            && !method.doc_return_type.eq_ignore_ascii_case("mixed")
+        {
+            return None;
+        }
+        declared_members(&method.return_type.source)
     }
 
     fn parameter_type(&self, expr: Option<&Node<'_>>) -> Option<&str> {
@@ -184,6 +376,9 @@ impl TypeResolver {
             class @ Node::Name(_) => {
                 if let Some(type_name) = expression_type(expr) {
                     return Some(type_name.to_string());
+                }
+                if let Some(class_name) = class_name(class) {
+                    return Some(class_name);
                 }
                 let type_name = type_text(class)?;
                 if !self.relative_allowed {
@@ -216,8 +411,29 @@ impl TypeResolver {
 /// Joins the member types into a declaration: `T`, `?T`, or a union sorted by
 /// name with null last. A union of several non-null types needs PHP 8.0+. A
 /// class-relative keyword is only rendered on its own, and `object` beside a
-/// class name is a redundant union PHP rejects.
-fn render(members: &HashSet<String>, union_allowed: bool) -> Option<String> {
+/// class name is a redundant union PHP rejects. `mixed` (8.0+), `never` (8.1+),
+/// and `null`, `false` or `true` (8.2+) stand only on their own.
+fn render(members: &HashSet<String>, php: Php) -> Option<String> {
+    if members.contains("mixed") || members.contains("never") || members.contains("void") {
+        let [member] = members.iter().collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        return match member.as_str() {
+            "mixed" if php.php80 => Some(member.clone()),
+            "never" if php.php81 => Some(member.clone()),
+            _ => None,
+        };
+    }
+    if members.len() == 1
+        && let Some(member) = members.iter().next()
+        && matches!(member.as_str(), "null" | "false" | "true")
+    {
+        return php.php82.then(|| member.clone());
+    }
+    if members.contains("true") && !php.php82 {
+        return None;
+    }
+    let union_allowed = php.php80;
     let nullable = members.contains("null");
     let mut names = Vec::new();
     let (mut has_object, mut has_class, mut has_relative) = (false, false, false);
@@ -226,7 +442,7 @@ fn render(members: &HashSet<String>, union_allowed: bool) -> Option<String> {
             "null" => continue,
             "object" => has_object = true,
             "self" | "parent" | "static" => has_relative = true,
-            "string" | "int" | "float" | "bool" | "array" => {}
+            "string" | "int" | "float" | "bool" | "array" | "false" | "true" | "iterable" | "callable" => {}
             _ => has_class = true,
         }
         names.push(member.clone());
@@ -235,9 +451,13 @@ fn render(members: &HashSet<String>, union_allowed: bool) -> Option<String> {
     match names.len() {
         0 => return None,
         1 if !nullable => return names.pop(),
+        1 if names[0] == "false" || names[0] == "true" => {}
         1 => return Some(format!("?{}", names[0])),
         _ if !union_allowed || has_relative || (has_object && has_class) => return None,
         _ => {}
+    }
+    if !union_allowed {
+        return None;
     }
     names.sort();
     names.sort_by_key(|name| union_sort_key(name));
@@ -245,6 +465,68 @@ fn render(members: &HashSet<String>, union_allowed: bool) -> Option<String> {
         names.push("null".to_string());
     }
     Some(names.join("|"))
+}
+
+/// Splits a declared return type, written with class names fully qualified,
+/// into its members; none for an intersection, `void`, a class-relative name or
+/// an empty source.
+fn declared_members(source: &str) -> Option<HashSet<String>> {
+    if source.is_empty() || source.contains(['&', '(']) {
+        return None;
+    }
+    let (source, nullable) = match source.strip_prefix('?') {
+        Some(rest) => (rest, true),
+        None => (source, false),
+    };
+    let mut members = HashSet::new();
+    for member in source.split('|') {
+        let lowered = member.to_lowercase();
+        let never_alone = lowered == "never" && !nullable && !source.contains('|');
+        if BUILTIN_TYPES.contains(&lowered.as_str()) || never_alone {
+            members.insert(lowered);
+        } else if member.starts_with('\\') {
+            members.insert(member.to_string());
+        } else {
+            return None;
+        }
+    }
+    if nullable {
+        members.insert("null".to_string());
+    }
+    Some(members)
+}
+
+/// A class type, `?` prefixed when nullable, as members.
+fn nullable_members(type_name: &str) -> HashSet<String> {
+    match type_name.strip_prefix('?') {
+        Some(class) => HashSet::from([class.to_string(), "null".to_string()]),
+        None => HashSet::from([type_name.to_string()]),
+    }
+}
+
+/// Types a call to a native function by the return type PHPStan knows for it.
+fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
+    if boolexpr::is_bool(expr) {
+        return Some(HashSet::from(["bool".to_string()]));
+    }
+    if let Some(type_name) = nativefunction::return_type(expr) {
+        return Some(HashSet::from([type_name.to_string()]));
+    }
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    let part = funccall::single_name_part(call.function.as_ref())?;
+    // PHPStan narrows abs() by its argument
+    if text(part.value).eq_ignore_ascii_case("abs") {
+        return None;
+    }
+    // kept whole, the table holds the union in the order Rector prints it
+    if let Some(type_name) = nativefunction::union_return_type(expr) {
+        return Some(HashSet::from([type_name.to_string()]));
+    }
+    (text(part.value).eq_ignore_ascii_case("json_decode")
+        && !is_first_class_callable(call.args.as_deref().unwrap_or_default()))
+    .then(|| HashSet::from(["mixed".to_string()]))
 }
 
 /// Orders union members by name, as Rector prints them, except that `object`
@@ -298,6 +580,109 @@ fn parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<String, Stri
     types
 }
 
+/// Each parameter, named with its `$`, declared with a plain or nullable class
+/// type, to that class fully qualified, `?` prefixed when nullable. By-reference,
+/// variadic, implicitly nullable and written parameters are left out.
+fn object_parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<String, String> {
+    let mut types = HashMap::new();
+    for parameter in params {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+            continue;
+        }
+        let type_name = match parameter.r#type.as_ref() {
+            Some(Node::Nullable(nullable)) => match nullable.expr.as_ref().and_then(class_name) {
+                Some(class) => format!("?{class}"),
+                None => continue,
+            },
+            Some(type_node) => match class_name(type_node) {
+                Some(class) => class,
+                None => continue,
+            },
+            None => continue,
+        };
+        if parameter.default_value.is_some() && !type_name.starts_with('?') {
+            continue;
+        }
+        let Some(Node::ExprVariable(variable)) = &parameter.var else {
+            continue;
+        };
+        let Some(name) = identifier_name(variable.name.as_ref()) else {
+            continue;
+        };
+        if is_written(body, name) {
+            continue;
+        }
+        types.insert(name.to_string(), type_name);
+    }
+    types
+}
+
+/// The scope of each arrow function, by address, declared in a named class or
+/// enum: the class, and whether `$this` is bound - inside a non-static method
+/// and no static closure or arrow function on the way.
+fn arrow_function_scopes(root: &Node<'_>) -> HashMap<usize, Scope> {
+    let mut scopes = HashMap::new();
+    inspect(root, &mut |node| {
+        let (attributes, statements) = match node {
+            Node::StmtClass(class) => (&class.attributes, class.stmts.as_deref()),
+            Node::StmtEnum(declaration) => (&declaration.attributes, declaration.stmts.as_deref()),
+            _ => return true,
+        };
+        let Some(name) = attributes_resolved_name(attributes) else {
+            return true;
+        };
+        let class = format!("\\{}", name.trim_start_matches('\\'));
+        for statement in statements.unwrap_or_default() {
+            let this_bound = match statement {
+                Node::StmtClassMethod(method) => !has_modifier(method, "static"),
+                _ => false,
+            };
+            collect_scopes(statement, &class, this_bound, &mut scopes);
+        }
+        true
+    });
+    scopes
+}
+
+fn collect_scopes(node: &Node<'_>, class: &str, this_bound: bool, scopes: &mut HashMap<usize, Scope>) {
+    inspect(node, &mut |child| match child {
+        // a nested class-like or function is a scope of its own
+        Node::StmtClass(_)
+        | Node::StmtTrait(_)
+        | Node::StmtEnum(_)
+        | Node::StmtInterface(_)
+        | Node::StmtFunction(_) => false,
+        Node::ExprClosure(closure) if closure.static_tkn.is_some() && this_bound => {
+            if let Some(statements) = closure.stmts.as_deref() {
+                for statement in statements {
+                    collect_scopes(statement, class, false, scopes);
+                }
+            }
+            false
+        }
+        Node::ExprArrowFunction(arrow_function) => {
+            let address = std::ptr::from_ref::<ExprArrowFunction<'_>>(arrow_function) as usize;
+            let bound = this_bound && arrow_function.static_tkn.is_none();
+            scopes.insert(
+                address,
+                Scope {
+                    class: Some(class.to_string()),
+                    this_bound,
+                },
+            );
+            if !bound && let Some(expr) = &arrow_function.expr {
+                collect_scopes(expr, class, false, scopes);
+                return false;
+            }
+            true
+        }
+        _ => true,
+    });
+}
+
 /// The name of an arrow function's first parameter when it is untyped, by
 /// value, not variadic and never written, else empty.
 fn first_untyped_parameter(arrow_function: &ExprArrowFunction<'_>) -> String {
@@ -317,6 +702,10 @@ fn first_untyped_parameter(arrow_function: &ExprArrowFunction<'_>) -> String {
         return String::new();
     }
     name.to_string()
+}
+
+fn is_this(node: &Node<'_>) -> bool {
+    matches!(node, Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some("$this"))
 }
 
 fn is_null(node: &ExprConstFetch<'_>) -> bool {
@@ -521,10 +910,204 @@ fn split_top_level(text: &str, separator: char) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use php_parser::version::Version;
 
     use super::AddArrowFunctionReturnType;
-    use crate::testing::assert_rule;
+    use crate::classsignature::Collector;
+    use crate::testing::{assert_rule, with_root};
+
+    const DECLARATIONS: &str = r#"
+namespace App;
+
+class Item
+{
+    public ?Item $parent = null;
+    public function name(): string { return ''; }
+    public function child(): Item { return $this; }
+    public function maybe(): ?Item { return null; }
+    public function with(): static { return $this; }
+    public function nothing(): void {}
+    /** @return T */
+    public function generic(): mixed { return null; }
+    public function anything(): mixed { return null; }
+    public static function create(): self { return new self(); }
+    public static function count(): int { return 0; }
+}
+"#;
+
+    fn check_on(php_version: Option<Version>, body: &str, expected: &str) {
+        let source = |body: &str| {
+            format!(
+                "<?php{DECLARATIONS}\nclass Report\n{{\n    public function run(): void\n    {{\n        {body};\n    }}\n}}"
+            )
+        };
+        let mut collector = Collector::new();
+        with_root(&source(body), |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrowFunctionReturnType::with_collector(php_version, Some(Arc::new(collector))),
+            &source(body),
+            &source(expected),
+        );
+    }
+
+    #[test]
+    fn types_calls_by_the_declared_return_type() {
+        let cases = [
+            // method on a typed parameter
+            (
+                "fn (Item $item) => $item->name()",
+                "fn (Item $item): string => $item->name()",
+            ),
+            // chained call
+            (
+                "fn (Item $item) => $item->child()->name()",
+                "fn (Item $item): string => $item->child()->name()",
+            ),
+            // nullable return
+            (
+                "fn (Item $item) => $item->maybe()",
+                "fn (Item $item): ?\\App\\Item => $item->maybe()",
+            ),
+            // static return on another object names its class
+            (
+                "fn (Item $item) => $item->with()",
+                "fn (Item $item): \\App\\Item => $item->with()",
+            ),
+            // typed property
+            (
+                "fn (Item $item) => $item->parent",
+                "fn (Item $item): ?\\App\\Item => $item->parent",
+            ),
+            // method on new
+            ("fn () => (new Item())->name()", "fn (): string => (new Item())->name()"),
+            // static method
+            ("fn () => Item::count()", "fn (): int => Item::count()"),
+            ("fn () => Item::create()", "fn (): \\App\\Item => Item::create()"),
+            // native mixed
+            (
+                "fn (Item $item) => $item->anything()",
+                "fn (Item $item): mixed => $item->anything()",
+            ),
+            // generic mixed may resolve to null
+            (
+                "fn (Item $item) => $item->generic()",
+                "fn (Item $item) => $item->generic()",
+            ),
+            // void
+            (
+                "fn (Item $item) => $item->nothing()",
+                "fn (Item $item) => $item->nothing()",
+            ),
+            // unknown method
+            (
+                "fn (Item $item) => $item->missing()",
+                "fn (Item $item) => $item->missing()",
+            ),
+            // first-class callable
+            (
+                "fn (Item $item) => $item->name(...)",
+                "fn (Item $item) => $item->name(...)",
+            ),
+            // nullable parameter
+            ("fn (?Item $item) => $item->name()", "fn (?Item $item) => $item->name()"),
+            // written parameter
+            (
+                "fn (Item $item) => ($item = new Item())->name()",
+                "fn (Item $item) => ($item = new Item())->name()",
+            ),
+            // native functions
+            (
+                "fn ($value) => \\sprintf('%s', $value)",
+                "fn ($value): string => \\sprintf('%s', $value)",
+            ),
+            (
+                "fn ($value) => \\in_array($value, [])",
+                "fn ($value): bool => \\in_array($value, [])",
+            ),
+            (
+                "fn ($value) => json_decode($value)",
+                "fn ($value): mixed => json_decode($value)",
+            ),
+            (
+                "fn ($value) => strpos($value, 'a')",
+                "fn ($value): int|false => strpos($value, 'a')",
+            ),
+            // narrowed by the argument
+            ("fn ($value) => abs($value)", "fn ($value) => abs($value)"),
+            // throw
+            (
+                "fn () => throw new \\Exception()",
+                "fn (): never => throw new \\Exception()",
+            ),
+        ];
+        for (body, expected) in cases {
+            check_on(
+                Some(Version::new(8, 2)),
+                &format!("$callback = {body}"),
+                &format!("$callback = {expected}"),
+            );
+        }
+    }
+
+    #[test]
+    fn types_this_calls_in_the_class() {
+        let source = |callback: &str| {
+            format!(
+                "<?php\nnamespace App;\nclass Item\n{{\n    public function with(): static {{ return $this; }}\n    public static function create(): string {{ return ''; }}\n    public function run(): void\n    {{\n        $callback = {callback};\n    }}\n    public static function make(): void\n    {{\n        $callback = {callback};\n    }}\n}}"
+            )
+        };
+        let mut collector = Collector::new();
+        with_root(&source("null"), |_, root| collector.collect(root));
+        let rule = AddArrowFunctionReturnType::with_collector(Some(Version::new(8, 2)), Some(Arc::new(collector)));
+        let cases = [
+            // `$this` call keeps static
+            ("fn () => $this->with()", "fn (): static => $this->with()"),
+            // self:: static call
+            ("fn () => self::create()", "fn (): string => self::create()"),
+        ];
+        for (callback, expected) in cases {
+            let typed = source(callback).replacen(callback, expected, 1);
+            // the static method binds no `$this`
+            let expected_source = if callback.contains("$this") {
+                typed
+            } else {
+                source(expected)
+            };
+            assert_rule(&rule, &source(callback), &expected_source);
+        }
+    }
+
+    #[test]
+    fn version_gates() {
+        let cases = [
+            (
+                Version::new(8, 0),
+                "fn () => throw new \\Exception()",
+                "fn () => throw new \\Exception()",
+            ),
+            (
+                Version::new(8, 1),
+                "fn () => throw new \\Exception()",
+                "fn (): never => throw new \\Exception()",
+            ),
+            (Version::new(8, 1), "fn () => null", "fn () => null"),
+            (Version::new(8, 2), "fn () => null", "fn (): null => null"),
+            (
+                Version::new(7, 4),
+                "fn ($value) => json_decode($value)",
+                "fn ($value) => json_decode($value)",
+            ),
+        ];
+        for (version, body, expected) in cases {
+            check_on(
+                Some(version),
+                &format!("$callback = {body}"),
+                &format!("$callback = {expected}"),
+            );
+        }
+    }
 
     #[test]
     fn applies() {
@@ -592,9 +1175,9 @@ mod tests {
             // leaves arithmetic
             ("fn ($value) => $value + 1", "fn ($value) => $value + 1"),
             // leaves null
-            ("fn () => null", "fn () => null"),
+            ("fn () => null", "fn (): null => null"),
             // leaves a call
-            ("fn ($value) => strlen($value)", "fn ($value) => strlen($value)"),
+            ("fn ($value) => strlen($value)", "fn ($value): int => strlen($value)"),
             // leaves a variable
             ("fn ($value) => $value", "fn ($value) => $value"),
             // ternary of one type
@@ -658,7 +1241,7 @@ mod tests {
             // leaves a ternary of only null
             (
                 "fn ($value) => $value ? null : null",
-                "fn ($value) => $value ? null : null",
+                "fn ($value): null => $value ? null : null",
             ),
             // leaves object beside a class
             (
@@ -674,7 +1257,7 @@ mod tests {
             // leaves an implicitly nullable parameter
             ("fn (int $value = null) => $value", "fn (int $value = null) => $value"),
             // leaves a class typed parameter
-            ("fn (Item $value) => $value", "fn (Item $value) => $value"),
+            ("fn (Item $value) => $value", "fn (Item $value): \\Item => $value"),
             // leaves coalesce of an untyped parameter
             ("fn ($value) => $value ?? 1", "fn ($value) => $value ?? 1"),
             // leaves new static outside a class
@@ -682,7 +1265,10 @@ mod tests {
             // leaves new self outside a class
             ("fn () => new self()", "fn () => new self()"),
             // leaves new of a qualified class
-            ("fn () => new Model\\Item()", "fn () => new Model\\Item()"),
+            (
+                "fn () => new Model\\Item()",
+                "fn (): \\Model\\Item => new Model\\Item()",
+            ),
             // leaves an already typed arrow function
             ("fn (): ?array => []", "fn (): ?array => []"),
             // leaves a by-reference arrow function
