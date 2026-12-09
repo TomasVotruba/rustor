@@ -6,7 +6,7 @@ use php_parser::ast::{ExprPropertyFetch, Node, StmtPropertyList};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
-use super::doc_type::{split_type, unwrap_parentheses};
+use super::doc_type::{split_type, unwrap_parentheses, var_tag_type};
 use super::mapping::is_to_many;
 use super::property::{DeclaredProperty, find_property, writes_only_collections};
 use super::type_node::is_null_type;
@@ -15,7 +15,8 @@ use crate::classresolver::Registry;
 use crate::rule::internal::docclass::{self, Imports};
 use crate::rule::internal::funccall::is_constant;
 use crate::rule::internal::localcallee::is_this;
-use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodeutil::{identifier_name, name_text};
+use crate::rule::internal::nodewalk::{inspect, leading_token};
 use crate::rule::internal::objecttype::{Resolver, Scope};
 use crate::rule::internal::propertyinit::{assigned_on_every_path, has_hooks, is_mapped};
 use crate::rule::internal::variablescope::has_hidden_access;
@@ -64,6 +65,48 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
     /// Whether the class is Collection or proven to implement it.
     pub fn is_collection_class(&self, name: &str) -> bool {
         is_subtype(&self.resolver, name, COLLECTION_CLASS)
+    }
+
+    /// Whether the file under root names a Collection class: a class name or a property `@var` tag resolving to
+    /// one. Every proof starts from such a name, so without one no expression is proven a Collection.
+    pub fn names_collection_class(&self, root: &Node<'_>) -> bool {
+        // the one class a native method call resolves to without a name in the file
+        let mut found = self.is_collection_class("ReflectionMethod");
+        let mut checked = HashSet::new();
+        inspect(root, &mut |node| {
+            if found {
+                return false;
+            }
+            match node {
+                Node::Name(_)
+                | Node::NameFullyQualified(_)
+                | Node::NameRelative(_)
+                | Node::StmtClass(_)
+                | Node::StmtInterface(_)
+                | Node::StmtTrait(_)
+                | Node::StmtEnum(_) => {
+                    let name = match resolved_name(node) {
+                        Some(name) => name.to_string(),
+                        None if matches!(
+                            node,
+                            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+                        ) =>
+                        {
+                            name_text(node)
+                        }
+                        None => return true,
+                    };
+                    let name = name.strip_prefix('\\').unwrap_or(&name);
+                    if checked.insert(name.to_string()) {
+                        found = self.is_collection_class(name);
+                    }
+                }
+                Node::StmtPropertyList(_) => found = self.doc_collection(&var_tag_type(leading_token(node))).1,
+                _ => {}
+            }
+            !found
+        });
+        found
     }
 
     fn all_collections(&self, names: &[String]) -> bool {
