@@ -117,7 +117,7 @@ impl Rule for MakeInheritedMethodAccessSameAsParent {
         }
         drop(classes);
         if changes.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

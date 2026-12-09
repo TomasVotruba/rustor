@@ -40,27 +40,29 @@ impl Rule for NewStaticToNewSelf {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && (has_final_modifier(class) || self.treats_as_final(class))
             {
                 for statement in class.stmts.iter_mut().flatten() {
-                    rewrite_news(arena, statement);
+                    changed |= rewrite_news(arena, statement);
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Swaps the class of every `new static` in a class body. A nested anonymous
-/// class is its own scope, so only its arguments are visited.
-fn rewrite_news<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+/// class is its own scope, so only its arguments are visited. Returns whether any was swapped.
+fn rewrite_news<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
+    let mut changed = false;
     inspect_mut(node, &mut |child| match child {
         Node::StmtClass(class) => {
             for argument in class.args.iter_mut().flatten() {
-                rewrite_news(arena, argument);
+                changed |= rewrite_news(arena, argument);
             }
             false
         }
@@ -70,11 +72,13 @@ fn rewrite_news<'a>(arena: &'a Arena, node: &mut Node<'a>) {
             {
                 let trivia = leading_token(class).and_then(|token| token.free_floating);
                 new.class = Some(keyword(arena, "self", trivia));
+                changed = true;
             }
             true
         }
         _ => true,
     });
+    changed
 }
 
 fn is_static(class: &Node<'_>) -> bool {

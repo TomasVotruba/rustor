@@ -34,6 +34,7 @@ impl Rule for RemoveArgumentFromDefaultParentCall {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -55,51 +56,51 @@ impl Rule for RemoveArgumentFromDefaultParentCall {
                     continue;
                 };
                 for body_statement in body.stmts.iter_mut().flatten() {
-                    self.trim_parent_call(arena, body_statement, class_fqn);
+                    changed |= self.trim_parent_call(arena, body_statement, class_fqn);
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 
 impl RemoveArgumentFromDefaultParentCall {
-    fn trim_parent_call<'a>(&self, arena: &'a Arena, statement: &mut Node<'a>, class_fqn: &str) {
+    fn trim_parent_call<'a>(&self, arena: &'a Arena, statement: &mut Node<'a>, class_fqn: &str) -> bool {
         let Node::StmtExpression(expression) = statement else {
-            return;
+            return false;
         };
         let Some(Node::ExprStaticCall(call)) = &mut expression.expr else {
-            return;
+            return false;
         };
         let arguments = call.args.as_deref().unwrap_or_default();
         if !is_parent(call.class.as_ref()) || arguments.is_empty() {
-            return;
+            return false;
         }
         let Some(method_name) = identifier_name(call.call.as_ref()) else {
-            return;
+            return false;
         };
         for argument in arguments {
             let Node::Argument(argument) = argument else {
-                return;
+                return false;
             };
             if argument.name.is_some()
                 || argument.variadic_tkn.is_some()
                 || argument.ampersand_tkn.is_some()
                 || argument.expr.is_none()
             {
-                return;
+                return false;
             }
         }
         let Some(parent_method) = self.collector.parent_method(class_fqn, method_name) else {
-            return;
+            return false;
         };
         if parent_method.visibility == "private"
             || parent_method.is_abstract
             || parent_method.reads_arguments
             || parent_method.params.iter().any(|parameter| parameter.variadic)
         {
-            return;
+            return false;
         }
         let mut drop = Vec::new();
         for (index, argument) in arguments.iter().enumerate().rev() {
@@ -130,7 +131,7 @@ impl RemoveArgumentFromDefaultParentCall {
             drop.push(index);
         }
         if drop.is_empty() {
-            return;
+            return false;
         }
         remove_items(
             arena,
@@ -139,6 +140,7 @@ impl RemoveArgumentFromDefaultParentCall {
             &mut call.close_parenthesis_tkn,
             &drop,
         );
+        true
     }
 }
 

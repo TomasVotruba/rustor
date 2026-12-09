@@ -37,7 +37,7 @@ impl Rule for RemoveDeadZeroAndOneOperation {
             plan_children(&resolver, root, &mut plans);
         }
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         replace(root, &mut |child| {

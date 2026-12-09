@@ -39,6 +39,7 @@ impl Rule for RemoveDeadIfBlock {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::Root(node) => &mut node.stmts,
@@ -51,19 +52,21 @@ impl Rule for RemoveDeadIfBlock {
                 _ => return true,
             };
             if let Some(statements) = statements {
-                trim(arena, statements);
+                changed |= trim(arena, statements);
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// Simplifies and drops the dead ifs of one block, reporting whether anything changed.
+fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
+    let mut changed = false;
     let mut removed = std::vec::Vec::with_capacity(statements.len());
     let mut kept_count = 0;
     for index in 0..statements.len() {
-        if !simplify(arena, &mut statements[index]) {
+        if !simplify(arena, &mut statements[index], &mut changed) {
             removed.push(false);
             kept_count += 1;
             continue;
@@ -75,7 +78,7 @@ fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
         }
     }
     if !removed.contains(&true) {
-        return;
+        return changed;
     }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     statements.extend(
@@ -84,25 +87,26 @@ fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
             .filter(|(_, removed)| !removed)
             .map(|(kept, _)| kept),
     );
+    true
 }
 
 /// Drops the dead branches of an `if` in place and tells whether the whole
-/// statement is left doing nothing.
-fn simplify<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
+/// statement is left doing nothing; sets changed when it rewrote the if.
+fn simplify<'a>(arena: &'a Arena, node: &mut Node<'a>, changed: &mut bool) -> bool {
     let Node::StmtIf(if_node) = node else {
         return false;
     };
     if !matches!(if_node.stmt, Some(Node::StmtStmtList(_))) || if_node.colon_tkn.is_some() {
         return false;
     }
-    drop_empty_else(if_node);
-    drop_empty_trailing_else_ifs(if_node);
-    drop_empty_disjoint_else_ifs(if_node);
+    *changed |= drop_empty_else(if_node);
+    *changed |= drop_empty_trailing_else_ifs(if_node);
+    *changed |= drop_empty_disjoint_else_ifs(if_node);
 
     let body_len = statement_count(if_node.stmt.as_ref());
     let else_if_len = if_node.else_if.as_ref().map_or(0, |else_ifs| else_ifs.len());
     if body_len == 0 && else_if_len == 1 && if_node.r#else.is_none() {
-        fold_into_else_if(arena, if_node);
+        *changed |= fold_into_else_if(arena, if_node);
         return false;
     }
     if body_len != 0 || else_if_len != 0 {
@@ -122,7 +126,9 @@ fn simplify<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
         return false;
     }
     let body_curly = open_curly_trivia(if_node.stmt.as_ref());
-    let Some(Node::StmtElse(else_node)) = if_node.r#else.take() else {
+    let taken_else = if_node.r#else.take();
+    *changed |= taken_else.is_some();
+    let Some(Node::StmtElse(else_node)) = taken_else else {
         return false;
     };
     let Some(mut else_body) = else_node.stmt.take() else {
@@ -158,30 +164,30 @@ fn set_open_curly_trivia<'a>(arena: &'a Arena, body: &mut Node<'a>, trivia: toke
     }
 }
 
-/// Turns `if (a) {} elseif (b) {...}` into `if (!a && b) {...}`.
-fn fold_into_else_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>) {
+/// Turns `if (a) {} elseif (b) {...}` into `if (!a && b) {...}`, reporting whether it touched the if.
+fn fold_into_else_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>) -> bool {
     let Some(Node::StmtElseIf(else_if)) = if_node.else_if.as_ref().and_then(|else_ifs| else_ifs.first()) else {
-        return;
+        return false;
     };
     if else_if.colon_tkn.is_some() || !sideeffect::pure(if_node.cond.as_ref()) {
-        return;
+        return false;
     }
     if !matches!(else_if.stmt, Some(Node::StmtStmtList(_)))
         || has_comment(if_node.if_tkn)
         || if_node.stmt.as_ref().is_some_and(|body| !comment_text(body).is_empty())
         || has_comment(else_if.else_if_tkn)
     {
-        return;
+        return false;
     }
     let body_curly = open_curly_trivia(if_node.stmt.as_ref());
     let Some(Node::StmtElseIf(else_if)) = if_node.else_if.take().and_then(|else_ifs| else_ifs.into_iter().next())
     else {
-        return;
+        return true;
     };
     let (Some(else_if_cond), Some(mut else_if_body), Some(cond)) =
         (else_if.cond.take(), else_if.stmt.take(), if_node.cond.take())
     else {
-        return;
+        return true;
     };
     let mut right = wrap_for_and(arena, else_if_cond);
     set_leading_trivia(arena, &mut right, tokens::whitespace(arena, " "));
@@ -200,6 +206,7 @@ fn fold_into_else_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>) {
         .node(arena),
     );
     if_node.stmt = Some(else_if_body);
+    true
 }
 
 /// Parenthesizes an operand of `&&` unless it is known to bind tighter.
@@ -234,55 +241,63 @@ fn brackets<'a>(arena: &'a Arena, expr: Node<'a>) -> Node<'a> {
     .node(arena)
 }
 
-fn drop_empty_else(if_node: &mut StmtIf<'_>) {
+fn drop_empty_else(if_node: &mut StmtIf<'_>) -> bool {
     if let Some(else_node @ Node::StmtElse(_)) = &if_node.r#else
         && let Node::StmtElse(else_inner) = else_node
         && is_empty_block(else_inner.stmt.as_ref())
         && comment_text(else_node).is_empty()
     {
         if_node.r#else = None;
+        return true;
     }
+    false
 }
 
-/// Removes empty elseif branches from the end of an if that has no else.
-fn drop_empty_trailing_else_ifs(if_node: &mut StmtIf<'_>) {
+/// Removes empty elseif branches from the end of an if that has no else, reporting whether it removed any.
+fn drop_empty_trailing_else_ifs(if_node: &mut StmtIf<'_>) -> bool {
     if if_node.r#else.is_some() {
-        return;
+        return false;
     }
     let Some(else_ifs) = &mut if_node.else_if else {
-        return;
+        return false;
     };
+    let mut changed = false;
     while let Some(last) = else_ifs.last() {
         let Node::StmtElseIf(else_if) = last else {
-            return;
+            return changed;
         };
         if !is_empty_block(else_if.stmt.as_ref())
             || !sideeffect::pure(else_if.cond.as_ref())
             || !comment_text(last).is_empty()
         {
-            return;
+            return changed;
         }
         else_ifs.pop();
+        changed = true;
     }
+    changed
 }
 
 /// Removes an empty elseif branch whose condition can never hold together
-/// with any later branch's. An if with an else is left alone.
-fn drop_empty_disjoint_else_ifs(if_node: &mut StmtIf<'_>) {
+/// with any later branch's, reporting whether it removed any. An if with an else is left alone.
+fn drop_empty_disjoint_else_ifs(if_node: &mut StmtIf<'_>) -> bool {
     if if_node.r#else.is_some() {
-        return;
+        return false;
     }
     let Some(else_ifs) = &mut if_node.else_if else {
-        return;
+        return false;
     };
+    let mut changed = false;
     let mut index = 0;
     while index + 1 < else_ifs.len() {
         if is_disjoint_empty(&else_ifs[index], &else_ifs[index + 1..]) {
             else_ifs.remove(index);
+            changed = true;
         } else {
             index += 1;
         }
     }
+    changed
 }
 
 fn is_disjoint_empty(branch: &Node<'_>, later_branches: &[Node<'_>]) -> bool {

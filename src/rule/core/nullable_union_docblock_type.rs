@@ -16,8 +16,13 @@ impl Rule for NullableUnionDocblockType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        commentwalk::edit(context.arena, root, &mut fix_nullable_unions);
-        true
+        let mut changed = false;
+        commentwalk::edit(context.arena, root, &mut |comment| {
+            let edit = fix_nullable_unions(comment);
+            changed |= !matches!(edit, Edit::Keep);
+            edit
+        });
+        changed
     }
 }
 

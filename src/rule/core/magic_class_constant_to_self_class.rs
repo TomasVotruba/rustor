@@ -32,19 +32,21 @@ impl Rule for MagicClassConstantToSelfClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         classscope::walk_mut(root, &|_| (), &mut |node, scope| {
             let Node::ScalarMagicConstant(constant) = node else {
                 return true;
             };
             if scope.kind != Kind::None && !scope.in_closure && text(constant.value).eq_ignore_ascii_case("__CLASS__") {
                 *node = classscope::class_const_fetch(arena, "self", node);
+                changed = true;
             }
             false
         });
-        true
+        changed
     }
 }
 

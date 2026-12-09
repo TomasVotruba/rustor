@@ -33,6 +33,7 @@ impl Rule for NativeBoolArgToBool {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprFunctionCall(call) = node else {
                 return true;
@@ -52,10 +53,11 @@ impl Rule for NativeBoolArgToBool {
             }
             if let Some(replacement) = argument.expr.as_ref().and_then(|expr| bool_from_int(arena, expr)) {
                 argument.expr = Some(replacement);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

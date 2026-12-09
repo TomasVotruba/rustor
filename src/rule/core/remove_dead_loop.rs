@@ -65,6 +65,7 @@ impl Rule for RemoveDeadLoop {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let marks = mark(root);
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::Root(node) => &mut node.stmts,
@@ -77,11 +78,11 @@ impl Rule for RemoveDeadLoop {
                 _ => return true,
             };
             if let Some(statements) = statements {
-                trim(arena, statements, &marks);
+                changed |= trim(arena, statements, &marks);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -404,13 +405,13 @@ fn local_write<'a>(expression: &Node<'a>) -> Option<&'a str> {
     plain_local_name(target?)
 }
 
-fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, marks: &Marks) {
+fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, marks: &Marks) -> bool {
     let removed: std::vec::Vec<bool> = statements
         .iter()
         .map(|statement| is_dead_loop(statement, marks))
         .collect();
     if !removed.contains(&true) {
-        return;
+        return false;
     }
     let mut kept_count = 0;
     for (index, &is_removed) in removed.iter().enumerate() {
@@ -430,6 +431,7 @@ fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, marks: &Marks)
             .filter(|(_, removed)| !removed)
             .map(|(kept, _)| kept),
     );
+    true
 }
 
 /// Hands the whitespace ahead of a removed statement to the statement after

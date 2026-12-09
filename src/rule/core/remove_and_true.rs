@@ -29,6 +29,7 @@ impl Rule for RemoveAndTrue {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let conditions = collect_conditions(root);
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let is_condition = conditions.contains(&address(node));
             let Node::ExprBinaryBooleanAnd(and) = node else {
@@ -55,11 +56,14 @@ impl Rule for RemoveAndTrue {
                 {
                     set_leading_trivia(arena, &mut kept, trivia);
                 }
+                changed = true;
                 return Some(kept);
             }
-            and.left.take()
+            let kept = and.left.take();
+            changed |= kept.is_some();
+            kept
         });
-        true
+        changed
     }
 }
 

@@ -36,8 +36,9 @@ impl Rule for RemoveDeadStatement {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let analysis = Analysis::new(root);
         let arena = context.arena;
-        rewrite_statements(root, &mut |statements| analysis.clean(arena, statements));
-        true
+        let mut changed = false;
+        rewrite_statements(root, &mut |statements| changed |= analysis.clean(arena, statements));
+        changed
     }
 }
 
@@ -65,7 +66,8 @@ impl Analysis {
 
     /// Unwraps the statements that only need their calls kept and drops those
     /// that need nothing kept.
-    fn clean<'a>(&self, arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+    fn clean<'a>(&self, arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
+        let mut changed = false;
         let all = std::mem::replace(statements, Vec::new_in(arena));
         for mut statement in all {
             let Node::StmtExpression(expression) = &mut statement else {
@@ -82,6 +84,7 @@ impl Analysis {
                 .map(|expr| self.living_code(expr))
                 .unwrap_or_default();
             let own = expression.expr.as_ref().and_then(leading_token);
+            changed |= !living.is_empty();
             if living.len() == 1 {
                 if let Some(expr) = &mut expression.expr {
                     let mut taken = take_nodes(arena, expr, &living);
@@ -113,6 +116,7 @@ impl Analysis {
                 && let Node::StmtExpression(expression) = &statement
                 && self.is_removable(&statement, expression.expr.as_ref())
             {
+                changed = true;
                 let rest: &'a [u8] = arena.alloc_slice_copy(&value[1..]);
                 let token = arena.alloc(Token {
                     id: semicolon.id,
@@ -130,10 +134,13 @@ impl Analysis {
         }
 
         remove_statements(arena, statements, &mut |statement| {
-            matches!(statement, Node::StmtExpression(expression)
+            let removed = matches!(statement, Node::StmtExpression(expression)
                 if expression.semi_colon_tkn.is_some_and(|semicolon| semicolon.bytes() == b";")
-                    && self.is_removable(statement, expression.expr.as_ref()))
+                    && self.is_removable(statement, expression.expr.as_ref()));
+            changed |= removed;
+            removed
         });
+        changed
     }
 
     /// Whether a statement does nothing and carries no comment.

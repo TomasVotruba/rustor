@@ -19,30 +19,32 @@ impl Rule for RemoveDuplicatedCaseInSwitch {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtSwitch(switch) = node {
-                if can_reorder(switch.cases.as_deref().unwrap_or_default()) {
-                    merge_across_switch(context.arena, switch);
+                changed |= if can_reorder(switch.cases.as_deref().unwrap_or_default()) {
+                    merge_across_switch(context.arena, switch)
                 } else {
-                    merge_neighbours(switch);
-                }
+                    merge_neighbours(switch)
+                };
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Empties the body of each case whose next non-empty case repeats it, so its
-/// label falls through to the same statements.
-fn merge_neighbours(switch: &mut StmtSwitch<'_>) {
+/// label falls through to the same statements. Whether any body was emptied.
+fn merge_neighbours(switch: &mut StmtSwitch<'_>) -> bool {
     let Some(cases) = switch.cases.as_deref_mut() else {
-        return;
+        return false;
     };
+    let mut changed = false;
     let mut previous: Option<usize> = None;
     for index in 0..cases.len() {
         let Some(body) = case_body(&cases[index]) else {
-            return;
+            return changed;
         };
         if body.is_empty() {
             continue;
@@ -51,18 +53,21 @@ fn merge_neighbours(switch: &mut StmtSwitch<'_>) {
             && case_body(&cases[previous_index]).is_some_and(|previous_body| same_body(previous_body, body))
         {
             clear_body(&mut cases[previous_index]);
+            changed = true;
         }
         previous = Some(index);
     }
+    changed
 }
 
 /// Moves every later group of labels whose body repeats an earlier group's up
 /// behind that group, keeping one copy of the body. A group is a run of empty
-/// fall-through labels closed by a label with a body.
-fn merge_across_switch<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) {
+/// fall-through labels closed by a label with a body. Whether any group was merged.
+fn merge_across_switch<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) -> bool {
     let Some(cases) = switch.cases.as_mut() else {
-        return;
+        return false;
     };
+    let mut changed = false;
     let groups = case_groups(cases);
     let mut merged = vec![false; groups.len()];
     let mut order = Vec::with_capacity(cases.len());
@@ -86,6 +91,7 @@ fn merge_across_switch<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) {
                 continue;
             }
             clear_body(&mut cases[body_owner]);
+            changed = true;
             body_owner = later_owner;
             order.extend(later_group.clone());
             merged[later_index] = true;
@@ -99,6 +105,7 @@ fn merge_across_switch<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) {
             cases.push(case);
         }
     }
+    changed
 }
 
 /// Writes `case 'x';` labels of a merged group as `case 'x':`, the way Rector

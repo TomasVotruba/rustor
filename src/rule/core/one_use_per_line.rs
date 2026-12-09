@@ -32,17 +32,18 @@ impl Rule for OneUsePerLine {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let Node::Root(root_node) = root else {
-            return true;
+            return false;
         };
+        let mut changed = false;
         if let Some(statements) = root_node.stmts.as_mut() {
-            expand_statements(arena, statements);
+            changed |= expand_statements(arena, statements);
             for statement in statements.iter_mut() {
                 // a semicolon namespace holds no statements of its own
                 if let Node::StmtNamespace(namespace) = statement
                     && namespace.open_curly_bracket_tkn.is_some()
                     && let Some(inner) = namespace.stmts.as_mut()
                 {
-                    expand_statements(arena, inner);
+                    changed |= expand_statements(arena, inner);
                 }
             }
         }
@@ -50,17 +51,18 @@ impl Rule for OneUsePerLine {
             if let Node::StmtClass(class) = node
                 && let Some(statements) = class.stmts.as_mut()
             {
-                expand_trait_uses(arena, statements);
+                changed |= expand_trait_uses(arena, statements);
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Replaces every multi-trait `use` statement of a class by one statement
-/// per trait.
-fn expand_trait_uses<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// per trait. Returns whether any was split.
+fn expand_trait_uses<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
+    let mut changed = false;
     let all = std::mem::replace(statements, Vec::new_in(arena));
     for mut statement in all {
         match &mut statement {
@@ -70,10 +72,12 @@ fn expand_trait_uses<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
                     && !has_closing_comment(trait_use) =>
             {
                 statements.extend(split_trait_use(arena, trait_use));
+                changed = true;
             }
             _ => statements.push(statement),
         }
     }
+    changed
 }
 
 /// Whether every adaptation names a trait the statement lists.
@@ -182,14 +186,14 @@ fn written_name(node: &Node<'_>) -> String {
 }
 
 /// Replaces every multi-name `use` statement by one single-name statement
-/// per import.
-fn expand_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// per import. Returns whether any was split.
+fn expand_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let splittable = |statement: &Node<'_>| {
         matches!(statement, Node::StmtUseList(list)
             if list.uses.as_ref().is_some_and(|uses| uses.len() > 1) && list.r#type.is_none())
     };
     if !statements.iter().any(splittable) {
-        return;
+        return false;
     }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     let mut remaining = all.into_iter().enumerate().peekable();
@@ -225,6 +229,7 @@ fn expand_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
         }
         after_semicolon_namespace = is_semicolon_namespace;
     }
+    true
 }
 
 /// One statement per name. The first keeps the original `use` keyword and

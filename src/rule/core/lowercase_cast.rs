@@ -17,6 +17,7 @@ impl Rule for LowercaseCast {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let cast_tkn = match node {
                 Node::ExprCastArray(cast) => &mut cast.cast_tkn,
@@ -33,11 +34,12 @@ impl Rule for LowercaseCast {
                 if value.iter().any(u8::is_ascii_uppercase) {
                     let lowered = String::from_utf8_lossy(value).to_ascii_lowercase();
                     *cast_tkn = Some(tokens::with_value(arena, token, &lowered));
+                    changed = true;
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 

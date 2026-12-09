@@ -46,7 +46,7 @@ impl Rule for RemoveRedundantTypeCheck {
             });
         }
         if reduced.is_empty() {
-            return true;
+            return false;
         }
         replace(root, &mut |node| {
             if !reduced.contains(&address(node)) {

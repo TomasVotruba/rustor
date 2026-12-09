@@ -17,6 +17,7 @@ impl Rule for RemoveDeadContinue {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let body = match node {
                 Node::StmtWhile(node) => &mut node.stmt,
@@ -25,25 +26,28 @@ impl Rule for RemoveDeadContinue {
                 Node::StmtForeach(node) => &mut node.stmt,
                 _ => return true,
             };
-            trim_body(body.as_mut());
+            changed |= trim_body(body.as_mut());
             true
         });
-        true
+        changed
     }
 }
 
 /// Pops every trailing dead continue off a braced loop body. An unbraced
-/// single-statement body is left alone.
-fn trim_body(body: Option<&mut Node<'_>>) {
+/// single-statement body is left alone. Returns whether any was popped.
+fn trim_body(body: Option<&mut Node<'_>>) -> bool {
     let Some(Node::StmtStmtList(list)) = body else {
-        return;
+        return false;
     };
     let Some(statements) = &mut list.stmts else {
-        return;
+        return false;
     };
+    let mut changed = false;
     while statements.last().is_some_and(is_dead_continue) {
         statements.pop();
+        changed = true;
     }
+    changed
 }
 
 /// Whether a statement is a `continue` targeting the innermost loop, carrying

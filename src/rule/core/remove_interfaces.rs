@@ -35,14 +35,14 @@ impl RemoveInterfaces {
     }
 
     /// Drops the configured names from a list, and its keyword with the last
-    /// of them.
+    /// of them. Returns whether any was dropped.
     fn remove_from<'a>(
         &self,
         arena: &'a Arena,
         names: &mut Option<Vec<'a, Node<'a>>>,
         separators: &mut Option<Vec<'a, &'a Token<'a>>>,
         keyword: &mut Option<&'a Token<'a>>,
-    ) {
+    ) -> bool {
         let removed: std::vec::Vec<usize> = names
             .iter()
             .flatten()
@@ -53,7 +53,7 @@ impl RemoveInterfaces {
             .map(|(index, _)| index)
             .collect();
         if removed.is_empty() {
-            return;
+            return false;
         }
         remove_items(arena, names, separators, &mut None, &removed);
         if names.as_ref().is_none_or(|names| names.is_empty()) {
@@ -61,6 +61,7 @@ impl RemoveInterfaces {
             *separators = None;
             *keyword = None;
         }
+        true
     }
 }
 
@@ -71,28 +72,33 @@ impl Rule for RemoveInterfaces {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.removed_interfaces.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
-                Node::StmtClass(class) => self.remove_from(
-                    arena,
-                    &mut class.implements,
-                    &mut class.implements_separator_tkns,
-                    &mut class.implements_tkn,
-                ),
-                Node::StmtInterface(interface) => self.remove_from(
-                    arena,
-                    &mut interface.extends,
-                    &mut interface.extends_separator_tkns,
-                    &mut interface.extends_tkn,
-                ),
+                Node::StmtClass(class) => {
+                    changed |= self.remove_from(
+                        arena,
+                        &mut class.implements,
+                        &mut class.implements_separator_tkns,
+                        &mut class.implements_tkn,
+                    )
+                }
+                Node::StmtInterface(interface) => {
+                    changed |= self.remove_from(
+                        arena,
+                        &mut interface.extends,
+                        &mut interface.extends_separator_tkns,
+                        &mut interface.extends_tkn,
+                    )
+                }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 

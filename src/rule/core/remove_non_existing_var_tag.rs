@@ -57,26 +57,28 @@ impl Rule for RemoveNonExistingVarTag {
             true
         });
         if edits.docblocks.is_empty() && edits.blocks.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let node_address = address(node);
             if let Some((doc_index, new_value)) = edits.docblocks.get(&node_address)
                 && let Some(carrier) = leading_token_mut(node)
             {
                 docblock::update(arena, carrier, *doc_index, new_value);
+                changed = true;
             }
             if edits.blocks.contains(&node_address)
                 && let Node::StmtStmtList(list) = node
                 && let Some(closing) = &mut list.close_curly_bracket_tkn
             {
-                prune_dangling_tags(arena, closing);
+                changed |= prune_dangling_tags(arena, closing);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -118,23 +120,23 @@ fn prune_scope(scope: &Node<'_>, edits: &mut Edits) {
 
 /// Drops the `@var` tags of a docblock sitting right before a block's closing
 /// brace: no statement follows for them to describe. An emptied docblock goes
-/// with the indentation before it, keeping the lines around it.
-fn prune_dangling_tags<'a>(arena: &'a Arena, closing: &mut &'a Token<'a>) {
+/// with the indentation before it, keeping the lines around it. Returns whether it changed the brace.
+fn prune_dangling_tags<'a>(arena: &'a Arena, closing: &mut &'a Token<'a>) -> bool {
     if comment_count(closing) != 1 {
-        return;
+        return false;
     }
     let Some((doc_index, comment)) = doc_comment(Some(closing)) else {
-        return;
+        return false;
     };
     let (new_value, changed) = remove_tag_lines(comment, |tag| {
         tag.name == "@var" && !tag.r#type.is_empty() && tag.description.is_empty()
     });
     if !changed {
-        return;
+        return false;
     }
     if !docblock::is_empty(&new_value) {
         docblock::update(arena, closing, doc_index, &new_value);
-        return;
+        return true;
     }
 
     let mut free_floating = closing.free_floating.unwrap_or_default().to_vec();
@@ -154,6 +156,7 @@ fn prune_dangling_tags<'a>(arena: &'a Arena, closing: &mut &'a Token<'a>) {
         Some(arena.alloc_slice_copy(&free_floating))
     };
     *closing = tokens::with_trivia(arena, closing, trivia);
+    true
 }
 
 /// Whether a subtree may read a local variable without naming it: a

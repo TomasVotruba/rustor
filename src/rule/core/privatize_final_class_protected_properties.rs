@@ -68,13 +68,14 @@ impl Rule for PrivatizeFinalClassProtectedProperties {
             member_collector,
         };
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                privatizer.privatize_class(arena, class);
+                changed |= privatizer.privatize_class(arena, class);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -92,16 +93,18 @@ struct Privatizer<'r> {
 }
 
 impl Privatizer<'_> {
-    fn privatize_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) {
+    /// Whether it narrowed a property.
+    fn privatize_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         if class.name.is_none() || !has_modifier(class.modifiers.as_deref(), "final") {
-            return;
+            return false;
         }
         let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
-            return;
+            return false;
         };
         if !self.class_registry.is_unique(class_fqn) {
-            return;
+            return false;
         }
+        let mut changed = false;
         let parent = match &class.extends {
             None => Parent::None,
             Some(extends) => resolved_name(extends).map_or(Parent::Unresolved, Parent::Resolved),
@@ -110,7 +113,7 @@ impl Privatizer<'_> {
             if let Node::StmtClassMethod(method) = stmt
                 && is_constructor(method)
             {
-                self.privatize_promoted_parameters(arena, method, class_fqn, &parent);
+                changed |= self.privatize_promoted_parameters(arena, method, class_fqn, &parent);
                 continue;
             }
             let Node::StmtPropertyList(property_list) = stmt else {
@@ -132,7 +135,9 @@ impl Privatizer<'_> {
                 continue;
             }
             narrow(arena, property_list.modifiers.as_mut());
+            changed = true;
         }
+        changed
     }
 
     /// Narrows each protected constructor-promoted property under the same
@@ -143,7 +148,8 @@ impl Privatizer<'_> {
         constructor: &mut StmtClassMethod<'a>,
         class_fqn: &str,
         parent: &Parent<'_>,
-    ) {
+    ) -> bool {
+        let mut changed = false;
         for param in constructor.params.iter_mut().flatten() {
             let Node::Parameter(parameter) = param else {
                 continue;
@@ -158,7 +164,9 @@ impl Privatizer<'_> {
                 continue;
             }
             narrow(arena, parameter.modifiers.as_mut());
+            changed = true;
         }
+        changed
     }
 
     /// Whether every named property is safe to privatize: a property list's

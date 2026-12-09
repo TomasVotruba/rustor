@@ -27,6 +27,7 @@ impl Rule for RemoveParamDescriptionDuplicateName {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let carrier = match node {
                 Node::StmtClassMethod(method) => method_leading_token_mut(method),
@@ -34,30 +35,31 @@ impl Rule for RemoveParamDescriptionDuplicateName {
                 _ => return true,
             };
             if let Some(carrier) = carrier {
-                remove_duplicate_descriptions(arena, carrier);
+                changed |= remove_duplicate_descriptions(arena, carrier);
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn remove_duplicate_descriptions<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>) {
+fn remove_duplicate_descriptions<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>) -> bool {
     let Some(free_floating) = carrier.free_floating else {
-        return;
+        return false;
     };
     let Some(doc_index) = comment_index(free_floating) else {
-        return;
+        return false;
     };
     let comment = String::from_utf8_lossy(free_floating[doc_index].bytes());
     let Some(new_value) = strip_duplicate_descriptions(&comment) else {
-        return;
+        return false;
     };
     let mut trivia = free_floating.to_vec();
     let value: &'a str = arena.alloc_str(&new_value);
     trivia[doc_index].value = Some(value.as_bytes());
     let trivia: &'a [Token<'a>] = arena.alloc_slice_copy(&trivia);
     *carrier = with_trivia(arena, carrier, Some(trivia));
+    true
 }
 
 /// Removes the description from every `@param` line restating the variable

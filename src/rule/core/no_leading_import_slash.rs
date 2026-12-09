@@ -17,6 +17,7 @@ impl Rule for NoLeadingImportSlash {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let separator = match node {
                 Node::StmtUse(node) => &mut node.ns_separator_tkn,
@@ -26,10 +27,11 @@ impl Rule for NoLeadingImportSlash {
             // the trivia stays, so only the `\` vanishes
             if let Some(token) = separator {
                 *token = tokens::with_value(arena, token, "");
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

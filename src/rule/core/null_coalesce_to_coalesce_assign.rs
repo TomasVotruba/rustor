@@ -32,10 +32,15 @@ impl Rule for NullCoalesceToCoalesceAssign {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
-        replace(root, &mut |node| as_coalesce_assign(context.arena, node));
-        true
+        let mut changed = false;
+        replace(root, &mut |node| {
+            let replacement = as_coalesce_assign(context.arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

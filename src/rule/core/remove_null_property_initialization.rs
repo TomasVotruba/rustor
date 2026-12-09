@@ -23,6 +23,7 @@ impl Rule for RemoveNullPropertyInitialization {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtPropertyList(list) = node else {
                 return true;
@@ -47,10 +48,11 @@ impl Rule for RemoveNullPropertyInitialization {
                 }
                 property.equal_tkn = None;
                 property.expr = None;
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

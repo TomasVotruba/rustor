@@ -36,12 +36,13 @@ impl Rule for NullDebugInfoReturn {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return true;
+            return false;
         }
         if calls_debug_info(root) {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -78,10 +79,11 @@ impl Rule for NullDebugInfoReturn {
                     }
                     .node(arena),
                 );
+                changed = true;
             });
             true
         });
-        true
+        changed
     }
 }
 

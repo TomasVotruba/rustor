@@ -48,33 +48,35 @@ impl Rule for RemoveDefaultValueFromAssignedProperty {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !matches!(node, Node::StmtClass(_)) || is_mapped(node) {
                 return true;
             }
             if let Node::StmtClass(class) = node {
-                self.refactor(class);
+                changed |= self.refactor(class);
             }
             true
         });
-        true
+        changed
     }
 }
 
 impl RemoveDefaultValueFromAssignedProperty {
-    fn refactor(&self, class: &mut StmtClass<'_>) {
+    fn refactor(&self, class: &mut StmtClass<'_>) -> bool {
         if has_hooks(class) {
-            return;
+            return false;
         }
         let is_final = has_modifier(class.modifiers.as_deref(), "final")
             || (self.treat_classes_as_final && !has_modifier(class.modifiers.as_deref(), "abstract"));
         if !is_final && !is_unextended_concrete(class, self.class_registry.as_deref()) {
-            return;
+            return false;
         }
         let assigned = assigned_first(class);
         if assigned.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
 
         for statement in class.stmts.iter_mut().flatten() {
             let Node::StmtPropertyList(property_list) = statement else {
@@ -101,8 +103,10 @@ impl RemoveDefaultValueFromAssignedProperty {
                 }
                 property.equal_tkn = None;
                 property.expr = None;
+                changed = true;
             }
         }
+        changed
     }
 }
 
@@ -131,8 +135,11 @@ mod tests {
         registry.collect(&root);
         let mut rule = RemoveDefaultValueFromAssignedProperty::with_registry(Arc::new(registry));
         set_up(&mut rule);
-        rule.apply(&mut root, &context);
-        print(&root)
+        let before = print(&root);
+        let changed = rule.apply(&mut root, &context);
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     fn check(source: &str, expected: &str) {

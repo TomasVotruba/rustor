@@ -30,8 +30,9 @@ impl Rule for RemoveCallTimePassByReference {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::Argument(argument) = node else {
                 return true;
@@ -42,9 +43,10 @@ impl Rule for RemoveCallTimePassByReference {
             // the expression adopts the trivia that stood before the `&`
             set_leading_trivia(context.arena, expression, ampersand.free_floating);
             argument.ampersand_tkn = None;
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 
@@ -67,10 +69,16 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        rule.apply(&mut root, &context);
-        let mut printer = Printer::new(Vec::new());
-        printer.print(&root).expect("print");
-        String::from_utf8(printer.into_inner()).expect("utf-8")
+        fn print(root: &Node<'_>) -> String {
+            let mut printer = Printer::new(Vec::new());
+            printer.print(root).expect("print");
+            String::from_utf8(printer.into_inner()).expect("utf-8")
+        }
+        let before = print(&root);
+        let changed = rule.apply(&mut root, &context);
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     fn assert_rule(source: &str, expected: &str) {

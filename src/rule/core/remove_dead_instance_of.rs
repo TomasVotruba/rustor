@@ -218,6 +218,7 @@ impl Rule for RemoveDeadInstanceOf {
         });
 
         let arena = context.arena;
+        let mut changed = false;
         if !dead.left_operands.is_empty() {
             inspect_mut(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
@@ -231,12 +232,13 @@ impl Rule for RemoveDeadInstanceOf {
                         leading_token(&left).and_then(|token| token.free_floating),
                     );
                     if_node.cond = Some(right);
+                    changed = true;
                 }
                 true
             });
         }
         if dead.branches.is_empty() {
-            return true;
+            return changed;
         }
         ifunwrap::rewrite(arena, root, &mut |if_node| {
             dead.branches.get(&address(if_node)).copied().unwrap_or_default()
@@ -482,8 +484,10 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        RemoveDeadInstanceOf::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed = RemoveDeadInstanceOf::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(changed || before == actual, "changed the tree but returned false");
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

@@ -43,12 +43,12 @@ impl Rule for NullToStrictStringFuncCallArg {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
 
         let replaced = null_arguments(root);
         if replaced.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

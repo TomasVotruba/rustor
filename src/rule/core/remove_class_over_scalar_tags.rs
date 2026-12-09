@@ -62,6 +62,7 @@ impl Rule for RemoveClassOverScalarTags {
         });
 
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -79,10 +80,11 @@ impl Rule for RemoveClassOverScalarTags {
             };
             if let Some(new_value) = prune(comment, &scalar_params, returns_scalar, &aliases) {
                 docblock::update(arena, carrier, doc_index, &new_value);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

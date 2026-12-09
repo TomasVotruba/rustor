@@ -96,6 +96,7 @@ impl Rule for RemoveRedundantTags {
             rector: self.tags != Tags::All,
         };
         let arena = context.arena;
+        let mut changed = false;
 
         inspect_mut(root, &mut |node| {
             match node {
@@ -121,20 +122,20 @@ impl Rule for RemoveRedundantTags {
                         false => leading_token_mut(method),
                     };
                     if let Some(carrier) = carrier {
-                        pruner.prune(arena, carrier, &signature, in_final_class);
+                        changed |= pruner.prune(arena, carrier, &signature, in_final_class);
                     }
                 }
                 Node::StmtFunction(function) => {
                     let signature = Signature::read(function.params.as_deref(), function.return_type.as_ref());
                     if let Some(carrier) = function_leading_token_mut(function) {
-                        pruner.prune(arena, carrier, &signature, false);
+                        changed |= pruner.prune(arena, carrier, &signature, false);
                     }
                 }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -235,12 +236,18 @@ struct Pruner<'r> {
 }
 
 impl Pruner<'_> {
-    fn prune<'a>(&self, arena: &'a Arena, carrier: &mut &'a Token<'a>, signature: &Signature, in_final_class: bool) {
+    fn prune<'a>(
+        &self,
+        arena: &'a Arena,
+        carrier: &mut &'a Token<'a>,
+        signature: &Signature,
+        in_final_class: bool,
+    ) -> bool {
         let Some(free_floating) = carrier.free_floating else {
-            return;
+            return false;
         };
         let Some(doc_index) = comment_index(free_floating) else {
-            return;
+            return false;
         };
         let mut new_value = String::from_utf8_lossy(free_floating[doc_index].bytes()).into_owned();
         let mut changed = false;
@@ -288,7 +295,7 @@ impl Pruner<'_> {
         }
 
         if !changed {
-            return;
+            return false;
         }
 
         let new_value = match self.rector {
@@ -313,6 +320,7 @@ impl Pruner<'_> {
             Some(arena.alloc_slice_copy(&trivia))
         };
         *carrier = with_trivia(arena, carrier, trivia);
+        true
     }
 
     /// The registry for Rector's name resolution, None for reco's rule.

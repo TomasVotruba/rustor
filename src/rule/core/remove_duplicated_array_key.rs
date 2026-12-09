@@ -48,15 +48,16 @@ impl Rule for RemoveDuplicatedArrayKey {
         });
 
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !destructuring.contains(&address(node))
                 && let Node::ExprArray(array) = node
             {
-                refactor(arena, array);
+                changed |= refactor(arena, array);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -72,29 +73,30 @@ fn mark(arrays: &mut HashSet<usize>, node: Option<&Node<'_>>) {
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, array: &mut ExprArray<'a>) {
+/// Drops the overwritten items, telling whether there were any.
+fn refactor<'a>(arena: &'a Arena, array: &mut ExprArray<'a>) -> bool {
     let items = array.items.as_deref().unwrap_or_default();
     let mut keys = vec![String::new(); items.len()];
     for (index, item) in items.iter().enumerate() {
         let Node::ExprArrayItem(item) = item else {
-            return;
+            return false;
         };
         if item.key.is_none() && item.val.is_none() && index == items.len() - 1 {
             // the empty slot a trailing comma leaves
             continue;
         }
         let Some(key) = &item.key else {
-            return;
+            return false;
         };
         if item.ellipsis_tkn.is_some() {
-            return;
+            return false;
         }
         keys[index] = normalize_key(key).unwrap_or_default();
     }
 
     let removed = overwritten_items(array, &keys).or_else(|| adjacent_overwritten_items(array, &keys));
     let Some(removed) = removed.filter(|removed| !removed.is_empty()) else {
-        return;
+        return false;
     };
 
     let all = array.items.take().unwrap_or_else(|| Vec::new_in(arena));
@@ -124,6 +126,7 @@ fn refactor<'a>(arena: &'a Arena, array: &mut ExprArray<'a>) {
     }
     array.items = Some(kept_items);
     array.separator_tkns = Some(kept_separators);
+    true
 }
 
 fn item_at<'t, 'a>(array: &'t ExprArray<'a>, index: usize) -> Option<&'t ExprArrayItem<'a>> {

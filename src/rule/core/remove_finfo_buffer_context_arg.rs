@@ -39,7 +39,7 @@ impl Rule for RemoveFinfoBufferContextArg {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return true;
+            return false;
         }
 
         let mut method_calls = HashSet::new();
@@ -49,43 +49,44 @@ impl Rule for RemoveFinfoBufferContextArg {
             }
         });
 
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::ExprFunctionCall(call)
                     if single_name_part(call.function.as_ref())
                         .is_some_and(|part| text(part.value).eq_ignore_ascii_case("finfo_buffer")) =>
                 {
-                    without_context(&mut call.args, &mut call.separator_tkns, 3);
+                    changed |= without_context(&mut call.args, &mut call.separator_tkns, 3);
                 }
                 Node::ExprMethodCall(call) if method_calls.contains(&(std::ptr::from_ref(&**call) as usize)) => {
-                    without_context(&mut call.args, &mut call.separator_tkns, 2);
+                    changed |= without_context(&mut call.args, &mut call.separator_tkns, 2);
                 }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Removes the context argument: the one named `context`, or with no named
-/// argument, the one at the context position.
+/// argument, the one at the context position. Whether it was removed.
 fn without_context<'a>(
     args: &mut Option<Vec<'a, Node<'a>>>,
     separators: &mut Option<Vec<'a, &'a Token<'a>>>,
     context_position: usize,
-) {
+) -> bool {
     let Some(arguments) = args else {
-        return;
+        return false;
     };
     let mut context_index = None;
     let mut has_named = false;
     for (index, argument) in arguments.iter().enumerate() {
         let Node::Argument(argument) = argument else {
-            return;
+            return false;
         };
         if argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() || argument.expr.is_none() {
-            return;
+            return false;
         }
         if let Some(name) = identifier_name(argument.name.as_ref()) {
             has_named = true;
@@ -98,26 +99,27 @@ fn without_context<'a>(
         context_index = Some(context_position);
     }
     let Some(context_index) = context_index.filter(|&index| index >= 1) else {
-        return;
+        return false;
     };
     let Some(separator_list) = separators else {
-        return;
+        return false;
     };
     let Some(separator) = separator_list.get(context_index - 1) else {
-        return;
+        return false;
     };
     let context = &arguments[context_index];
     let Node::Argument(argument) = context else {
-        return;
+        return false;
     };
     if !sideeffect::pure(argument.expr.as_ref())
         || !comment_text(context).is_empty()
         || !token_comments(Some(separator)).is_empty()
     {
-        return;
+        return false;
     }
     arguments.remove(context_index);
     separator_list.remove(context_index - 1);
+    true
 }
 
 #[cfg(test)]

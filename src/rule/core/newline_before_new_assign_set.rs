@@ -29,9 +29,10 @@ impl Rule for NewlineBeforeNewAssignSet {
     /// there is output.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if contains_inline_html(root) {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::StmtClassMethod(method) => match method.stmt.as_mut() {
@@ -43,17 +44,19 @@ impl Rule for NewlineBeforeNewAssignSet {
                 _ => None,
             };
             if let Some(statements) = statements {
-                separate_sets(arena, statements);
+                changed |= separate_sets(arena, statements);
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Inserts a blank line before a statement on a new variable when the two
-/// statements before it both worked on the same, other variable.
-fn separate_sets<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) {
+/// statements before it both worked on the same, other variable. Whether a
+/// blank line may have been inserted.
+fn separate_sets<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) -> bool {
+    let mut changed = false;
     let names: Vec<String> = statements.iter().map(statement_variable_name).collect();
     let lines: Vec<i32> = statements.iter().map(start_line).collect();
     for index in 2..statements.len() {
@@ -66,8 +69,10 @@ fn separate_sets<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) {
             && lines[index] - lines[index - 1] == 1
         {
             blankline::insert_before(arena, &mut statements[index]);
+            changed = true;
         }
     }
+    changed
 }
 
 /// Names the variable an assign or method call statement works on:

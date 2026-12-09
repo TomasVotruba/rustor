@@ -55,10 +55,11 @@ impl Rule for ReadonlyAnonymousClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
                 return true;
@@ -74,10 +75,11 @@ impl Rule for ReadonlyAnonymousClass {
             }
             if readonlymembers::members_below_readonly_parent(class) {
                 readonlymembers::make_readonly(arena, class);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -41,7 +41,7 @@ impl Rule for RemoveFilterVarOnExactType {
             });
         }
         if unwrapped.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         replace(root, &mut |node| {

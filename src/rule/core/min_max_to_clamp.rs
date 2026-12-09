@@ -40,14 +40,15 @@ impl Rule for MinMaxToClamp {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 6)))
         {
-            return true;
+            return false;
         }
         let known = known_variables(root);
+        let mut changed = false;
         replace(root, &mut |node| {
-            as_clamp(context.arena, node, &known);
+            changed |= as_clamp(context.arena, node, &known);
             None
         });
-        true
+        changed
     }
 }
 
@@ -162,30 +163,30 @@ fn parse_int(literal: &str) -> Option<i64> {
     i64::from_str_radix(rest, radix).ok()
 }
 
-/// Rewrites a `max(min())` or `min(max())` call in place into `clamp()`.
-fn as_clamp<'a>(arena: &'a Arena, node: &mut Node<'a>, known: &HashMap<usize, Bound>) {
+/// Rewrites a `max(min())` or `min(max())` call in place into `clamp()`, telling whether it touched the call.
+fn as_clamp<'a>(arena: &'a Arena, node: &mut Node<'a>, known: &HashMap<usize, Bound>) -> bool {
     let (inner_name, outer_is_lower) = if funccall::named(node, "max", 2).is_some() {
         ("min", true)
     } else if funccall::named(node, "min", 2).is_some() {
         ("max", false)
     } else {
-        return;
+        return false;
     };
     let Some((inner_index, value_index)) = clamp_plan(node, inner_name, outer_is_lower, known) else {
-        return;
+        return false;
     };
     let Node::ExprFunctionCall(outer) = node else {
-        return;
+        return false;
     };
     let mut outer_arguments = funccall::take_argument_expressions(outer);
     let outer_bound = outer_arguments.remove(1 - inner_index);
     let Some(Node::ExprFunctionCall(inner)) = outer_arguments.pop() else {
-        return;
+        return true;
     };
     let mut inner_arguments = funccall::take_argument_expressions(inner);
     let inner_bound = inner_arguments.remove(1 - value_index);
     let Some(mut value) = inner_arguments.pop() else {
-        return;
+        return true;
     };
     let (mut lower, mut upper) = if outer_is_lower {
         (outer_bound, inner_bound)
@@ -212,6 +213,7 @@ fn as_clamp<'a>(arena: &'a Arena, node: &mut Node<'a>, known: &HashMap<usize, Bo
     outer.args = Some(arguments);
     outer.separator_tkns = Some(separators);
     funccall::rename(arena, outer, "clamp");
+    true
 }
 
 /// Which outer argument holds the inner call and which inner argument the

@@ -55,10 +55,10 @@ impl Rule for Php4ConstructorToConstruct {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         if declares_namespace(root) {
-            return true;
+            return false;
         }
         let local;
         let class_registry = match self.class_registry.as_deref() {
@@ -71,13 +71,14 @@ impl Rule for Php4ConstructorToConstruct {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                rename_constructor(arena, class, class_registry);
+                changed |= rename_constructor(arena, class, class_registry);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -96,9 +97,10 @@ fn declares_namespace(root: &Node<'_>) -> bool {
     found
 }
 
-fn rename_constructor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, class_registry: &Registry) {
+/// Whether a PHP 4 constructor was found, so the class may have changed.
+fn rename_constructor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, class_registry: &Registry) -> bool {
     let Some(class_name) = identifier_name(class.name.as_ref()) else {
-        return;
+        return false;
     };
     let parent_name = class.extends.as_ref().map(name_text).unwrap_or_default();
     let parent_unique = class
@@ -107,12 +109,12 @@ fn rename_constructor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, class_reg
         .and_then(resolved_name)
         .is_some_and(|name| class_registry.is_unique(name));
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return false;
     };
     let Some(index) = statements.iter().position(
         |statement| matches!(statement, Node::StmtClassMethod(method) if is_php4_constructor(method, class_name)),
     ) else {
-        return;
+        return false;
     };
 
     if !parent_name.is_empty()
@@ -153,6 +155,7 @@ fn rename_constructor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, class_reg
             address(statement) == removed_address
         });
     }
+    true
 }
 
 /// Whether a method is named exactly as its class, or as the class with its

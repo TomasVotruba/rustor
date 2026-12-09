@@ -32,27 +32,29 @@ impl Rule for ReduceMultipleDefaultSwitch {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         walk_mut(root, &mut |node| {
             if let Node::StmtSwitch(switch) = node {
-                reduce(context.arena, switch);
+                changed |= reduce(context.arena, switch);
             }
         });
-        true
+        changed
     }
 }
 
-fn reduce<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) {
+/// Whether it removed a default.
+fn reduce<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) -> bool {
     let Some(cases) = switch.cases.as_mut() else {
-        return;
+        return false;
     };
     let is_default = |case: &Node<'_>| matches!(case, Node::StmtDefault(_));
     if cases.iter().filter(|case| is_default(case)).count() < 2 {
-        return;
+        return false;
     }
     let Some(last_default) = cases.iter().rposition(is_default) else {
-        return;
+        return false;
     };
 
     let mut dead = vec![false; cases.len()];
@@ -62,7 +64,7 @@ fn reduce<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) {
         let live = !default || index == last_default || falls_through;
         if default && index != last_default {
             if live || !comment_text(case).is_empty() || has_label(case) {
-                return;
+                return false;
             }
             dead[index] = true;
         }
@@ -74,6 +76,7 @@ fn reduce<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) {
         index += 1;
         dead[index - 1]
     });
+    dead.contains(&true)
 }
 
 fn statements_of<'t, 'a>(case: &'t Node<'a>) -> &'t [Node<'a>] {

@@ -91,14 +91,15 @@ impl Rule for ReadonlyClass {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 2)))
         {
-            return true;
+            return false;
         }
         // an aliased import could hide #[AllowDynamicProperties] under another name
         if imports_allow_dynamic_properties(root) {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -116,10 +117,11 @@ impl Rule for ReadonlyClass {
             };
             if eligible {
                 readonlymembers::make_readonly(arena, class);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -139,7 +139,7 @@ impl Rule for RemoveDeadInstanceOfAssert {
             true
         });
         if dead.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
@@ -252,8 +252,10 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        RemoveDeadInstanceOfAssert::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed = RemoveDeadInstanceOfAssert::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(changed || before == actual, "changed the tree but returned false");
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

@@ -39,7 +39,7 @@ impl Rule for MbStrrposEncodingArgumentPosition {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let mut picked = HashSet::new();
         {
@@ -52,7 +52,7 @@ impl Rule for MbStrrposEncodingArgumentPosition {
             });
         }
         if picked.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

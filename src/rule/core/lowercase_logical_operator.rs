@@ -16,6 +16,7 @@ impl Rule for LowercaseLogicalOperator {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let operator = match node {
                 Node::ExprBinaryLogicalAnd(node) => &mut node.op_tkn,
@@ -25,11 +26,12 @@ impl Rule for LowercaseLogicalOperator {
             };
             if let Some(token) = operator {
                 let lower = String::from_utf8_lossy(token.bytes()).to_lowercase();
+                changed |= lower.as_bytes() != token.bytes();
                 *token = tokens::with_value(context.arena, token, &lower);
             }
             true
         });
-        true
+        changed
     }
 }
 

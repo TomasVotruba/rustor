@@ -40,7 +40,7 @@ impl Rule for NumberCompareToMax {
             });
         }
         if picked.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         replace(root, &mut |node| {

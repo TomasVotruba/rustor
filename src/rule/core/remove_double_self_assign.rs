@@ -17,6 +17,7 @@ impl Rule for RemoveDoubleSelfAssign {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             let Node::ExprAssign(outer) = node else {
                 return None;
@@ -44,9 +45,10 @@ impl Rule for RemoveDoubleSelfAssign {
             };
             let mut inner = outer.expr.take()?;
             nodewalk::set_leading_trivia(arena, &mut inner, trivia);
+            changed = true;
             Some(inner)
         });
-        true
+        changed
     }
 }
 

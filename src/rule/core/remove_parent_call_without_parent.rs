@@ -28,20 +28,23 @@ impl Rule for RemoveParentCallWithoutParent {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                refactor(arena, class);
+                changed |= refactor(arena, class);
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+/// Whether it changed the class.
+fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     if class.name.is_none() || class.extends.is_some() || has_property_hooks(class) {
-        return;
+        return false;
     }
+    let mut changed = false;
     for statement in class.stmts.iter_mut().flatten() {
         let Node::StmtClassMethod(method) = statement else {
             continue;
@@ -52,11 +55,16 @@ fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
         let Some(statements) = &mut body.stmts else {
             continue;
         };
-        remove_statements(arena, statements, &mut is_dead_parent_call_statement);
+        remove_statements(arena, statements, &mut |statement| {
+            let dead = is_dead_parent_call_statement(statement);
+            changed |= dead;
+            dead
+        });
         for body_statement in statements.iter_mut() {
-            replace_assigned_parent_call(arena, body_statement);
+            changed |= replace_assigned_parent_call(arena, body_statement);
         }
     }
+    changed
 }
 
 fn is_dead_parent_call_statement(statement: &Node<'_>) -> bool {
@@ -66,19 +74,19 @@ fn is_dead_parent_call_statement(statement: &Node<'_>) -> bool {
     comment_text(statement).is_empty() && expression.expr.as_ref().is_some_and(is_parent_call)
 }
 
-/// Turns `$value = parent::method();` into `$value = null;`.
-fn replace_assigned_parent_call<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
+/// Turns `$value = parent::method();` into `$value = null;`, telling whether it did.
+fn replace_assigned_parent_call<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> bool {
     let Node::StmtExpression(expression) = statement else {
-        return;
+        return false;
     };
     let Some(Node::ExprAssign(assign)) = &mut expression.expr else {
-        return;
+        return false;
     };
     let Some(expr) = &assign.expr else {
-        return;
+        return false;
     };
     if !is_parent_call(expr) || !comment_text(expr).is_empty() {
-        return;
+        return false;
     }
     let trivia = leading_token(expr).and_then(|leading| leading.free_floating);
     let mut parts = Vec::new_in(arena);
@@ -96,6 +104,7 @@ fn replace_assigned_parent_call<'a>(arena: &'a Arena, statement: &mut Node<'a>) 
         }
         .node(arena),
     );
+    true
 }
 
 /// Whether expr is `parent::name(...)` with a literal method name and plain

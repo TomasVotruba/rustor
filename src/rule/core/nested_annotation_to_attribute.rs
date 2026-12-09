@@ -163,7 +163,7 @@ impl Rule for NestedAnnotationToAttribute {
                 .php_version
                 .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let imports = docclass::collect(root);
         let renderer = Renderer {
@@ -172,6 +172,7 @@ impl Rule for NestedAnnotationToAttribute {
                 .is_none_or(|version| !version.less(&Version::new(8, 1))),
         };
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some((doc_index, comment)) = doctrineannotation::doc_comment(node) else {
                 return true;
@@ -188,9 +189,10 @@ impl Rule for NestedAnnotationToAttribute {
             }
             doctrineannotation::update_doc_comment(arena, node, doc_index, &rewritten);
             doctrineannotation::append_groups(arena, node, groups);
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

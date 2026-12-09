@@ -33,6 +33,7 @@ impl Rule for RemoveOverriddenAssignBeforeIfElse {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let bound = bound_names(root);
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !matches!(
                 node,
@@ -43,24 +44,30 @@ impl Rule for RemoveOverriddenAssignBeforeIfElse {
             // a throwing override could hand the old value to a catch block
             let catches = has_try(node);
             rewrite_statements(node, &mut |statements| {
-                remove_overridden(arena, statements, &bound, catches)
+                changed |= remove_overridden(arena, statements, &bound, catches);
             });
             false
         });
-        true
+        changed
     }
 }
 
-fn remove_overridden<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, bound: &HashSet<String>, catches: bool) {
+fn remove_overridden<'a>(
+    arena: &'a Arena,
+    statements: &mut Vec<'a, Node<'a>>,
+    bound: &HashSet<String>,
+    catches: bool,
+) -> bool {
     let dead: HashSet<usize> = statements
         .windows(2)
         .filter(|pair| matches!(&pair[1], Node::StmtIf(if_node) if is_overridden(&pair[0], if_node, &pair[1], bound, catches)))
         .map(|pair| address(&pair[0]))
         .collect();
     if dead.is_empty() {
-        return;
+        return false;
     }
     remove_statements(arena, statements, &mut |statement| dead.contains(&address(statement)));
+    true
 }
 
 fn has_try(node: &Node<'_>) -> bool {

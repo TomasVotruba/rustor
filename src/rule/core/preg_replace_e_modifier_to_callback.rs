@@ -81,7 +81,7 @@ impl Rule for PregReplaceEModifierToCallback {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let mut conversions = HashMap::new();
@@ -91,7 +91,7 @@ impl Rule for PregReplaceEModifierToCallback {
             self.walk(arena, root, "", &resolver, &mut conversions);
         }
         if conversions.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::ExprFunctionCall(call) = node

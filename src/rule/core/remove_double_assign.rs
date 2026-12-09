@@ -4,6 +4,7 @@
 //! a static property fetch. The second value may hold calls only when the
 //! target is a local variable no call can see, never a superglobal.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 
 use php_parser::ast::{ExprAssign, Node, Vec};
@@ -35,30 +36,41 @@ impl Rule for RemoveDoubleAssign {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         // one variable scope per visit: the file, a function, a method, a closure
         inspect_mut(root, &mut |node| {
             match node {
                 // the file scope, whose variables are globals any call can reach
-                Node::Root(file) => Scope { unsafe_names: None }.trim_tree(arena, &mut file.stmts, false),
+                Node::Root(file) => {
+                    let scope = Scope {
+                        unsafe_names: None,
+                        trimmed: Cell::new(false),
+                    };
+                    scope.trim_tree(arena, &mut file.stmts, false);
+                    changed |= scope.trimmed.get();
+                }
                 Node::StmtFunction(function) => {
                     let scope = Scope::new(slice(&function.params), &[], slice(&function.stmts));
                     scope.trim_tree(arena, &mut function.stmts, false);
+                    changed |= scope.trimmed.get();
                 }
                 Node::StmtClassMethod(method) => {
                     if let Some(Node::StmtStmtList(body)) = &mut method.stmt {
                         let scope = Scope::new(slice(&method.params), &[], slice(&body.stmts));
                         scope.trim_tree(arena, &mut body.stmts, false);
+                        changed |= scope.trimmed.get();
                     }
                 }
                 Node::ExprClosure(closure) => {
                     let scope = Scope::new(slice(&closure.params), slice(&closure.uses), slice(&closure.stmts));
                     scope.trim_tree(arena, &mut closure.stmts, false);
+                    changed |= scope.trimmed.get();
                 }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -66,6 +78,8 @@ impl Rule for RemoveDoubleAssign {
 /// the file scope, where no variable is private to the code.
 struct Scope {
     unsafe_names: Option<HashSet<String>>,
+    /// Whether an assignment was dropped
+    trimmed: Cell<bool>,
 }
 
 impl Scope {
@@ -118,6 +132,7 @@ impl Scope {
         }
         Scope {
             unsafe_names: Some(unsafe_names),
+            trimmed: Cell::new(false),
         }
     }
 
@@ -191,6 +206,7 @@ impl Scope {
         if dropped.is_empty() {
             return;
         }
+        self.trimmed.set(true);
         remove_statements(arena, statements, &mut |statement| {
             dropped.contains(&address(statement))
         });

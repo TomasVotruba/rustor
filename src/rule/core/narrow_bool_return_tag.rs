@@ -22,6 +22,7 @@ impl Rule for NarrowBoolReturnTag {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let (return_type, carrier) = match node {
                 Node::StmtClassMethod(method) => {
@@ -35,11 +36,11 @@ impl Rule for NarrowBoolReturnTag {
                 _ => return true,
             };
             if let (Some(constant), Some(carrier)) = (return_type, carrier) {
-                narrow_return_tag(arena, carrier, constant);
+                changed |= narrow_return_tag(arena, carrier, constant);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -51,12 +52,12 @@ fn native_constant(return_type: Option<&Node<'_>>) -> Option<&'static str> {
     native_bool_constant(&type_to_string(return_type))
 }
 
-fn narrow_return_tag<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>, constant: &str) {
+fn narrow_return_tag<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>, constant: &str) -> bool {
     let Some((doc_index, comment)) = doc_comment(Some(carrier)) else {
-        return;
+        return false;
     };
     if count_tags(comment, "@return") != 1 {
-        return;
+        return false;
     }
     let mut lines: Vec<String> = comment.split('\n').map(str::to_string).collect();
     for index in 0..lines.len() {
@@ -64,14 +65,14 @@ fn narrow_return_tag<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>, constant
             continue;
         };
         let Some(narrowed) = narrow_type(&tag.r#type, constant) else {
-            return;
+            return false;
         };
         let line = &lines[index];
         let Some(tag_start) = line.find("@return") else {
-            return;
+            return false;
         };
         let Some(type_start) = line[tag_start..].find(tag.r#type.as_str()) else {
-            return;
+            return false;
         };
         let type_start = type_start + tag_start;
         lines[index] = format!(
@@ -80,8 +81,9 @@ fn narrow_return_tag<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>, constant
             &line[type_start + tag.r#type.len()..]
         );
         docblock::update(arena, carrier, doc_index, &lines.join("\n"));
-        return;
+        return true;
     }
+    false
 }
 
 /// `false` or `true` when a native union return type allows exactly that one boolean value.

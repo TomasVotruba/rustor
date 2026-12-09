@@ -50,7 +50,7 @@ impl Rule for ReduceAlwaysFalseIfOr {
             });
         }
         if reduced.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

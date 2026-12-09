@@ -92,21 +92,21 @@ impl RemoveEmptyClassMethod {
         self.unknown_missing = true;
     }
 
-    fn remove<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) {
+    fn remove<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         if has_class_modifier(class, "abstract") {
-            return;
+            return false;
         }
         let statements = class.stmts.as_deref().unwrap_or_default();
         if statements
             .iter()
             .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
         {
-            return;
+            return false;
         }
         let has_ancestor = class.extends.is_some() || !class.implements.as_deref().unwrap_or_default().is_empty();
         let class_fqn = attributes_resolved_name(&class.attributes);
         if has_ancestor && (self.signatures.is_none() || class_fqn.is_none()) {
-            return;
+            return false;
         }
 
         // an anonymous class cannot be extended
@@ -129,11 +129,11 @@ impl RemoveEmptyClassMethod {
             })
             .collect();
         if !removed.contains(&true) {
-            return;
+            return false;
         }
 
         let Some(statements) = class.stmts.as_mut() else {
-            return;
+            return false;
         };
         let mut kept_count = 0;
         for index in 0..statements.len() {
@@ -161,6 +161,7 @@ impl RemoveEmptyClassMethod {
         if emptied {
             layout_emptied(arena, class);
         }
+        true
     }
 
     /// Whether a scanned parent or interface declares the method, or the
@@ -185,13 +186,14 @@ impl Rule for RemoveEmptyClassMethod {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                self.remove(arena, class);
+                changed |= self.remove(arena, class);
             }
             true
         });
-        true
+        changed
     }
 }
 

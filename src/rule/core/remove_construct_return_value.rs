@@ -32,17 +32,18 @@ impl Rule for RemoveConstructReturnValue {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct"))
                 && let Some(body @ Node::StmtStmtList(_)) = &mut method.stmt
             {
                 let nested = nested_returns(body);
-                rewrite_returns(arena, body, &nested);
+                changed |= rewrite_returns(arena, body, &nested);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -70,14 +71,15 @@ fn nested_returns(body: &Node<'_>) -> HashSet<usize> {
 
 /// Splits each impure `return expr;` sitting in a statement list into
 /// `expr; return;` and drops every pure return value in place. An impure
-/// return outside a statement list is left untouched.
-fn rewrite_returns<'a>(arena: &'a Arena, body: &mut Node<'a>, nested: &HashSet<usize>) {
+/// return outside a statement list is left untouched. Reports whether anything changed.
+fn rewrite_returns<'a>(arena: &'a Arena, body: &mut Node<'a>, nested: &HashSet<usize>) -> bool {
+    let mut changed = false;
     inspect_mut(body, &mut |node| {
         let is_nested = nested.contains(&address(node));
         match node {
-            Node::StmtStmtList(list) => split(arena, &mut list.stmts, nested),
-            Node::StmtCase(case) => split(arena, &mut case.stmts, nested),
-            Node::StmtDefault(default) => split(arena, &mut default.stmts, nested),
+            Node::StmtStmtList(list) => changed |= split(arena, &mut list.stmts, nested),
+            Node::StmtCase(case) => changed |= split(arena, &mut case.stmts, nested),
+            Node::StmtDefault(default) => changed |= split(arena, &mut default.stmts, nested),
             Node::StmtReturn(return_node)
                 if !is_nested
                     && return_node.expr.is_some()
@@ -88,16 +90,18 @@ fn rewrite_returns<'a>(arena: &'a Arena, body: &mut Node<'a>, nested: &HashSet<u
                         .is_some_and(|expr| comment_text(expr).is_empty()) =>
             {
                 return_node.expr = None;
+                changed = true;
             }
             _ => {}
         }
         true
     });
+    changed
 }
 
-fn split<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, nested: &HashSet<usize>) {
+fn split<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, nested: &HashSet<usize>) -> bool {
     let Some(statements) = statements else {
-        return;
+        return false;
     };
     let splits = |statement: &Node<'_>| match statement {
         Node::StmtReturn(return_node) => {
@@ -110,7 +114,7 @@ fn split<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, neste
         _ => false,
     };
     if !statements.iter().any(splits) {
-        return;
+        return false;
     }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     for statement in all {
@@ -123,6 +127,7 @@ fn split<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, neste
         };
         split_return(arena, return_node, statements);
     }
+    true
 }
 
 /// Turns `return expr;` into `expr;` followed by `return;` on its own line,

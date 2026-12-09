@@ -149,7 +149,7 @@ impl Rule for RemoveRecasting {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let redundant = self.redundant_casts(root);
         if redundant.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         // whether each picked cast, by address, may drop the parentheses around its operand

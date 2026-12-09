@@ -39,20 +39,22 @@ impl Rule for MoneyFormatToNumberFormat {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         if sets_monetary_locale(root) {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             if is_convertible(node)
                 && let Node::ExprFunctionCall(call) = node
             {
                 as_number_format(context.arena, call);
+                changed = true;
             }
             None
         });
-        true
+        changed
     }
 }
 

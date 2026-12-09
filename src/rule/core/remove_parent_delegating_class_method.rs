@@ -35,6 +35,7 @@ impl Rule for RemoveParentDelegatingClassMethod {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -58,13 +59,14 @@ impl Rule for RemoveParentDelegatingClassMethod {
             if !delegating.is_empty()
                 && let Some(statements) = &mut class.stmts
             {
+                changed = true;
                 remove_statements(arena, statements, &mut |statement| {
                     delegating.contains(&address(statement))
                 });
             }
             true
         });
-        true
+        changed
     }
 }
 

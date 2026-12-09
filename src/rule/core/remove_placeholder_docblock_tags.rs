@@ -19,8 +19,13 @@ impl Rule for RemovePlaceholderDocblockTags {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        commentwalk::edit_with_id(context.arena, root, &mut clean_placeholders);
-        true
+        let mut changed = false;
+        commentwalk::edit_with_id(context.arena, root, &mut |id, comment| {
+            let edit = clean_placeholders(id, comment);
+            changed |= !matches!(edit, Edit::Keep);
+            edit
+        });
+        changed
     }
 }
 

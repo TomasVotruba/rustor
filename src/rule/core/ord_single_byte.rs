@@ -46,13 +46,14 @@ impl Rule for OrdSingleByte {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return true;
+            return false;
         }
 
         let known_variables: HashSet<usize> = literalvariable::arguments(root, "ord", 1, 0, &is_multi_byte_string)
             .into_keys()
             .collect();
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if funccall::named(node, "ord", 1).is_none() {
                 return true;
@@ -68,13 +69,14 @@ impl Rule for OrdSingleByte {
             {
                 if let Some(expr) = argument.expr.take() {
                     argument.expr = Some(first_byte(arena, expr));
+                    changed = true;
                 }
                 return true;
             }
-            narrow_argument(arena, argument);
+            changed |= narrow_argument(arena, argument);
             true
         });
-        true
+        changed
     }
 }
 
@@ -103,22 +105,25 @@ fn first_byte<'a>(arena: &'a Arena, expr: Node<'a>) -> Node<'a> {
     .node(arena)
 }
 
-fn narrow_argument<'a>(arena: &'a Arena, argument: &mut Argument<'a>) {
+/// Narrows a literal argument to its first byte or digit, reporting whether it did.
+fn narrow_argument<'a>(arena: &'a Arena, argument: &mut Argument<'a>) -> bool {
     match &mut argument.expr {
         Some(expr @ Node::ScalarString(_)) => {
             if is_multi_byte_string(expr)
                 && let Some(literal) = argument.expr.take()
             {
                 argument.expr = Some(first_byte(arena, literal));
+                return true;
             }
+            false
         }
         Some(Node::ScalarLnumber(literal)) => {
             let Some(value) = parse_int(&text(literal.value).replace('_', "")) else {
-                return;
+                return false;
             };
             let digits = value.to_string();
             if digits.len() <= 1 {
-                return;
+                return false;
             }
             let first_digit = &digits[..1];
             let value: &'a str = arena.alloc_str(first_digit);
@@ -126,8 +131,9 @@ fn narrow_argument<'a>(arena: &'a Arena, argument: &mut Argument<'a>) {
             if let Some(token) = literal.number_tkn {
                 literal.number_tkn = Some(tokens::with_value(arena, token, first_digit));
             }
+            true
         }
-        _ => {}
+        _ => false,
     }
 }
 

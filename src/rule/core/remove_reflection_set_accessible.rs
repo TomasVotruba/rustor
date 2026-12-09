@@ -41,7 +41,7 @@ impl Rule for RemoveReflectionSetAccessible {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
 
         let mut removed = HashSet::new();
@@ -59,16 +59,19 @@ impl Rule for RemoveReflectionSetAccessible {
             true
         });
         if removed.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             remove_statements(arena, statements, &mut |statement| {
-                removed.contains(&address(statement))
+                let remove = removed.contains(&address(statement));
+                changed |= remove;
+                remove
             });
         });
-        true
+        changed
     }
 }
 

@@ -36,12 +36,13 @@ impl Rule for PreparedValueToEarlyReturn {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         returnscope::rewrite(
             root,
-            &mut |statements, unsafe_names| rewrite(arena, statements, unsafe_names),
+            &mut |statements, unsafe_names| changed |= rewrite(arena, statements, unsafe_names),
             &blocks_dropped_default,
         );
-        true
+        changed
     }
 }
 
@@ -51,15 +52,18 @@ fn blocks_dropped_default(node: &Node<'_>) -> bool {
     matches!(node, Node::StmtTry(_) | Node::StmtGoto(_) | Node::StmtLabel(_))
 }
 
-fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_names: &HashSet<String>) {
+fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_names: &HashSet<String>) -> bool {
+    let mut changed = false;
     let mut index = 2;
     while index < statements.len() {
         if let Some(default_index) = match_at(statements, index, unsafe_names) {
             apply_at(arena, statements, index, default_index);
+            changed = true;
             index -= 1;
         }
         index += 1;
     }
+    changed
 }
 
 /// The index of the default assignment, when the return at index can be
