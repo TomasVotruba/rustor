@@ -228,6 +228,9 @@ impl ConstructorPropertyPromotion {
             if has_serializer_type(&class_statements[property_index]) {
                 return None;
             }
+            if has_default(property_list) && restores_without_constructor(class_statements) {
+                return None;
+            }
             let promoted_text = promoted_text(promoted_type, parameter, property_list);
             // Doctrine hydrates an entity's properties by reflection, so one
             // keeps exactly the type it declared
@@ -1666,6 +1669,23 @@ fn has_serializer_type(property_list_node: &Node<'_>) -> bool {
         return false;
     };
     has_attribute_ending_with(slice(&property_list.attr_groups), "JMS\\Type")
+}
+
+/// Whether the single property in a list declares a default value.
+fn has_default(property_list: &php_parser::ast::StmtPropertyList<'_>) -> bool {
+    matches!(slice(&property_list.props), [Node::StmtProperty(property)] if property.expr.is_some())
+}
+
+/// Unserialization skips the constructor, so a property left out by
+/// `__sleep()` or `__unserialize()` keeps only its default.
+fn restores_without_constructor(class_statements: &[Node<'_>]) -> bool {
+    class_statements.iter().any(|statement| {
+        let Node::StmtClassMethod(method) = statement else {
+            return false;
+        };
+        identifier_name(method.name.as_ref())
+            .is_some_and(|name| name.eq_ignore_ascii_case("__sleep") || name.eq_ignore_ascii_case("__unserialize"))
+    })
 }
 
 fn has_attribute_ending_with(attribute_groups: &[Node<'_>], suffix: &str) -> bool {
@@ -3532,5 +3552,44 @@ class Repository
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn skips_a_default_restored_by_sleep() {
+        let source = r#"<?php
+final class ElementQueryTagDependency
+{
+    private ?ElementQuery $elementQuery = null;
+
+    public function __construct(ElementQuery $elementQuery)
+    {
+        $this->elementQuery = $elementQuery;
+    }
+
+    public function __sleep(): array
+    {
+        return ['tags'];
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn skips_a_default_restored_by_unserialize() {
+        let source = r#"<?php
+final class ElementQueryTagDependency
+{
+    private ?ElementQuery $elementQuery = null;
+
+    public function __construct(ElementQuery $elementQuery)
+    {
+        $this->elementQuery = $elementQuery;
+    }
+
+    public function __unserialize(array $data): void
+    {
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
     }
 }
