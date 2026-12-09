@@ -3,7 +3,9 @@
 //!
 //! The public-protected mode types public and protected methods instead, held
 //! back when a scanned override does not declare `never`, when subclasses
-//! cannot be proven, and in an abstract class or a trait. The function mode
+//! cannot be proven, in an abstract class or a trait, and, as Rector's
+//! ClassMethodReturnTypeOverrideGuard, when a parent or interface may declare
+//! the method, unless a collected parent declares it without a native return type. The function mode
 //! types functions, which cannot be overridden.
 
 use std::collections::HashMap;
@@ -11,7 +13,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::attributes_resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
@@ -20,6 +22,7 @@ use rustor_base::rule::internal::methodreturn::file_registry;
 use rustor_base::rule::internal::methodvoid::is_private;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::parentmethod::has_parent_class_method;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -104,7 +107,7 @@ impl Rule for AddPrivateMethodNeverReturnType {
                         &file_wide
                     }
                 };
-                let owners = method_owners(root);
+                let owners = method_owners(root, class_registry);
                 type_methods(context.arena, root, &|method| {
                     public_protected_gate(method, &owners, class_registry)
                 });
@@ -137,9 +140,11 @@ struct Owner {
     is_abstract: bool,
     is_anonymous: bool,
     class_fqn: Option<String>,
+    /// Whether a parent or interface contract guards the method's return type.
+    parent_guarded: bool,
 }
 
-fn method_owners<'a>(root: &Node<'a>) -> HashMap<*const StmtClassMethod<'a>, Owner> {
+fn method_owners<'a>(root: &Node<'a>, class_registry: &Registry) -> HashMap<*const StmtClassMethod<'a>, Owner> {
     let mut owners = HashMap::new();
     inspect(root, &mut |node| {
         if let Node::StmtClass(class) = node {
@@ -149,6 +154,7 @@ fn method_owners<'a>(root: &Node<'a>) -> HashMap<*const StmtClassMethod<'a>, Own
                         is_abstract: is_abstract(class),
                         is_anonymous: class.name.is_none(),
                         class_fqn: attributes_resolved_name(&class.attributes).map(str::to_string),
+                        parent_guarded: is_parent_guarded(method, node, class, class_registry),
                     };
                     owners.insert(std::ptr::from_ref(&**method), owner);
                 }
@@ -180,6 +186,9 @@ fn public_protected_gate<'a>(
     else {
         return false;
     };
+    if owner.parent_guarded {
+        return false;
+    }
     // an anonymous class cannot be extended
     if owner.is_anonymous {
         return true;
@@ -194,6 +203,34 @@ fn public_protected_gate<'a>(
                 .iter()
                 .all(|r#override| r#override.method.return_type.text == "never")
         })
+}
+
+/// Whether a parent or interface may declare the method, unless the nearest collected parent declares it without a
+/// native return type, which leaves the child free to narrow it.
+fn is_parent_guarded(
+    method: &StmtClassMethod<'_>,
+    owner: &Node<'_>,
+    class: &StmtClass<'_>,
+    registry: &Registry,
+) -> bool {
+    if !has_parent_class_method(method, Some(owner), registry) {
+        return false;
+    }
+    if class
+        .implements
+        .as_deref()
+        .is_some_and(|implements| !implements.is_empty())
+    {
+        return true;
+    }
+    let parent = class.extends.as_ref().and_then(resolved_name);
+    let method_name = identifier_name(method.name.as_ref());
+    let (Some(parent), Some(method_name)) = (parent, method_name) else {
+        return true;
+    };
+    registry
+        .inherited_override(parent, method_name)
+        .is_none_or(|parent_method| !parent_method.method.return_type.text.is_empty())
 }
 
 fn is_abstract(class: &StmtClass<'_>) -> bool {
@@ -620,7 +657,7 @@ final class Importer
     }
 }"#,
             ),
-            // types a method of an anonymous class implementing an unscanned interface
+            // keeps a method of an anonymous class implementing an unscanned interface, that may declare it
             (
                 r#"<?php
 new class implements Runnable {
@@ -631,7 +668,7 @@ new class implements Runnable {
 };"#,
                 r#"<?php
 new class implements Runnable {
-    public function run(): never
+    public function run()
     {
         throw new Exception();
     }
@@ -775,6 +812,77 @@ class Importer
 class CsvImporter extends Importer
 {
     public function run(): never
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // keeps void on an override of a class outside the project
+            (
+                r#"<?php
+final class FakeFileSystem extends \Symfony\Component\Filesystem\Filesystem
+{
+    public function dumpFile(string $filename, $content = ''): void
+    {
+        throw new DomainException('Unexpected call.');
+    }
+}"#,
+                r#"<?php
+final class FakeFileSystem extends \Symfony\Component\Filesystem\Filesystem
+{
+    public function dumpFile(string $filename, $content = ''): void
+    {
+        throw new DomainException('Unexpected call.');
+    }
+}"#,
+            ),
+            // keeps an override of a parent with a native return type
+            (
+                r#"<?php
+class Importer
+{
+    public function run(): void
+    {
+    }
+}
+
+final class CsvImporter extends Importer
+{
+    public function run(): void
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    public function run(): void
+    {
+    }
+}
+
+final class CsvImporter extends Importer
+{
+    public function run(): void
+    {
+        throw new Exception();
+    }
+}"#,
+            ),
+            // keeps an implementation of an interface method
+            (
+                r#"<?php
+final class CsvImporter implements Importer
+{
+    public function run()
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+final class CsvImporter implements Importer
+{
+    public function run()
     {
         throw new Exception();
     }
