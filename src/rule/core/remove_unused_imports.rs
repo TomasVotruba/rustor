@@ -35,8 +35,7 @@ impl Rule for RemoveUnusedImports {
         let Some(statements) = file.stmts.as_mut() else {
             return;
         };
-        let namespace = file_namespace(statements);
-        prune_imports(arena, statements, &used, &namespace);
+        prune_imports(arena, statements, &used, "");
         for statement in statements.iter_mut() {
             if let Node::StmtNamespace(namespace) = statement {
                 let name = namespace.name.as_ref().map(name_text).unwrap_or_default();
@@ -46,20 +45,6 @@ impl Rule for RemoveUnusedImports {
             }
         }
     }
-}
-
-/// The name of the unbracketed `namespace Foo;` governing the top-level
-/// statements, empty when there is none.
-fn file_namespace(statements: &[Node<'_>]) -> String {
-    statements
-        .iter()
-        .find_map(|statement| match statement {
-            Node::StmtNamespace(namespace) if namespace.stmts.is_none() => {
-                Some(namespace.name.as_ref().map(name_text).unwrap_or_default())
-            }
-            _ => None,
-        })
-        .unwrap_or_default()
 }
 
 /// The lowercased first segment of every plain and fully qualified name, the
@@ -110,19 +95,18 @@ fn words(text: &str) -> std::vec::Vec<&str> {
     found
 }
 
-/// Drops each removable import from one statement list. The trivia ahead of the
-/// first import removed in a run goes to the next kept import.
+/// Drops each removable import from one statement list. Each unbracketed
+/// `namespace Foo;` sets the namespace of the imports after it. The trivia ahead
+/// of the first import removed in a run goes to the next kept import.
 fn prune_imports<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, used: &HashSet<String>, namespace: &str) {
-    if !statements
-        .iter()
-        .any(|statement| is_removable(statement, used, namespace))
-    {
+    let removable = removable_flags(statements, used, namespace);
+    if !removable.contains(&true) {
         return;
     }
     let old = std::mem::replace(statements, Vec::new_in(arena));
     let mut carried: Option<Option<&'a [Token<'a>]>> = None;
-    for mut statement in old {
-        if is_removable(&statement, used, namespace) {
+    for (mut statement, removable) in old.into_iter().zip(removable) {
+        if removable {
             if carried.is_none()
                 && let Node::StmtUseList(use_list) = &statement
             {
@@ -140,11 +124,21 @@ fn prune_imports<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, used:
     }
 }
 
-fn is_removable(statement: &Node<'_>, used: &HashSet<String>, namespace: &str) -> bool {
-    match statement {
-        Node::StmtUseList(use_list) => is_removable_import(use_list, used, namespace),
-        _ => false,
-    }
+/// Whether each statement is a removable import, read against the namespace in
+/// effect at that statement.
+fn removable_flags(statements: &[Node<'_>], used: &HashSet<String>, namespace: &str) -> std::vec::Vec<bool> {
+    let mut current = namespace.to_string();
+    statements
+        .iter()
+        .map(|statement| match statement {
+            Node::StmtNamespace(namespace) if namespace.stmts.is_none() => {
+                current = namespace.name.as_ref().map(name_text).unwrap_or_default();
+                false
+            }
+            Node::StmtUseList(use_list) => is_removable_import(use_list, used, &current),
+            _ => false,
+        })
+        .collect()
 }
 
 /// Whether a single, comment-free import is unused or redundant in its own
@@ -403,6 +397,40 @@ namespace App {
         check(
             "<?php\nnamespace App;\n\nuse App\\Foo as Bar;\n\nnew Bar();\n",
             "<?php\nnamespace App;\n\nuse App\\Foo as Bar;\n\nnew Bar();\n",
+        );
+    }
+
+    #[test]
+    fn keeps_an_import_from_an_earlier_unbracketed_namespace() {
+        check(
+            r#"<?php
+namespace App\Concerns;
+
+trait RecordsHooks {}
+
+namespace App;
+
+use App\Concerns\RecordsHooks;
+
+class HookCaller
+{
+    use RecordsHooks;
+}
+"#,
+            r#"<?php
+namespace App\Concerns;
+
+trait RecordsHooks {}
+
+namespace App;
+
+use App\Concerns\RecordsHooks;
+
+class HookCaller
+{
+    use RecordsHooks;
+}
+"#,
         );
     }
 
