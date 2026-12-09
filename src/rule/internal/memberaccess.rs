@@ -191,6 +191,19 @@ impl Collector {
         (false, true)
     }
 
+    /// Folds in a collector of files that come after the ones collected here: the first declaration is kept, marked
+    /// ambiguous when declared again.
+    pub fn merge(&mut self, other: Collector) {
+        for (class_fqn, members) in other.classes {
+            match self.classes.get_mut(&class_fqn) {
+                Some(existing) => existing.ambiguous = true,
+                None => {
+                    self.classes.insert(class_fqn, members);
+                }
+            }
+        }
+    }
+
     fn lookup(&self, class_fqn: &str) -> Option<&ClassMembers> {
         self.classes.get(class_fqn).filter(|members| !members.ambiguous)
     }

@@ -63,6 +63,22 @@ impl ProjectCollector {
         self.reflection_writes.collect(root);
     }
 
+    /// Folds in a collector of files that come after the ones collected here, as if collected here.
+    pub fn merge(&mut self, other: ProjectCollector) {
+        self.signatures.merge(other.signatures);
+        self.parents.merge(other.parents);
+        self.constants.merge(other.constants);
+        self.providers.merge(other.providers);
+        self.registry.merge(other.registry);
+        self.method_call_names.merge(other.method_call_names);
+        self.method_call_arguments.merge(other.method_call_arguments);
+        self.doctrine_columns.merge(other.doctrine_columns);
+        self.enums.merge(other.enums);
+        self.mocks.merge(other.mocks);
+        self.member_accesses.merge(other.member_accesses);
+        self.reflection_writes.merge(other.reflection_writes);
+    }
+
     pub fn finish(self) -> ProjectData {
         ProjectData {
             signatures: Arc::new(self.signatures),

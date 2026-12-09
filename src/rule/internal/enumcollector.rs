@@ -56,6 +56,23 @@ impl EnumCollector {
         });
     }
 
+    /// Folds in a collector of other files, an enum both declare turning ambiguous.
+    pub fn merge(&mut self, other: EnumCollector) {
+        for (name, declared) in other.enums {
+            match self.enums.entry(name) {
+                Entry::Occupied(mut existing) => {
+                    existing.insert(EnumDeclaration {
+                        ambiguous: true,
+                        ..Default::default()
+                    });
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(declared);
+                }
+            }
+        }
+    }
+
     /// The scalar type a known enum's cases share: "string", "int", or "" when
     /// it has no case or its cases differ or are not plain literals. None for a
     /// class that is no known enum.

@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Mutex, PoisonError};
 
 use clap::{Parser, Subcommand};
 use php_parser::ast::{Arena, Node};
@@ -131,17 +130,29 @@ fn run_sets(
         .collect::<Result<_, _>>()?;
 
     // first pass: the project-wide data some rules need
-    let collector = Mutex::new((ProjectCollector::default(), Convention::default()));
-    sources.par_iter().for_each(|(path, source)| {
-        let arena = Arena::new();
-        if let Some(mut root) = parse_source(&arena, source) {
-            resolve_names(&arena, &mut root);
-            let mut collectors = collector.lock().unwrap_or_else(PoisonError::into_inner);
-            collectors.0.collect(path, &root);
-            collectors.1.collect(&root);
-        }
-    });
-    let (mut project, convention) = collector.into_inner().unwrap_or_else(PoisonError::into_inner);
+    // each split collects its files, merged left to right to keep the path order
+    let (mut project, convention) = sources
+        .par_iter()
+        .fold(
+            || (ProjectCollector::default(), Convention::default()),
+            |(mut project, mut convention), (path, source)| {
+                let arena = Arena::new();
+                if let Some(mut root) = parse_source(&arena, source) {
+                    resolve_names(&arena, &mut root);
+                    project.collect(path, &root);
+                    convention.collect(&root);
+                }
+                (project, convention)
+            },
+        )
+        .reduce(
+            || (ProjectCollector::default(), Convention::default()),
+            |(mut project, mut convention), (later_project, later_convention)| {
+                project.merge(later_project);
+                convention.merge(later_convention);
+                (project, convention)
+            },
+        );
     let php_version = paths
         .first()
         .and_then(|path| importnames::project_root(path))

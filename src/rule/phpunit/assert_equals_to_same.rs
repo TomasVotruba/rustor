@@ -68,6 +68,14 @@ impl ConstantCollector {
         }
     }
 
+    /// Folds in a collector of files that come after the ones collected here.
+    pub fn merge(&mut self, other: ConstantCollector) {
+        self.constants.extend(other.constants);
+        for (key, count) in other.seen {
+            *self.seen.entry(key).or_default() += count;
+        }
+    }
+
     /// What `class::NAME` holds, when one class of that name is declared.
     fn value(&self, key: &str) -> Option<ProjectConstant> {
         let (class_name, _) = key.split_once("::")?;

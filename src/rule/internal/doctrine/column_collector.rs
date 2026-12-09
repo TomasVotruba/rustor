@@ -74,6 +74,15 @@ impl ColumnCollector {
         });
     }
 
+    /// Folds in a collector of files that come after the ones collected here.
+    pub fn merge(&mut self, other: ColumnCollector) {
+        self.columns.extend(other.columns);
+        self.constants.extend(other.constants);
+        for (key, count) in other.seen {
+            *self.seen.entry(key).or_default() += count;
+        }
+    }
+
     /// The Column type a class declared once maps the property to.
     pub fn column_type(&self, class_name: &str, property: &str) -> Option<String> {
         let key = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();

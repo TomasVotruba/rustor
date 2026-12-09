@@ -54,6 +54,13 @@ impl CallCollector {
         });
     }
 
+    /// Folds in a collector of other files.
+    pub fn merge(&mut self, other: CallCollector) {
+        for (method_name, argument_names) in other.names {
+            self.names.entry(method_name).or_default().extend(argument_names);
+        }
+    }
+
     fn record(&mut self, method: Option<&Node<'_>>, arguments: Option<&[Node<'_>]>) {
         let method_name = nodeutil::identifier_name(method).map_or_else(|| WILDCARD.to_string(), str::to_lowercase);
         for argument in arguments.unwrap_or_default() {

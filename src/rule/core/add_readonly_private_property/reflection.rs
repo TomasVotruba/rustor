@@ -60,6 +60,13 @@ impl ReflectionWriteCollector {
         });
     }
 
+    /// Folds in a collector of other files.
+    pub fn merge(&mut self, other: ReflectionWriteCollector) {
+        self.names.extend(other.names);
+        self.trait_written.extend(other.trait_written);
+        self.by_reference_functions.extend(other.by_reference_functions);
+    }
+
     /// The names written through reflection.
     pub fn names(&self) -> &HashSet<String> {
         &self.names
