@@ -26,22 +26,26 @@ impl Rule for StringCastAssertStringContainsString {
         "string-cast-assert-string-contains-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(class) if extends_test_case(class)) {
-                refactor_class(arena, node);
+                changed |= refactor_class(arena, node);
             }
             !matches!(node, Node::StmtClass(_))
         });
+        changed
     }
 }
 
-fn refactor_class<'a>(arena: &'a Arena, class: &mut Node<'a>) {
+/// Casts the haystacks of the class's asserts, telling whether any was cast.
+fn refactor_class<'a>(arena: &'a Arena, class: &mut Node<'a>) -> bool {
     let targets = targets(class);
     if targets.is_empty() {
-        return;
+        return false;
     }
+    let mut changed = false;
     inspect_mut(class, &mut |node| {
         if !targets.contains(&call_key(node)) {
             return true;
@@ -54,9 +58,11 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut Node<'a>) {
         };
         if let Some(expr) = argument.expr.take() {
             argument.expr = Some(string_cast(arena, expr));
+            changed = true;
         }
         true
     });
+    changed
 }
 
 /// The assert calls whose haystack needs the cast, known by their address.

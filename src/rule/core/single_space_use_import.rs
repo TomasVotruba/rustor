@@ -15,28 +15,30 @@ impl Rule for SingleSpaceUseImport {
         "single-space-use-import"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Node::Root(file) = root else {
-            return;
+            return false;
         };
         let Some(statements) = file.stmts.as_mut() else {
-            return;
+            return false;
         };
-        normalize_statements(context.arena, statements);
+        let mut changed = normalize_statements(context.arena, statements);
         for statement in statements.iter_mut() {
             if let Node::StmtNamespace(namespace) = statement
                 && namespace.open_curly_bracket_tkn.is_some()
                 && let Some(statements) = namespace.stmts.as_mut()
             {
-                normalize_statements(context.arena, statements);
+                changed |= normalize_statements(context.arena, statements);
             }
         }
+        changed
     }
 }
 
 /// Collapses the post-use whitespace of every plain import in the list. Typed
-/// imports (use function a, b) are left untouched.
-fn normalize_statements<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) {
+/// imports (use function a, b) are left untouched. Returns whether any changed.
+fn normalize_statements<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) -> bool {
+    let mut changed = false;
     for statement in statements {
         let Node::StmtUseList(use_list) = statement else {
             continue;
@@ -48,9 +50,12 @@ fn normalize_statements<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) {
             continue;
         };
         if let Some(slot) = first_import_token(first_use) {
-            *slot = collapse_leading_whitespace(arena, slot);
+            let collapsed = collapse_leading_whitespace(arena, slot);
+            changed |= !std::ptr::eq(collapsed, *slot);
+            *slot = collapsed;
         }
     }
+    changed
 }
 
 /// The token carrying the whitespace printed right after the use keyword: the

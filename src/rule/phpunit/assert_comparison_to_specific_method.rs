@@ -28,35 +28,39 @@ impl Rule for AssertComparisonToSpecificMethod {
         "assert-comparison-to-specific-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_assert_calls(context.arena, root, &mut |call| {
             let is_true = call.is_name(&["assertTrue"]);
             if is_true || call.is_name(&["assertFalse"]) {
-                refactor(context.arena, call.node, is_true);
+                changed |= refactor(context.arena, call.node, is_true);
             }
         });
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, is_true: bool) {
+/// Whether it changed the call.
+fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, is_true: bool) -> bool {
     let Some((kind, constant_first)) = matched(call) else {
-        return;
+        return false;
     };
     let Some(parts) = call_of(call) else {
-        return;
+        return false;
     };
     let Some(arguments) = parts.args.as_mut() else {
-        return;
+        return false;
     };
     let trivia = leading_token(&arguments[0]).and_then(|leading| leading.free_floating);
     let Node::Argument(argument) = &mut arguments[0] else {
-        return;
+        return false;
     };
+    // the argument is taken out from here on
     let Some(compared) = argument.expr.take().and_then(without_brackets) else {
-        return;
+        return true;
     };
     let Some((left, right)) = operands(compared) else {
-        return;
+        return true;
     };
     let (mut first, mut second) = if constant_first { (left, right) } else { (right, left) };
     set_leading_trivia(arena, &mut first, trivia);
@@ -75,6 +79,7 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, is_true: bool) {
         .get_or_insert_with(|| php_parser::ast::Vec::new_in(arena))
         .insert(0, tokens::char_token(arena, b','));
     rename_call(arena, call, if is_true { kind.assert_true } else { kind.assert_false });
+    true
 }
 
 /// The comparison the first argument makes, and whether its left operand goes

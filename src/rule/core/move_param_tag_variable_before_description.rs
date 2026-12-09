@@ -23,37 +23,42 @@ impl Rule for MoveParamTagVariableBeforeDescription {
         "move-param-tag-variable-before-description"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         walk_mut(root, &mut |node| match node {
             Node::StmtClassMethod(method) => {
                 if method.attr_groups.as_ref().is_some_and(|groups| !groups.is_empty()) {
                     return;
                 }
                 let names = parameter_names(method.params.as_deref().unwrap_or_default());
-                move_variables(arena, method_leading_token_mut(method), &names);
+                changed |= move_variables(arena, method_leading_token_mut(method), &names);
             }
             Node::StmtFunction(function) => {
                 let names = parameter_names(function.params.as_deref().unwrap_or_default());
-                move_variables(arena, function_leading_token_mut(function), &names);
+                changed |= move_variables(arena, function_leading_token_mut(function), &names);
             }
             _ => {}
         });
+        changed
     }
 }
 
-fn move_variables<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, names: &HashSet<String>) {
+/// Returns whether the docblock was rewritten.
+fn move_variables<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, names: &HashSet<String>) -> bool {
     let Some(carrier) = carrier else {
-        return;
+        return false;
     };
     let free_floating = carrier.free_floating.unwrap_or_default();
     let Some(doc_index) = comment_index(free_floating) else {
-        return;
+        return false;
     };
     let comment = text(free_floating[doc_index].value);
-    if let Some(new_value) = move_variables_before_description(comment, names) {
-        update(arena, carrier, doc_index, &new_value);
-    }
+    let Some(new_value) = move_variables_before_description(comment, names) else {
+        return false;
+    };
+    update(arena, carrier, doc_index, &new_value);
+    true
 }
 
 /// Rewrites every `@param <type> <description> $name` line to

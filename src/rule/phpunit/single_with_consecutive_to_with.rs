@@ -24,8 +24,9 @@ impl Rule for SingleWithConsecutiveToWith {
         "single-with-consecutive-to-with"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_test_classes(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) {
                 return true;
@@ -42,6 +43,7 @@ impl Rule for SingleWithConsecutiveToWith {
             if call_name(node).is_some_and(|name| name.eq_ignore_ascii_case("willReturnOnConsecutiveCalls")) {
                 if !argument.expr.as_ref().is_some_and(contains_equal_to) {
                     rename_call(arena, node, "willReturn");
+                    changed = true;
                 }
                 return true;
             }
@@ -60,8 +62,10 @@ impl Rule for SingleWithConsecutiveToWith {
                 })
                 .collect();
             rewrite_call_in_place(arena, node, "with", arguments);
+            changed = true;
             true
         });
+        changed
     }
 }
 

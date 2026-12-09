@@ -44,7 +44,7 @@ impl Rule for CriteriaOrderToSortDirection {
         "doctrine-criteria-order-to-sort-direction"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // array items whose value becomes a SortDirection case, by item address
         let mut order_cases: HashMap<usize, &'static str> = HashMap::new();
         {
@@ -85,7 +85,7 @@ impl Rule for CriteriaOrderToSortDirection {
             });
         }
         if order_cases.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -98,6 +98,7 @@ impl Rule for CriteriaOrderToSortDirection {
             }
             true
         });
+        true
     }
 }
 

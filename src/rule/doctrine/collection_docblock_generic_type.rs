@@ -41,7 +41,7 @@ impl Rule for CollectionDocblockGenericType {
         "doctrine-collection-docblock-generic-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods = Vec::new();
         {
             let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
@@ -73,16 +73,17 @@ impl Rule for CollectionDocblockGenericType {
             });
         }
         if methods.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && let Some((_, item_class)) = methods
                     .iter()
                     .find(|(address, _)| *address == &**method as *const StmtClassMethod<'_> as usize)
             {
-                add_tags(
+                changed |= add_tags(
                     arena,
                     method_leading_token_mut(method),
                     &[format!("@return \\{COLLECTION_CLASS}<int, \\{item_class}>")],
@@ -90,6 +91,7 @@ impl Rule for CollectionDocblockGenericType {
             }
             true
         });
+        changed
     }
 }
 

@@ -42,7 +42,7 @@ impl Rule for CommandConstantReturnCode {
         "command-constant-return-code"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut methods = HashSet::new();
         {
@@ -63,8 +63,9 @@ impl Rule for CommandConstantReturnCode {
             });
         }
         if methods.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !methods.contains(&node_address(node)) {
                 return true;
@@ -77,7 +78,7 @@ impl Rule for CommandConstantReturnCode {
                         false
                     }
                     Node::StmtReturn(returned) => {
-                        replace_code(arena, &mut returned.expr);
+                        changed |= replace_code(arena, &mut returned.expr);
                         true
                     }
                     _ => true,
@@ -85,24 +86,26 @@ impl Rule for CommandConstantReturnCode {
             }
             true
         });
+        changed
     }
 }
 
-fn replace_code<'a>(arena: &'a php_parser::ast::Arena, expr: &mut Option<Node<'a>>) {
+fn replace_code<'a>(arena: &'a php_parser::ast::Arena, expr: &mut Option<Node<'a>>) -> bool {
     let Some(number @ Node::ScalarLnumber(literal)) = expr.as_ref() else {
-        return;
+        return false;
     };
     let constant = match text(literal.value) {
         "0" => "SUCCESS",
         "1" => "FAILURE",
         "2" => "INVALID",
-        _ => return,
+        _ => return false,
     };
     let Some(mut fetch) = parse_expression(arena, &format!("\\{COMMAND_CLASS}::{constant}")) else {
-        return;
+        return false;
     };
     move_leading_trivia(arena, number, &mut fetch);
     *expr = Some(fetch);
+    true
 }
 
 #[cfg(test)]

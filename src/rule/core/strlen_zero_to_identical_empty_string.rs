@@ -28,7 +28,7 @@ impl Rule for StrlenZeroToIdenticalEmptyString {
         "strlen-zero-to-identical-empty-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // strlen() call address -> whether its value is a string already
         let mut strings: HashMap<usize, bool> = HashMap::new();
         {
@@ -44,12 +44,13 @@ impl Rule for StrlenZeroToIdenticalEmptyString {
             });
         }
         if strings.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
         // slots whose comparison needs brackets under their parent
         let bracketed: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+        let mut changed = false;
         replace_with_parent(
             root,
             &mut |node, parent| {
@@ -65,6 +66,7 @@ impl Rule for StrlenZeroToIdenticalEmptyString {
                 let wrap = bracketed.borrow_mut().remove(&slot_address(node));
                 let (call, _) = strlen_comparison(node)?;
                 let is_string = *strings.get(&address(call))?;
+                changed = true;
                 let comparison = to_empty_string_comparison(arena, node, is_string)?;
                 Some(if wrap {
                     precedence::wrap(arena, comparison)
@@ -73,6 +75,7 @@ impl Rule for StrlenZeroToIdenticalEmptyString {
                 })
             },
         );
+        changed
     }
 }
 

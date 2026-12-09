@@ -28,23 +28,29 @@ impl Rule for RemoveSetMethodsMethodCall {
         "remove-set-methods-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return false;
         }
         let classes = declared_methods(root);
+        let mut changed = false;
         replace(root, &mut |node| match change_of(node, &calls, &classes)? {
             Change::Drop => match node {
-                Node::ExprMethodCall(call) => call.var.take(),
+                Node::ExprMethodCall(call) => {
+                    changed = true;
+                    call.var.take()
+                }
                 _ => None,
             },
             Change::Rename => {
+                changed = true;
                 rename_call(arena, node, "onlyMethods");
                 None
             }
         });
+        changed
     }
 }
 

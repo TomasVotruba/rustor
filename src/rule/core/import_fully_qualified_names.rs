@@ -79,26 +79,26 @@ impl Rule for ImportFullyQualifiedNames {
         "import-fully-qualified-names"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !matches!(root, Node::Root(_)) {
-            return;
+            return false;
         }
         if !self.remove_unused_imports {
-            self.import_names(context.arena, root);
-            return;
+            return self.import_names(context.arena, root);
         }
 
         let remover = RemoveUnusedImports;
         let mut previous = printed(root);
-        for _ in 0..MAX_PASSES {
-            self.import_names(context.arena, root);
-            remover.apply(root, context);
+        for pass in 0..MAX_PASSES {
+            let imported = self.import_names(context.arena, root);
+            let removed = remover.apply(root, context);
             let current = printed(root);
             if current == previous {
-                return;
+                return pass > 0 || imported || removed;
             }
             previous = current;
         }
+        true
     }
 }
 
@@ -131,23 +131,23 @@ struct DocReference {
 
 impl ImportFullyQualifiedNames {
     /// Shortens the importable fully qualified names and adds their imports.
-    fn import_names<'a>(&self, arena: &'a Arena, root: &mut Node<'a>) {
+    fn import_names<'a>(&self, arena: &'a Arena, root: &mut Node<'a>) -> bool {
         let Node::Root(file) = &*root else {
-            return;
+            return false;
         };
         let statements = file.stmts.as_deref().unwrap_or_default();
         let Some(namespace_index) = semicolon_namespace_index(statements) else {
-            return;
+            return false;
         };
         if has_inline_html(statements) {
-            return;
+            return false;
         }
         let (namespace_name, block_start) = match namespace_index {
             Some(index) => match &statements[index] {
                 Node::StmtNamespace(namespace) => {
                     (namespace.name.as_ref().map(name_text).unwrap_or_default(), index + 1)
                 }
-                _ => return,
+                _ => return false,
             },
             None => (String::new(), leading_declare_count(statements)),
         };
@@ -165,11 +165,11 @@ impl ImportFullyQualifiedNames {
 
         let mut importable = collector.importable_short_names(&doc_references);
         if importable.is_empty() {
-            return;
+            return false;
         }
         drop_bare_short_names(root, &mut importable, &collector.existing_use_names, &namespace_name);
         if importable.is_empty() {
-            return;
+            return false;
         }
 
         let mut names_to_add = BTreeSet::new();
@@ -194,7 +194,8 @@ impl ImportFullyQualifiedNames {
             replaced.insert(reference.address);
             add_import(&reference.fully_qualified, &reference.short_name);
         }
-        if !replaced.is_empty() {
+        let mut changed = !replaced.is_empty();
+        if changed {
             nodewalk::replace(root, &mut |child| {
                 address(child)
                     .filter(|address| replaced.contains(address))
@@ -203,9 +204,12 @@ impl ImportFullyQualifiedNames {
         }
         for reference in shorten_doc_references(arena, root, &doc_references, &importable) {
             add_import(&reference.fully_qualified, &reference.short_name);
+            changed = true;
         }
 
+        changed |= !names_to_add.is_empty();
         insert_use_statements(arena, root, block_start, &names_to_add);
+        changed
     }
 }
 

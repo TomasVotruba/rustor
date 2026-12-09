@@ -29,30 +29,38 @@ impl Rule for CallUserMethodToCallUserFunc {
         "call-user-method-to-call-user-func"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
-        replace(root, &mut |node| as_call_user_func(context.arena, node));
+        let mut changed = false;
+        replace(root, &mut |node| {
+            changed |= as_call_user_func(context.arena, node);
+            None
+        });
+        changed
     }
 }
 
-fn as_call_user_func<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
-    let new_name = removed_call(node)?;
+/// Rewrites the call in place, reporting whether it did.
+fn as_call_user_func<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
+    let Some(new_name) = removed_call(node) else {
+        return false;
+    };
     let Node::ExprFunctionCall(call) = node else {
-        return None;
+        return false;
     };
     let arguments = call.args.as_deref().unwrap_or_default();
     if !comment_text(&arguments[0]).is_empty() || !comment_text(&arguments[1]).is_empty() || separator_has_comment(call)
     {
-        return None;
+        return false;
     }
     swap_object_and_method(arena, call);
     funccall::rename(arena, call, new_name);
-    None
+    true
 }
 
 /// The name taking over from a call to one of the removed functions: an

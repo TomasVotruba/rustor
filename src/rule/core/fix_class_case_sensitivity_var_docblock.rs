@@ -42,7 +42,7 @@ impl Rule for FixClassCaseSensitivityVarDocblock {
         "fix-class-case-sensitivity-var-docblock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut declared = HashMap::new();
         nodewalk::inspect(root, &mut |node| {
             if matches!(
@@ -58,6 +58,7 @@ impl Rule for FixClassCaseSensitivityVarDocblock {
         let imports = docclass::collect(root);
 
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if !matches!(node, Node::StmtPropertyList(_) | Node::StmtExpression(_)) {
                 return true;
@@ -69,9 +70,11 @@ impl Rule for FixClassCaseSensitivityVarDocblock {
                 && let Some(carrier) = leading_token_mut(node)
             {
                 docblock::update(arena, carrier, doc_index, &fixed);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 
@@ -186,8 +189,13 @@ final class AutoMailingService {}
         let mut registry = Registry::new();
         registry.collect(&sources_root);
         registry.collect(&root);
-        FixClassCaseSensitivityVarDocblock::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed = FixClassCaseSensitivityVarDocblock::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(
+            changed || before == actual,
+            "the rule changed the tree but reported no change"
+        );
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

@@ -31,40 +31,44 @@ impl Rule for RemoveUnusedVariableInCatch {
         "remove-unused-variable-in-catch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(
                 node,
                 Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_)
             ) {
-                process_scope(node);
+                changed |= process_scope(node);
             }
             true
         });
+        changed
     }
 }
 
 /// Drops the variable of every catch in the scope whose name is never read
-/// within it.
-fn process_scope(scope: &mut Node<'_>) {
+/// within it. Returns whether it dropped any.
+fn process_scope(scope: &mut Node<'_>) -> bool {
     let removable = removable_catches(scope);
     if removable.is_empty() {
-        return;
+        return false;
     }
+    let mut changed = false;
     inspect_mut(scope, &mut |node| {
         if let Node::StmtCatch(catch) = node
             && removable.contains(&(&**catch as *const StmtCatch<'_> as usize))
         {
-            catch.var = None;
+            changed |= catch.var.take().is_some();
         }
         true
     });
+    changed
 }
 
 /// The addresses of the catches whose variable the scope never reads.

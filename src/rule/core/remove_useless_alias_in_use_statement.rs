@@ -14,27 +14,29 @@ impl Rule for RemoveUselessAliasInUseStatement {
         "remove-useless-alias-in-use-statement"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let Node::Root(file) = root else {
-            return;
+            return false;
         };
         let Some(statements) = file.stmts.as_mut() else {
-            return;
+            return false;
         };
-        remove_useless_aliases(statements);
+        let mut changed = remove_useless_aliases(statements);
         for statement in statements.iter_mut() {
             if let Node::StmtNamespace(namespace) = statement
                 && let Some(statements) = namespace.stmts.as_mut()
             {
-                remove_useless_aliases(statements);
+                changed |= remove_useless_aliases(statements);
             }
         }
+        changed
     }
 }
 
 /// Drops the alias of each single-name import whose alias equals, case
-/// included, the last part of the imported name.
-fn remove_useless_aliases(statements: &mut [Node<'_>]) {
+/// included, the last part of the imported name. Returns whether it dropped any.
+fn remove_useless_aliases(statements: &mut [Node<'_>]) -> bool {
+    let mut changed = false;
     for statement in statements {
         let Node::StmtUseList(use_list) = statement else {
             continue;
@@ -59,7 +61,9 @@ fn remove_useless_aliases(statements: &mut [Node<'_>]) {
         }
         import.as_tkn = None;
         import.alias = None;
+        changed = true;
     }
+    changed
 }
 
 /// The last part of an imported name.

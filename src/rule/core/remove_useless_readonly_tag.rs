@@ -17,7 +17,8 @@ impl Rule for RemoveUselessReadonlyTag {
         "remove-useless-readonly-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let readonly = match node {
                 Node::StmtClass(class) => has_modifier(class.modifiers.as_deref(), "readonly"),
@@ -25,13 +26,16 @@ impl Rule for RemoveUselessReadonlyTag {
                 Node::Parameter(parameter) => has_modifier(parameter.modifiers.as_deref(), "readonly"),
                 _ => false,
             };
-            if readonly {
-                docblock::remove_tags(context.arena, leading_token_mut(node), |tag| {
+            if readonly
+                && docblock::remove_tags(context.arena, leading_token_mut(node), |tag| {
                     tag.name == "@readonly" && tag.description.is_empty()
-                });
+                })
+            {
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

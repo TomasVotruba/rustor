@@ -47,7 +47,7 @@ impl Rule for RequestBagPropertyAssignToReplace {
         "request-bag-property-assign-to-replace"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut statements: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -90,7 +90,7 @@ impl Rule for RequestBagPropertyAssignToReplace {
             });
         }
         if statements.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -127,6 +127,7 @@ impl Rule for RequestBagPropertyAssignToReplace {
             statement.expr = Some(replace);
             false
         });
+        true
     }
 }
 

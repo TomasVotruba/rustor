@@ -24,8 +24,9 @@ impl Rule for NarrowEventDispatcherAutowiringType {
         "narrow-event-dispatcher-autowiring-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         narrow_autowired_parameters(context.arena, root, NARROWED);
+        true
     }
 }
 

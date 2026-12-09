@@ -21,7 +21,8 @@ impl Rule for DataProviderArrayItemsNewlined {
         "data-provider-array-items-newlined"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -41,13 +42,14 @@ impl Rule for DataProviderArrayItemsNewlined {
                 };
                 inspect_mut(body, &mut |node| {
                     if matches!(node, Node::StmtReturn(_)) {
-                        newline_items(context.arena, node);
+                        changed |= newline_items(context.arena, node);
                     }
                     true
                 });
             }
             true
         });
+        changed
     }
 }
 
@@ -62,32 +64,32 @@ fn is_provider(method: &StmtClassMethod<'_>) -> bool {
 }
 
 /// Prints a returned array one item per line, with a trailing comma, when two
-/// of its items share a line.
-fn newline_items<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
+/// of its items share a line. Whether it changed the statement.
+fn newline_items<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> bool {
     let indent = indentation(statement);
     let Node::StmtReturn(return_statement) = statement else {
-        return;
+        return false;
     };
     let Some(expr) = &mut return_statement.expr else {
-        return;
+        return false;
     };
     if !matches!(expr, Node::ExprArray(_)) {
-        return;
+        return false;
     }
     // a comment would have to move along with its item
     let has_comment = !comment_text(expr).is_empty();
     let Node::ExprArray(array) = expr else {
-        return;
+        return false;
     };
     let Some(all_items) = array.items.as_mut() else {
-        return;
+        return false;
     };
     let has_trailing_comma = matches!(all_items.last(),
         Some(Node::ExprArrayItem(last)) if last.val.is_none() && last.ellipsis_tkn.is_none());
     let count = all_items.len() - usize::from(has_trailing_comma);
     let items = &all_items[..count];
     if items.len() < 2 || !shares_line(items) || has_comment {
-        return;
+        return false;
     }
     // a multi-line item would need its inner lines reindented
     let single_lines = items.iter().all(|item| {
@@ -95,7 +97,7 @@ fn newline_items<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
             .is_some_and(|position| position.start_line == position.end_line)
     });
     if !single_lines || indent.is_empty() || items.iter().any(|item| leading_token(item).is_none()) {
-        return;
+        return false;
     }
 
     all_items.truncate(count);
@@ -112,6 +114,7 @@ fn newline_items<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
         separators.push(tokens::char_token(arena, b','));
     }
     close_on_own_line(arena, array, &indent);
+    true
 }
 
 /// Writes `array(...)` as `[...]` and puts the closing bracket on its own line.

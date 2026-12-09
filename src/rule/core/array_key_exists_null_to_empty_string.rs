@@ -29,13 +29,14 @@ impl Rule for ArrayKeyExistsNullToEmptyString {
         "array-key-exists-null-to-empty-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         let null_variables: HashSet<usize> = nullargument::variables(root, "array_key_exists", 2, 0)
             .into_keys()
             .collect();
@@ -55,9 +56,11 @@ impl Rule for ArrayKeyExistsNullToEmptyString {
                 && let Some(argument) = nullargument::find_mut(call, "key", Some(0))
             {
                 nullargument::replace(context.arena, argument, nullargument::empty_string(context.arena));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use php_parser::ast::Node;
+use php_parser::ast::{Node, StmtReturn};
 use php_parser::version::Version;
 
 use crate::classresolver::Registry;
@@ -53,17 +53,23 @@ impl Rule for AddPrivateMethodIntFloatReturnType {
         }
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
-        let mut resolve = methodreturn::every_return(classify_numeric_return);
+        let mut resolved = false;
+        let mut every_return = methodreturn::every_return(classify_numeric_return);
+        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| {
+            let type_name = every_return(returns, body);
+            resolved |= type_name.is_some();
+            type_name
+        };
         if !self.public_protected {
             methodreturn::type_methods(context.arena, root, &mut resolve);
-            return;
+            return resolved;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -75,6 +81,7 @@ impl Rule for AddPrivateMethodIntFloatReturnType {
         };
         let gate = methodreturn::public_protected_gate(root, class_registry);
         methodreturn::type_methods_matching(context.arena, root, &mut |method| gate(method), &mut resolve);
+        resolved
     }
 }
 

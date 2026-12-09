@@ -18,8 +18,14 @@ impl Rule for DowngradeFreadFwriteFalsyToNegation {
         "downgrade-fread-fwrite-falsy-to-negation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        nodewalk::replace(root, &mut |node| as_negation(context.arena, node));
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let negation = as_negation(context.arena, node);
+            changed |= negation.is_some();
+            negation
+        });
+        changed
     }
 }
 

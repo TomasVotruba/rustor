@@ -40,7 +40,7 @@ impl Rule for CriteriaFirstResultNullToZero {
         "doctrine-criteria-first-result-null-to-zero"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut replaced = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -74,7 +74,7 @@ impl Rule for CriteriaFirstResultNullToZero {
             });
         }
         if replaced.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -87,6 +87,7 @@ impl Rule for CriteriaFirstResultNullToZero {
             }
             true
         });
+        true
     }
 }
 

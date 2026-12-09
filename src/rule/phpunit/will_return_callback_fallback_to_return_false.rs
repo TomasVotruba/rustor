@@ -22,8 +22,9 @@ impl Rule for WillReturnCallbackFallbackToReturnFalse {
         "will-return-callback-fallback-to-return-false"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_test_classes(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) {
                 return true;
@@ -59,8 +60,10 @@ impl Rule for WillReturnCallbackFallbackToReturnFalse {
                 .stmts
                 .get_or_insert_with(|| Vec::new_in(arena))
                 .push(return_false(context, &indent));
+            changed = true;
             true
         });
+        changed
     }
 }
 

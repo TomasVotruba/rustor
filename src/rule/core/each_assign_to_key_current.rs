@@ -31,19 +31,21 @@ impl Rule for EachAssignToKeyCurrent {
         "each-assign-to-key-current"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::rewrite_statements(root, &mut |statements| {
             let replacements: std::vec::Vec<_> = statements.iter().map(|statement| split(arena, statement)).collect();
             if replacements.iter().all(Option::is_none) {
                 return;
             }
+            changed = true;
             let all = std::mem::replace(statements, Vec::new_in(arena));
             for (statement, replacement) in all.into_iter().zip(replacements) {
                 match replacement {
@@ -52,6 +54,7 @@ impl Rule for EachAssignToKeyCurrent {
                 }
             }
         });
+        changed
     }
 }
 

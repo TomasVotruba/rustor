@@ -30,7 +30,7 @@ impl Rule for NarrowSingleWillReturnCallback {
         "narrow-single-will-return-callback"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut narrowed = HashSet::new();
         {
             let root: &Node<'a> = root;
@@ -46,9 +46,10 @@ impl Rule for NarrowSingleWillReturnCallback {
             });
         }
         if narrowed.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
                 return None;
@@ -57,10 +58,12 @@ impl Rule for NarrowSingleWillReturnCallback {
             if !narrowed.remove(&(&**call as *const ExprMethodCall<'_> as usize)) {
                 return None;
             }
+            changed = true;
             let returned = narrow(arena, node)?;
             let call = std::mem::replace(node, ExprVariable::default().node(arena));
             Some(will_return(arena, call, returned))
         });
+        changed
     }
 }
 

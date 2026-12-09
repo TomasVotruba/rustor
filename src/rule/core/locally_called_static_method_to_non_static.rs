@@ -51,12 +51,13 @@ impl LocallyCalledStaticMethodToNonStatic {
 
     /// Visits the classes of a statement list, tracking the namespace a fully
     /// qualified call to the class is compared against.
-    fn walk_statements<'a>(&self, arena: &'a Arena, statements: &mut [Node<'a>], mut namespace: String) {
+    fn walk_statements<'a>(&self, arena: &'a Arena, statements: &mut [Node<'a>], mut namespace: String) -> bool {
+        let mut changed = false;
         for statement in statements {
             if let Node::StmtNamespace(namespace_node) = statement {
                 namespace = namespace_node.name.as_ref().map(name_text).unwrap_or_default();
                 if let Some(inner) = namespace_node.stmts.as_deref_mut() {
-                    self.walk_statements(arena, inner, namespace.clone());
+                    changed |= self.walk_statements(arena, inner, namespace.clone());
                 }
                 continue;
             }
@@ -64,16 +65,17 @@ impl LocallyCalledStaticMethodToNonStatic {
                 if let Node::StmtClass(class) = node
                     && class.name.is_some()
                 {
-                    self.refactor_class(arena, class, &namespace);
+                    changed |= self.refactor_class(arena, class, &namespace);
                 }
                 true
             });
         }
+        changed
     }
 
-    fn refactor_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>, namespace: &str) {
+    fn refactor_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>, namespace: &str) -> bool {
         let Some(class_name) = identifier_name(class.name.as_ref()) else {
-            return;
+            return false;
         };
         // before PHP 8.0 a private method still had to match a parent's static-ness
         if class.extends.is_some()
@@ -81,7 +83,7 @@ impl LocallyCalledStaticMethodToNonStatic {
                 .php_version
                 .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         if class
             .stmts
@@ -89,7 +91,7 @@ impl LocallyCalledStaticMethodToNonStatic {
             .flatten()
             .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
         {
-            return;
+            return false;
         }
         let qualified = format!("{namespace}\\{class_name}");
         let scope = ClassScope {
@@ -104,6 +106,7 @@ impl LocallyCalledStaticMethodToNonStatic {
         };
 
         // converting one method can free another that only it called
+        let mut converted = false;
         let mut changed = true;
         while changed {
             changed = false;
@@ -113,7 +116,9 @@ impl LocallyCalledStaticMethodToNonStatic {
                     changed = true;
                 }
             }
+            converted |= changed;
         }
+        converted
     }
 }
 
@@ -122,14 +127,13 @@ impl Rule for LocallyCalledStaticMethodToNonStatic {
         "locally-called-static-method-to-non-static"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         match root {
-            Node::Root(file) => {
-                if let Some(statements) = file.stmts.as_deref_mut() {
-                    self.walk_statements(arena, statements, String::new());
-                }
-            }
+            Node::Root(file) => file
+                .stmts
+                .as_deref_mut()
+                .is_some_and(|statements| self.walk_statements(arena, statements, String::new())),
             _ => self.walk_statements(arena, std::slice::from_mut(root), String::new()),
         }
     }

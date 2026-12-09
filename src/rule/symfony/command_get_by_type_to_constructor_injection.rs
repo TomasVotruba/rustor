@@ -42,7 +42,7 @@ impl Rule for CommandGetByTypeToConstructorInjection {
         "command-get-by-type-to-constructor-injection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut picked = HashSet::new();
         {
@@ -57,7 +57,7 @@ impl Rule for CommandGetByTypeToConstructorInjection {
             });
         }
         if picked.is_empty() {
-            return;
+            return false;
         }
         each_class_mut(root, &mut |class, _| {
             if !picked.contains(&(std::ptr::from_ref(&class.attributes) as usize)) {
@@ -67,6 +67,7 @@ impl Rule for CommandGetByTypeToConstructorInjection {
                 injection.add_parent_constructor_call(arena, class);
             }
         });
+        true
     }
 }
 

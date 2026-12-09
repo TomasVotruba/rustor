@@ -40,7 +40,7 @@ impl Rule for ConvertRenderTemplateShortNotationToBundleSyntax {
         "symfony-convert-render-template-short-notation-to-bundle-syntax"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut literals: HashMap<usize, Vec<u8>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -77,7 +77,7 @@ impl Rule for ConvertRenderTemplateShortNotationToBundleSyntax {
             });
         }
         if literals.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -95,6 +95,7 @@ impl Rule for ConvertRenderTemplateShortNotationToBundleSyntax {
             }
             false
         });
+        true
     }
 }
 

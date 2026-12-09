@@ -19,7 +19,8 @@ impl Rule for RemoveUselessUnionReturnTag {
         "remove-useless-union-return-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let return_type = match node {
                 Node::StmtClassMethod(method) => method.return_type.as_ref(),
@@ -46,11 +47,12 @@ impl Rule for RemoveUselessUnionReturnTag {
             if docblock::count_tags(comment, "@return") != 1 {
                 return true;
             }
-            docblock::remove_tags(context.arena, leading_token_mut(node), |tag| {
+            changed |= docblock::remove_tags(context.arena, leading_token_mut(node), |tag| {
                 tag.name == "@return" && tag.description.is_empty() && covers_native_type(&tag.r#type, &native)
             });
             true
         });
+        changed
     }
 }
 

@@ -81,12 +81,12 @@ impl Rule for LoadValidatorMetadataToAttribute {
         "load-validator-metadata-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let mut plans: HashMap<usize, Plan<'a>> = HashMap::new();
         {
@@ -111,7 +111,7 @@ impl Rule for LoadValidatorMetadataToAttribute {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -156,6 +156,7 @@ impl Rule for LoadValidatorMetadataToAttribute {
             }
             true
         });
+        true
     }
 }
 

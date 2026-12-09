@@ -24,8 +24,9 @@ impl Rule for RemoveMismatchingTags {
         "remove-mismatching-tags"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut rewritten = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -63,9 +64,11 @@ impl Rule for RemoveMismatchingTags {
 
             if changed {
                 docblock::update(arena, carrier, doc_index, &docblock::tidy(&value));
+                rewritten = true;
             }
             true
         });
+        rewritten
     }
 }
 

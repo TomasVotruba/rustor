@@ -7,7 +7,8 @@ use php_parser::ast::Node;
 
 use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
-use crate::rule::internal::doctrine::remove_configuration_calls;
+use crate::rule::internal::doctrine::{is_method, remove_configuration_calls};
+use crate::rule::internal::nodewalk::inspect;
 
 /// Removes setProxyDir(), setProxyNamespace(), setAutoGenerateProxyClasses() and enableNativeLazyObjects()
 /// statements.
@@ -30,18 +31,27 @@ impl Rule for RemoveProxyConfigurationMethodCall {
         "doctrine-remove-proxy-configuration-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        remove_configuration_calls(
-            context.arena,
-            root,
-            self.registry.as_deref(),
-            &[
-                "setProxyDir",
-                "setProxyNamespace",
-                "setAutoGenerateProxyClasses",
-                "enableNativeLazyObjects",
-            ],
-        );
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let methods = [
+            "setProxyDir",
+            "setProxyNamespace",
+            "setAutoGenerateProxyClasses",
+            "enableNativeLazyObjects",
+        ];
+        let mut called = false;
+        inspect(root, &mut |node| {
+            if let Node::ExprMethodCall(call) = node
+                && is_method(call, &methods)
+            {
+                called = true;
+            }
+            !called
+        });
+        if !called {
+            return false;
+        }
+        remove_configuration_calls(context.arena, root, self.registry.as_deref(), &methods);
+        true
     }
 }
 

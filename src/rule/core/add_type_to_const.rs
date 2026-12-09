@@ -61,12 +61,12 @@ impl Rule for AddTypeToConst {
         "add-type-to-const"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return;
+            return false;
         }
 
         let mut decisions: HashMap<usize, &'static str> = HashMap::new();
@@ -88,7 +88,7 @@ impl Rule for AddTypeToConst {
             });
         }
         if decisions.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -115,6 +115,7 @@ impl Rule for AddTypeToConst {
             });
             true
         });
+        true
     }
 }
 

@@ -17,8 +17,9 @@ impl Rule for StrEndsWith {
 
     /// Rewrites every `str_ends_with()` call, folding a negation into `!== 0`. The needle is read twice, so a
     /// needle with side effects is left alone.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {
             let (operator, expr) = match &*node {
                 Node::ExprBooleanNot(negation) => ("!==", negation.expr.as_ref()?),
@@ -35,8 +36,11 @@ impl Rule for StrEndsWith {
             let haystack = source(haystack.expr.as_ref()?);
             let needle = source(needle);
             let code = format!("substr_compare({haystack}, {needle}, -strlen({needle})) {operator} 0");
-            replace_expression(arena, &code, node, parent)
+            let replaced = replace_expression(arena, &code, node, parent);
+            changed |= replaced.is_some();
+            replaced
         });
+        changed
     }
 }
 

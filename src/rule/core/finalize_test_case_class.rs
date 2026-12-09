@@ -42,7 +42,7 @@ impl Rule for FinalizeTestCaseClass {
         "finalize-test-case-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local;
         let class_registry = match &self.class_registry {
             Some(class_registry) => class_registry.as_ref(),
@@ -55,6 +55,7 @@ impl Rule for FinalizeTestCaseClass {
         };
         let extended = class_registry.extended_class_names();
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -75,8 +76,10 @@ impl Rule for FinalizeTestCaseClass {
                 return true;
             }
             prepend_final(arena, class);
+            changed = true;
             true
         });
+        changed
     }
 }
 

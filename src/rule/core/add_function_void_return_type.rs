@@ -28,13 +28,14 @@ impl Rule for AddFunctionVoidReturnType {
         "add-function-void-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtFunction(function) = node else {
                 return true;
@@ -48,9 +49,11 @@ impl Rule for AddFunctionVoidReturnType {
             }
             if is_void_body(function.stmts.as_deref().unwrap_or_default()) {
                 function.return_type = Some(type_identifier(context.arena, "void"));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

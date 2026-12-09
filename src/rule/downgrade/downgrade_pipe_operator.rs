@@ -29,7 +29,7 @@ impl Rule for DowngradePipeOperator {
         "downgrade-pipe-operator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut codes = HashMap::new();
         {
@@ -40,8 +40,9 @@ impl Rule for DowngradePipeOperator {
             plan(arena, tree, &scopes, &mut added, &mut codes);
         }
         if codes.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if !statements
                 .iter()
@@ -55,11 +56,15 @@ impl Rule for DowngradePipeOperator {
                     .get(&node_id(&statement))
                     .and_then(|code| statements_replacing(arena, code, &statement));
                 match replacement {
-                    Some(replacement) => statements.extend(replacement),
+                    Some(replacement) => {
+                        statements.extend(replacement);
+                        changed = true;
+                    }
                     None => statements.push(statement),
                 }
             }
         });
+        changed
     }
 }
 

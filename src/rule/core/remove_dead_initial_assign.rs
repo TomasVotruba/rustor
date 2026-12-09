@@ -25,9 +25,10 @@ impl Rule for RemoveDeadInitialAssign {
         "remove-dead-initial-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let referenced = referenced_variables(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::Root(node) => &mut node.stmts,
@@ -59,9 +60,11 @@ impl Rule for RemoveDeadInitialAssign {
                         .filter(|(_, drop)| !drop)
                         .map(|(kept, _)| kept),
                 );
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

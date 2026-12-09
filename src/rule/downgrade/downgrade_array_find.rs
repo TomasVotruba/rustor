@@ -3,7 +3,8 @@
 use php_parser::ast::Node;
 
 use crate::rector::{FileContext, Rule};
-use crate::rule::internal::downgrade::{ArrayLoop, rewrite_array_loops};
+use crate::rule::internal::downgrade::{ArrayLoop, global_call, rewrite_array_loops};
+use crate::rule::internal::nodewalk::inspect;
 
 /// Replaces `$found = array_find($items, fn($item) => ...)` with a loop storing the first item passing the callback.
 pub struct DowngradeArrayFind;
@@ -13,7 +14,15 @@ impl Rule for DowngradeArrayFind {
         "downgrade-array-find"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut called = false;
+        inspect(root, &mut |node| {
+            called = called || global_call(node, &["array_find"]).is_some();
+            !called
+        });
+        if !called {
+            return false;
+        }
         rewrite_array_loops(
             context.arena,
             root,
@@ -25,6 +34,7 @@ impl Rule for DowngradeArrayFind {
                 needs_key: false,
             },
         );
+        true
     }
 }
 

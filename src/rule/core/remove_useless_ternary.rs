@@ -17,7 +17,7 @@ impl Rule for RemoveUselessTernary {
         "remove-useless-ternary"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut useless = std::collections::HashSet::new();
         {
             let resolver = Resolver::new(root);
@@ -32,7 +32,7 @@ impl Rule for RemoveUselessTernary {
             });
         }
         if useless.is_empty() {
-            return;
+            return false;
         }
         replace(root, &mut |node| {
             let Node::ExprTernary(ternary) = node else {
@@ -43,6 +43,7 @@ impl Rule for RemoveUselessTernary {
             }
             ternary.cond.take()
         });
+        true
     }
 }
 

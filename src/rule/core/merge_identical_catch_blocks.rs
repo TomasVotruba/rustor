@@ -35,27 +35,31 @@ impl Rule for MergeIdenticalCatchBlocks {
         "merge-identical-catch-blocks"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtTry(node) = node
                 && let Some(catches) = &mut node.catches
                 && catches.len() >= 2
             {
-                merge_catches(arena, catches);
+                changed |= merge_catches(arena, catches);
             }
             true
         });
+        changed
     }
 }
 
-fn merge_catches<'a>(arena: &'a Arena, catches: &mut Vec<'a, Node<'a>>) {
+/// Returns whether any catch was folded into the one before.
+fn merge_catches<'a>(arena: &'a Arena, catches: &mut Vec<'a, Node<'a>>) -> bool {
+    let mut changed = false;
     let all = std::mem::replace(catches, Vec::new_in(arena));
     for mut catch_node in all {
         if let Node::StmtCatch(current) = &mut catch_node
@@ -63,10 +67,12 @@ fn merge_catches<'a>(arena: &'a Arena, catches: &mut Vec<'a, Node<'a>>) {
             && is_mergeable(previous, current)
         {
             append_types(arena, previous, current);
+            changed = true;
             continue;
         }
         catches.push(catch_node);
     }
+    changed
 }
 
 /// Whether current's body prints exactly as previous's does, as Rector

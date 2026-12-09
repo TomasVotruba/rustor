@@ -59,12 +59,12 @@ impl Rule for AddPrivateMethodParamReturnType {
         }
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return false;
         }
 
         let types = if self.public_protected {
@@ -81,7 +81,11 @@ impl Rule for AddPrivateMethodParamReturnType {
         } else {
             method_types(root, &|method| has_modifier(method, "private"), false)
         };
+        if types.is_empty() {
+            return false;
+        }
         methodreturn::add_types(context.arena, root, &types);
+        true
     }
 }
 

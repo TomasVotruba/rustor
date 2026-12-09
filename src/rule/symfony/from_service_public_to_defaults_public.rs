@@ -24,17 +24,22 @@ impl Rule for FromServicePublicToDefaultsPublic {
         "from-service-public-to-defaults-public"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprClosure(closure) = node
                 && is_config_closure(closure)
-                && refactor(closure)
+                && let Some(adds_defaults) = refactor(closure)
             {
-                add_defaults_call(arena, closure, "public");
+                changed = true;
+                if adds_defaults {
+                    add_defaults_call(arena, closure, "public");
+                }
             }
             true
         });
+        changed
     }
 }
 
@@ -49,10 +54,10 @@ fn is_config_closure(closure: &ExprClosure<'_>) -> bool {
 }
 
 /// Drops the public calls; true when the defaults call still has to be added.
-fn refactor(closure: &mut ExprClosure<'_>) -> bool {
+fn refactor(closure: &mut ExprClosure<'_>) -> Option<bool> {
     let statements = closure.stmts.as_deref().unwrap_or_default();
     if !statements.iter().any(is_services_assign) {
-        return false;
+        return None;
     }
     let mut public_calls = HashSet::new();
     let (mut has_defaults_public, mut makes_private) = (false, false);
@@ -78,7 +83,7 @@ fn refactor(closure: &mut ExprClosure<'_>) -> bool {
         });
     }
     if public_calls.is_empty() || makes_private {
-        return false;
+        return None;
     }
     for statement in closure.stmts.iter_mut().flatten() {
         replace(statement, &mut |node| {
@@ -91,7 +96,7 @@ fn refactor(closure: &mut ExprClosure<'_>) -> bool {
             }
         });
     }
-    !has_defaults_public
+    Some(!has_defaults_public)
 }
 
 /// Matches `$services = ...;`.

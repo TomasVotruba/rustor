@@ -66,7 +66,7 @@ impl Rule for VarDumperTestTraitMethodArgs {
         "symfony-var-dumper-test-trait-method-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -97,17 +97,20 @@ impl Rule for VarDumperTestTraitMethodArgs {
             });
         }
         if calls.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if calls.contains(&node_address(node))
                 && let Node::ExprMethodCall(call) = node
             {
                 insert_filter(arena, call);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

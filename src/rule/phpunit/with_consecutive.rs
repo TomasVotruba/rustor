@@ -100,13 +100,14 @@ impl Rule for WithConsecutive {
         "with-consecutive"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return false;
         }
         let scalars = scalar_variables(root);
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -119,11 +120,12 @@ impl Rule for WithConsecutive {
                     continue;
                 }
                 rewrite_statements(statement, &mut |statements| {
-                    rewrite(arena, statements, &calls, &scalars)
+                    changed |= rewrite(arena, statements, &calls, &scalars)
                 });
             }
             true
         });
+        changed
     }
 }
 
@@ -159,16 +161,25 @@ fn scalar_variables(root: &Node<'_>) -> HashSet<usize> {
     scalars
 }
 
-fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, calls: &CallSet, scalars: &HashSet<usize>) {
+/// Whether any statement was rewritten.
+fn rewrite<'a>(
+    arena: &'a Arena,
+    statements: &mut Vec<'a, Node<'a>>,
+    calls: &CallSet,
+    scalars: &HashSet<usize>,
+) -> bool {
+    let mut changed = false;
     let all = std::mem::replace(statements, Vec::new_in(arena));
     for (index, mut statement) in all.into_iter().enumerate() {
         if matches!(statement, Node::StmtExpression(_))
             && let Some(matcher_assign) = refactor(arena, &mut statement, index == 0, calls, scalars)
         {
             statements.push(matcher_assign);
+            changed = true;
         }
         statements.push(statement);
     }
+    changed
 }
 
 /// The parts of a mock builder statement, as depths into its chain of method

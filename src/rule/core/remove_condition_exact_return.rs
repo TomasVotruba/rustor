@@ -31,7 +31,7 @@ impl Rule for RemoveConditionExactReturn {
         "remove-condition-exact-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // the native kind of each variable a loose `==` compares, by the if's address
         let mut loose_kinds = HashMap::new();
         {
@@ -46,6 +46,7 @@ impl Rule for RemoveConditionExactReturn {
             });
         }
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let redundant: std::vec::Vec<bool> = (0..statements.len())
                 .map(|index| {
@@ -56,6 +57,7 @@ impl Rule for RemoveConditionExactReturn {
             if !redundant.contains(&true) {
                 return;
             }
+            changed = true;
             let all = std::mem::replace(statements, Vec::new_in(arena));
             let mut dropped_trivia = None;
             for (index, mut statement) in all.into_iter().enumerate() {
@@ -71,6 +73,7 @@ impl Rule for RemoveConditionExactReturn {
                 statements.push(statement);
             }
         });
+        changed
     }
 }
 

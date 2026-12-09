@@ -6,6 +6,7 @@ use php_parser::version::Version;
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::methodvoid::{is_private, type_methods};
+use crate::rule::internal::nodewalk::inspect;
 
 /// Types private methods returning no value `void`.
 #[derive(Default)]
@@ -24,15 +25,31 @@ impl Rule for AddPrivateMethodVoidReturnType {
         "add-private-method-void-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return false;
         }
+        let typed_before = typed_method_count(root);
         type_methods(context.arena, root, &|method| is_private(method));
+        typed_method_count(root) != typed_before
     }
+}
+
+/// How many methods declare a return type, to tell whether typing added one.
+fn typed_method_count(root: &Node<'_>) -> usize {
+    let mut count = 0;
+    inspect(root, &mut |node| {
+        if let Node::StmtClassMethod(method) = node
+            && method.return_type.is_some()
+        {
+            count += 1;
+        }
+        true
+    });
+    count
 }
 
 #[cfg(test)]

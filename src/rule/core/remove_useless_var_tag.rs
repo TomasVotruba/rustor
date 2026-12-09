@@ -50,7 +50,7 @@ impl Rule for RemoveUselessVarTag {
         "remove-useless-var-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let self_factories = collect_self_factories(root);
         let imports = docclass::collect(root);
@@ -60,6 +60,7 @@ impl Rule for RemoveUselessVarTag {
             templates: template_names(root),
         });
         let mut namespace = String::new();
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtNamespace(statement) = node {
                 namespace = namespace_name(statement);
@@ -69,9 +70,11 @@ impl Rule for RemoveUselessVarTag {
             };
             if is_prunable(node, &tag, hierarchy.as_ref(), &imports, &self_factories, &namespace) {
                 remove_var_tag(arena, leading_token_mut(node));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

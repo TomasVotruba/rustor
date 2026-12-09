@@ -16,8 +16,9 @@ impl Rule for PropertyPathMapperToDataMapper {
         "property-path-mapper-to-data-mapper"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprNew(new_mapper) = node else {
                 return None;
@@ -29,12 +30,14 @@ impl Rule for PropertyPathMapperToDataMapper {
             {
                 return None;
             }
+            changed = true;
             let new_mapper = std::mem::replace(node, ExprVariable::default().node(arena));
             match new_property_path_data_mapper(arena, new_mapper) {
                 Ok(data_mapper) => Some(data_mapper),
                 Err(original) => Some(original),
             }
         });
+        changed
     }
 }
 

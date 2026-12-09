@@ -69,9 +69,9 @@ impl Rule for EventSubscriberToAttribute {
         "event-subscriber-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !self.framework_bundle {
-            return;
+            return false;
         }
         let arena = context.arena;
         let own_registry;
@@ -82,6 +82,7 @@ impl Rule for EventSubscriberToAttribute {
                 &own_registry
             }
         };
+        let mut changed = false;
         each_class_mut(root, &mut |class, class_name| {
             if is_base_class(class)
                 || class_name.is_empty()
@@ -103,6 +104,7 @@ impl Rule for EventSubscriberToAttribute {
             let Some(statements) = class.stmts.as_mut() else {
                 return;
             };
+            changed = true;
             for (index, group) in groups {
                 if let Some(method) = statements.get_mut(index) {
                     append_groups(arena, method, vec![group]);
@@ -124,6 +126,7 @@ impl Rule for EventSubscriberToAttribute {
                 class.implements_tkn = None;
             }
         });
+        changed
     }
 }
 

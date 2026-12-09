@@ -36,7 +36,7 @@ impl Rule for ReflectionPropertyGetDefaultValue {
     /// Rewrites `$property->getDefaultValue()` into
     /// `$property->getDeclaringClass()->getDefaultProperties()[$property->getName()] ?? null` where `$property` is
     /// proven a ReflectionProperty.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -67,10 +67,11 @@ impl Rule for ReflectionPropertyGetDefaultValue {
             });
         }
         if calls.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {
             if !calls.contains(&node_id(node)) {
                 return None;
@@ -81,8 +82,11 @@ impl Rule for ReflectionPropertyGetDefaultValue {
             let property = source(call.var.as_ref()?);
             let code =
                 format!("{property}->getDeclaringClass()->getDefaultProperties()[{property}->getName()] ?? null");
-            replace_expression(arena, &code, node, parent)
+            let replaced = replace_expression(arena, &code, node, parent);
+            changed |= replaced.is_some();
+            replaced
         });
+        changed
     }
 }
 

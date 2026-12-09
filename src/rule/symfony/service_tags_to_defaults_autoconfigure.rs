@@ -30,7 +30,7 @@ impl Rule for ServiceTagsToDefaultsAutoconfigure {
         "service-tags-to-defaults-autoconfigure"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // closure address -> (tag call addresses, defaults already configured)
         let mut closures: HashMap<usize, (HashSet<usize>, bool)> = HashMap::new();
         inspect(root, &mut |node| {
@@ -69,9 +69,10 @@ impl Rule for ServiceTagsToDefaultsAutoconfigure {
             true
         });
         if closures.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some((tag_calls, configured)) = closures.get(&node_address(node)) else {
                 return true;
@@ -79,8 +80,11 @@ impl Rule for ServiceTagsToDefaultsAutoconfigure {
             let Node::ExprClosure(closure) = node else {
                 return true;
             };
-            if !configured && !add_defaults_call(arena, closure, "autoconfigure") {
-                return true;
+            if !configured {
+                if !add_defaults_call(arena, closure, "autoconfigure") {
+                    return true;
+                }
+                changed = true;
             }
             for statement in closure.stmts.iter_mut().flatten() {
                 replace(statement, &mut |inner| {
@@ -90,11 +94,14 @@ impl Rule for ServiceTagsToDefaultsAutoconfigure {
                     let Node::ExprMethodCall(call) = inner else {
                         return None;
                     };
-                    call.var.take()
+                    let taken = call.var.take();
+                    changed |= taken.is_some();
+                    taken
                 });
             }
             true
         });
+        changed
     }
 }
 

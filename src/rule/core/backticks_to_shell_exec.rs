@@ -29,14 +29,20 @@ impl Rule for BackticksToShellExec {
         "backticks-to-shell-exec"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return false;
         }
-        replace(root, &mut |node| as_shell_exec_call(context.arena, node));
+        let mut changed = false;
+        replace(root, &mut |node| {
+            let call = as_shell_exec_call(context.arena, node);
+            changed |= call.is_some();
+            call
+        });
+        changed
     }
 }
 

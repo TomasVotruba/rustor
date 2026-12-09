@@ -55,7 +55,7 @@ impl Rule for StringToArrayArgumentProcess {
         "symfony-string-to-array-argument-process"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // every command is read before any is rewritten: each argument to rewrite, with its array items
         let mut rewrites: HashMap<usize, Vec<Item>> = HashMap::new();
@@ -106,9 +106,10 @@ impl Rule for StringToArrayArgumentProcess {
             });
         }
         if rewrites.is_empty() {
-            return;
+            return false;
         }
         rewrite(arena, root, &rewrites);
+        true
     }
 }
 

@@ -23,8 +23,9 @@ impl Rule for IdGeneratorParentToInterface {
         "doctrine-id-generator-parent-to-interface"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -38,6 +39,7 @@ impl Rule for IdGeneratorParentToInterface {
             }
             class.extends = None;
             class.extends_tkn = None;
+            changed = true;
             if !class
                 .implements
                 .iter()
@@ -48,6 +50,7 @@ impl Rule for IdGeneratorParentToInterface {
             }
             true
         });
+        changed
     }
 }
 

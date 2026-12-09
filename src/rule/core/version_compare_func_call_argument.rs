@@ -43,14 +43,15 @@ impl Rule for VersionCompareFuncCallArgument {
         "version-compare-func-call-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if funccall::named(node, "version_compare", 3).is_none() {
                 return true;
@@ -85,8 +86,10 @@ impl Rule for VersionCompareFuncCallArgument {
             let token = tokens::with_value(arena, string_token, &replaced);
             literal.string_tkn = Some(token);
             literal.value = token.value;
+            changed = true;
             true
         });
+        changed
     }
 }
 

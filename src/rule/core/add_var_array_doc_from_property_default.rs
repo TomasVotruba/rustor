@@ -15,13 +15,14 @@ impl Rule for AddVarArrayDocFromPropertyDefault {
         "add-var-array-doc-from-property-default"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let literals = Literals {
             imports: Some(&imports),
             keep_sole_constant: true,
         };
         let mut writes = VarWrites::default();
+        let mut changed = false;
         localcallee::each_class(root, &mut |_, class| {
             for property in arraydoc::untyped_array_properties(class) {
                 let Some(Node::ExprArray(array)) = property.default else {
@@ -31,11 +32,13 @@ impl Rule for AddVarArrayDocFromPropertyDefault {
                     continue;
                 }
                 if let Some(typ) = literals.array(array) {
+                    changed = true;
                     writes.set_var_type(&property, &typ);
                 }
             }
         });
         arraydoc::write_var_tags(context.arena, root, &writes);
+        changed
     }
 }
 

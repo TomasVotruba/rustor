@@ -29,12 +29,12 @@ impl Rule for ForeachToArrayAny {
         "foreach-to-array-any"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return;
+            return false;
         }
         foreachcallback::rewrite(
             context.arena,
@@ -47,6 +47,7 @@ impl Rule for ForeachToArrayAny {
                 early_return: "true",
             },
         );
+        true
     }
 }
 

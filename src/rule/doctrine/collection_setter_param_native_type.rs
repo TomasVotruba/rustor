@@ -44,7 +44,7 @@ impl Rule for CollectionSetterParamNativeType {
         "doctrine-collection-setter-param-native-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut methods = Vec::new();
         {
@@ -69,8 +69,9 @@ impl Rule for CollectionSetterParamNativeType {
             });
         }
         if methods.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -94,9 +95,11 @@ impl Rule for CollectionSetterParamNativeType {
                     continue;
                 }
                 set_type(arena, parameter_node);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

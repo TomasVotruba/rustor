@@ -22,8 +22,9 @@ impl Rule for AssertClassToThisAssert {
         "assert-class-to-this-assert"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -36,17 +37,18 @@ impl Rule for AssertClassToThisAssert {
                     && !has_modifier(method, "static")
                     && let Some(body) = &mut method.stmt
                 {
-                    rewrite_body(arena, body);
+                    rewrite_body(arena, body, &mut changed);
                 }
             }
             true
         });
+        changed
     }
 }
 
 /// Replaces the assert calls under node, skipping static closures and nested
 /// classes and functions, which have their own `$this`, or none.
-fn rewrite_body<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+fn rewrite_body<'a>(arena: &'a Arena, node: &mut Node<'a>, changed: &mut bool) {
     for_each_child_mut(node, &mut |child| {
         match child {
             Node::ExprClosure(closure) if closure.static_tkn.is_some() => return,
@@ -54,10 +56,11 @@ fn rewrite_body<'a>(arena: &'a Arena, node: &mut Node<'a>) {
             Node::StmtClass(_) | Node::StmtFunction(_) => return,
             Node::ExprStaticCall(call) if is_assert_call(call) => {
                 *child = this_call(arena, call);
+                *changed = true;
             }
             _ => {}
         }
-        rewrite_body(arena, child);
+        rewrite_body(arena, child, changed);
     });
 }
 

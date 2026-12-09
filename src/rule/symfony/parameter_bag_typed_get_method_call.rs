@@ -42,7 +42,7 @@ impl Rule for ParameterBagTypedGetMethodCall {
         "parameter-bag-typed-get-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut replaced = HashSet::new();
         {
@@ -63,7 +63,7 @@ impl Rule for ParameterBagTypedGetMethodCall {
             });
         }
         if replaced.is_empty() {
-            return;
+            return false;
         }
         replace(root, &mut |node| {
             if !replaced.contains(&node_address(node)) {
@@ -92,6 +92,7 @@ impl Rule for ParameterBagTypedGetMethodCall {
             adopt_leading_trivia(arena, &mut read, node);
             Some(read)
         });
+        true
     }
 }
 

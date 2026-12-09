@@ -90,17 +90,18 @@ impl Rule for ExplicitAttributeNamedArgs {
         "explicit-attribute-named-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let plans = self.plan(root);
         if plans.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(names) = plans.get(&address(node)) else {
                 return true;
@@ -108,10 +109,11 @@ impl Rule for ExplicitAttributeNamedArgs {
             if let Node::Attribute(attribute) = node
                 && let Some(arguments) = attribute.args.as_mut()
             {
-                name_arguments(context.arena, arguments, names);
+                changed |= name_arguments(context.arena, arguments, names);
             }
             true
         });
+        changed
     }
 }
 
@@ -123,26 +125,27 @@ fn has_positional_argument(arguments: &[Node<'_>]) -> bool {
 
 /// Names every positional argument after the parameter at its position, leaving the attribute alone when one has no
 /// such parameter or carries a comment the name would split off.
-fn name_arguments<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<'a>>, parameter_names: &[String]) {
+fn name_arguments<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<'a>>, parameter_names: &[String]) -> bool {
     for (index, each) in arguments.iter().enumerate() {
         let Node::Argument(argument) = each else {
-            return;
+            return false;
         };
         let Some(expr) = argument.expr.as_ref() else {
-            return;
+            return false;
         };
         if argument.variadic_tkn.is_some() {
-            return;
+            return false;
         }
         if argument.name.is_some() {
             continue;
         }
         let leading = leading_token(expr);
         if index >= parameter_names.len() || leading.is_none() || !token_comments(leading).is_empty() {
-            return;
+            return false;
         }
     }
 
+    let mut changed = false;
     for (index, each) in arguments.iter_mut().enumerate() {
         let Node::Argument(argument) = each else {
             continue;
@@ -169,7 +172,9 @@ fn name_arguments<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<'a>>, 
         );
         argument.colon_tkn = Some(tokens::char_token(arena, b':'));
         set_leading_trivia(arena, expr, tokens::whitespace(arena, " "));
+        changed = true;
     }
+    changed
 }
 
 fn address(node: &Node<'_>) -> usize {
@@ -188,8 +193,15 @@ mod tests {
             let context = FileContext { arena, path: None };
             let mut signatures = Collector::new();
             signatures.collect(root);
-            ExplicitAttributeNamedArgs::with_signatures(None, None, Some(Arc::new(signatures))).apply(root, &context);
-            crate::testing::print(root)
+            let before = crate::testing::print(root);
+            let changed = ExplicitAttributeNamedArgs::with_signatures(None, None, Some(Arc::new(signatures)))
+                .apply(root, &context);
+            let after = crate::testing::print(root);
+            assert!(
+                changed || before == after,
+                "the rule changed the tree but reported no change"
+            );
+            after
         });
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }

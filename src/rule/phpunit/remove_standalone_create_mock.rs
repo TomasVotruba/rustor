@@ -17,8 +17,9 @@ impl Rule for RemoveStandaloneCreateMock {
         "remove-standalone-create-mock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -34,11 +35,16 @@ impl Rule for RemoveStandaloneCreateMock {
                     continue;
                 };
                 if let Some(statements) = &mut body.stmts {
-                    remove_statements(arena, statements, &mut |statement| is_standalone_create_mock(statement));
+                    remove_statements(arena, statements, &mut |statement| {
+                        let remove = is_standalone_create_mock(statement);
+                        changed |= remove;
+                        remove
+                    });
                 }
             }
             true
         });
+        changed
     }
 }
 

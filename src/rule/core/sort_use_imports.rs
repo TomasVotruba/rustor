@@ -17,28 +17,31 @@ impl Rule for SortUseImports {
 
     /// Sorts the `use` blocks in the file root and inside every braced
     /// namespace, the two places imports live.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let Node::Root(file) = root else {
-            return;
+            return false;
         };
         let Some(statements) = file.stmts.as_mut() else {
-            return;
+            return false;
         };
-        sort_statements(arena, statements);
+        let mut changed = sort_statements(arena, statements);
         for statement in statements.iter_mut() {
             if let Node::StmtNamespace(namespace) = statement
                 && namespace.open_curly_bracket_tkn.is_some()
                 && let Some(statements) = namespace.stmts.as_mut()
             {
-                sort_statements(arena, statements);
+                changed |= sort_statements(arena, statements);
             }
         }
+        changed
     }
 }
 
-/// Sorts each maximal run of adjacent `use` statements in place.
-fn sort_statements<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) {
+/// Sorts each maximal run of adjacent `use` statements in place, returning
+/// whether any run was out of order.
+fn sort_statements<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) -> bool {
+    let mut changed = false;
     let mut block_start = 0;
     while block_start < statements.len() {
         if !matches!(statements[block_start], Node::StmtUseList(_)) {
@@ -49,16 +52,21 @@ fn sort_statements<'a>(arena: &'a Arena, statements: &mut [Node<'a>]) {
         while block_end < statements.len() && matches!(statements[block_end], Node::StmtUseList(_)) {
             block_end += 1;
         }
-        sort_use_block(arena, &mut statements[block_start..block_end]);
+        changed |= sort_use_block(arena, &mut statements[block_start..block_end]);
         block_start = block_end;
     }
+    changed
 }
 
 /// Sorts one run of `use` statements, keeping the trivia before each `use`
-/// keyword fixed to its slot.
-fn sort_use_block<'a>(arena: &'a Arena, block: &mut [Node<'a>]) {
+/// keyword fixed to its slot. An already sorted run is left as is.
+fn sort_use_block<'a>(arena: &'a Arena, block: &mut [Node<'a>]) -> bool {
     if block.len() < 2 {
-        return;
+        return false;
+    }
+    let keys: Vec<String> = block.iter().map(statement_sort_key).collect();
+    if keys.is_sorted() {
+        return false;
     }
     let leading_trivia: Vec<_> = block
         .iter()
@@ -67,16 +75,21 @@ fn sort_use_block<'a>(arena: &'a Arena, block: &mut [Node<'a>]) {
             _ => None,
         })
         .collect();
-    block.sort_by_cached_key(|statement| match statement {
-        Node::StmtUseList(use_list) => use_list_sort_key(use_list),
-        _ => String::new(),
-    });
+    block.sort_by_cached_key(statement_sort_key);
     for (statement, trivia) in block.iter_mut().zip(leading_trivia) {
         if let Node::StmtUseList(use_list) = statement
             && let Some(use_tkn) = use_list.use_tkn
         {
             use_list.use_tkn = Some(tokens::with_trivia(arena, use_tkn, trivia));
         }
+    }
+    true
+}
+
+fn statement_sort_key(statement: &Node<'_>) -> String {
+    match statement {
+        Node::StmtUseList(use_list) => use_list_sort_key(use_list),
+        _ => String::new(),
     }
 }
 

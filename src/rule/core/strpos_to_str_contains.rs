@@ -33,8 +33,8 @@ impl Rule for StrposToStrContains {
         "strpos-to-str-contains"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        apply_with(root, context, self.php_version, &FUNCTIONS);
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        apply_with(root, context, self.php_version, &FUNCTIONS)
     }
 }
 
@@ -51,20 +51,25 @@ const FUNCTIONS: Functions = Functions {
     skip_empty_needle: true,
 };
 
-/// Rewrites root in place, collapsing each eligible comparison against `false`.
+/// Rewrites root in place, collapsing each eligible comparison against `false`, reporting whether it
+/// collapsed any.
 pub(crate) fn apply_with<'a>(
     root: &mut Node<'a>,
     context: &FileContext<'a>,
     php_version: Option<Version>,
     functions: &Functions,
-) {
+) -> bool {
     if php_version.is_some_and(|version| version.less(&Version::new(8, 0))) {
-        return;
+        return false;
     }
     let zero_reads = zerovariable::reads(root);
+    let mut changed = false;
     nodewalk::replace(root, &mut |node| {
-        as_str_contains(context.arena, node, &zero_reads, functions)
+        let replacement = as_str_contains(context.arena, node, &zero_reads, functions);
+        changed |= replacement.is_some();
+        replacement
     });
+    changed
 }
 
 /// The call a comparison against `false` collapses to.

@@ -34,24 +34,27 @@ impl Rule for MoneyFormatToNumberFormat {
 
     /// A file that sets a monetary locale is left untouched: its `%i` prints
     /// something the replacement cannot spell.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         if sets_monetary_locale(root) {
-            return;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             if is_convertible(node)
                 && let Node::ExprFunctionCall(call) = node
             {
                 as_number_format(context.arena, call);
+                changed = true;
             }
             None
         });
+        changed
     }
 }
 

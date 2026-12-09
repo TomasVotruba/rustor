@@ -53,7 +53,7 @@ impl Rule for DomNodeChildNodesForeach {
         "downgrade-dom-node-child-nodes-foreach"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut guarded = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -77,9 +77,10 @@ impl Rule for DomNodeChildNodesForeach {
             });
         }
         if guarded.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !guarded.contains(&node_id(node)) {
                 return true;
@@ -87,6 +88,7 @@ impl Rule for DomNodeChildNodesForeach {
             let Node::StmtForeach(foreach) = node else {
                 return true;
             };
+            changed = true;
             let fetch = foreach.expr.take();
             foreach.expr = Some(
                 ExprBinaryCoalesce {
@@ -110,6 +112,7 @@ impl Rule for DomNodeChildNodesForeach {
             );
             true
         });
+        changed
     }
 }
 

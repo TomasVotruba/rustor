@@ -36,7 +36,7 @@ impl Rule for ContainerBuilderCompileEnvArgument {
         "symfony-container-builder-compile-env-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut calls = HashSet::new();
         {
@@ -60,7 +60,7 @@ impl Rule for ContainerBuilderCompileEnvArgument {
             });
         }
         if calls.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
@@ -84,6 +84,7 @@ impl Rule for ContainerBuilderCompileEnvArgument {
             call.separator_tkns = None;
             true
         });
+        true
     }
 }
 

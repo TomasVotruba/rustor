@@ -20,8 +20,9 @@ impl Rule for RouteLoaderInterfaceToAttribute {
         "route-loader-interface-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -29,6 +30,7 @@ impl Rule for RouteLoaderInterfaceToAttribute {
             if class.name.is_none() || !remove_implements(arena, class, ROUTE_LOADER_INTERFACE) {
                 return true;
             }
+            changed = true;
             if has_attribute(
                 class.attr_groups.as_deref().unwrap_or_default(),
                 AS_ROUTE_LOADER_ATTRIBUTE,
@@ -40,6 +42,7 @@ impl Rule for RouteLoaderInterfaceToAttribute {
             }
             true
         });
+        changed
     }
 }
 

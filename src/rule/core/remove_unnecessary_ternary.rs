@@ -38,7 +38,7 @@ impl Rule for RemoveUnnecessaryTernary {
         "remove-unnecessary-ternary"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let resolver = Resolver::new(root);
@@ -50,7 +50,7 @@ impl Rule for RemoveUnnecessaryTernary {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
@@ -67,6 +67,7 @@ impl Rule for RemoveUnnecessaryTernary {
                 Plan::Negate => boolexpr::negate(arena, condition),
             })
         });
+        true
     }
 }
 

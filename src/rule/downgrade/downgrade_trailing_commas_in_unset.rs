@@ -14,17 +14,19 @@ impl Rule for DowngradeTrailingCommasInUnset {
         "downgrade-trailing-commas-in-unset"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtUnset(unset) = node
                 && let Some(separators) = &mut unset.separator_tkns
             {
                 let count = unset.vars.as_deref().map_or(0, <[Node<'_>]>::len);
-                remove_trailing_comma(arena, separators, count, &mut unset.close_parenthesis_tkn);
+                changed |= remove_trailing_comma(arena, separators, count, &mut unset.close_parenthesis_tkn);
             }
             true
         });
+        changed
     }
 }
 

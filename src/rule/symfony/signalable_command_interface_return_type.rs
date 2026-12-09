@@ -24,8 +24,9 @@ impl Rule for SignalableCommandInterfaceReturnType {
         "signalable-command-interface-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -38,39 +39,40 @@ impl Rule for SignalableCommandInterfaceReturnType {
                     && identifier_name(method.name.as_ref())
                         .is_some_and(|name| name.eq_ignore_ascii_case("handleSignal"))
                 {
-                    add_return_type(arena, method);
+                    changed |= add_return_type(arena, method);
                 }
             }
             true
         });
+        changed
     }
 }
 
-fn add_return_type<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
+fn add_return_type<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) -> bool {
     if !is_void_or_untyped(method.return_type.as_ref()) {
-        return;
+        return false;
     }
     let method_indent = method_indentation(method);
     let Some(Node::StmtStmtList(body)) = method.stmt.as_mut() else {
-        return;
+        return false;
     };
     if has_return(body.stmts.as_deref().unwrap_or_default()) {
-        return;
+        return false;
     }
     let Some(mut members) = parse_members(arena, "function holder(): int|false { return false; }") else {
-        return;
+        return false;
     };
     if members.len() != 1 {
-        return;
+        return false;
     }
     let Some(Node::StmtClassMethod(holder)) = members.pop() else {
-        return;
+        return false;
     };
     let Some(Node::StmtStmtList(holder_body)) = holder.stmt.as_mut() else {
-        return;
+        return false;
     };
     let Some(mut return_statement) = holder_body.stmts.as_mut().and_then(|statements| statements.pop()) else {
-        return;
+        return false;
     };
 
     if method.return_type.is_none() {
@@ -117,6 +119,7 @@ fn add_return_type<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
         statements.push(return_statement);
         body.stmts = Some(statements);
     }
+    true
 }
 
 /// The indentation of the method's first line.

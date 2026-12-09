@@ -35,15 +35,16 @@ impl Rule for WidenDatetimePropertyType {
         "widen-datetime-property-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
         let imports = docclass::collect(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -52,6 +53,7 @@ impl Rule for WidenDatetimePropertyType {
                 let Some(drop_tag) = widening(statement, &imports) else {
                     continue;
                 };
+                changed = true;
                 if drop_tag {
                     docblock::remove_tags(arena, leading_token_mut(statement), |tag| tag.name == "@var");
                 }
@@ -76,6 +78,7 @@ impl Rule for WidenDatetimePropertyType {
             }
             true
         });
+        changed
     }
 }
 

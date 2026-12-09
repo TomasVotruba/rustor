@@ -62,7 +62,7 @@ impl Rule for SimplifyBoolIdenticalTrue {
         "simplify-bool-identical-true"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut simplified = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -126,7 +126,7 @@ impl Rule for SimplifyBoolIdenticalTrue {
             });
         }
         if simplified.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -155,6 +155,7 @@ impl Rule for SimplifyBoolIdenticalTrue {
             }
             Some(result)
         });
+        true
     }
 }
 

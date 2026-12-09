@@ -50,7 +50,8 @@ impl RenameAttribute {
         Ok(())
     }
 
-    fn rename_in<'a>(&self, arena: &'a Arena, attr_groups: Option<&mut Vec<'a, Node<'a>>>) {
+    fn rename_in<'a>(&self, arena: &'a Arena, attr_groups: Option<&mut Vec<'a, Node<'a>>>) -> bool {
+        let mut changed = false;
         for group in attr_groups.into_iter().flatten() {
             let Node::AttributeGroup(group) = group else {
                 continue;
@@ -70,8 +71,10 @@ impl RenameAttribute {
                 };
                 let trivia = leading_token(name).and_then(|token| token.free_floating);
                 attribute.name = Some(fully_qualified_name(arena, new_attribute, trivia));
+                changed = true;
             }
         }
+        changed
     }
 }
 
@@ -95,25 +98,27 @@ impl Rule for RenameAttribute {
         "rename-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.new_by_old.is_empty()
             || self
                 .php_version
                 .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
-            match node {
+            changed |= match node {
                 Node::StmtClass(owner) => self.rename_in(arena, owner.attr_groups.as_mut()),
                 Node::StmtClassMethod(owner) => self.rename_in(arena, owner.attr_groups.as_mut()),
                 Node::StmtPropertyList(owner) => self.rename_in(arena, owner.attr_groups.as_mut()),
                 Node::Parameter(owner) => self.rename_in(arena, owner.attr_groups.as_mut()),
-                _ => {}
-            }
+                _ => false,
+            };
             true
         });
+        changed
     }
 }
 

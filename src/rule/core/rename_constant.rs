@@ -43,10 +43,11 @@ impl Rule for RenameConstant {
         "rename-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.old_to_new_constant.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprConstFetch(fetch) = node else {
                 return true;
@@ -62,8 +63,10 @@ impl Rule for RenameConstant {
             };
             let leading = leading_token(constant).and_then(|token| token.free_floating);
             fetch.r#const = Some(new_name(context.arena, new_constant, leading));
+            changed = true;
             true
         });
+        changed
     }
 }
 

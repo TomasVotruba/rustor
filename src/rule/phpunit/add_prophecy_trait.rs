@@ -23,12 +23,13 @@ impl Rule for AddProphecyTrait {
         "add-prophecy-trait"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -46,8 +47,10 @@ impl Rule for AddProphecyTrait {
                 .stmts
                 .get_or_insert_with(|| Vec::new_in(arena))
                 .insert(0, trait_use);
+            changed = true;
             true
         });
+        changed
     }
 }
 

@@ -2,6 +2,9 @@
 //! every `$this->method(...)` call passes a boolean literal at that position.
 //! Scalar parameter types require PHP 7.0+.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 
@@ -43,16 +46,24 @@ impl Rule for AddPrivateMethodBoolParamType {
         "add-private-method-bool-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
+        let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|_| {
-            same_argument_type(classify_boolean_argument)
+            let infer = same_argument_type(classify_boolean_argument);
+            let inferred = Rc::clone(&inferred);
+            Box::new(move |calls, index| {
+                let type_name = infer(calls, index);
+                inferred.set(inferred.get() || type_name.is_some());
+                type_name
+            })
         });
+        inferred.get()
     }
 }
 

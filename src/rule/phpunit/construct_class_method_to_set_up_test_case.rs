@@ -33,35 +33,37 @@ impl Rule for ConstructClassMethodToSetUpTestCase {
         "construct-class-method-to-set-up-test-case"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
             if class.name.is_some() && class.extends.is_some() {
-                self.refactor_class(context.arena, class);
+                changed |= self.refactor_class(context.arena, class);
             }
             false
         });
+        changed
     }
 }
 
 impl ConstructClassMethodToSetUpTestCase {
-    fn refactor_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) {
+    fn refactor_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         let class_name = identifier_name(class.name.as_ref()).unwrap_or_default();
         if !class_name.ends_with("Test") && !class_name.ends_with("TestCase") {
-            return;
+            return false;
         }
         let parent = class.extends.as_ref().and_then(resolved_name).unwrap_or_default();
         if !parent.trim_start_matches('\\').eq_ignore_ascii_case(TEST_CASE_CLASS) {
-            return;
+            return false;
         }
         if has_data_provider(class) {
-            return;
+            return false;
         }
 
         let Some(statements) = class.stmts.as_mut() else {
-            return;
+            return false;
         };
         let mut constructor_index = None;
         let mut set_up_index = None;
@@ -79,16 +81,16 @@ impl ConstructClassMethodToSetUpTestCase {
             }
         }
         let Some(constructor_index) = constructor_index else {
-            return;
+            return false;
         };
         let Node::StmtClassMethod(constructor) = &statements[constructor_index] else {
-            return;
+            return false;
         };
         let Some(Node::StmtStmtList(body)) = &constructor.stmt else {
-            return;
+            return false;
         };
         if reads_parameter(constructor) {
-            return;
+            return false;
         }
         let keeps_parent_call = body.stmts.iter().flatten().any(|statement| {
             if is_parent_call(statement, "__construct") {
@@ -102,20 +104,20 @@ impl ConstructClassMethodToSetUpTestCase {
             found
         });
         if keeps_parent_call {
-            return;
+            return false;
         }
         if let Some(set_up_index) = set_up_index
             && !matches!(&statements[set_up_index], Node::StmtClassMethod(set_up)
                 if matches!(set_up.stmt, Some(Node::StmtStmtList(_))))
         {
-            return;
+            return false;
         }
 
         let Node::StmtClassMethod(constructor) = &mut statements[constructor_index] else {
-            return;
+            return true;
         };
         let Some(Node::StmtStmtList(body)) = &mut constructor.stmt else {
-            return;
+            return true;
         };
         let body_statements = body.stmts.get_or_insert_with(|| Vec::new_in(arena));
         remove_statements(arena, body_statements, &mut |statement| {
@@ -124,14 +126,14 @@ impl ConstructClassMethodToSetUpTestCase {
 
         let Some(set_up_index) = set_up_index else {
             self.rename_to_set_up(arena, constructor);
-            return;
+            return true;
         };
         let moved = std::mem::replace(body_statements, Vec::new_in(arena));
         let Node::StmtClassMethod(set_up) = &mut statements[set_up_index] else {
-            return;
+            return true;
         };
         let Some(Node::StmtStmtList(set_up_body)) = &mut set_up.stmt else {
-            return;
+            return true;
         };
         let set_up_statements = set_up_body.stmts.get_or_insert_with(|| Vec::new_in(arena));
         let insert_at = usize::from(
@@ -148,6 +150,7 @@ impl ConstructClassMethodToSetUpTestCase {
             index += 1;
             index - 1 == constructor_index
         });
+        true
     }
 
     fn rename_to_set_up<'a>(&self, arena: &'a Arena, constructor: &mut StmtClassMethod<'a>) {

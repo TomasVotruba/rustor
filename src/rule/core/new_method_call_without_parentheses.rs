@@ -29,16 +29,17 @@ impl Rule for NewMethodCallWithoutParentheses {
         "new-method-call-without-parentheses"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
-            match node {
+            changed |= match node {
                 Node::ExprMethodCall(n) => unwrap(arena, &mut n.var, &mut n.object_operator_tkn),
                 Node::ExprNullsafeMethodCall(n) => unwrap(arena, &mut n.var, &mut n.object_operator_tkn),
                 Node::ExprPropertyFetch(n) => unwrap(arena, &mut n.var, &mut n.object_operator_tkn),
@@ -48,10 +49,11 @@ impl Rule for NewMethodCallWithoutParentheses {
                 Node::ExprStaticCall(n) => unwrap(arena, &mut n.class, &mut n.double_colon_tkn),
                 Node::ExprClassConstFetch(n) => unwrap(arena, &mut n.class, &mut n.double_colon_tkn),
                 Node::ExprStaticPropertyFetch(n) => unwrap(arena, &mut n.class, &mut n.double_colon_tkn),
-                _ => {}
-            }
+                _ => false,
+            };
             true
         });
+        changed
     }
 }
 
@@ -59,19 +61,19 @@ impl Rule for NewMethodCallWithoutParentheses {
 /// `new`, when the bare form parses the same way. The trivia before each
 /// opening parenthesis moves onto the `new` keyword, and the trivia before
 /// each closing one onto the dereference token that follows.
-fn unwrap<'a>(arena: &'a Arena, target: &mut Option<Node<'a>>, following: &mut Option<&'a Token<'a>>) {
+fn unwrap<'a>(arena: &'a Arena, target: &mut Option<Node<'a>>, following: &mut Option<&'a Token<'a>>) -> bool {
     let Some(Node::ExprBrackets(_)) = target else {
-        return;
+        return false;
     };
     let Some(following_token) = *following else {
-        return;
+        return false;
     };
     let mut open_tokens = std::vec::Vec::new();
     let mut close_tokens = std::vec::Vec::new();
     let mut inner = target.as_ref();
     while let Some(Node::ExprBrackets(nested)) = inner {
         let (Some(open), Some(close)) = (nested.open_parenthesis_tkn, nested.close_parenthesis_tkn) else {
-            return;
+            return false;
         };
         open_tokens.push(open);
         // the innermost closing parenthesis comes first in the source
@@ -79,10 +81,10 @@ fn unwrap<'a>(arena: &'a Arena, target: &mut Option<Node<'a>>, following: &mut O
         inner = nested.expr.as_ref();
     }
     let Some(Node::ExprNew(new_expression)) = inner else {
-        return;
+        return false;
     };
     if !stands_unwrapped(new_expression) {
-        return;
+        return false;
     }
 
     let mut bare = target.take();
@@ -90,7 +92,7 @@ fn unwrap<'a>(arena: &'a Arena, target: &mut Option<Node<'a>>, following: &mut O
         bare = nested.expr.take();
     }
     let Some(Node::ExprNew(new_expression)) = &mut bare else {
-        return;
+        return true;
     };
     if let Some(new_token) = new_expression.new_tkn {
         let leading = joined_trivia(&open_tokens, new_token);
@@ -103,6 +105,7 @@ fn unwrap<'a>(arena: &'a Arena, target: &mut Option<Node<'a>>, following: &mut O
         leading_slice(arena, trailing),
     ));
     *target = bare;
+    true
 }
 
 /// The trivia of the tokens followed by the trivia of last.
@@ -150,10 +153,16 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        rule.apply(&mut root, &context);
-        let mut printer = Printer::new(Vec::new());
-        printer.print(&root).expect("print");
-        String::from_utf8(printer.into_inner()).expect("utf-8")
+        let print = |root: &Node<'_>| {
+            let mut printer = Printer::new(Vec::new());
+            printer.print(root).expect("print");
+            String::from_utf8(printer.into_inner()).expect("utf-8")
+        };
+        let before = print(&root);
+        let changed = rule.apply(&mut root, &context);
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     fn assert_rule(source: &str, expected: &str) {

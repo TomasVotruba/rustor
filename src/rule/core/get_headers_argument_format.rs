@@ -26,13 +26,14 @@ impl Rule for GetHeadersArgumentFormat {
         "get-headers-argument-format"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
             let argument_count = match node {
@@ -49,9 +50,11 @@ impl Rule for GetHeadersArgumentFormat {
                 && let Some(replacement) = argument.expr.as_ref().and_then(|expr| bool_from_int(arena, expr))
             {
                 argument.expr = Some(replacement);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

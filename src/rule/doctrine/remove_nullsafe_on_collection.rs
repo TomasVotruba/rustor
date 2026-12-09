@@ -34,7 +34,7 @@ impl Rule for RemoveNullsafeOnCollection {
         "doctrine-remove-nullsafe-on-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut dropped = HashSet::new();
         {
@@ -52,7 +52,7 @@ impl Rule for RemoveNullsafeOnCollection {
             });
         }
         if dropped.is_empty() {
-            return;
+            return false;
         }
         replace(root, &mut |node| {
             if !dropped.contains(&node_address(node)) {
@@ -88,6 +88,7 @@ impl Rule for RemoveNullsafeOnCollection {
                 .node(arena),
             )
         });
+        true
     }
 }
 

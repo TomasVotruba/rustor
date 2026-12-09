@@ -73,8 +73,9 @@ impl Rule for YamlFlagsToConstant {
         "yaml-flags-to-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
                 return true;
@@ -91,11 +92,13 @@ impl Rule for YamlFlagsToConstant {
             };
             for candidate in transforms {
                 if apply(arena, call, position, candidate) {
+                    changed = true;
                     break;
                 }
             }
             true
         });
+        changed
     }
 }
 

@@ -67,12 +67,12 @@ impl Rule for OptionalParametersAfterRequired {
         "optional-parameters-after-required"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return false;
         }
         let allow_dnf = self
             .php_version
@@ -97,6 +97,7 @@ impl Rule for OptionalParametersAfterRequired {
         });
 
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let class_final = final_by_class_method.get(&address(node)).copied();
             let params = match node {
@@ -107,10 +108,11 @@ impl Rule for OptionalParametersAfterRequired {
                 _ => return true,
             };
             if let Some(params) = params.as_deref_mut() {
-                add_defaults(arena, params, allow_dnf);
+                changed |= add_defaults(arena, params, allow_dnf);
             }
             true
         });
+        changed
     }
 }
 
@@ -140,13 +142,13 @@ struct Change {
 }
 
 /// Plans a default for every required parameter after the first optional
-/// one, and applies them only when each can get one.
-fn add_defaults<'a>(arena: &'a Arena, params: &mut [Node<'a>], allow_dnf: bool) {
+/// one, and applies them only when each can get one. Returns whether any was applied.
+fn add_defaults<'a>(arena: &'a Arena, params: &mut [Node<'a>], allow_dnf: bool) -> bool {
     let mut changes = std::vec::Vec::new();
     let mut seen_optional = false;
     for (index, param) in params.iter().enumerate() {
         let Node::Parameter(parameter) = param else {
-            return;
+            return false;
         };
         if parameter.default_value.is_some() {
             seen_optional = true;
@@ -161,18 +163,20 @@ fn add_defaults<'a>(arena: &'a Arena, params: &mut [Node<'a>], allow_dnf: bool) 
             .as_ref()
             .is_some_and(|modifiers| !modifiers.is_empty())
         {
-            return;
+            return false;
         }
         let Some(planned) = plan_default(parameter, allow_dnf) else {
-            return;
+            return false;
         };
         changes.push((index, planned));
     }
+    let changed = !changes.is_empty();
     for (index, planned) in changes {
         if let Node::Parameter(parameter) = &mut params[index] {
             apply_change(arena, parameter, &planned);
         }
     }
+    changed
 }
 
 /// The default a required parameter of a scalar or array type gets.

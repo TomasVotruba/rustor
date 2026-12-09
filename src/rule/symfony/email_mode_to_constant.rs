@@ -31,8 +31,9 @@ impl Rule for EmailModeToConstant {
         "email-mode-to-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::Attribute(attribute) = node else {
                 return true;
@@ -66,9 +67,11 @@ impl Rule for EmailModeToConstant {
                     move_leading_trivia(arena, literal, &mut fetch);
                 }
                 argument.expr = Some(fetch);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

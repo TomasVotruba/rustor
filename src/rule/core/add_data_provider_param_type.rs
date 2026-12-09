@@ -64,13 +64,13 @@ impl Rule for AddDataProviderParamType {
         "add-data-provider-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let allows = |major, minor| {
             self.php_version
                 .is_none_or(|version| !version.less(&Version::new(major, minor)))
         };
         if !allows(7, 0) {
-            return;
+            return false;
         }
         let local;
         let class_registry = match &self.class_registry {
@@ -95,6 +95,9 @@ impl Rule for AddDataProviderParamType {
             }
             true
         });
+        if decisions.is_empty() {
+            return false;
+        }
 
         inspect_mut(root, &mut |node| {
             if let Node::Parameter(parameter) = node
@@ -104,6 +107,7 @@ impl Rule for AddDataProviderParamType {
             }
             true
         });
+        true
     }
 }
 
@@ -741,8 +745,11 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        AddDataProviderParamType::new(Some(php_version)).apply(&mut root, &context);
-        print(&root)
+        let before = print(&root);
+        let changed = AddDataProviderParamType::new(Some(php_version)).apply(&mut root, &context);
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     fn check(cases: &[(&str, String, String)], php_version: Version) {

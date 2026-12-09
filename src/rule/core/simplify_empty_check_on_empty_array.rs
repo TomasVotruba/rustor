@@ -61,13 +61,13 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
         "simplify-empty-check-on-empty-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // PHP 5.4 introduced the short `[]` array the rewrite compares against
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return;
+            return false;
         }
 
         let guarded_checks = collect_guarded_checks(root);
@@ -83,6 +83,9 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
             collect_rewrites(root, &collected, &mut rewrites);
             rewrites
         };
+        if rewrites.is_empty() {
+            return false;
+        }
 
         let arena = context.arena;
         replace(root, &mut |node| {
@@ -137,6 +140,7 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
                 comparison
             })
         });
+        true
     }
 }
 

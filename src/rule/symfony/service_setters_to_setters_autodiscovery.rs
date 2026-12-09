@@ -56,9 +56,9 @@ impl Rule for ServiceSettersToSettersAutodiscovery {
         "service-setters-to-setters-autodiscovery"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(config_path) = context.path.and_then(absolute) else {
-            return;
+            return false;
         };
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         inspect(root, &mut |node| {
@@ -70,9 +70,10 @@ impl Rule for ServiceSettersToSettersAutodiscovery {
             true
         });
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(plan) = plans.remove(&node_address(node)) else {
                 return true;
@@ -93,8 +94,10 @@ impl Rule for ServiceSettersToSettersAutodiscovery {
                 plan.removed.contains(&node_address(statement))
             });
             statements.push(load);
+            changed = true;
             true
         });
+        changed
     }
 }
 
@@ -244,7 +247,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
+    use php_parser::ast::{Arena, Node};
     use php_parser::version::Version;
     use php_parser::visitor::printer::Printer;
     use php_parser::{Config, parse};
@@ -294,10 +297,16 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::for_path(&arena, &mut root, Path::new(CONFIG_PATH));
-        rule.apply(&mut root, &context);
+        let before = print(&root);
+        let changed = rule.apply(&mut root, &context);
+        let after = print(&root);
+        assert!(changed || before == after, "apply changed the tree but returned false");
+        after
+    }
 
+    fn print(root: &Node<'_>) -> String {
         let mut printer = Printer::new(Vec::new());
-        printer.print(&root).expect("print");
+        printer.print(root).expect("print");
         String::from_utf8(printer.into_inner()).expect("utf-8")
     }
 

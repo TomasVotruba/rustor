@@ -32,15 +32,17 @@ impl Rule for TernaryToSpaceship {
         "ternary-to-spaceship"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
-        nodewalk::replace(root, &mut |node| as_spaceship(arena, node));
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| as_spaceship(arena, node, &mut changed));
+        changed
     }
 }
 
@@ -48,12 +50,13 @@ impl Rule for TernaryToSpaceship {
 /// nested one the opposite over the same operands, and the branches yield -1,
 /// 1 and 0. A comment anywhere but before the ternary would be lost, so such a
 /// ternary is left alone.
-fn as_spaceship<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
+fn as_spaceship<'a>(arena: &'a Arena, node: &mut Node<'a>, changed: &mut bool) -> Option<Node<'a>> {
     let outer_smaller = matches(node)?;
     let leading = leading_token(node)?;
     if comment_text(node) != token_comments(Some(leading)) {
         return None;
     }
+    *changed = true;
     let Node::ExprTernary(outer) = node else {
         return None;
     };

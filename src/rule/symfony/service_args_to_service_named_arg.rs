@@ -46,7 +46,7 @@ impl Rule for ServiceArgsToServiceNamedArg {
         "service-args-to-service-named-arg"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Vec<NamedArg>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -94,15 +94,17 @@ impl Rule for ServiceArgsToServiceNamedArg {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let plan = plans.remove(&node_address(node))?;
             let Node::ExprMethodCall(call) = node else {
                 return None;
             };
             let mut chain = call.var.take()?;
+            changed = true;
             let arguments = call.args.as_deref_mut().unwrap_or_default();
             for named in plan {
                 let value = positional_argument_mut(arguments, named.argument)
@@ -119,6 +121,7 @@ impl Rule for ServiceArgsToServiceNamedArg {
             }
             Some(chain)
         });
+        changed
     }
 }
 

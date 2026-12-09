@@ -37,7 +37,7 @@ impl Rule for KernelTestCaseContainerPropertyDeprecation {
         "kernel-test-case-container-property-deprecation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut fetches: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -58,18 +58,21 @@ impl Rule for KernelTestCaseContainerPropertyDeprecation {
             });
         }
         if fetches.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace_with_parent(
             root,
             &mut |child, parent| fetches.contains(&node_address(child)) && is_read(child, parent),
             &mut |child| {
                 let mut call = parse_expression(arena, "self::getContainer()")?;
                 move_leading_trivia(arena, child, &mut call);
+                changed = true;
                 Some(call)
             },
         );
+        changed
     }
 }
 

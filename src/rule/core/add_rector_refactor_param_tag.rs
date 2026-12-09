@@ -43,7 +43,7 @@ impl Rule for AddRectorRefactorParamTag {
         "add-rector-refactor-param-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut tags: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -80,16 +80,18 @@ impl Rule for AddRectorRefactorParamTag {
             });
         }
         if tags.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && let Some(value) = tags.get(&(std::ptr::from_ref::<StmtClassMethod<'a>>(method) as usize))
             {
-                add_param_tag(context.arena, method, value);
+                changed |= add_param_tag(context.arena, method, value);
             }
             true
         });
+        changed
     }
 }
 
@@ -181,13 +183,13 @@ fn node_class(expr: &Node<'_>, registry: Option<&Registry>) -> Option<String> {
 
 /// Writes the `@param` line into the method's docblock, creating one when there is none; a docblock
 /// already naming `$node` is left alone.
-fn add_param_tag<'a>(arena: &'a php_parser::ast::Arena, method: &mut StmtClassMethod<'a>, value: &str) {
+fn add_param_tag<'a>(arena: &'a php_parser::ast::Arena, method: &mut StmtClassMethod<'a>, value: &str) -> bool {
     let Some(carrier) = docblock::method_leading_token_mut(method) else {
-        return;
+        return false;
     };
     let free_floating = carrier.free_floating.unwrap_or_default();
     if free_floating.is_empty() {
-        return;
+        return false;
     }
     if let Some((doc_index, comment)) = docblock::doc_comment(Some(carrier)) {
         if docblock::parse(comment)
@@ -195,29 +197,29 @@ fn add_param_tag<'a>(arena: &'a php_parser::ast::Arena, method: &mut StmtClassMe
             .iter()
             .any(|param| param.name == "$node")
         {
-            return;
+            return false;
         }
         let Some(closer) = comment.rfind('\n') else {
-            return;
+            return false;
         };
         if comment[closer..].trim() != "*/" {
-            return;
+            return false;
         }
         let after = &comment[closer + 1..];
         let Some(star) = after.find('*') else {
-            return;
+            return false;
         };
         let indent = &after[..star];
         let new_comment = format!("{}\n{indent}* @param {value}{}", &comment[..closer], &comment[closer..]);
         docblock::update(arena, carrier, doc_index, &new_comment);
-        return;
+        return true;
     }
 
     let Some(last) = free_floating.last() else {
-        return;
+        return false;
     };
     if last.id != TokenId::T_WHITESPACE {
-        return;
+        return false;
     }
     let whitespace = text(last.value);
     let indent = whitespace.rsplit_once('\n').map_or(whitespace, |(_, indent)| indent);
@@ -226,6 +228,7 @@ fn add_param_tag<'a>(arena: &'a php_parser::ast::Arena, method: &mut StmtClassMe
     trivia.push(*tokens::token(arena, TokenId::T_DOC_COMMENT, &comment));
     trivia.push(*tokens::token(arena, TokenId::T_WHITESPACE, &format!("\n{indent}")));
     *carrier = tokens::with_trivia(arena, carrier, Some(arena.alloc_slice_copy(&trivia)));
+    true
 }
 
 #[cfg(test)]

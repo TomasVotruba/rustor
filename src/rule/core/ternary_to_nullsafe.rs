@@ -50,12 +50,12 @@ impl Rule for TernaryToNullsafe {
         "ternary-to-nullsafe"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
 
         let mut convertible: HashSet<usize> = HashSet::new();
@@ -77,7 +77,7 @@ impl Rule for TernaryToNullsafe {
             });
         }
         if convertible.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -90,6 +90,7 @@ impl Rule for TernaryToNullsafe {
                 _ => None,
             }
         });
+        true
     }
 }
 

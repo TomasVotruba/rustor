@@ -32,18 +32,19 @@ impl Rule for SensitiveConstantName {
         "sensitive-constant-name"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return;
+            return false;
         }
         let declared = case_insensitive_constants(root);
         if declared.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprConstFetch(fetch) = node else {
                 return true;
@@ -62,8 +63,10 @@ impl Rule for SensitiveConstantName {
                 .and_then(leading_token)
                 .and_then(|token| token.free_floating);
             fetch.r#const = Some(fully_qualified_name(arena, &upper, trivia));
+            changed = true;
             true
         });
+        changed
     }
 }
 

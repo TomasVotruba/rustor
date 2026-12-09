@@ -30,14 +30,15 @@ impl Rule for FilterVarToAddSlashes {
         "filter-var-to-add-slashes"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::rewrite_statements(root, &mut |statements| {
             let mut eligible = HashSet::new();
             for (index, statement) in statements.iter().enumerate() {
@@ -47,6 +48,7 @@ impl Rule for FilterVarToAddSlashes {
             if eligible.is_empty() {
                 return;
             }
+            changed = true;
             for statement in statements.iter_mut() {
                 nodewalk::inspect_mut(statement, &mut |node| {
                     if let Node::ExprFunctionCall(call) = node
@@ -66,6 +68,7 @@ impl Rule for FilterVarToAddSlashes {
                 });
             }
         });
+        changed
     }
 }
 

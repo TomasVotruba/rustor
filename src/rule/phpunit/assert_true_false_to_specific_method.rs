@@ -76,9 +76,10 @@ impl Rule for AssertTrueFalseToSpecificMethod {
         "assert-true-false-to-specific-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::new(root, None);
         let object_variables = collect_object_variables(root);
+        let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             let Some(name) = test_classes.call_name(node, in_test_case) else {
@@ -88,25 +89,26 @@ impl Rule for AssertTrueFalseToSpecificMethod {
             if !positive && !NEGATIVE_ASSERTS.contains(&name) {
                 return true;
             }
-            refactor(context.arena, node, positive, &object_variables);
+            changed |= refactor(context.arena, node, positive, &object_variables);
             true
         });
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, positive: bool, object_variables: &HashSet<usize>) {
+fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, positive: bool, object_variables: &HashSet<usize>) -> bool {
     let Some((assert_name, order)) = plan(call, positive, object_variables) else {
-        return;
+        return false;
     };
     let Some(mut parts) = call_of(call) else {
-        return;
+        return false;
     };
     let Some(old_arguments) = parts.args.take() else {
-        return;
+        return false;
     };
     let mut old_arguments = old_arguments.into_iter();
     let Some(Node::Argument(checked)) = old_arguments.next() else {
-        return;
+        return true;
     };
     let function_arguments: Vec<Node<'a>> = match checked.expr.take() {
         Some(Node::ExprEmpty(empty)) => empty
@@ -132,6 +134,7 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, positive: bool, object_va
     arguments.extend(old_arguments);
     parts.set_arguments_on_one_line(arena, arguments);
     rename_call(arena, call, assert_name);
+    true
 }
 
 /// The specific assert and the order the function arguments move up in.

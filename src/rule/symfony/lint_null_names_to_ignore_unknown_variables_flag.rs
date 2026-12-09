@@ -49,7 +49,7 @@ impl Rule for LintNullNamesToIgnoreUnknownVariablesFlag {
         "lint-null-names-to-ignore-unknown-variables-flag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -90,9 +90,10 @@ impl Rule for LintNullNamesToIgnoreUnknownVariablesFlag {
             });
         }
         if calls.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprMethodCall(call) = node
                 && calls.contains(&address(call))
@@ -106,9 +107,11 @@ impl Rule for LintNullNamesToIgnoreUnknownVariablesFlag {
                     &mut call.separator_tkns,
                     class_constant(arena, PARSER_CLASS, "IGNORE_UNKNOWN_VARIABLES"),
                 );
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

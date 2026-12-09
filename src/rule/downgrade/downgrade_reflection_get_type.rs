@@ -41,7 +41,7 @@ impl Rule for DowngradeReflectionGetType {
         "downgrade-reflection-get-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut targets = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -84,7 +84,7 @@ impl Rule for DowngradeReflectionGetType {
             });
         }
         if targets.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -108,6 +108,7 @@ impl Rule for DowngradeReflectionGetType {
                 Some(ternary)
             },
         );
+        true
     }
 }
 

@@ -57,7 +57,7 @@ impl Rule for NarrowArrayCollectionToCollection {
         "doctrine-narrow-array-collection-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
         let mut methods = MethodChanges::new();
@@ -93,6 +93,7 @@ impl Rule for NarrowArrayCollectionToCollection {
             });
         }
 
+        let mut changed = false;
         each_method_mut(root, &mut |method| {
             let address = std::ptr::from_ref::<StmtClassMethod<'a>>(method) as usize;
             if let Some(&drop_array) = methods.get(&address) {
@@ -100,15 +101,15 @@ impl Rule for NarrowArrayCollectionToCollection {
                     if let Node::Parameter(parameter) = parameter
                         && let Some(type_node) = &mut parameter.r#type
                     {
-                        narrow_native_type(arena, type_node, false);
+                        changed |= narrow_native_type(arena, type_node, false);
                     }
                 }
                 if let Some(return_type) = &mut method.return_type {
-                    narrow_native_type(arena, return_type, drop_array);
+                    changed |= narrow_native_type(arena, return_type, drop_array);
                 }
             }
             if let Some(carrier) = method_leading_token_mut(method) {
-                rewrite_doc_tags(arena, carrier, &mut |tag| {
+                changed |= rewrite_doc_tags(arena, carrier, &mut |tag| {
                     if tag.name != "@param" && (tag.name != "@return" || !tag.first) {
                         return false;
                     }
@@ -129,52 +130,54 @@ impl Rule for NarrowArrayCollectionToCollection {
                 if unlocked_properties.contains(&address)
                     && let Some(type_node) = &mut list.r#type
                 {
-                    narrow_native_type(arena, type_node, false);
+                    changed |= narrow_native_type(arena, type_node, false);
                 }
                 if let Some(carrier) = property_leading_token_mut(list) {
-                    rewrite_doc_tags(arena, carrier, &mut |tag| {
+                    changed |= rewrite_doc_tags(arena, carrier, &mut |tag| {
                         tag.name == "@var" && tag.first && narrow_doc_type(tag, &imports)
                     });
                 }
             }
             true
         });
+        changed
     }
 }
 
-/// Narrows ArrayCollection in a native type, leaving it as it was otherwise.
-fn narrow_native_type<'a>(arena: &'a Arena, type_node: &mut Node<'a>, drop_array: bool) {
+/// Narrows ArrayCollection in a native type, leaving it as it was otherwise; reports a change.
+fn narrow_native_type<'a>(arena: &'a Arena, type_node: &mut Node<'a>, drop_array: bool) -> bool {
     match type_node {
-        Node::Nullable(nullable) => {
-            if let Some(inner) = &mut nullable.expr {
-                narrow_name(arena, inner);
-            }
-        }
+        Node::Nullable(nullable) => nullable.expr.as_mut().is_some_and(|inner| narrow_name(arena, inner)),
         Node::Union(union) => {
             let members = union.types.as_deref().unwrap_or_default();
             if members.iter().any(|member| is_name(Some(member), COLLECTION_CLASS)) {
                 let kept = keep_union_members(arena, union, &mut |member| {
                     !is_array_collection(member) && (!drop_array || !is_identifier_type(member, "array"))
                 });
-                if let Some(kept) = kept {
-                    *type_node = kept;
-                }
-                return;
+                let Some(kept) = kept else {
+                    return false;
+                };
+                *type_node = kept;
+                return true;
             }
+            let mut changed = false;
             for member in union.types.iter_mut().flatten() {
-                narrow_name(arena, member);
+                changed |= narrow_name(arena, member);
             }
+            changed
         }
         _ => narrow_name(arena, type_node),
     }
 }
 
 /// Replaces an ArrayCollection name by `\Doctrine\Common\Collections\Collection`.
-fn narrow_name<'a>(arena: &'a Arena, type_node: &mut Node<'a>) {
-    if is_array_collection(type_node) {
-        let trivia = leading_token(type_node).and_then(|token| token.free_floating);
-        *type_node = fully_qualified_name(arena, COLLECTION_CLASS, trivia);
+fn narrow_name<'a>(arena: &'a Arena, type_node: &mut Node<'a>) -> bool {
+    if !is_array_collection(type_node) {
+        return false;
     }
+    let trivia = leading_token(type_node).and_then(|token| token.free_floating);
+    *type_node = fully_qualified_name(arena, COLLECTION_CLASS, trivia);
+    true
 }
 
 fn is_array_collection(type_node: &Node<'_>) -> bool {

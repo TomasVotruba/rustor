@@ -42,7 +42,7 @@ impl Rule for StringCastDebugResponse {
         "string-cast-debug-response"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -78,9 +78,10 @@ impl Rule for StringCastDebugResponse {
             });
         }
         if calls.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
                 return true;
@@ -96,6 +97,7 @@ impl Rule for StringCastDebugResponse {
             let Some(mut content_call) = argument.expr.take() else {
                 return true;
             };
+            changed = true;
             let mut cast_token = tokens::token(arena, TokenId::T_STRING_CAST, "(string)");
             if let Some(leading) = leading_token_mut(&mut content_call) {
                 cast_token = tokens::with_trivia(arena, cast_token, leading.free_floating);
@@ -111,6 +113,7 @@ impl Rule for StringCastDebugResponse {
             );
             true
         });
+        changed
     }
 }
 

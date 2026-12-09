@@ -61,7 +61,7 @@ impl Rule for SetArrayToNewCollection {
         "doctrine-set-array-to-new-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut wrapped = HashSet::new();
         {
@@ -104,12 +104,14 @@ impl Rule for SetArrayToNewCollection {
             });
         }
         if wrapped.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             if !wrapped.remove(&node_address(node)) {
                 return None;
             }
+            changed = true;
             let expr = std::mem::replace(node, ScalarLnumber::default().node(arena));
             let trivia = leading_token(&expr).and_then(|token| token.free_floating);
             let value = if is_constant(&expr, "null") {
@@ -126,6 +128,7 @@ impl Rule for SetArrayToNewCollection {
             set_leading_trivia(arena, &mut collection, trivia);
             Some(collection)
         });
+        changed
     }
 }
 

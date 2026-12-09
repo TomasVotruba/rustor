@@ -61,11 +61,12 @@ impl Rule for VersionCompareToConstant {
     }
 
     /// Without a known project PHP version nothing is provably past, so nothing is rewritten.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(php_version) = self.php_version else {
-            return;
+            return false;
         };
         let arena = context.arena;
+        let mut changed = false;
         // slots whose comparison needs brackets under their parent
         let bracketed: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
         replace_with_parent(
@@ -84,6 +85,7 @@ impl Rule for VersionCompareToConstant {
                 let plan = plan(node, &php_version)?;
                 let trivia = leading_token(node).and_then(|leading| leading.free_floating);
                 let replacement = build(arena, &plan, trivia);
+                changed = true;
                 Some(if wrap {
                     precedence::wrap(arena, replacement)
                 } else {
@@ -91,6 +93,7 @@ impl Rule for VersionCompareToConstant {
                 })
             },
         );
+        changed
     }
 }
 

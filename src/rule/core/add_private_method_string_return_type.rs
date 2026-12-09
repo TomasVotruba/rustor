@@ -6,7 +6,7 @@
 //! and protected methods unless a subclass overrides one or its hierarchy
 //! cannot be proven.
 
-use php_parser::ast::Node;
+use php_parser::ast::{Node, StmtReturn};
 use php_parser::version::Version;
 
 use crate::rector::{FileContext, Rule};
@@ -47,18 +47,24 @@ impl Rule for AddPrivateMethodStringReturnType {
         "add-private-method-string-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .as_ref()
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
-        let mut resolve = every_return(classify_string_return);
+        let mut every = every_return(classify_string_return);
+        let mut changed = false;
+        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
+            let type_name = every(returns, body);
+            changed |= type_name.is_some();
+            type_name
+        };
         if !self.public_protected {
             type_methods(context.arena, root, &mut resolve);
-            return;
+            return changed;
         }
         let accepted = public_protected_methods(root, None);
         type_methods_matching(
@@ -67,6 +73,7 @@ impl Rule for AddPrivateMethodStringReturnType {
             &mut |method| accepted.contains(&std::ptr::from_ref(method)),
             &mut resolve,
         );
+        changed
     }
 }
 

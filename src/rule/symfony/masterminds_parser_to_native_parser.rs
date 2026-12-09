@@ -30,15 +30,16 @@ impl Rule for MastermindsParserToNativeParser {
         "masterminds-parser-to-native-parser"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .as_ref()
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
                 return true;
@@ -54,8 +55,10 @@ impl Rule for MastermindsParserToNativeParser {
             }
             let trivia = leading_token(class).and_then(|token| token.free_floating);
             new_expr.class = Some(fully_qualified_name(arena, NATIVE_PARSER_CLASS, trivia));
+            changed = true;
             true
         });
+        changed
     }
 }
 

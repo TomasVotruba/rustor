@@ -32,12 +32,12 @@ impl Rule for AddPrivateMethodArrayVariableReturnType {
         "add-private-method-array-variable-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let mut candidates: HashSet<*const StmtClassMethod<'a>> = HashSet::new();
         type_methods_matching(
@@ -55,15 +55,18 @@ impl Rule for AddPrivateMethodArrayVariableReturnType {
 
         // a candidate is only offered while untyped, so a return type now means
         // this rule added it
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && candidates.contains(&std::ptr::from_ref(&**method))
                 && method.return_type.is_some()
             {
                 add_return_doc(context.arena, method);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 
@@ -968,7 +971,10 @@ class Repository
         let result = parse(&arena, source.as_bytes(), config).expect("supported version");
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        AddPrivateMethodArrayVariableReturnType::new(Some(Version::new(5, 6))).apply(&mut root, &context);
-        assert_eq!(print(&root), source);
+        let before = print(&root);
+        let changed = AddPrivateMethodArrayVariableReturnType::new(Some(Version::new(5, 6))).apply(&mut root, &context);
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        assert_eq!(after, source);
     }
 }

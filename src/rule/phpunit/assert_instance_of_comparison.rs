@@ -18,34 +18,36 @@ impl Rule for AssertInstanceOfComparison {
         "assert-instance-of-comparison"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_assert_calls(arena, root, &mut |call| {
             if call.is_name(&["assertSame", "assertEquals"]) {
-                refactor_get_class(call, "assertInstanceOf");
+                changed |= refactor_get_class(call, "assertInstanceOf");
             } else if call.is_name(&["assertNotSame", "assertNotEquals"]) {
-                refactor_get_class(call, "assertNotInstanceOf");
+                changed |= refactor_get_class(call, "assertNotInstanceOf");
             } else if call.is_name(&["assertTrue"]) {
-                refactor_instance_of(arena, call, "assertInstanceOf");
+                changed |= refactor_instance_of(arena, call, "assertInstanceOf");
             } else if call.is_name(&["assertFalse"]) {
-                refactor_instance_of(arena, call, "assertNotInstanceOf");
+                changed |= refactor_instance_of(arena, call, "assertNotInstanceOf");
             }
         });
+        changed
     }
 }
 
-fn refactor_get_class(call: &mut AssertCall<'_, '_>, method: &str) {
+fn refactor_get_class(call: &mut AssertCall<'_, '_>, method: &str) -> bool {
     let Some(arguments) = call.arguments() else {
-        return;
+        return false;
     };
     if arguments.len() < 2 {
-        return;
+        return false;
     }
     let Some(get_class) = funccall::named(arguments[1], "get_class", 1) else {
-        return;
+        return false;
     };
     if !get_class.args.iter().flatten().all(movable) {
-        return;
+        return false;
     }
     if call.set_arguments_with(|mut expressions| {
         if let Node::ExprFunctionCall(get_class) = expressions.remove(1) {
@@ -54,40 +56,42 @@ fn refactor_get_class(call: &mut AssertCall<'_, '_>, method: &str) {
         expressions
     }) {
         call.rename(method);
+        return true;
     }
+    false
 }
 
-fn refactor_instance_of<'a>(arena: &'a Arena, call: &mut AssertCall<'_, 'a>, method: &str) {
+fn refactor_instance_of<'a>(arena: &'a Arena, call: &mut AssertCall<'_, 'a>, method: &str) -> bool {
     let Some(arguments) = call.arguments() else {
-        return;
+        return false;
     };
     let Some(Node::ExprInstanceOf(instance_of)) = arguments.first() else {
-        return;
+        return false;
     };
     // None keeps the variable of `$value instanceof $class`
     let class_name = match &instance_of.class {
         Some(class @ Node::ExprVariable(_)) => {
             if !movable(class) {
-                return;
+                return false;
             }
             None
         }
         Some(class @ (Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))) => {
             let Some(resolved) = resolved_name(class) else {
-                return;
+                return false;
             };
             if ["self", "static", "parent"]
                 .iter()
                 .any(|keyword| resolved.eq_ignore_ascii_case(keyword))
             {
-                return;
+                return false;
             }
             Some(resolved)
         }
-        _ => return,
+        _ => return false,
     };
     if instance_of.expr.is_none() {
-        return;
+        return false;
     }
     if call.set_arguments_with(|mut expressions| {
         if let Node::ExprInstanceOf(instance_of) = expressions.remove(0) {
@@ -100,7 +104,9 @@ fn refactor_instance_of<'a>(arena: &'a Arena, call: &mut AssertCall<'_, 'a>, met
         expressions
     }) {
         call.rename(method);
+        return true;
     }
+    false
 }
 
 #[cfg(test)]

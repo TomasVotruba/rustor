@@ -70,7 +70,7 @@ impl Rule for ConsoleExecuteReturnInt {
         "symfony-console-execute-return-int"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
@@ -97,16 +97,18 @@ impl Rule for ConsoleExecuteReturnInt {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Some(plan) = plans.remove(&node_address(node))
                 && let Node::StmtClassMethod(method) = node
             {
-                refactor_execute(arena, method, &plan);
+                changed |= refactor_execute(arena, method, &plan);
             }
             true
         });
+        changed
     }
 }
 
@@ -175,9 +177,13 @@ fn return_rewrite(return_statement: &StmtReturn<'_>, prover: &IntegerProver<'_, 
     Some(Rewrite::Cast)
 }
 
-fn refactor_execute<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &Plan) {
-    if plan.body && !refactor_body(arena, method, plan) {
-        return;
+fn refactor_execute<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &Plan) -> bool {
+    let mut changed = false;
+    if plan.body {
+        let Some(body_changed) = refactor_body(arena, method, plan) else {
+            return false;
+        };
+        changed = body_changed;
     }
     let declares_int = method
         .return_type
@@ -186,14 +192,15 @@ fn refactor_execute<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan
         .is_some_and(|return_type| return_type.eq_ignore_ascii_case("int"));
     if !declares_int {
         add_type(arena, method, "int");
+        changed = true;
     }
+    changed
 }
 
-/// Rewrites the returns and appends `return 0;` when the body may end without one; false when it is declined.
-fn refactor_body<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &Plan) -> bool {
-    let Some(body) = method.stmt.as_mut() else {
-        return false;
-    };
+/// Rewrites the returns and appends `return 0;` when the body may end without one; whether it changed the body,
+/// none when it is declined.
+fn refactor_body<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &Plan) -> Option<bool> {
+    let body = method.stmt.as_mut()?;
     // the empty returns give 0 first: one ending the body terminates it
     let empty: HashSet<usize> = plan
         .returns
@@ -208,7 +215,7 @@ fn refactor_body<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &
     });
     let append_return = !always_terminates(body);
     let Node::StmtStmtList(list) = &*body else {
-        return false;
+        return None;
     };
     if append_return && !token_comments(list.close_curly_bracket_tkn).is_empty() {
         rewrite_returns(body, &mut |return_statement| {
@@ -216,7 +223,7 @@ fn refactor_body<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &
                 return_statement.expr = None;
             }
         });
-        return false;
+        return None;
     }
     rewrite_returns(body, &mut |return_statement| {
         let address = std::ptr::from_ref(&return_statement.attributes) as usize;
@@ -227,7 +234,7 @@ fn refactor_body<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &
     if append_return {
         append_statement(arena, method, "return 0;");
     }
-    true
+    Some(!plan.returns.is_empty() || append_return)
 }
 
 /// Calls rewrite for every return under the body, nested functions and classes included; only the planned ones

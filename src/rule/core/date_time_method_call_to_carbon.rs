@@ -18,8 +18,9 @@ impl Rule for DateTimeMethodCallToCarbon {
         "date-time-method-call-to-carbon"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
                 return true;
@@ -40,9 +41,11 @@ impl Rule for DateTimeMethodCallToCarbon {
             };
             if let Some(carbon_call) = carboncall::from_date_time_string(arena, class_name, text, receiver) {
                 *slot = Some(carbon_call);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 
@@ -63,8 +66,11 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        DateTimeMethodCallToCarbon.apply(&mut root, &context);
-        assert_eq!(crate::testing::print(&root), expected);
+        let before = crate::testing::print(&root);
+        let changed = DateTimeMethodCallToCarbon.apply(&mut root, &context);
+        let after = crate::testing::print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        assert_eq!(after, expected);
     }
 
     #[test]

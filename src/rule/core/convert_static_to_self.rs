@@ -69,8 +69,9 @@ impl Rule for ConvertStaticToSelf {
         "convert-static-to-self"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -78,10 +79,11 @@ impl Rule for ConvertStaticToSelf {
             let mut declared = collect_members(class, self.treats_as_final(class));
             declared.converts_private = self.proved_not_extended(class);
             for statement in class.stmts.iter_mut().flatten() {
-                rewrite_accesses(arena, statement, &declared);
+                changed |= rewrite_accesses(arena, statement, &declared);
             }
             true
         });
+        changed
     }
 }
 
@@ -174,12 +176,13 @@ fn collect_members(class: &StmtClass<'_>, treated_as_final: bool) -> Members {
 
 /// Swaps `static` for `self` on every access to a declared member. A nested
 /// anonymous class is its own scope, so only its arguments are visited.
-fn rewrite_accesses<'a>(arena: &'a Arena, node: &mut Node<'a>, declared: &Members) {
+fn rewrite_accesses<'a>(arena: &'a Arena, node: &mut Node<'a>, declared: &Members) -> bool {
+    let mut changed = false;
     inspect_mut(node, &mut |child| {
         let (class, converts) = match child {
             Node::StmtClass(nested) => {
                 for argument in nested.args.iter_mut().flatten() {
-                    rewrite_accesses(arena, argument, declared);
+                    changed |= rewrite_accesses(arena, argument, declared);
                 }
                 return false;
             }
@@ -206,9 +209,11 @@ fn rewrite_accesses<'a>(arena: &'a Arena, node: &mut Node<'a>, declared: &Member
                 .and_then(leading_token)
                 .and_then(|leading| leading.free_floating);
             *class = Some(classscope::keyword(arena, "self", trivia));
+            changed = true;
         }
         true
     });
+    changed
 }
 
 /// The name of a plain `$name` variable.

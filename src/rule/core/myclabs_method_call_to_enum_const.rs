@@ -94,16 +94,16 @@ impl Rule for MyCLabsMethodCallToEnumConst {
         "myclabs-method-call-to-enum-const"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return false;
         }
         let plans = self.plans(root);
         if plans.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -131,6 +131,7 @@ impl Rule for MyCLabsMethodCallToEnumConst {
                 Some(replacement)
             },
         );
+        true
     }
 }
 
@@ -434,10 +435,13 @@ final class MagicEnum extends Enum { public static function __callStatic($name, 
         registry.collect(&root);
         signatures.collect(&root);
 
-        MyCLabsMethodCallToEnumConst::with_registry(Some(php_version), Arc::new(registry))
+        let before = print(&root);
+        let changed = MyCLabsMethodCallToEnumConst::with_registry(Some(php_version), Arc::new(registry))
             .with_signatures(Arc::new(signatures))
             .apply(&mut root, &context);
-        print(&root)
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     fn check(source: &str, expected: &str) {

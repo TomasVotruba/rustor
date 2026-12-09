@@ -36,10 +36,10 @@ impl Rule for AddReturnTypeToDepended {
         "add-return-type-to-depended"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let types = return_types(root);
         if types.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
@@ -49,6 +49,7 @@ impl Rule for AddReturnTypeToDepended {
             }
             true
         });
+        true
     }
 }
 

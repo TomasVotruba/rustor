@@ -20,8 +20,9 @@ impl Rule for RemoveFirewallDispatcherArgument {
         "remove-firewall-dispatcher-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
                 return true;
@@ -32,6 +33,7 @@ impl Rule for RemoveFirewallDispatcherArgument {
                 return true;
             }
             let drop = [1];
+            changed = true;
             remove_items(
                 arena,
                 &mut new_expr.args,
@@ -41,6 +43,7 @@ impl Rule for RemoveFirewallDispatcherArgument {
             );
             true
         });
+        changed
     }
 }
 

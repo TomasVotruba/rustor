@@ -45,7 +45,7 @@ impl Rule for SubstrFalsy {
         "downgrade-substr-falsy"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut to_cast = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -81,7 +81,7 @@ impl Rule for SubstrFalsy {
             });
         }
         if to_cast.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -108,6 +108,7 @@ impl Rule for SubstrFalsy {
             cast.expr = Some(call);
             Some(replacement)
         });
+        true
     }
 }
 

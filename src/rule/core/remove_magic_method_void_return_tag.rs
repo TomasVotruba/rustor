@@ -24,8 +24,9 @@ impl Rule for RemoveMagicMethodVoidReturnTag {
         "remove-magic-method-void-return-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClassMethod(method) = node else {
                 return true;
@@ -34,11 +35,12 @@ impl Rule for RemoveMagicMethodVoidReturnTag {
             if method.return_type.is_some() || !MAGIC_METHODS.contains(&name.as_str()) {
                 return true;
             }
-            remove_tags(arena, method_leading_token_mut(method), |tag| {
+            changed |= remove_tags(arena, method_leading_token_mut(method), |tag| {
                 tag.name == "@return" && tag.r#type == "void" && tag.description.is_empty()
             });
             true
         });
+        changed
     }
 }
 

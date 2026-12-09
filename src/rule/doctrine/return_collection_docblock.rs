@@ -28,7 +28,7 @@ impl Rule for ReturnCollectionDocblock {
         "doctrine-return-collection-docblock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut documented: HashMap<usize, String> = HashMap::new();
         {
@@ -44,17 +44,19 @@ impl Rule for ReturnCollectionDocblock {
             });
         }
         if documented.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
             if let Node::StmtClassMethod(method) = node
                 && let Some(var_type) = documented.remove(&address)
             {
-                set_tag_type(arena, method_leading_token_mut(method), "@return", "", &var_type);
+                changed |= set_tag_type(arena, method_leading_token_mut(method), "@return", "", &var_type);
             }
             true
         });
+        changed
     }
 }
 

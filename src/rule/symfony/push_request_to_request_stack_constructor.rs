@@ -29,8 +29,9 @@ impl Rule for PushRequestToRequestStackConstructor {
         "push-request-to-request-stack-constructor"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_test_case_mut(root, &mut |class| {
             let Node::StmtClass(class) = class else {
                 return;
@@ -39,15 +40,16 @@ impl Rule for PushRequestToRequestStackConstructor {
                 if let Node::StmtStmtList(list) = node
                     && let Some(statements) = list.stmts.as_mut()
                 {
-                    merge_pushes(arena, statements);
+                    changed |= merge_pushes(arena, statements);
                 }
                 true
             });
         });
+        changed
     }
 }
 
-fn merge_pushes<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+fn merge_pushes<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let mut pending: HashMap<String, usize> = HashMap::new();
     let mut removed = HashSet::new();
     for index in 0..statements.len() {
@@ -83,7 +85,7 @@ fn merge_pushes<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
         removed.insert(assign_index);
     }
     if removed.is_empty() {
-        return;
+        return false;
     }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     statements.extend(
@@ -92,6 +94,7 @@ fn merge_pushes<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
             .filter(|(index, _)| !removed.contains(index))
             .map(|(_, statement)| statement),
     );
+    true
 }
 
 /// The `$name` of a plain variable node.

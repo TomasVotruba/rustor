@@ -30,21 +30,25 @@ impl Rule for AddKeysExistsAssertForKeyUse {
         "add-keys-exists-assert-for-key-use"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && extends_test_case(class)
             {
-                refactor_class(arena, class);
+                changed |= refactor_class(arena, class);
             }
             true
         });
+        changed
     }
 }
 
-fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+/// Whether the class changed.
+fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     let methods = array_methods(class);
+    let mut changed = false;
     for statement in class.stmts.iter_mut().flatten() {
         let Node::StmtClassMethod(method) = statement else {
             continue;
@@ -74,8 +78,10 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
         };
         for (index, inserted) in insertions.into_iter().rev() {
             statements.insert(index, inserted);
+            changed = true;
         }
     }
+    changed
 }
 
 /// The assertArrayHasKey() statements to insert, each with the index of the

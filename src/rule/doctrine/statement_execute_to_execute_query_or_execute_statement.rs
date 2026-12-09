@@ -43,7 +43,7 @@ impl Rule for StatementExecuteToExecuteQueryOrExecuteStatement {
         "doctrine-statement-execute-to-execute-query-or-execute-statement"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renamed = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -74,7 +74,11 @@ impl Rule for StatementExecuteToExecuteQueryOrExecuteStatement {
                 _ => {}
             });
         }
+        if renamed.is_empty() {
+            return false;
+        }
         rename_method_calls(context.arena, root, &renamed);
+        true
     }
 }
 

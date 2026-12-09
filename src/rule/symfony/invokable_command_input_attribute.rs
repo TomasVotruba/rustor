@@ -46,7 +46,7 @@ impl Rule for InvokableCommandInputAttribute {
         "invokable-command-input-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -74,7 +74,7 @@ impl Rule for InvokableCommandInputAttribute {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -83,6 +83,7 @@ impl Rule for InvokableCommandInputAttribute {
             }
             true
         });
+        true
     }
 }
 

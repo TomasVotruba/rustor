@@ -55,7 +55,7 @@ impl Rule for NarrowNullableReturnType {
         "narrow-nullable-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let resolver = nativetype::Resolver::new(root);
@@ -77,7 +77,7 @@ impl Rule for NarrowNullableReturnType {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -103,6 +103,7 @@ impl Rule for NarrowNullableReturnType {
             }
             true
         });
+        true
     }
 }
 

@@ -33,7 +33,7 @@ impl Rule for TransactionalToWrapInTransaction {
         "doctrine-transactional-to-wrap-in-transaction"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renamed = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -55,7 +55,11 @@ impl Rule for TransactionalToWrapInTransaction {
                 }
             });
         }
+        if renamed.is_empty() {
+            return false;
+        }
         rename_method_calls(context.arena, root, &renamed);
+        true
     }
 }
 

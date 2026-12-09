@@ -21,38 +21,42 @@ impl Rule for RemoveConcatAutocast {
         "remove-concat-autocast"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprBinaryConcat(concat) = node {
-                uncast(arena, &mut concat.left);
-                uncast(arena, &mut concat.right);
+                changed |= uncast(arena, &mut concat.left);
+                changed |= uncast(arena, &mut concat.right);
             }
             true
         });
+        changed
     }
 }
 
 /// Swaps a string cast for the expression it wraps, carrying the cast's
 /// leading trivia. A comment between the cast and its operand keeps the cast.
-fn uncast<'a>(arena: &'a Arena, slot: &mut Option<Node<'a>>) {
+/// Whether the cast was dropped.
+fn uncast<'a>(arena: &'a Arena, slot: &mut Option<Node<'a>>) -> bool {
     let Some(Node::ExprCastString(cast)) = slot else {
-        return;
+        return false;
     };
     let Some(cast_token) = cast.cast_tkn else {
-        return;
+        return false;
     };
     let Some(inner) = cast.expr.as_ref().and_then(leading_token) else {
-        return;
+        return false;
     };
     if !token_comments(Some(inner)).is_empty() {
-        return;
+        return false;
     }
     let Some(mut operand) = cast.expr.take() else {
-        return;
+        return false;
     };
     set_leading_trivia(arena, &mut operand, cast_token.free_floating);
     *slot = Some(operand);
+    true
 }
 
 #[cfg(test)]

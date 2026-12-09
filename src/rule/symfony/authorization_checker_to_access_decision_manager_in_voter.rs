@@ -44,8 +44,9 @@ impl Rule for AuthorizationCheckerToAccessDecisionManagerInVoter {
         "authorization-checker-to-access-decision-manager-in-voter"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && class
@@ -56,9 +57,11 @@ impl Rule for AuthorizationCheckerToAccessDecisionManagerInVoter {
                 && let Some(plan) = Plan::of(node)
             {
                 plan.apply(arena, node);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

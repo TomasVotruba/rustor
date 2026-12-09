@@ -28,14 +28,15 @@ impl Rule for DowngradeArbitraryExpressionsSupport {
         "downgrade-arbitrary-expressions-support"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut taken = downgrade::variable_names(root);
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let mut index = 0;
             while index < statements.len() {
                 let statement = &mut statements[index];
-                let Some(hoisted) = refactor(arena, statement, &mut taken) else {
+                let Some(hoisted) = refactor(arena, statement, &mut taken, &mut changed) else {
                     index += 1;
                     continue;
                 };
@@ -56,12 +57,18 @@ impl Rule for DowngradeArbitraryExpressionsSupport {
                 index += count;
             }
         });
+        changed
     }
 }
 
 /// Rewrites an expression statement in place and returns an expression to
-/// run in a statement before it, if any.
-fn refactor<'a>(arena: &'a Arena, statement: &mut Node<'a>, taken: &mut HashSet<String>) -> Option<Node<'a>> {
+/// run in a statement before it, if any. Sets changed when it rewrote a class.
+fn refactor<'a>(
+    arena: &'a Arena,
+    statement: &mut Node<'a>,
+    taken: &mut HashSet<String>,
+    changed: &mut bool,
+) -> Option<Node<'a>> {
     let Node::StmtExpression(statement) = statement else {
         return None;
     };
@@ -98,7 +105,7 @@ fn refactor<'a>(arena: &'a Arena, statement: &mut Node<'a>, taken: &mut HashSet<
             // an impure class expression may move only ahead of nothing else
             let first = id == root_id && assign.var.as_ref().is_some_and(is_plain_target);
             let unsafe_move = conditional.contains(&id) || (!first && !sideeffect::free(class_expr(class)));
-            if let Some(Some(expression)) = rewrite_class(arena, owner, unsafe_move, taken) {
+            if let Some(Some(expression)) = rewrite_class(arena, owner, unsafe_move, taken, changed) {
                 hoisted = Some(expression);
                 done = true;
             }
@@ -114,7 +121,7 @@ fn refactor<'a>(arena: &'a Arena, statement: &mut Node<'a>, taken: &mut HashSet<
             return true;
         };
         let unsafe_move = conditional.contains(&id) || !sideeffect::free(class_expr(class));
-        hoisted = rewrite_class(arena, node, unsafe_move, taken).flatten();
+        hoisted = rewrite_class(arena, node, unsafe_move, taken, changed).flatten();
         done = true;
         false
     });
@@ -149,12 +156,13 @@ fn class_slot_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<&'t mut Option<Node<
 
 /// Rewrites the parenthesized class of a `new` or `instanceof`: none when it
 /// did not, else the expression to hoist, if any. An expression that would
-/// need hoisting is left alone when unsafe.
+/// need hoisting is left alone when unsafe. Sets changed once it takes the class out.
 fn rewrite_class<'a>(
     arena: &'a Arena,
     owner: &mut Node<'a>,
     unsafe_move: bool,
     taken: &mut HashSet<String>,
+    changed: &mut bool,
 ) -> Option<Option<Node<'a>>> {
     let slot = class_slot_mut(owner)?;
     let class = slot.as_ref()?;
@@ -169,6 +177,7 @@ fn rewrite_class<'a>(
     {
         return None;
     }
+    *changed = true;
     let mut inner = unwrap_brackets(slot.take()?)?;
 
     let mut hoisted = None;

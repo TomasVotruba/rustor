@@ -44,7 +44,7 @@ impl Rule for ErrorNamesPropertyToConstant {
         "error-names-property-to-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -56,6 +56,7 @@ impl Rule for ErrorNamesPropertyToConstant {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -69,10 +70,11 @@ impl Rule for ErrorNamesPropertyToConstant {
             if !is_constraint(class_name, parent_name, class_registry) {
                 return true;
             }
-            replace_fetches(arena, class, parent_name);
-            replace_property(arena, class);
+            changed |= replace_fetches(arena, class, parent_name);
+            changed |= replace_property(arena, class);
             true
         });
+        changed
     }
 }
 
@@ -89,7 +91,8 @@ fn is_constraint(class_name: &str, parent_name: &str, class_registry: &Registry)
 }
 
 /// Turns every `X::$errorNames` in the class body into a fetch of the parent's constant.
-fn replace_fetches<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, parent_name: &str) {
+fn replace_fetches<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, parent_name: &str) -> bool {
+    let mut changed = false;
     for statement in class.stmts.iter_mut().flatten() {
         replace(statement, &mut |node| {
             let Node::ExprStaticPropertyFetch(fetch) = node else {
@@ -100,9 +103,11 @@ fn replace_fetches<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, parent_name:
             }
             let mut constant = class_constant(arena, parent_name, "ERROR_NAMES");
             move_leading_trivia(arena, node, &mut constant);
+            changed = true;
             Some(constant)
         });
     }
+    changed
 }
 
 fn is_error_names(prop: Option<&Node<'_>>) -> bool {
@@ -113,9 +118,9 @@ fn is_error_names(prop: Option<&Node<'_>>) -> bool {
 }
 
 /// Swaps the first static $errorNames property for the constant, keeping its docblock and visibility.
-fn replace_property<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+fn replace_property<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return false;
     };
     for statement in statements.iter_mut() {
         let Node::StmtPropertyList(property_list) = &*statement else {
@@ -132,7 +137,7 @@ fn replace_property<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
             continue;
         }
         let Some(expr) = property.expr.as_ref() else {
-            return;
+            return false;
         };
         let mut parts: std::vec::Vec<String> = property_list
             .modifiers
@@ -148,13 +153,13 @@ fn replace_property<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
         parts.push(format!("const ERROR_NAMES = {};", print_node(expr).trim()));
         let code = parts.join(" ");
         let Some(mut members) = parse_members(arena, code.trim()) else {
-            return;
+            return false;
         };
         if members.len() != 1 {
-            return;
+            return false;
         }
         let Some(mut member) = members.pop() else {
-            return;
+            return false;
         };
         if let Some(leading) = leading_token(statement)
             && leading_token(&member).is_some()
@@ -162,8 +167,9 @@ fn replace_property<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
             set_leading_trivia(arena, &mut member, leading.free_floating);
         }
         *statement = member;
-        return;
+        return true;
     }
+    false
 }
 
 fn has_modifier(property_list: &StmtPropertyList<'_>, name: &str) -> bool {

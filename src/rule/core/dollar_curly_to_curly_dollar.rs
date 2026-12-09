@@ -27,8 +27,9 @@ impl Rule for DollarCurlyToCurlyDollar {
         "dollar-curly-to-curly-dollar"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let parts = match node {
                 Node::ScalarEncapsed(string) => &mut string.parts,
@@ -40,10 +41,12 @@ impl Rule for DollarCurlyToCurlyDollar {
                     && let Some(braces) = as_braces(arena, string_var)
                 {
                     *part = braces;
+                    changed = true;
                 }
             }
             true
         });
+        changed
     }
 }
 

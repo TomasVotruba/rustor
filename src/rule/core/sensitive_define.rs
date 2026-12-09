@@ -27,16 +27,17 @@ impl Rule for SensitiveDefine {
         "sensitive-define"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return;
+            return false;
         }
         let drops_true = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(call) = named(node, "define", 3) else {
                 return true;
@@ -58,6 +59,7 @@ impl Rule for SensitiveDefine {
             let Node::ExprFunctionCall(call) = node else {
                 return true;
             };
+            changed = true;
             if let Some(args) = call.args.as_mut() {
                 args.truncate(2);
             }
@@ -66,6 +68,7 @@ impl Rule for SensitiveDefine {
             }
             true
         });
+        changed
     }
 }
 

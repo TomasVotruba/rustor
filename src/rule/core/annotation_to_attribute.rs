@@ -125,13 +125,13 @@ impl Rule for AnnotationToAttribute {
         "annotation-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.conversions.is_empty()
             || self
                 .php_version
                 .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
         let imports = docclass::collect(root);
@@ -162,9 +162,10 @@ impl Rule for AnnotationToAttribute {
             true
         });
         if conversions.is_empty() {
-            return;
+            return false;
         }
 
+        let mut changed = false;
         let uses: HashMap<usize, String> = renames
             .values()
             .filter(|rename| rename.converted == rename.planned)
@@ -191,6 +192,7 @@ impl Rule for AnnotationToAttribute {
                 }
                 doctrineannotation::update_doc_comment(arena, node, converted.doc_index, &converted.comment);
                 doctrineannotation::append_groups(arena, node, groups);
+                changed = true;
                 return true;
             }
             if let Some(new_import) = uses.get(&address(node))
@@ -212,9 +214,11 @@ impl Rule for AnnotationToAttribute {
                     }
                     .node(arena),
                 );
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

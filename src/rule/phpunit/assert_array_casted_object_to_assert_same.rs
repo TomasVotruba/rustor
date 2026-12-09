@@ -29,7 +29,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
         "assert-array-casted-object-to-assert-same"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut splits: HashMap<usize, std::vec::Vec<Node<'a>>> = HashMap::new();
         {
@@ -56,7 +56,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
             });
         }
         if splits.is_empty() {
-            return;
+            return false;
         }
         rewrite_statements(root, &mut |statements| {
             if !statements
@@ -73,6 +73,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
                 }
             }
         });
+        true
     }
 }
 

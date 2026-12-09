@@ -44,25 +44,28 @@ impl Rule for ParamConverterAttributeToMapEntityAttribute {
         "param-converter-attribute-to-map-entity-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClassMethod(method) if is_public(method)) {
-                convert_method(arena, node);
+                changed |= convert_method(arena, node);
             }
             true
         });
+        changed
     }
 }
 
-fn convert_method<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+fn convert_method<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     let Node::StmtClassMethod(method) = node else {
-        return;
+        return false;
     };
+    let mut changed = false;
     let candidates: std::vec::Vec<usize> = method.attr_groups.iter().flatten().map(node_address).collect();
     for address in candidates {
         let Node::StmtClassMethod(method) = &mut *node else {
-            return;
+            return changed;
         };
         let groups = method.attr_groups.as_deref().unwrap_or_default();
         let Some(index) = groups.iter().position(|group| node_address(group) == address) else {
@@ -84,14 +87,16 @@ fn convert_method<'a>(arena: &'a Arena, node: &mut Node<'a>) {
             continue;
         };
         remove_group(arena, method, index);
+        changed = true;
         if let Some(parameter_index) = parameter_index {
             let method_indent = indentation(node);
             let Node::StmtClassMethod(method) = &mut *node else {
-                return;
+                return true;
             };
             add_to_parameter(arena, method, parameter_index, map_entity, &method_indent);
         }
     }
+    changed
 }
 
 /// The parameter the converter names, and the arguments of the MapEntity attribute replacing it.

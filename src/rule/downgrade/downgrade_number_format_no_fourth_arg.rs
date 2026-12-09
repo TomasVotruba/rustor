@@ -19,8 +19,9 @@ impl Rule for DowngradeNumberFormatNoFourthArg {
     }
 
     /// Appends `','` to every `number_format()` call with three positional arguments.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if named(node, "number_format", 3).is_none() {
                 return true;
@@ -48,8 +49,10 @@ impl Rule for DowngradeNumberFormatNoFourthArg {
             call.separator_tkns
                 .get_or_insert_with(|| Vec::new_in(arena))
                 .push(tokens::char_token(arena, b','));
+            changed = true;
             true
         });
+        changed
     }
 }
 

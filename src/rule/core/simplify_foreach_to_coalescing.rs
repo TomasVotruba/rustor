@@ -46,9 +46,10 @@ impl Rule for SimplifyForeachToCoalescing {
         "simplify-foreach-to-coalescing"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let native_arrays = collect_native_arrays(root);
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             // Rector gives up on the whole list once a loop body uses another value, or an assigning loop compares
             // something other than its key
@@ -67,6 +68,7 @@ impl Rule for SimplifyForeachToCoalescing {
                     index += 1;
                     continue;
                 };
+                changed = true;
                 let next = if consumes_next {
                     Some(statements.remove(index + 1))
                 } else {
@@ -80,6 +82,7 @@ impl Rule for SimplifyForeachToCoalescing {
                 index += 1;
             }
         });
+        changed
     }
 }
 

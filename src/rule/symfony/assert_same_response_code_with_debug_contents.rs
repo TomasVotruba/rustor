@@ -46,7 +46,7 @@ impl Rule for AssertSameResponseCodeWithDebugContents {
         "assert-same-response-code-with-debug-contents"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut contents: HashMap<usize, String> = HashMap::new();
         {
             let local_collector;
@@ -107,7 +107,7 @@ impl Rule for AssertSameResponseCodeWithDebugContents {
             });
         }
         if contents.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -119,6 +119,7 @@ impl Rule for AssertSameResponseCodeWithDebugContents {
             }
             true
         });
+        true
     }
 }
 

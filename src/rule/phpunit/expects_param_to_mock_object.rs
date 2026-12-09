@@ -24,21 +24,23 @@ impl Rule for ExpectsParamToMockObject {
     }
 
     /// Retypes the parameters of private methods in test cases.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         each_test_case_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
             };
             for statement in class.stmts.iter_mut().flatten() {
                 if let Node::StmtClassMethod(method) = statement {
-                    refactor_method(context.arena, method);
+                    changed |= refactor_method(context.arena, method);
                 }
             }
         });
+        changed
     }
 }
 
-fn refactor_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
+fn refactor_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) -> bool {
     let retyped = retyped_params(method);
     for (index, param) in method.params.iter_mut().flatten().enumerate() {
         if let Node::Parameter(param) = param
@@ -47,6 +49,7 @@ fn refactor_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
             set_mock_object_type(arena, param);
         }
     }
+    !retyped.is_empty()
 }
 
 /// The indexes of the parameters to type MockObject.

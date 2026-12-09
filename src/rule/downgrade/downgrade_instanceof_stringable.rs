@@ -24,11 +24,12 @@ impl Rule for DowngradeInstanceofStringable {
     /// Rewrites every `instanceof \Stringable` into
     /// `is_object($value) && method_exists($value, '__toString')`, dropping the
     /// is_object() check when the value is a typed object.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let objects = typed_objects(root);
         if objects.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {
             let &is_object = objects.get(&node_id(node))?;
             let Node::ExprInstanceOf(instance_of) = node else {
@@ -37,19 +38,18 @@ impl Rule for DowngradeInstanceofStringable {
             let expr = instance_of.expr.as_ref()?;
             let value = source(expr);
             let method_exists = format!("method_exists({value}, '__toString')");
-            if is_object {
-                return replace_expression(context.arena, &method_exists, node, parent);
-            }
-            if !sideeffect::free(expr) {
+            let code = if is_object {
+                method_exists
+            } else if sideeffect::free(expr) {
+                format!("is_object({value}) && {method_exists}")
+            } else {
                 return None;
-            }
-            replace_expression(
-                context.arena,
-                &format!("is_object({value}) && {method_exists}"),
-                node,
-                parent,
-            )
+            };
+            let replaced = replace_expression(context.arena, &code, node, parent);
+            changed |= replaced.is_some();
+            replaced
         });
+        changed
     }
 }
 

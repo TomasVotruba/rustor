@@ -25,7 +25,7 @@ impl Rule for DowngradeUnionIntersection {
         "downgrade-union-intersection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut with_ancestor = HashSet::new();
         objecttype::walk(root, &mut |node, scope| {
             if matches!(node, Node::StmtClassMethod(_)) && has_ancestor(scope) {
@@ -33,6 +33,7 @@ impl Rule for DowngradeUnionIntersection {
             }
         });
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let return_allowed = !with_ancestor.contains(&node_id(node));
             match node {
@@ -44,7 +45,8 @@ impl Rule for DowngradeUnionIntersection {
                         true,
                     );
                     if plan.tags.is_empty() || add_tags(arena, function_leading_token_mut(function), &plan.tags) {
-                        apply_plan(
+                        changed |= !plan.tags.is_empty();
+                        changed |= apply_plan(
                             arena,
                             &plan,
                             &mut function.params,
@@ -61,7 +63,8 @@ impl Rule for DowngradeUnionIntersection {
                         return_allowed,
                     );
                     if plan.tags.is_empty() || add_tags(arena, method_leading_token_mut(method), &plan.tags) {
-                        apply_plan(
+                        changed |= !plan.tags.is_empty();
+                        changed |= apply_plan(
                             arena,
                             &plan,
                             &mut method.params,
@@ -84,6 +87,7 @@ impl Rule for DowngradeUnionIntersection {
                         property.r#type = Some(type_node);
                         return true;
                     }
+                    changed = true;
                     if let Some(first) = property.props.as_mut().and_then(|props| props.first_mut()) {
                         drop_type(arena, type_leading, first);
                     }
@@ -93,6 +97,7 @@ impl Rule for DowngradeUnionIntersection {
             }
             true
         });
+        changed
     }
 }
 
@@ -170,14 +175,15 @@ fn plan(
     }
 }
 
-/// Drops the types the plan picked, once their tags are written.
+/// Drops the types the plan picked, once their tags are written, reporting whether it dropped any.
 fn apply_plan<'a>(
     arena: &'a Arena,
     plan: &Plan,
     params: &mut Option<Vec<'a, Node<'a>>>,
     return_type: &mut Option<Node<'a>>,
     colon: &mut Option<&'a Token<'a>>,
-) {
+) -> bool {
+    let mut changed = false;
     for (index, param) in params.iter_mut().flatten().enumerate() {
         let Node::Parameter(parameter) = param else {
             continue;
@@ -194,11 +200,14 @@ fn apply_plan<'a>(
             drop_type(arena, type_leading, var);
         }
         parameter.r#type = None;
+        changed = true;
     }
     if plan.drop_return {
         *return_type = None;
         *colon = None;
+        changed = true;
     }
+    changed
 }
 
 /// Hands the removed type's leading whitespace to the node after it.

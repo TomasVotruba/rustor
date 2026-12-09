@@ -61,20 +61,20 @@ impl Rule for SafeDeclareStrictTypes {
         "safe-declare-strict-types"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let safe = {
             let tree: &Node<'a> = root;
             let Node::Root(file) = tree else {
-                return;
+                return false;
             };
             if file.stmts.as_ref().is_none_or(|statements| statements.is_empty()) {
-                return;
+                return false;
             }
             let (namespace, one_namespace) = file_namespace(file);
             let mut checker = Checker {
@@ -89,8 +89,9 @@ impl Rule for SafeDeclareStrictTypes {
             checker.is_strict_type_safe(tree)
         };
         if safe && let Node::Root(file) = root {
-            strictdeclare::add(context.arena, file, false);
+            return strictdeclare::add(context.arena, file, false);
         }
+        false
     }
 }
 

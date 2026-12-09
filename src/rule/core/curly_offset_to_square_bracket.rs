@@ -15,8 +15,9 @@ impl Rule for CurlyOffsetToSquareBracket {
         "curly-offset-to-square-bracket"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprArrayDimFetch(fetch) = node else {
                 return true;
@@ -36,8 +37,10 @@ impl Rule for CurlyOffsetToSquareBracket {
             };
             fetch.open_bracket_tkn = Some(swap(open, b'['));
             fetch.close_bracket_tkn = Some(swap(close, b']'));
+            changed = true;
             true
         });
+        changed
     }
 }
 
@@ -59,8 +62,14 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        CurlyOffsetToSquareBracket.apply(&mut root, &context);
-        assert_eq!(print(&root), expected);
+        let before = print(&root);
+        let changed = CurlyOffsetToSquareBracket.apply(&mut root, &context);
+        let actual = print(&root);
+        assert!(
+            changed || before == actual,
+            "the rule changed the tree but reported no change"
+        );
+        assert_eq!(actual, expected);
     }
 
     #[test]

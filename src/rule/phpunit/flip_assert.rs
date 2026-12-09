@@ -35,27 +35,30 @@ impl Rule for FlipAssert {
         "flip-assert"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::new(root, None);
+        let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             if test_classes
                 .call_name(node, in_test_case)
                 .is_some_and(|name| FLIPPED_ASSERTS.contains(&name))
             {
-                flip_if_needed(context.arena, node);
+                changed |= flip_if_needed(context.arena, node);
             }
             true
         });
+        changed
     }
 }
 
-fn flip_if_needed<'a>(arena: &'a Arena, call: &mut Node<'a>) {
+/// Whether it swapped the arguments.
+fn flip_if_needed<'a>(arena: &'a Arena, call: &mut Node<'a>) -> bool {
     let Some(parts) = call_of(call) else {
-        return;
+        return false;
     };
     let Some(arguments) = parts.args.as_deref_mut() else {
-        return;
+        return false;
     };
     let needed = match callarg::positional_arguments(arguments) {
         Some(positional) if positional.len() >= 2 => {
@@ -64,7 +67,7 @@ fn flip_if_needed<'a>(arena: &'a Arena, call: &mut Node<'a>) {
         _ => false,
     };
     if !needed {
-        return;
+        return false;
     }
     // each takes the other's leading trivia
     let first_leading = leading_token(&arguments[0]).map(|token| token.free_floating);
@@ -74,6 +77,7 @@ fn flip_if_needed<'a>(arena: &'a Arena, call: &mut Node<'a>) {
         set_leading_trivia(arena, &mut arguments[1], first_leading);
     }
     arguments.swap(0, 1);
+    true
 }
 
 fn is_flip_needed(first: Option<&Node<'_>>, second: Option<&Node<'_>>) -> bool {

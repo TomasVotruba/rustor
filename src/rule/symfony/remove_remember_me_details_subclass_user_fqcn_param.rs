@@ -39,7 +39,7 @@ impl Rule for RemoveRememberMeDetailsSubclassUserFqcnParam {
         "remove-remember-me-details-subclass-user-fqcn-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // each matched class with the argument count of its parent constructor call
         let mut classes = HashMap::new();
@@ -62,7 +62,7 @@ impl Rule for RemoveRememberMeDetailsSubclassUserFqcnParam {
             });
         }
         if classes.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Some(&argument_count) = classes.get(&node_address(node)) else {
@@ -95,6 +95,7 @@ impl Rule for RemoveRememberMeDetailsSubclassUserFqcnParam {
             );
             true
         });
+        true
     }
 }
 

@@ -75,7 +75,7 @@ impl Rule for CastExprToString {
         "doctrine-cast-expr-to-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut arguments = Vec::new();
         {
             let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
@@ -104,7 +104,7 @@ impl Rule for CastExprToString {
             });
         }
         if arguments.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -125,6 +125,7 @@ impl Rule for CastExprToString {
             }
             true
         });
+        true
     }
 }
 

@@ -21,8 +21,9 @@ impl Rule for ConsoleExceptionToErrorEventConstant {
         "console-exception-to-error-event-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let matched = match node {
                 Node::ScalarString(_) => string_value(node).is_some_and(|value| value == b"console.exception"),
@@ -42,8 +43,10 @@ impl Rule for ConsoleExceptionToErrorEventConstant {
             let mut replacement = class_constant(arena, CONSOLE_EVENTS_CLASS, "ERROR");
             let trivia = leading_token(node).and_then(|leading| leading.free_floating);
             crate::rule::internal::nodewalk::set_leading_trivia(arena, &mut replacement, trivia);
+            changed = true;
             Some(replacement)
         });
+        changed
     }
 }
 

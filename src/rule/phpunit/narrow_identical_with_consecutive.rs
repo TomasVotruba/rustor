@@ -26,9 +26,10 @@ impl Rule for NarrowIdenticalWithConsecutive {
         "narrow-identical-with-consecutive"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let test_classes = TestClasses::new(root, None);
+        let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             if scope.kind != Kind::Class || scope.class != Some(true) {
                 return true;
@@ -44,6 +45,7 @@ impl Rule for NarrowIdenticalWithConsecutive {
             if !is_narrowable(call, with_consecutive) {
                 return true;
             }
+            changed = true;
             // a single value stays as it is, comments and line breaks included, as in Rector
             if !with_consecutive && call.args.as_ref().is_some_and(|arguments| arguments.len() == 1) {
                 rename_call(arena, node, "willReturn");
@@ -91,6 +93,7 @@ impl Rule for NarrowIdenticalWithConsecutive {
             rename_call(arena, node, if with_consecutive { "with" } else { "willReturn" });
             true
         });
+        changed
     }
 }
 

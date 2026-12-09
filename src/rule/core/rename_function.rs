@@ -39,19 +39,19 @@ impl RenameFunction {
 
     /// Renames the call when the name it resolves to, as Rector resolves it,
     /// is configured: the name as written, unless an unqualified call inside
-    /// a namespace reaches a function declared in that namespace.
+    /// a namespace reaches a function declared in that namespace. Returns whether it renamed.
     fn rename_call<'a>(
         &self,
         arena: &'a Arena,
         call: &mut ExprFunctionCall<'a>,
         namespace: &str,
         declared_functions: &HashSet<String>,
-    ) {
+    ) -> bool {
         let Some(function) = &call.function else {
-            return;
+            return false;
         };
         let Some(mut called_name) = written_name(function) else {
-            return;
+            return false;
         };
         if matches!(function, Node::Name(_)) && !namespace.is_empty() && !called_name.contains('\\') {
             let namespaced_name = format!("{namespace}\\{called_name}");
@@ -60,10 +60,11 @@ impl RenameFunction {
             }
         }
         let Some(new_function) = self.old_to_new_function.get(&called_name.to_lowercase()) else {
-            return;
+            return false;
         };
         let leading = leading_token(function).and_then(|token| token.free_floating);
         call.function = Some(new_name(arena, new_function, leading));
+        true
     }
 }
 
@@ -72,23 +73,25 @@ impl Rule for RenameFunction {
         "rename-function"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.old_to_new_function.is_empty() {
-            return;
+            return false;
         }
         let Node::Root(file) = root else {
-            return;
+            return false;
         };
         let arena = context.arena;
         let declared_functions = collect_declared_functions(file);
+        let mut changed = false;
         each_in_namespace(file, &mut |node, namespace| {
             inspect_mut(node, &mut |child| {
                 if let Node::ExprFunctionCall(call) = child {
-                    self.rename_call(arena, call, namespace, &declared_functions);
+                    changed |= self.rename_call(arena, call, namespace, &declared_functions);
                 }
                 true
             });
         });
+        changed
     }
 }
 

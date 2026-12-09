@@ -30,14 +30,21 @@ impl Rule for AddPrivateMethodArrayLiteralReturnType {
         "add-private-method-array-literal-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
-        type_methods(context.arena, root, &mut every_return(classify_array_literal));
+        let mut classify = every_return(classify_array_literal);
+        let mut resolved = false;
+        type_methods(context.arena, root, &mut |returns, body| {
+            let type_name = classify(returns, body);
+            resolved |= type_name.is_some();
+            type_name
+        });
+        resolved
     }
 }
 

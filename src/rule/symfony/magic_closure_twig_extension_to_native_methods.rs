@@ -68,14 +68,15 @@ impl Rule for MagicClosureTwigExtensionToNativeMethods {
         "magic-closure-twig-extension-to-native-methods"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -94,15 +95,17 @@ impl Rule for MagicClosureTwigExtensionToNativeMethods {
                 if (name == "getfunctions" || name == "getfilters")
                     && let Some(statement) = method.stmt.as_mut()
                 {
-                    convert_callables(arena, statement, &declared);
+                    changed |= convert_callables(arena, statement, &declared);
                 }
             }
             true
         });
+        changed
     }
 }
 
-fn convert_callables<'a>(arena: &'a Arena, statement: &mut Node<'a>, declared: &HashSet<String>) {
+fn convert_callables<'a>(arena: &'a Arena, statement: &mut Node<'a>, declared: &HashSet<String>) -> bool {
+    let mut changed = false;
     replace(statement, &mut |node| {
         let Node::ExprArray(array) = &*node else {
             return None;
@@ -116,8 +119,10 @@ fn convert_callables<'a>(arena: &'a Arena, statement: &mut Node<'a>, declared: &
         }
         let mut call = parse_expression(arena, &format!("$this->{method_name}(...)"))?;
         move_leading_trivia(arena, node, &mut call);
+        changed = true;
         Some(call)
     });
+    changed
 }
 
 /// The method name of `[$this, 'name']`.

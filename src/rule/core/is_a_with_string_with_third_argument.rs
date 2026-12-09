@@ -20,7 +20,7 @@ impl Rule for IsAWithStringWithThirdArgument {
         "is-a-with-string-with-third-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -37,14 +37,17 @@ impl Rule for IsAWithStringWithThirdArgument {
                 true
             });
         }
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::ExprFunctionCall(call) = node
                 && calls.contains(&address(call))
             {
                 funccall::append_true(context.arena, call);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

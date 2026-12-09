@@ -44,7 +44,7 @@ impl Rule for ReflectionExtractorEnableMagicCallExtractor {
         "reflection-extractor-enable-magic-call-extractor"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut items = HashSet::new();
         {
@@ -80,8 +80,9 @@ impl Rule for ReflectionExtractorEnableMagicCallExtractor {
             });
         }
         if items.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !items.contains(&node_address(node)) {
                 return true;
@@ -96,6 +97,7 @@ impl Rule for ReflectionExtractorEnableMagicCallExtractor {
             let Some(mut flags) = magic_flags(arena, REFLECTION_EXTRACTOR_CLASS, magic_call) else {
                 return true;
             };
+            changed = true;
             if let Some(Node::ScalarString(key)) = item.key.as_mut()
                 && let Some(token) = key.string_tkn
             {
@@ -108,6 +110,7 @@ impl Rule for ReflectionExtractorEnableMagicCallExtractor {
             *value = flags;
             true
         });
+        changed
     }
 }
 

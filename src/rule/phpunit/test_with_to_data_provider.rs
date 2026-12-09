@@ -24,7 +24,8 @@ impl Rule for TestWithToDataProvider {
         "test-with-to-data-provider"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -34,10 +35,11 @@ impl Rule for TestWithToDataProvider {
             }
             let methods: Vec<usize> = class.stmts.iter().flatten().filter_map(method_key).collect();
             for method in methods {
-                refactor_method(context.arena, class, method);
+                changed |= refactor_method(context.arena, class, method);
             }
             true
         });
+        changed
     }
 }
 
@@ -50,42 +52,43 @@ fn method_key(statement: &Node<'_>) -> Option<usize> {
     }
 }
 
-fn refactor_method<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, key: usize) {
+/// Moves one method's `@testWith` rows into a provider, telling whether it did.
+fn refactor_method<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, key: usize) -> bool {
     let Some(index) = class
         .stmts
         .iter()
         .flatten()
         .position(|statement| method_key(statement) == Some(key))
     else {
-        return;
+        return false;
     };
     let Some(Node::StmtClassMethod(method)) = class.stmts.as_ref().and_then(|statements| statements.get(index)) else {
-        return;
+        return false;
     };
     let Some((doc_index, comment)) = doc_comment(method_leading_token(method)) else {
-        return;
+        return false;
     };
     if count_tags(comment, "@dataProvider") > 0 {
-        return;
+        return false;
     }
     let Some(method_name) = identifier_name(method.name.as_ref()) else {
-        return;
+        return false;
     };
     let provider_name = format!(
         "dataProvider{}",
         upper_first(method_name.strip_prefix("test").unwrap_or(method_name))
     );
     if declares_method(class, &provider_name) {
-        return;
+        return false;
     }
     let Some((mut lines, rows)) = extract_test_with(comment) else {
-        return;
+        return false;
     };
     if rows.is_empty() {
-        return;
+        return false;
     }
     let Some(provider) = build_provider(arena, class, &provider_name, &rows) else {
-        return;
+        return false;
     };
     let tag_line = format!("{}@dataProvider {provider_name}", tag_prefix(comment));
     let last = lines.len() - 1;
@@ -94,12 +97,13 @@ fn refactor_method<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, key: usize) 
 
     let Some(Node::StmtClassMethod(method)) = class.stmts.as_mut().and_then(|statements| statements.get_mut(index))
     else {
-        return;
+        return false;
     };
     if let Some(carrier) = method_leading_token_mut(method) {
         update(arena, carrier, doc_index, &new_comment);
     }
     insert_as_first_method(arena, class, provider);
+    true
 }
 
 /// Removes the `@testWith` tags and their continuation lines from a

@@ -39,11 +39,12 @@ impl Rule for EventSubscriberInterfaceToAttribute {
         "doctrine-event-subscriber-interface-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.php_version.is_some_and(|version| version < Version::new(8, 0)) {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = &*node else {
                 return true;
@@ -61,6 +62,7 @@ impl Rule for EventSubscriberInterfaceToAttribute {
                 };
                 groups.push(group);
             }
+            changed = true;
             if let Node::StmtClass(class) = &mut *node {
                 remove_subscriber_interfaces(arena, class);
                 if let Some(statements) = class.stmts.as_mut() {
@@ -74,6 +76,7 @@ impl Rule for EventSubscriberInterfaceToAttribute {
             append_groups(arena, node, groups);
             true
         });
+        changed
     }
 }
 

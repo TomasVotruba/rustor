@@ -53,10 +53,10 @@ impl Rule for ServiceSetStringNameToClassName {
         "service-set-string-name-to-class-name"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let class_by_id = self.unique_service_classes();
         if class_by_id.is_empty() {
-            return;
+            return false;
         }
         let mut renames: HashMap<usize, String> = HashMap::new();
         inspect(root, &mut |node| {
@@ -80,9 +80,10 @@ impl Rule for ServiceSetStringNameToClassName {
             false
         });
         if renames.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(renamed) = renames.get(&node_address(node)) else {
                 return true;
@@ -90,12 +91,14 @@ impl Rule for ServiceSetStringNameToClassName {
             if let Node::ScalarString(literal) = node {
                 let text: &str = arena.alloc_str(renamed);
                 literal.value = Some(text.as_bytes());
+                changed = true;
                 if let Some(token) = literal.string_tkn {
                     literal.string_tkn = Some(tokens::with_value(arena, token, renamed));
                 }
             }
             true
         });
+        changed
     }
 }
 

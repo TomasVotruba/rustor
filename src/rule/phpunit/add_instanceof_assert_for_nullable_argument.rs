@@ -46,12 +46,13 @@ impl Rule for AddInstanceofAssertForNullableArgument {
         "add-instanceof-assert-for-nullable-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let classes = class_methods(root);
         if classes.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -61,11 +62,12 @@ impl Rule for AddInstanceofAssertForNullableArgument {
             };
             for statement in class.stmts.iter_mut().flatten() {
                 if let Node::StmtClassMethod(method) = statement {
-                    refactor_method(arena, method, methods);
+                    changed |= refactor_method(arena, method, methods);
                 }
             }
             false
         });
+        changed
     }
 }
 
@@ -111,21 +113,27 @@ fn class_methods(root: &Node<'_>) -> HashMap<usize, HashMap<String, MethodInfo>>
     classes
 }
 
-fn refactor_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, methods: &HashMap<String, MethodInfo>) {
+/// Whether it changed the method.
+fn refactor_method<'a>(
+    arena: &'a Arena,
+    method: &mut StmtClassMethod<'a>,
+    methods: &HashMap<String, MethodInfo>,
+) -> bool {
     if identifier_name(method.name.as_ref()).is_none() {
-        return;
+        return false;
     }
     let plain_variables = singly_assigned_variables(method);
     let Some(body @ Node::StmtStmtList(_)) = &mut method.stmt else {
-        return;
+        return false;
     };
     if has_hidden_access(body) {
-        return;
+        return false;
     }
+    let mut changed = false;
     if let Node::StmtStmtList(list) = body
         && let Some(statements) = &mut list.stmts
     {
-        refactor_statements(arena, statements, &plain_variables, methods);
+        changed |= refactor_statements(arena, statements, &plain_variables, methods);
     }
     inspect_mut(body, &mut |inner| match inner {
         Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => false,
@@ -133,39 +141,43 @@ fn refactor_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, metho
             if let Some(Node::StmtStmtList(list)) = &mut foreach.stmt
                 && let Some(statements) = &mut list.stmts
             {
-                refactor_statements(arena, statements, &plain_variables, methods);
+                changed |= refactor_statements(arena, statements, &plain_variables, methods);
             }
             true
         }
         _ => true,
     });
+    changed
 }
 
 /// Walks one statement list in order, tracking the nullable object locals
 /// assigned in it and asserting one before the first call that passes it where
-/// null is refused.
+/// null is refused. Whether it changed the list.
 fn refactor_statements<'a>(
     arena: &'a Arena,
     statements: &mut Vec<'a, Node<'a>>,
     plain_variables: &HashSet<String>,
     methods: &HashMap<String, MethodInfo>,
-) {
+) -> bool {
     if statements.len() < 2
         || !statements
             .iter()
             .all(|statement| matches!(statement, Node::StmtExpression(_)))
     {
-        return;
+        return false;
     }
+    let mut changed = false;
 
     let mut nullable: HashMap<String, String> = HashMap::new();
     let mut added = AddedAsserts::default();
     let mut result = Vec::with_capacity_in(statements.len(), arena);
     for statement in std::mem::replace(statements, Vec::new_in(arena)) {
         if added.is_redundant(&statement) {
+            changed = true;
             continue;
         }
         let Node::StmtExpression(expression) = &statement else {
+            changed = true;
             continue;
         };
         if let Some(Node::ExprAssign(assign)) = &expression.expr
@@ -188,11 +200,13 @@ fn refactor_statements<'a>(
         {
             result.push(assert_instance_of(arena, &class_name, &name, &indentation(&statement)));
             added.add(&name, &class_name);
+            changed = true;
         }
         added.forget_assigned(&statement);
         result.push(statement);
     }
     *statements = result;
+    changed
 }
 
 /// The first call in the statement passing a tracked nullable local where its

@@ -26,23 +26,25 @@ impl Rule for RemoveNullTags {
         "remove-null-tags"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
                     let param_names = param_names(method.params.as_deref());
-                    prune_signature_tags(arena, node, &param_names);
+                    changed |= prune_signature_tags(arena, node, &param_names);
                 }
                 Node::StmtFunction(function) => {
                     let param_names = param_names(function.params.as_deref());
-                    prune_signature_tags(arena, node, &param_names);
+                    changed |= prune_signature_tags(arena, node, &param_names);
                 }
-                Node::StmtPropertyList(_) | Node::StmtExpression(_) => prune_var_tag(arena, node),
+                Node::StmtPropertyList(_) | Node::StmtExpression(_) => changed |= prune_var_tag(arena, node),
                 _ => {}
             }
             true
         });
+        changed
     }
 }
 
@@ -57,7 +59,11 @@ fn param_names(params: Option<&[Node<'_>]>) -> HashSet<String> {
         .collect()
 }
 
-fn prune_signature_tags<'a>(arena: &'a php_parser::ast::Arena, node: &mut Node<'a>, param_names: &HashSet<String>) {
+fn prune_signature_tags<'a>(
+    arena: &'a php_parser::ast::Arena,
+    node: &mut Node<'a>,
+    param_names: &HashSet<String>,
+) -> bool {
     remove_tags(arena, leading_token_mut(node), |tag| {
         if !is_bare_null(tag) {
             return false;
@@ -67,19 +73,19 @@ fn prune_signature_tags<'a>(arena: &'a php_parser::ast::Arena, node: &mut Node<'
             "@return" => true,
             _ => false,
         }
-    });
+    })
 }
 
-fn prune_var_tag<'a>(arena: &'a php_parser::ast::Arena, node: &mut Node<'a>) {
+fn prune_var_tag<'a>(arena: &'a php_parser::ast::Arena, node: &mut Node<'a>) -> bool {
     let Some((_, comment)) = doc_comment(leading_token(node)) else {
-        return;
+        return false;
     };
     if count_tags(comment, "@var") != 1 {
-        return;
+        return false;
     }
     remove_tags(arena, leading_token_mut(node), |tag| {
         tag.name == "@var" && is_bare_null(tag)
-    });
+    })
 }
 
 fn is_bare_null(tag: &TagLine) -> bool {

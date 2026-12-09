@@ -15,8 +15,9 @@ impl Rule for RemoveSelfAssign {
         "remove-self-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::Root(n) => &mut n.stmts,
@@ -29,27 +30,29 @@ impl Rule for RemoveSelfAssign {
                 _ => return true,
             };
             if let Some(statements) = statements {
-                trim(arena, statements);
+                changed |= trim(arena, statements);
             }
             true
         });
+        changed
     }
 }
 
-/// Drops every comment-free self-assign statement from one block.
-fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// Drops every comment-free self-assign statement from one block, reporting whether it dropped any.
+fn trim<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let dropped: std::vec::Vec<bool> = statements
         .iter()
         .map(|statement| is_self_assign(statement) && nodewalk::comment_text(statement).is_empty())
         .collect();
     if !dropped.contains(&true) {
-        return;
+        return false;
     }
     let mut index = 0;
     nodewalk::remove_statements(arena, statements, &mut |_| {
         index += 1;
         dropped[index - 1]
     });
+    true
 }
 
 fn is_self_assign(statement: &Node<'_>) -> bool {

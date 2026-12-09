@@ -27,10 +27,11 @@ impl Rule for RemoveAlwaysTrueIfCondition {
         "remove-always-true-if-condition"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let in_trait = trait_ifs(root);
 
+        let mut changed = false;
         let mut reduced = HashSet::new();
         {
             let resolver = Resolver::new(root);
@@ -45,6 +46,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
             });
         }
         if !reduced.is_empty() {
+            changed = true;
             inspect_mut(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && reduced.contains(&address(if_node))
@@ -84,7 +86,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
             });
         }
         if unwrapped.is_empty() {
-            return;
+            return changed;
         }
         ifunwrap::rewrite(arena, root, &mut |if_node| {
             if unwrapped.contains(&address(if_node)) {
@@ -93,6 +95,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
                 Branch::Keep
             }
         });
+        true
     }
 }
 

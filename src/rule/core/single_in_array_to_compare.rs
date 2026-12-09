@@ -26,10 +26,11 @@ impl Rule for SingleInArrayToCompare {
         "single-in-array-to-compare"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // slots whose comparison needs brackets under their parent
         let bracketed: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+        let mut changed = false;
         replace_with_parent(
             root,
             &mut |node, parent| {
@@ -42,6 +43,8 @@ impl Rule for SingleInArrayToCompare {
                 true
             },
             &mut |node| {
+                // the rewrite may take the call apart even when it gives up
+                changed = true;
                 let wrap = bracketed.borrow_mut().remove(&slot_address(node));
                 let comparison = to_comparison(arena, node)?;
                 Some(if wrap {
@@ -51,6 +54,7 @@ impl Rule for SingleInArrayToCompare {
                 })
             },
         );
+        changed
     }
 }
 

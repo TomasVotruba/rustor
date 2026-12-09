@@ -19,18 +19,21 @@ impl Rule for PestUsesCompactToPrinterCompact {
         "pest-uses-compact-to-printer-compact"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let mut index = 0;
             while index < statements.len() {
                 if let Some(printer_statement) = move_compact(arena, &mut statements[index]) {
                     index += 1;
                     statements.insert(index, printer_statement);
+                    changed = true;
                 }
                 index += 1;
             }
         });
+        changed
     }
 }
 

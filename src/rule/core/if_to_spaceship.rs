@@ -34,14 +34,15 @@ impl Rule for IfToSpaceship {
         "if-to-spaceship"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprClosure(closure) = node else {
                 return true;
@@ -50,7 +51,7 @@ impl Rule for IfToSpaceship {
                 return true;
             };
             let count = statements.len();
-            fold(arena, statements);
+            changed |= fold(arena, statements);
             if statements.len() < count
                 && closure.ampersand_tkn.is_none()
                 && let Some(open) = closure.open_parenthesis_tkn
@@ -59,18 +60,22 @@ impl Rule for IfToSpaceship {
             }
             true
         });
-        nodewalk::rewrite_statements(root, &mut |statements| fold(arena, statements));
+        nodewalk::rewrite_statements(root, &mut |statements| changed |= fold(arena, statements));
+        changed
     }
 }
 
 /// Replaces an if/else comparator with its return, and an if followed by a
 /// ternary return with that return.
-fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// Folds the comparators of the statements, telling whether any was folded.
+fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let all = std::mem::replace(statements, Vec::new_in(arena));
     let mut remaining = all.into_iter().peekable();
+    let mut changed = false;
     while let Some(statement) = remaining.next() {
         if let Some(ascending) = if_else_plan(&statement) {
             statements.push(fold_if_else(arena, statement, ascending));
+            changed = true;
             continue;
         }
         if let Some(next) = remaining.peek_mut()
@@ -78,10 +83,12 @@ fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
         {
             fold_if_return(arena, statement, next, ascending);
             statements.extend(remaining.next());
+            changed = true;
             continue;
         }
         statements.push(statement);
     }
+    changed
 }
 
 /// Matches `if ($a == $b) { return 0; } else { return <ternary>; }`.

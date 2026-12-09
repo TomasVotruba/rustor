@@ -14,15 +14,18 @@ impl Rule for StrictArraySearch {
         "strict-array-search"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if funccall::named(node, "array_search", 2).is_some()
                 && let Node::ExprFunctionCall(call) = node
             {
                 funccall::append_true(context.arena, call);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

@@ -50,8 +50,9 @@ impl Rule for ThrowWithPreviousException {
         "throw-with-previous-exception"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtCatch(catch) = node else {
                 return true;
@@ -70,13 +71,13 @@ impl Rule for ThrowWithPreviousException {
                     Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_) | Node::StmtCatch(_) => false,
                     Node::StmtThrow(throw) => {
                         if let Some(Node::ExprNew(new)) = throw.expr.as_mut() {
-                            refactor_throw(arena, new, caught, name);
+                            changed |= refactor_throw(arena, new, caught, name);
                         }
                         true
                     }
                     Node::ExprThrow(throw) => {
                         if let Some(Node::ExprNew(new)) = throw.expr.as_mut() {
-                            refactor_throw(arena, new, caught, name);
+                            changed |= refactor_throw(arena, new, caught, name);
                         }
                         true
                     }
@@ -85,35 +86,36 @@ impl Rule for ThrowWithPreviousException {
             }
             true
         });
+        changed
     }
 }
 
-fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>, caught_name: &str) {
+fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>, caught_name: &str) -> bool {
     if !new.class.as_ref().is_some_and(is_native_exception) {
-        return;
+        return false;
     }
     let argument_count = new.args.as_ref().map_or(0, |args| args.len());
     let separator_count = new.separator_tkns.as_ref().map_or(0, |separators| separators.len());
     if separator_count >= argument_count && argument_count > 0 {
-        return;
+        return false;
     }
     let arguments = new.args.get_or_insert_with(|| ArenaVec::new_in(arena));
     for argument in arguments.iter() {
         let Node::Argument(argument) = argument else {
-            return;
+            return false;
         };
         if argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() {
-            return;
+            return false;
         }
     }
     // the exception is already passed
     if arguments.len() > 2 {
-        return;
+        return false;
     }
 
     let use_named = matches!(arguments.first(), Some(Node::Argument(first)) if first.name.is_some());
     if arguments.len() < 2 && has_named_argument(arguments, "code") {
-        return;
+        return false;
     }
 
     let mut changed = false;
@@ -155,7 +157,7 @@ fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>
     if second_is_previous {
         // previous is already passed, code is omitted on purpose
         if !changed {
-            return;
+            return false;
         }
     } else if !has_named_argument(arguments, "previous") {
         arguments.push(new_argument(
@@ -165,7 +167,7 @@ fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>
             use_named,
         ));
     } else if !changed {
-        return;
+        return false;
     }
 
     let argument_count = arguments.len();
@@ -173,6 +175,7 @@ fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>
     while separators.len() + 1 < argument_count {
         separators.push(tokens::char_token(arena, b','));
     }
+    true
 }
 
 fn is_native_exception(class: &Node<'_>) -> bool {

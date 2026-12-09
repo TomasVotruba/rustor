@@ -30,14 +30,15 @@ impl Rule for ArrayMergeLiteralsToArray {
         "array-merge-literals-to-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // PHP 5.4 introduced the short `[]` array the rewrite prints
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             if !is_mergeable(node) {
                 return None;
@@ -46,8 +47,10 @@ impl Rule for ArrayMergeLiteralsToArray {
             let Node::ExprFunctionCall(call) = node else {
                 return None;
             };
+            changed = true;
             Some(new_array(context.arena, call, leading))
         });
+        changed
     }
 }
 

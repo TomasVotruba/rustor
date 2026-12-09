@@ -43,7 +43,7 @@ impl Rule for RemoveRefactorDuplicatedNodeInstanceCheck {
         "remove-refactor-duplicated-node-instance-check"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut guards = HashSet::new();
         let mut imports: Option<Imports> = None;
         let file: &Node<'_> = root;
@@ -74,7 +74,7 @@ impl Rule for RemoveRefactorDuplicatedNodeInstanceCheck {
             true
         });
         if guards.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -87,6 +87,7 @@ impl Rule for RemoveRefactorDuplicatedNodeInstanceCheck {
             }
             true
         });
+        true
     }
 }
 
@@ -212,8 +213,11 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        RemoveRefactorDuplicatedNodeInstanceCheck::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed =
+            RemoveRefactorDuplicatedNodeInstanceCheck::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(changed || before == actual, "changed the tree but returned false");
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

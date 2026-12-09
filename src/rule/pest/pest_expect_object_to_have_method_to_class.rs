@@ -45,7 +45,7 @@ impl Rule for PestExpectObjectToHaveMethodToClass {
         "pest-expect-object-to-have-method-to-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut matched = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -70,7 +70,7 @@ impl Rule for PestExpectObjectToHaveMethodToClass {
             });
         }
         if matched.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -82,6 +82,7 @@ impl Rule for PestExpectObjectToHaveMethodToClass {
             }
             true
         });
+        true
     }
 }
 

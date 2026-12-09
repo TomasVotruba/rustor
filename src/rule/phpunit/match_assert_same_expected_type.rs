@@ -43,7 +43,7 @@ impl Rule for MatchAssertSameExpectedType {
         "match-assert-same-expected-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::new(root, None);
         let mut replacements = HashMap::new();
         classscope::walk(root, &mut |node, scope| {
@@ -77,9 +77,10 @@ impl Rule for MatchAssertSameExpectedType {
             true
         });
         if replacements.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(literal) = call_key(node).and_then(|key| replacements.remove(&key)) else {
                 return true;
@@ -93,9 +94,11 @@ impl Rule for MatchAssertSameExpectedType {
                     set_leading_trivia(arena, &mut replacement, leading.free_floating);
                 }
                 *expr = replacement;
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

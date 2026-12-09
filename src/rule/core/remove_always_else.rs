@@ -30,11 +30,12 @@ impl Rule for RemoveAlwaysElse {
         "remove-always-else"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // every if made from an elseif, by address, with the statement count of
         // the body it took the place of
         let mut promoted = HashMap::new();
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::Root(node) => &mut node.stmts,
@@ -48,12 +49,12 @@ impl Rule for RemoveAlwaysElse {
             };
             if let Some(statements) = statements {
                 let all = std::mem::replace(statements, Vec::new_in(arena));
-                *statements = split(arena, all, &mut promoted);
+                *statements = split(arena, all, &mut promoted, &mut changed);
             }
             true
         });
         if promoted.is_empty() {
-            return;
+            return changed;
         }
         inspect_mut(root, &mut |node| {
             if let Some(replaced_count) = promoted.get(&address(node))
@@ -63,6 +64,7 @@ impl Rule for RemoveAlwaysElse {
             }
             true
         });
+        true
     }
 }
 
@@ -74,6 +76,7 @@ fn split<'a>(
     arena: &'a Arena,
     statements: Vec<'a, Node<'a>>,
     promoted: &mut HashMap<usize, usize>,
+    changed: &mut bool,
 ) -> Vec<'a, Node<'a>> {
     let mut result = Vec::new_in(arena);
     for mut statement in statements {
@@ -83,7 +86,8 @@ fn split<'a>(
         };
         result.push(statement);
         if let Some(following) = following {
-            result.extend(split(arena, following, promoted));
+            *changed = true;
+            result.extend(split(arena, following, promoted, changed));
         }
     }
     result

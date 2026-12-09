@@ -26,28 +26,30 @@ impl Rule for ThrowExpr {
         "downgrade-throw-expr"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        convert_arrow_functions(arena, root, "");
+        let mut changed = false;
+        convert_arrow_functions(arena, root, "", &mut changed);
         let arg_name_taken = uses_variable(root, "$arg");
         let result_name_taken = uses_variable(root, "$result");
         rewrite_statements(root, &mut |statements| {
             let all = std::mem::replace(statements, ArenaVec::new_in(arena));
             for mut statement in all {
-                match downgrade_statement(arena, &mut statement, arg_name_taken, result_name_taken) {
+                match downgrade_statement(arena, &mut statement, arg_name_taken, result_name_taken, &mut changed) {
                     Some(replacement) => statements.extend(replacement),
                     None => statements.push(statement),
                 }
             }
         });
+        changed
     }
 }
 
 /// Turns every `fn (...) => throw ...` into a closure whose body throws.
-fn convert_arrow_functions<'a>(arena: &'a Arena, node: &mut Node<'a>, line_indent: &str) {
+fn convert_arrow_functions<'a>(arena: &'a Arena, node: &mut Node<'a>, line_indent: &str, changed: &mut bool) {
     each_slot(node, &mut |child| {
         let child_indent = line_indentation(child).unwrap_or_else(|| line_indent.to_string());
-        convert_arrow_functions(arena, child, &child_indent);
+        convert_arrow_functions(arena, child, &child_indent, changed);
         let Node::ExprArrowFunction(arrow) = &*child else {
             return;
         };
@@ -56,6 +58,7 @@ fn convert_arrow_functions<'a>(arena: &'a Arena, node: &mut Node<'a>, line_inden
         }
         if let Some(closure) = closure_from_arrow(arena, child, &child_indent) {
             *child = closure;
+            *changed = true;
         }
     });
 }
@@ -106,12 +109,13 @@ fn closure_from_arrow<'a>(arena: &'a Arena, node: &Node<'a>, indent: &str) -> Op
     Some(closure)
 }
 
-/// The statements replacing one holding a throw expression.
+/// The statements replacing one holding a throw expression; marks `changed` once the statement may have been edited.
 fn downgrade_statement<'a>(
     arena: &'a Arena,
     statement: &mut Node<'a>,
     arg_name_taken: bool,
     result_name_taken: bool,
+    changed: &mut bool,
 ) -> Option<ArenaVec<'a, Node<'a>>> {
     let indent = indentation(statement);
     let lines = match statement {
@@ -119,6 +123,7 @@ fn downgrade_statement<'a>(
         Node::StmtExpression(_) => expression_lines(arena, statement, &indent, arg_name_taken),
         _ => None,
     }?;
+    *changed = true;
     let mut source = String::new();
     for line in &lines {
         source.push('\n');

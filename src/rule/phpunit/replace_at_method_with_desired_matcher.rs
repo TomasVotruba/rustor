@@ -24,8 +24,9 @@ impl Rule for ReplaceAtMethodWithDesiredMatcher {
         "replace-at-method-with-desired-matcher"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -38,11 +39,12 @@ impl Rule for ReplaceAtMethodWithDesiredMatcher {
                     && let Some(Node::StmtStmtList(body)) = &mut method.stmt
                     && let Some(statements) = &mut body.stmts
                 {
-                    refactor_statements(arena, statements);
+                    changed |= refactor_statements(arena, statements);
                 }
             }
             false
         });
+        changed
     }
 }
 
@@ -64,7 +66,8 @@ struct AtExpectation {
     will_return: Option<String>,
 }
 
-fn refactor_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// Whether any statement changed.
+fn refactor_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let mut expectations = std::vec::Vec::new();
     // a stubbed call shifts the at() indexes too
     let mut stubbed = HashSet::new();
@@ -99,6 +102,7 @@ fn refactor_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>)
         }
     }
 
+    let mut changed = false;
     let mut removed = HashSet::new();
     for mock in mocks {
         if stubbed.contains(mock) {
@@ -111,6 +115,7 @@ fn refactor_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>)
         let first = own[0].statement;
         if sequence.len() == 1 {
             replace_at_with_once(arena, &mut statements[first]);
+            changed = true;
             continue;
         }
         let Some(mut replacement) = parse_statement(arena, &consecutive_code(mock, &sequence)) else {
@@ -118,17 +123,19 @@ fn refactor_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>)
         };
         move_leading_trivia(arena, &statements[first], &mut replacement);
         statements[first] = replacement;
+        changed = true;
         removed.extend(own.iter().skip(1).map(|expectation| expectation.statement));
     }
 
     if removed.is_empty() {
-        return;
+        return changed;
     }
     let mut position = 0;
     remove_statements(arena, statements, &mut |_| {
         position += 1;
         removed.contains(&(position - 1))
     });
+    true
 }
 
 /// The at() expectations sorted by index, when they run 0..n-1 without a gap,

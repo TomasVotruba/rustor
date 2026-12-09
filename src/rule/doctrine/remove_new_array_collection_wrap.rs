@@ -35,7 +35,7 @@ impl Rule for RemoveNewArrayCollectionWrap {
         "doctrine-remove-new-array-collection-wrap"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwrapped = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -67,8 +67,9 @@ impl Rule for RemoveNewArrayCollectionWrap {
             });
         }
         if unwrapped.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             if !unwrapped.contains(&node_address(node)) {
                 return None;
@@ -81,8 +82,10 @@ impl Rule for RemoveNewArrayCollectionWrap {
             };
             let mut kept = argument.expr.take()?;
             adopt_leading_trivia(context.arena, &mut kept, node);
+            changed = true;
             Some(kept)
         });
+        changed
     }
 }
 

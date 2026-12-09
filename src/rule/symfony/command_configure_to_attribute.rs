@@ -55,7 +55,7 @@ impl Rule for CommandConfigureToAttribute {
         "command-configure-to-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut commands = HashSet::new();
         {
@@ -73,14 +73,16 @@ impl Rule for CommandConfigureToAttribute {
             });
         }
         if commands.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if commands.contains(&node_address(node)) {
-                refactor(arena, node);
+                changed |= refactor(arena, node);
             }
             true
         });
+        changed
     }
 }
 
@@ -95,12 +97,12 @@ struct Plan {
     calls: HashMap<&'static str, (usize, String)>,
 }
 
-fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     let Node::StmtClass(class) = node else {
-        return;
+        return false;
     };
     let Some(plan) = plan(class) else {
-        return;
+        return false;
     };
     let Plan {
         configure_index,
@@ -125,11 +127,11 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         }
     }
     if added && !write_attribute(arena, node, attribute, &arguments) {
-        return;
+        return true;
     }
 
     let Node::StmtClass(class) = node else {
-        return;
+        return true;
     };
     let extends_command = class.extends.as_ref().and_then(resolved_name).is_some_and(|name| {
         name.strip_prefix('\\')
@@ -137,7 +139,7 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
             .eq_ignore_ascii_case(COMMAND_CLASS)
     });
     let Some(body) = configure_body(class, configure_index) else {
-        return;
+        return true;
     };
     if let Some(statements) = body.stmts.as_mut() {
         statements.retain(|statement| !is_bare_this(statement));
@@ -147,6 +149,7 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
     {
         statements.remove(configure_index);
     }
+    true
 }
 
 fn plan(class: &StmtClass<'_>) -> Option<Plan> {
@@ -404,8 +407,13 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        CommandConfigureToAttribute::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed = CommandConfigureToAttribute::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(
+            changed || before == actual,
+            "the rule changed the tree but reported no change"
+        );
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

@@ -26,8 +26,9 @@ impl Rule for NarrowParamUnionToCollection {
         "doctrine-narrow-param-union-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
+        let mut changed = false;
         each_method_mut(root, &mut |method| {
             let mut native_collections = HashMap::new();
             for parameter in method.params.iter().flatten() {
@@ -44,11 +45,12 @@ impl Rule for NarrowParamUnionToCollection {
             let Some(carrier) = method_leading_token_mut(method) else {
                 return;
             };
-            rewrite_doc_tags(context.arena, carrier, &mut |tag| {
+            changed |= rewrite_doc_tags(context.arena, carrier, &mut |tag| {
                 let native_collection = native_collections.get(&tag.variable).copied().unwrap_or(false);
                 tag.name == "@param" && narrow_collection_union(tag, native_collection, &imports)
             });
         });
+        changed
     }
 }
 

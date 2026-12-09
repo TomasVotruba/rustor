@@ -15,25 +15,28 @@ impl Rule for RemoveUnusedClosureUse {
         "remove-unused-closure-use"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::ExprClosure(closure) = node {
-                remove_unused(arena, closure);
+                changed |= remove_unused(arena, closure);
             }
             true
         });
+        changed
     }
 }
 
-fn remove_unused<'a>(arena: &'a Arena, closure: &mut ExprClosure<'a>) {
+/// Returns whether it removed any import.
+fn remove_unused<'a>(arena: &'a Arena, closure: &mut ExprClosure<'a>) -> bool {
     let uses_count = closure.uses.as_ref().map_or(0, |uses| uses.len());
     if uses_count == 0 {
-        return;
+        return false;
     }
     let body = closure.stmts.as_deref().unwrap_or_default();
     if body.iter().any(variablescope::has_hidden_access) {
-        return;
+        return false;
     }
 
     let unused: std::vec::Vec<usize> = closure
@@ -73,6 +76,7 @@ fn remove_unused<'a>(arena: &'a Arena, closure: &mut ExprClosure<'a>) {
         closure.use_open_parenthesis_tkn = None;
         closure.use_close_parenthesis_tkn = None;
     }
+    !unused.is_empty()
 }
 
 /// Drops one import with the comma that belongs to it: the one after it, or

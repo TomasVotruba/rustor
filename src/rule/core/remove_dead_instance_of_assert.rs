@@ -103,7 +103,7 @@ impl Rule for RemoveDeadInstanceOfAssert {
         "remove-dead-instance-of-assert"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut method_properties: HashMap<usize, HashMap<String, String>> = HashMap::new();
         let mut dead = HashSet::new();
         inspect(root, &mut |node| {
@@ -139,12 +139,13 @@ impl Rule for RemoveDeadInstanceOfAssert {
             true
         });
         if dead.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
             remove_statements(arena, statements, &mut |statement| dead.contains(&address(statement)));
         });
+        true
     }
 }
 
@@ -251,8 +252,10 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        RemoveDeadInstanceOfAssert::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed = RemoveDeadInstanceOfAssert::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(changed || before == actual, "changed the tree but returned false");
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

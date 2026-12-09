@@ -27,14 +27,15 @@ impl Rule for ThisClassToStaticClass {
         "this-class-to-static-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         // a class body names its fetches; traits, enums, interfaces and
         // functions name none
         classscope::walk_mut(root, &classscope::has_final_modifier, &mut |node, scope| {
@@ -54,8 +55,10 @@ impl Rule for ThisClassToStaticClass {
                 .and_then(leading_token)
                 .and_then(|leading| leading.free_floating);
             fetch.class = Some(classscope::keyword(arena, keyword, trivia));
+            changed = true;
             true
         });
+        changed
     }
 }
 

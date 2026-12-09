@@ -92,12 +92,12 @@ impl Rule for AddPrivatePropertySetupType {
         "add-private-property-setup-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return false;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -109,16 +109,18 @@ impl Rule for AddPrivatePropertySetupType {
         };
         let arena = context.arena;
         let mock_object = self.mock_object;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(class) if class.name.is_some() && extends_test_case(class)) {
                 if mock_object {
-                    type_mock_properties(arena, node);
+                    changed |= type_mock_properties(arena, node);
                 } else {
-                    type_set_up_properties(arena, node, class_registry);
+                    changed |= type_set_up_properties(arena, node, class_registry);
                 }
             }
             true
         });
+        changed
     }
 }
 
@@ -131,14 +133,15 @@ struct SetUpTyping {
 }
 
 /// Ports TypedPropertyFromStrictSetUpRector.
-fn type_set_up_properties<'a>(arena: &'a Arena, class_node: &mut Node<'a>, class_registry: &Registry) {
+fn type_set_up_properties<'a>(arena: &'a Arena, class_node: &mut Node<'a>, class_registry: &Registry) -> bool {
     let typings = set_up_typings(class_node, class_registry);
     let Node::StmtClass(class) = class_node else {
-        return;
+        return false;
     };
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return false;
     };
+    let mut changed = false;
     for typing in typings {
         let Some(Node::StmtPropertyList(list)) = statements.get_mut(typing.index) else {
             continue;
@@ -149,7 +152,9 @@ fn type_set_up_properties<'a>(arena: &'a Arena, class_node: &mut Node<'a>, class
             docblock::update(arena, carrier, *doc_index, value);
         }
         add_property_type(arena, list, &typing.type_name);
+        changed = true;
     }
+    changed
 }
 
 fn set_up_typings(class_node: &Node<'_>, class_registry: &Registry) -> Vec<SetUpTyping> {
@@ -434,14 +439,15 @@ struct MockTyping {
 /// intersection. It turns nullable when a write stores null, or when no
 /// constructor or `setUp()` assigns it up front and it has no default; the
 /// nullable form then gets an explicit `= null` default.
-fn type_mock_properties<'a>(arena: &'a Arena, class_node: &mut Node<'a>) {
+fn type_mock_properties<'a>(arena: &'a Arena, class_node: &mut Node<'a>) -> bool {
     let typings = mock_typings(class_node);
     let Node::StmtClass(class) = class_node else {
-        return;
+        return false;
     };
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return false;
     };
+    let mut changed = false;
     for typing in typings {
         let Some(Node::StmtPropertyList(list)) = statements.get_mut(typing.index) else {
             continue;
@@ -454,7 +460,9 @@ fn type_mock_properties<'a>(arena: &'a Arena, class_node: &mut Node<'a>) {
             property.expr = Some(null);
         }
         set_property_type(arena, list, &typing.type_name);
+        changed = true;
     }
+    changed
 }
 
 fn mock_typings(class_node: &Node<'_>) -> Vec<MockTyping> {
@@ -960,8 +968,8 @@ final class SpecialCalculatorTest extends CalculatorTest
         .expect("supported version");
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        AddPrivatePropertySetupType::new(Some(Version::new(7, 3))).apply(&mut root, &context);
-        AddPrivatePropertySetupType::mock_object(Some(Version::new(7, 3))).apply(&mut root, &context);
+        assert!(!AddPrivatePropertySetupType::new(Some(Version::new(7, 3))).apply(&mut root, &context));
+        assert!(!AddPrivatePropertySetupType::mock_object(Some(Version::new(7, 3))).apply(&mut root, &context));
         assert_eq!(print(&root), source);
     }
 }

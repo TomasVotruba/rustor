@@ -44,13 +44,18 @@ impl Rule for DateFuncCallToCarbon {
 
     /// The timestamp rewrites run first, so a variable they turn into a Carbon timestamp then proves a
     /// `date()` argument an integer.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        nodewalk::replace(root, &mut |node| rewrite_call(arena, node));
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let replacement = rewrite_call(arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
 
         let timestamp_dates = timestamp_dates(root);
         if timestamp_dates.is_empty() {
-            return;
+            return changed;
         }
         nodewalk::replace(root, &mut |node| {
             let Node::ExprFunctionCall(call) = node else {
@@ -73,6 +78,7 @@ impl Rule for DateFuncCallToCarbon {
             );
             Some(format(arena, created, format_expr))
         });
+        true
     }
 }
 

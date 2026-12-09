@@ -14,8 +14,9 @@ impl Rule for SimplifyDeMorganBinary {
         "simplify-de-morgan-binary"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         demorgan::apply(context.arena, root, false);
+        true
     }
 }
 

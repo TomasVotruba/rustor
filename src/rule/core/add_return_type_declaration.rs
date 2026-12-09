@@ -76,12 +76,12 @@ impl AddReturnTypeDeclaration {
         method: &mut StmtClassMethod<'a>,
         declaration: &ReturnTypeDeclaration,
         class_name: &str,
-    ) {
+    ) -> bool {
         let new_type = &declaration.return_type;
         if new_type.is("mixed") {
             // a subtype keeps the return type it narrowed to
             if !declaration.class.eq_ignore_ascii_case(class_name) && method.return_type.is_some() {
-                return;
+                return false;
             }
             if self
                 .php_version
@@ -89,7 +89,7 @@ impl AddReturnTypeDeclaration {
             {
                 method.return_type = None;
                 method.colon_tkn = None;
-                return;
+                return true;
             }
         }
 
@@ -97,7 +97,7 @@ impl AddReturnTypeDeclaration {
         if let Some(current) = &method.return_type {
             match configtype::describe(current) {
                 Some(current_type) if !current_type.within(new_type) && current_type.is_builtin() => {}
-                _ => return,
+                _ => return false,
             }
             if let Some(token) = leading_token(current) {
                 leading = token.free_floating;
@@ -105,10 +105,11 @@ impl AddReturnTypeDeclaration {
         }
 
         let Some(mut type_node) = new_type.node(arena, Position::Return, self.php_version) else {
-            return;
+            return false;
         };
         set_leading_trivia(arena, &mut type_node, leading);
         method.return_type = Some(type_node);
+        true
     }
 }
 
@@ -117,9 +118,9 @@ impl Rule for AddReturnTypeDeclaration {
         "add-return-type-declaration"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.declarations.is_empty() {
-            return;
+            return false;
         }
 
         let mut decisions: Vec<(usize, usize, String)> = Vec::new();
@@ -147,18 +148,20 @@ impl Rule for AddReturnTypeDeclaration {
             });
         }
         if decisions.is_empty() {
-            return;
+            return false;
         }
 
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let node_address = address(node);
             if let Node::StmtClassMethod(method) = node {
                 for (_, index, class_name) in decisions.iter().filter(|(decided, ..)| *decided == node_address) {
-                    self.declare(context.arena, method, &self.declarations[*index], class_name);
+                    changed |= self.declare(context.arena, method, &self.declarations[*index], class_name);
                 }
             }
             true
         });
+        changed
     }
 }
 

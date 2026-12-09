@@ -18,10 +18,10 @@ impl Rule for PreferTestsWithCamelCase {
         "prefer-tests-with-camel-case"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let renames = renames(root);
         if renames.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -37,6 +37,7 @@ impl Rule for PreferTestsWithCamelCase {
             }
             true
         });
+        true
     }
 }
 

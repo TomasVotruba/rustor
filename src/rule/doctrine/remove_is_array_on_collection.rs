@@ -38,7 +38,7 @@ impl Rule for RemoveIsArrayOnCollection {
         "doctrine-remove-is-array-on-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut branches = HashMap::new();
         // the ternaries to replace, by whether they keep their true branch
         let mut ternaries = HashMap::new();
@@ -101,6 +101,9 @@ impl Rule for RemoveIsArrayOnCollection {
                 _ => {}
             });
         }
+        if branches.is_empty() && ternaries.is_empty() {
+            return false;
+        }
 
         if !branches.is_empty() {
             ifunwrap::rewrite(context.arena, root, &mut |if_node| {
@@ -109,7 +112,7 @@ impl Rule for RemoveIsArrayOnCollection {
             });
         }
         if ternaries.is_empty() {
-            return;
+            return true;
         }
         let wrapped = RefCell::new(HashSet::new());
         replace_with_parent(
@@ -153,6 +156,7 @@ impl Rule for RemoveIsArrayOnCollection {
                 Some(kept)
             },
         );
+        true
     }
 }
 

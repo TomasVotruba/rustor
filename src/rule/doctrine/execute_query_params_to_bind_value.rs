@@ -49,7 +49,7 @@ impl Rule for ExecuteQueryParamsToBindValue {
         "doctrine-execute-query-params-to-bind-value"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut candidates = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -85,9 +85,10 @@ impl Rule for ExecuteQueryParamsToBindValue {
             });
         }
         if candidates.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let all = std::mem::replace(statements, Vec::new_in(arena));
             for mut statement in all {
@@ -95,6 +96,7 @@ impl Rule for ExecuteQueryParamsToBindValue {
                     && let Some((found, foreach)) = first_candidate(&statement, &candidates)
                         .and_then(|call| Some((address(call), bind_value_foreach(arena, call, &statement)?)))
                 {
+                    changed = true;
                     statements.push(foreach);
                     inspect_mut(&mut statement, &mut |node| {
                         if let Node::ExprMethodCall(call) = node
@@ -112,6 +114,7 @@ impl Rule for ExecuteQueryParamsToBindValue {
                 statements.push(statement);
             }
         });
+        changed
     }
 }
 

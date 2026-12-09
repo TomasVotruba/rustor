@@ -17,38 +17,43 @@ impl Rule for DowngradeNumericLiteralSeparator {
         "downgrade-numeric-literal-separator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::ScalarLnumber(literal) => {
-                    literal.value = strip_separators(arena, &mut literal.number_tkn, literal.value);
+                    literal.value = strip_separators(arena, &mut literal.number_tkn, literal.value, &mut changed);
                 }
                 Node::ScalarDnumber(literal) => {
-                    literal.value = strip_separators(arena, &mut literal.number_tkn, literal.value);
+                    literal.value = strip_separators(arena, &mut literal.number_tkn, literal.value, &mut changed);
                 }
                 _ => {}
             }
             true
         });
+        changed
     }
 }
 
-/// Drops `_` from the literal's token and returns its value without them.
+/// Drops `_` from the literal's token and returns its value without them, marking `changed` when it drops any.
 fn strip_separators<'a>(
     arena: &'a Arena,
     number_token: &mut Option<&'a Token<'a>>,
     value: Option<&'a [u8]>,
+    changed: &mut bool,
 ) -> Option<&'a [u8]> {
     if let Some(token) = *number_token
         && text(token.value).contains('_')
     {
+        *changed = true;
         *number_token = Some(tokens::with_value(arena, token, &text(token.value).replace('_', "")));
     }
     let value = value?;
     if !value.contains(&b'_') {
         return Some(value);
     }
+    *changed = true;
     let stripped: std::vec::Vec<u8> = value.iter().copied().filter(|&byte| byte != b'_').collect();
     Some(arena.alloc_slice_copy(&stripped))
 }

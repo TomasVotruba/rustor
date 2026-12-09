@@ -17,17 +17,20 @@ impl Rule for TernaryConditionVariableAssignment {
         "ternary-condition-variable-assignment"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtExpression(statement) = node
                 && statement.expr.as_ref().is_some_and(can_lift)
                 && let Some(expression) = statement.expr.take()
             {
                 statement.expr = Some(lift(arena, expression));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

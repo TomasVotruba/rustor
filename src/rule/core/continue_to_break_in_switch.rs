@@ -27,30 +27,33 @@ impl Rule for ContinueToBreakInSwitch {
         "continue-to-break-in-switch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .as_ref()
             .is_some_and(|version| version.less(&Version::new(5, 2)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtSwitch(switch) = node {
                 for case in switch.cases.iter_mut().flatten() {
-                    replace_in_switch_body(arena, case);
+                    changed |= replace_in_switch_body(arena, case);
                 }
             }
             true
         });
+        changed
     }
 }
 
 /// Replaces every `continue` statement aimed at the switch below node. Loops
 /// and function bodies are not entered: their own `continue` targets something
 /// else.
-fn replace_in_switch_body<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+fn replace_in_switch_body<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
+    let mut changed = false;
     nodewalk::inspect_mut(node, &mut |child| {
         match child {
             Node::StmtFor(_)
@@ -64,40 +67,43 @@ fn replace_in_switch_body<'a>(arena: &'a Arena, node: &mut Node<'a>) {
             | Node::StmtInterface(_)
             | Node::ExprClosure(_)
             | Node::ExprArrowFunction(_) => return false,
-            Node::StmtCase(holder) => replace_all(arena, holder.stmts.as_deref_mut()),
-            Node::StmtDefault(holder) => replace_all(arena, holder.stmts.as_deref_mut()),
-            Node::StmtStmtList(holder) => replace_all(arena, holder.stmts.as_deref_mut()),
-            Node::StmtTry(holder) => replace_all(arena, holder.stmts.as_deref_mut()),
-            Node::StmtCatch(holder) => replace_all(arena, holder.stmts.as_deref_mut()),
-            Node::StmtFinally(holder) => replace_all(arena, holder.stmts.as_deref_mut()),
-            Node::StmtIf(holder) => replace(arena, holder.stmt.as_mut()),
-            Node::StmtElseIf(holder) => replace(arena, holder.stmt.as_mut()),
-            Node::StmtElse(holder) => replace(arena, holder.stmt.as_mut()),
+            Node::StmtCase(holder) => changed |= replace_all(arena, holder.stmts.as_deref_mut()),
+            Node::StmtDefault(holder) => changed |= replace_all(arena, holder.stmts.as_deref_mut()),
+            Node::StmtStmtList(holder) => changed |= replace_all(arena, holder.stmts.as_deref_mut()),
+            Node::StmtTry(holder) => changed |= replace_all(arena, holder.stmts.as_deref_mut()),
+            Node::StmtCatch(holder) => changed |= replace_all(arena, holder.stmts.as_deref_mut()),
+            Node::StmtFinally(holder) => changed |= replace_all(arena, holder.stmts.as_deref_mut()),
+            Node::StmtIf(holder) => changed |= replace(arena, holder.stmt.as_mut()),
+            Node::StmtElseIf(holder) => changed |= replace(arena, holder.stmt.as_mut()),
+            Node::StmtElse(holder) => changed |= replace(arena, holder.stmt.as_mut()),
             _ => {}
         }
         true
     });
+    changed
 }
 
-fn replace_all<'a>(arena: &'a Arena, statements: Option<&mut [Node<'a>]>) {
+fn replace_all<'a>(arena: &'a Arena, statements: Option<&mut [Node<'a>]>) -> bool {
+    let mut changed = false;
     for statement in statements.unwrap_or_default() {
-        replace(arena, Some(statement));
+        changed |= replace(arena, Some(statement));
     }
+    changed
 }
 
 /// Swaps a switch-level `continue` for a `break`.
-fn replace<'a>(arena: &'a Arena, statement: Option<&mut Node<'a>>) {
+fn replace<'a>(arena: &'a Arena, statement: Option<&mut Node<'a>>) -> bool {
     let Some(statement) = statement else {
-        return;
+        return false;
     };
     let Node::StmtContinue(continue_statement) = statement else {
-        return;
+        return false;
     };
     let Some(continue_token) = continue_statement.continue_tkn else {
-        return;
+        return false;
     };
     if !targets_switch(continue_statement.expr.as_ref()) {
-        return;
+        return false;
     }
     let break_token = tokens::with_trivia(
         arena,
@@ -110,6 +116,7 @@ fn replace<'a>(arena: &'a Arena, statement: Option<&mut Node<'a>>) {
         ..Default::default()
     }
     .node(arena);
+    true
 }
 
 /// Whether a `continue` level leaves the innermost switch: none, or a

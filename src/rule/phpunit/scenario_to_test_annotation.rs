@@ -15,7 +15,8 @@ impl Rule for ScenarioToTestAnnotation {
         "scenario-to-test-annotation"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         each_test_case_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
@@ -32,9 +33,11 @@ impl Rule for ScenarioToTestAnnotation {
                 };
                 if let Some(rewritten) = replace_scenario(comment) {
                     update(context.arena, carrier, doc_index, &rewritten);
+                    changed = true;
                 }
             }
         });
+        changed
     }
 }
 

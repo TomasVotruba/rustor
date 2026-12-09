@@ -28,26 +28,28 @@ impl Rule for MultiDirname {
         "multi-dirname"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
-            collapse(context.arena, node);
+            changed |= collapse(context.arena, node);
             None
         });
+        changed
     }
 }
 
 /// Folds a `dirname()` call wrapping further `dirname()` calls into one call
 /// on the innermost path, summing their levels. A comment anywhere in the
-/// dropped calls would be lost, so such a chain is left alone.
-fn collapse<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+/// dropped calls would be lost, so such a chain is left alone. Whether it folded.
+fn collapse<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     let Some(mut level) = dirname_level(node) else {
-        return;
+        return false;
     };
     let mut innermost: &Node<'a> = node;
     let mut calls = 1;
@@ -59,35 +61,35 @@ fn collapse<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         calls += 1;
     }
     if calls < 2 {
-        return;
+        return false;
     }
     let Node::ExprFunctionCall(inner) = innermost else {
-        return;
+        return false;
     };
     let Some(path_argument) = inner.args.as_deref().and_then(<[Node<'a>]>::first) else {
-        return;
+        return false;
     };
     if comments_beyond_name(node) != comment_text(path_argument) {
-        return;
+        return false;
     }
 
     let mut current: &mut Node<'a> = node;
     for _ in 1..calls {
         let Some(path) = path_of_mut(current) else {
-            return;
+            return false;
         };
         current = path;
     }
     let Node::ExprFunctionCall(inner) = current else {
-        return;
+        return false;
     };
     let close = inner.close_parenthesis_tkn;
     let Some(path_argument) = inner.args.take().and_then(|args| args.into_iter().next()) else {
-        return;
+        return true;
     };
 
     let Node::ExprFunctionCall(outer) = node else {
-        return;
+        return true;
     };
     let digits = level.to_string();
     let number = tokens::with_trivia(
@@ -116,6 +118,7 @@ fn collapse<'a>(arena: &'a Arena, node: &mut Node<'a>) {
     outer.args = Some(args);
     outer.separator_tkns = Some(separators);
     outer.close_parenthesis_tkn = close;
+    true
 }
 
 /// The levels a `dirname($path)` or `dirname($path, <int>)` call climbs.

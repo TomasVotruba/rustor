@@ -36,54 +36,57 @@ impl Rule for PropertyExistsWithoutAssert {
         "property-exists-without-assert"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtExpression(statement) = node
                 && let Some(expr) = statement.expr.as_mut()
                 && calls.contains(expr)
                 && call_name(expr).is_some_and(is_constraint)
             {
-                refactor(arena, expr, "assertTrue");
+                changed |= refactor(arena, expr, "assertTrue");
             }
             if calls.contains(node)
                 && let Some(new_name) = call_name(node).and_then(assertion)
             {
-                refactor(arena, node, new_name);
+                changed |= refactor(arena, node, new_name);
             }
             true
         });
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, new_name: &str) {
+/// Rewrites one call, telling whether it did.
+fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, new_name: &str) -> bool {
     if call_positional_arguments(call).is_none_or(|arguments| arguments.len() < 2) {
-        return;
+        return false;
     }
     {
         let Some(parts) = call_of(call) else {
-            return;
+            return false;
         };
         let Some([Node::Argument(property_argument), Node::Argument(class_argument), ..]) = parts.args.as_deref_mut()
         else {
-            return;
+            return false;
         };
         let (Some(property_expr), Some(class_expr)) = (&property_argument.expr, &class_argument.expr) else {
-            return;
+            return false;
         };
         let Some(property_leading) = leading_token(property_expr) else {
-            return;
+            return false;
         };
         if leading_token(class_expr).is_none() {
-            return;
+            return false;
         }
         let trivia = property_leading.free_floating;
         let (Some(property), Some(mut class)) = (property_argument.expr.take(), class_argument.expr.take()) else {
-            return;
+            return false;
         };
         set_leading_trivia(arena, &mut class, None);
         let mut property_exists = funccall::new(arena, "property_exists", vec![class, property]);
@@ -100,6 +103,7 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, new_name: &str) {
             &[1],
         );
     }
+    true
 }
 
 #[cfg(test)]

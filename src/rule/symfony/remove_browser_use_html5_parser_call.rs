@@ -53,12 +53,12 @@ impl Rule for RemoveBrowserUseHtml5ParserCall {
         "remove-browser-use-html5-parser-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return;
+            return false;
         }
         let mut picked = HashSet::new();
         {
@@ -78,7 +78,11 @@ impl Rule for RemoveBrowserUseHtml5ParserCall {
                 }
             });
         }
+        if picked.is_empty() {
+            return false;
+        }
         remove_fluent_calls(context.arena, root, &picked);
+        true
     }
 }
 

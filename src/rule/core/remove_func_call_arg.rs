@@ -54,9 +54,9 @@ impl Rule for RemoveFuncCallArg {
         "remove-func-call-arg"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.removed_positions.is_empty() {
-            return;
+            return false;
         }
 
         let mut removals: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -75,7 +75,7 @@ impl Rule for RemoveFuncCallArg {
             }
         });
         if removals.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -93,6 +93,7 @@ impl Rule for RemoveFuncCallArg {
             }
             true
         });
+        true
     }
 }
 

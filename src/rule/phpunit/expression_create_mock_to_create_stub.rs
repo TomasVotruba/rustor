@@ -23,7 +23,7 @@ impl Rule for ExpressionCreateMockToCreateStub {
     /// Renames a top-level `$mock = $this->createMock(...)` of a test method
     /// when the variable is never called on, never passed to a MockObject or
     /// unresolved method parameter, and never aliased while mocks are configured.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renamed = HashSet::new();
         let tree: &Node<'a> = root;
         each_test_case(tree, &mut |class| {
@@ -47,7 +47,7 @@ impl Rule for ExpressionCreateMockToCreateStub {
             }
         });
         if renamed.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::ExprMethodCall(call) = node
@@ -57,6 +57,7 @@ impl Rule for ExpressionCreateMockToCreateStub {
             }
             true
         });
+        true
     }
 }
 

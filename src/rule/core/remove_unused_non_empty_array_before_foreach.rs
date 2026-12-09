@@ -20,7 +20,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
         "remove-unused-non-empty-array-before-foreach"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwraps = HashSet::new();
         let mut early_returns = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
@@ -62,7 +62,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
             true
         });
         if unwraps.is_empty() && early_returns.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -113,6 +113,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                 *statement = foreach;
             }
         });
+        true
     }
 }
 

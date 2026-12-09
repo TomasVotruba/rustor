@@ -43,7 +43,7 @@ impl Rule for GetListenersToGetAllListeners {
         "doctrine-get-listeners-to-get-all-listeners"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renamed = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -67,7 +67,7 @@ impl Rule for GetListenersToGetAllListeners {
             });
         }
         if renamed.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::ExprMethodCall(call) = node
@@ -77,6 +77,7 @@ impl Rule for GetListenersToGetAllListeners {
             }
             true
         });
+        true
     }
 }
 

@@ -25,37 +25,40 @@ impl Rule for AssertEqualsParameterToSpecificMethodsType {
         "assert-equals-parameter-to-specific-methods-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let calls = test_case_calls(root);
         if calls.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if calls.contains(node) {
-                refactor(context, node);
+                changed |= refactor(context, node);
             }
             true
         });
+        changed
     }
 }
 
-fn refactor<'a>(context: &FileContext<'a>, call: &mut Node<'a>) {
+/// Whether the call changed.
+fn refactor<'a>(context: &FileContext<'a>, call: &mut Node<'a>) -> bool {
     let prefix = match call_name(call).map(str::to_lowercase).as_deref() {
         Some("assertequals") => "assertEquals",
         Some("assertnotequals") => "assertNotEquals",
-        _ => return,
+        _ => return false,
     };
     let Some((suffix, kept)) = plan(call) else {
-        return;
+        return false;
     };
     if !suffix.is_empty() {
         rename_call(context.arena, call, &format!("{prefix}{suffix}"));
     }
     let Some(parts) = call_of(call) else {
-        return;
+        return true;
     };
     let Some(arguments) = parts.args.as_mut() else {
-        return;
+        return true;
     };
     let mut old: std::vec::Vec<Option<Node<'a>>> = arguments.drain(..).map(Some).collect();
     for index in &kept {
@@ -66,6 +69,7 @@ fn refactor<'a>(context: &FileContext<'a>, call: &mut Node<'a>) {
     if let Some(separators) = parts.separator_tkns.as_mut() {
         separators.truncate(kept.len() - 1);
     }
+    true
 }
 
 /// The method suffix and the indexes of the arguments to keep, in order.

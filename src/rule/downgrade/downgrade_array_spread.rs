@@ -67,9 +67,10 @@ impl Rule for DowngradeArraySpread {
     /// spread value of unknown type that could do something when evaluated is
     /// left alone, as the ternary reads it twice, and so is a spread in a
     /// constant expression it cannot write out.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let constant_expressions = constant_expression_nodes(root);
+        let mut changed = false;
         let mut classes = Vec::new();
         inspect(root, &mut |node| {
             if matches!(node, Node::StmtClass(_)) {
@@ -82,7 +83,7 @@ impl Rule for DowngradeArraySpread {
                 if node_id(node) != class_id {
                     return true;
                 }
-                self.inline_class_constants(arena, node);
+                changed |= self.inline_class_constants(arena, node);
                 false
             });
         }
@@ -139,18 +140,22 @@ impl Rule for DowngradeArraySpread {
                 }
                 array_merge(array, items_name_taken, &|expr| spread_kind(expr, &blank, None))?
             };
-            replace_expression(arena, &code, node, parent)
+            let replacement = replace_expression(arena, &code, node, parent);
+            changed |= replacement.is_some();
+            replacement
         });
+        changed
     }
 }
 
 impl DowngradeArraySpread {
     /// Writes out, in the class constants, each spread of a constant of the
-    /// same class whose value is a list of unkeyed items.
-    fn inline_class_constants<'a>(&self, arena: &'a Arena, class: &mut Node<'a>) {
+    /// same class whose value is a list of unkeyed items, reporting whether it wrote any.
+    fn inline_class_constants<'a>(&self, arena: &'a Arena, class: &mut Node<'a>) -> bool {
+        let mut changed = false;
         let arrays = {
             let Node::StmtClass(declaration) = &*class else {
-                return;
+                return false;
             };
             constant_arrays(declaration)
         };
@@ -163,8 +168,10 @@ impl DowngradeArraySpread {
                 };
                 from = index + inlined.len();
                 splice(arena, class, array_id, index, inlined);
+                changed = true;
             }
         }
+        changed
     }
 
     /// The position of the next spread item of the array from the given one

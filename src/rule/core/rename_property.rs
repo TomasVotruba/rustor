@@ -178,9 +178,9 @@ impl Rule for RenameProperty {
         "rename-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.renames.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         let mut renamed = HashMap::new();
@@ -214,7 +214,7 @@ impl Rule for RenameProperty {
             });
         }
         if renamed.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::Identifier(identifier) = node
@@ -227,6 +227,7 @@ impl Rule for RenameProperty {
             }
             true
         });
+        true
     }
 }
 

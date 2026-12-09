@@ -34,7 +34,7 @@ impl Rule for ArrayMergeOnCollectionToArray {
         "doctrine-array-merge-on-collection-to-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut arguments = Vec::new();
         {
             let collection_types = CollectionTypes::new(root, self.class_registry.as_deref());
@@ -54,7 +54,7 @@ impl Rule for ArrayMergeOnCollectionToArray {
             });
         }
         if arguments.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -67,6 +67,7 @@ impl Rule for ArrayMergeOnCollectionToArray {
             }
             true
         });
+        true
     }
 }
 

@@ -33,14 +33,16 @@ impl Rule for CacheableSupportsMethodToGetSupportedTypes {
         "cacheable-supports-method-to-get-supported-types"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                refactor(arena, class);
+                changed |= refactor(arena, class);
             }
             true
         });
+        changed
     }
 }
 
@@ -49,13 +51,13 @@ fn is_cacheable_method(node: &Node<'_>) -> bool {
         if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case(CACHEABLE_METHOD)))
 }
 
-fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     if !implements_directly(class, CACHEABLE_SUPPORTS_METHOD_INTERFACE) {
-        return;
+        return false;
     }
     // a call of the dropped method would break
     if calls_cacheable_method(class) {
-        return;
+        return false;
     }
     let has_get_supported_types = localcallee::method(class, "getSupportedTypes").is_some();
     let mut replacements = Vec::new();
@@ -65,18 +67,18 @@ fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
                 continue;
             }
             let Some(replacement) = get_supported_types_method(arena, statement) else {
-                return;
+                return false;
             };
             replacements.push((index, replacement));
         }
     }
     remove_implements(arena, class, CACHEABLE_SUPPORTS_METHOD_INTERFACE);
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return true;
     };
     if has_get_supported_types {
         remove_statements(arena, statements, &mut |statement| is_cacheable_method(statement));
-        return;
+        return true;
     }
     for (index, mut replacement) in replacements {
         // the returned expression moves over from the replaced method
@@ -91,6 +93,7 @@ fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
         }
         statements[index] = replacement;
     }
+    true
 }
 
 /// Whether the class calls hasCacheableSupportsMethod().

@@ -40,7 +40,7 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
         "downgrade-set-accessible-reflection-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut reflection_loops = HashSet::new();
         let mut return_variable_taken = false;
         {
@@ -60,6 +60,7 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
         }
 
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if statements.is_empty() {
                 return;
@@ -75,7 +76,7 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
                 if reflection_loops.contains(&node_id(&statement)) {
                     let indent = indentation(&statement);
                     if let Node::StmtForeach(foreach) = &mut statement {
-                        guard_loop(arena, foreach, &indent);
+                        changed |= guard_loop(arena, foreach, &indent);
                     }
                 }
                 match &statement {
@@ -91,6 +92,7 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
                             statements.push(statement);
                             if let Some(guard) = guard {
                                 statements.push(guard);
+                                changed = true;
                             }
                             continue;
                         }
@@ -100,6 +102,7 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
                     {
                         for prepended in assign_returned(arena, &mut statement) {
                             statements.push(prepended);
+                            changed = true;
                         }
                     }
                     _ => {}
@@ -107,6 +110,7 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
                 statements.push(statement);
             }
         });
+        changed
     }
 }
 
@@ -138,13 +142,14 @@ fn is_reflection_members_call<'t, 'a>(
         .is_some_and(|var| is_instance(resolver, var, scope, "ReflectionClass"))
 }
 
-/// Makes the guarded call the first statement of the loop body, the loop sitting at loop_indent.
-fn guard_loop<'a>(arena: &'a Arena, foreach: &mut StmtForeach<'a>, loop_indent: &str) {
+/// Makes the guarded call the first statement of the loop body, the loop sitting at loop_indent, reporting
+/// whether it added it.
+fn guard_loop<'a>(arena: &'a Arena, foreach: &mut StmtForeach<'a>, loop_indent: &str) -> bool {
     let Some(variable @ Node::ExprVariable(_)) = foreach.var.as_ref() else {
-        return;
+        return false;
     };
     let Some(Node::StmtStmtList(body)) = foreach.stmt.as_mut() else {
-        return;
+        return false;
     };
     let first = body.stmts.as_ref().and_then(|stmts| stmts.first());
     let indent = match first {
@@ -152,13 +157,14 @@ fn guard_loop<'a>(arena: &'a Arena, foreach: &mut StmtForeach<'a>, loop_indent: 
         None => format!("{loop_indent}    "),
     };
     if is_set_accessible_call(first) || is_guarded_set_accessible_call(first) {
-        return;
+        return false;
     }
     let Some(guard) = guard_statement(arena, clone(arena, variable), &indent) else {
-        return;
+        return false;
     };
     let stmts = body.stmts.get_or_insert_with(|| Vec::new_in(arena));
     stmts.insert(0, guard);
+    true
 }
 
 /// Moves a returned `new` into the return variable, returning the assignment and guard to put in front of the

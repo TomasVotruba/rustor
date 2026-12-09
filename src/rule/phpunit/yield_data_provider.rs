@@ -37,19 +37,21 @@ impl Rule for YieldDataProvider {
         "yield-data-provider"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let targets = provider_methods(root);
         if targets.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && targets.contains(&std::ptr::from_ref(&**method))
             {
-                to_yields(context.arena, method);
+                changed |= to_yields(context.arena, method);
             }
             true
         });
+        changed
     }
 }
 
@@ -119,34 +121,35 @@ fn referenced_names(root: &Node<'_>) -> HashSet<String> {
     names
 }
 
-fn to_yields<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
+/// Whether the method changed.
+fn to_yields<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) -> bool {
     if !is_replaceable_return_type(method.return_type.as_ref()) {
-        return;
+        return false;
     }
     let Some(Node::StmtStmtList(body)) = &method.stmt else {
-        return;
+        return false;
     };
     let statements = body.stmts.as_deref().unwrap_or_default();
     let Some((last, leading_statements)) = statements.split_last() else {
-        return;
+        return false;
     };
     let Some(array) = returned_array(last) else {
-        return;
+        return false;
     };
     if !has_distinct_keys(array) || !leading_statements.iter().all(is_assignment) {
-        return;
+        return false;
     }
     let carrier = method_leading_token(method);
     let mut iterator_type = None;
     if has_array_return_tag(carrier) {
         let Some(found) = iterator_return_type(carrier) else {
-            return;
+            return false;
         };
         iterator_type = Some(found);
     }
     // a comment on the closing bracket or between key and value would be lost
     if !token_comments(array.close_bracket_tkn).is_empty() {
-        return;
+        return false;
     }
     if !array
         .items
@@ -154,7 +157,7 @@ fn to_yields<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
         .flatten()
         .any(|item| matches!(item, Node::ExprArrayItem(item) if item.val.is_some()))
     {
-        return;
+        return false;
     }
 
     let indent = indentation(last);
@@ -164,7 +167,7 @@ fn to_yields<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
 
     if let Some(iterator_type) = iterator_type {
         if !arraydoc::set_tag_type(arena, method_leading_token_mut(method), "@return", "", &iterator_type) {
-            return;
+            return false;
         }
     } else {
         docblock::remove_tags(arena, method_leading_token_mut(method), |tag| tag.name == "@return");
@@ -172,16 +175,16 @@ fn to_yields<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
     set_return_type(arena, method);
 
     let Some(Node::StmtStmtList(body)) = &mut method.stmt else {
-        return;
+        return true;
     };
     let Some(statements) = &mut body.stmts else {
-        return;
+        return true;
     };
     let Some(mut last) = statements.pop() else {
-        return;
+        return true;
     };
     let Some(Node::ExprArray(array)) = take_returned_array(&mut last) else {
-        return;
+        return true;
     };
     let mut item_indent = format!("{indent}    ");
     for mut item_node in array.items.take().into_iter().flatten() {
@@ -231,6 +234,7 @@ fn to_yields<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
             .node(arena),
         );
     }
+    true
 }
 
 /// Reads the array of a final `return [...]` or `yield from [...]`.

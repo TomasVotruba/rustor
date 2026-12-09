@@ -39,11 +39,12 @@ impl Rule for ArrowFunctionToAnonymousFunction {
     /// function that reaches variables dynamically, holds an anonymous class
     /// or a multiline string, is left alone, and so is every arrow function
     /// around it.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let layouts = layouts(root);
         if layouts.is_empty() {
-            return;
+            return false;
         }
+        let mut changed_any = false;
         loop {
             let mut changed = false;
             downgrade::replace_with_parent(root, &mut |node, parent| {
@@ -60,8 +61,9 @@ impl Rule for ArrowFunctionToAnonymousFunction {
                 Some(replacement)
             });
             if !changed {
-                return;
+                return changed_any;
             }
+            changed_any = true;
         }
     }
 }
@@ -388,7 +390,7 @@ function run()
         });
 
         let context = FileContext::new(&arena, &mut root);
-        ArrowFunctionToAnonymousFunction.apply(&mut root, &context);
+        assert!(ArrowFunctionToAnonymousFunction.apply(&mut root, &context));
 
         let expected = r#"<?php
 function run()

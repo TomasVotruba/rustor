@@ -28,14 +28,15 @@ impl Rule for ExceptionHandlerParamToThrowable {
         "exception-handler-param-to-throwable"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let (name, params) = match node {
                 Node::StmtFunction(function) => (&function.name, &mut function.params),
@@ -77,8 +78,10 @@ impl Rule for ExceptionHandlerParamToThrowable {
             }
             let trivia = leading_token(type_slot).and_then(|token| token.free_floating);
             *type_slot = fully_qualified_name(arena, "Throwable", trivia);
+            changed = true;
             true
         });
+        changed
     }
 }
 

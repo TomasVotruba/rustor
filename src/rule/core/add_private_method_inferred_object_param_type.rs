@@ -2,6 +2,9 @@
 //! parameter when every `$this->method(...)` call traces its argument through
 //! scope to that type. The `object` type requires PHP 7.2+.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use php_parser::ast::{Node, StmtClass};
 use php_parser::typescope::is_builtin_type;
 use php_parser::version::Version;
@@ -45,15 +48,23 @@ impl Rule for AddPrivateMethodInferredObjectParamType {
         "add-private-method-inferred-object-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let allows_object = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(7, 2)));
+        let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
-            inferparam::inferrer(class, move |type_name| {
+            let infer = inferparam::inferrer(class, move |type_name| {
                 !is_builtin_type(type_name) || (type_name == "object" && allows_object)
+            });
+            let inferred = Rc::clone(&inferred);
+            Box::new(move |calls, index| {
+                let type_name = infer(calls, index);
+                inferred.set(inferred.get() || type_name.is_some());
+                type_name
             })
         });
+        inferred.get()
     }
 }
 

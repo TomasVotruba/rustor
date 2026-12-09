@@ -15,8 +15,9 @@ impl Rule for NewArrayItemConcatAssignToAssign {
         "new-array-item-concat-assign-to-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             let Node::ExprAssignConcat(concat_assign) = node else {
                 return None;
@@ -27,6 +28,7 @@ impl Rule for NewArrayItemConcatAssignToAssign {
             if dim_fetch.dim.is_some() {
                 return None;
             }
+            changed = true;
             let trivia = concat_assign.equal_tkn.and_then(|token| token.free_floating);
             let equal = tokens::with_trivia(arena, tokens::char_token(arena, b'='), trivia);
             Some(
@@ -39,6 +41,7 @@ impl Rule for NewArrayItemConcatAssignToAssign {
                 .node(arena),
             )
         });
+        changed
     }
 }
 

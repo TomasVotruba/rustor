@@ -15,8 +15,9 @@ impl Rule for LowercaseConstants {
         "lowercase-constants"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprConstFetch(fetch) = node else {
                 return true;
@@ -32,6 +33,10 @@ impl Rule for LowercaseConstants {
             if lowercased != "true" && lowercased != "false" && lowercased != "null" {
                 return true;
             }
+            if part.value.unwrap_or_default() == lowercased.as_bytes() {
+                return true;
+            }
+            changed = true;
             let value: &'a str = arena.alloc_str(&lowercased);
             part.value = Some(value.as_bytes());
             if let Some(token) = part.string_tkn {
@@ -39,6 +44,7 @@ impl Rule for LowercaseConstants {
             }
             true
         });
+        changed
     }
 }
 

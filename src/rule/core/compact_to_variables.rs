@@ -39,13 +39,13 @@ impl Rule for CompactToVariables {
         "compact-to-variables"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // PHP 5.4 introduced the short `[]` array the call is replaced with
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return;
+            return false;
         }
         let mut replacements = HashMap::new();
         inspect(root, &mut |node| {
@@ -66,13 +66,16 @@ impl Rule for CompactToVariables {
             true
         });
         if replacements.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             let names = replacements.get(&node_id(node))?;
             let leading = leading_token(node).and_then(|token| token.free_floating);
+            changed = true;
             Some(build_array(context.arena, names, leading))
         });
+        changed
     }
 }
 

@@ -18,30 +18,33 @@ impl Rule for AssertIsTypeMethodCall {
         "assert-is-type-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         walk_mut(root, &extends_test_case, &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             if matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_))
                 && is_test_case_call(node, in_test_case)
             {
-                refactor(context, node);
+                changed |= refactor(context, node);
             }
             true
         });
+        changed
     }
 }
 
-fn refactor<'a>(context: &FileContext<'a>, call: &mut Node<'a>) {
+fn refactor<'a>(context: &FileContext<'a>, call: &mut Node<'a>) -> bool {
     let Some(new_name) = constraint_method(call) else {
-        return;
+        return false;
     };
     rename_call(context.arena, call, new_name);
     let Some(parts) = call_of(call) else {
-        return;
+        return true;
     };
     let (arguments, separators) = wrap_arguments(context.arena, Vec::new(), parts.close_parenthesis_tkn);
     *parts.args = Some(arguments);
     *parts.separator_tkns = Some(separators);
+    true
 }
 
 /// The is*() method replacing an `isType('...')` call.

@@ -29,14 +29,15 @@ impl Rule for SleepToSerialize {
         "sleep-to-serialize"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -47,10 +48,11 @@ impl Rule for SleepToSerialize {
             if let Some(index) = method_index(class, "__sleep")
                 && let Some(Node::StmtClassMethod(sleep)) = class.stmts.as_mut().and_then(|stmts| stmts.get_mut(index))
             {
-                convert(arena, sleep);
+                changed |= convert(arena, sleep);
             }
             true
         });
+        changed
     }
 }
 
@@ -64,13 +66,13 @@ fn method_index(class: &StmtClass<'_>, name: &str) -> Option<usize> {
 
 /// Rewrites a `__sleep()` whose every return is an array of property names, at
 /// least one of them non-empty.
-fn convert<'a>(arena: &'a Arena, sleep: &mut StmtClassMethod<'a>) {
+fn convert<'a>(arena: &'a Arena, sleep: &mut StmtClassMethod<'a>) -> bool {
     if matches!(&sleep.return_type, Some(Node::Identifier(return_type)) if text(return_type.value).eq_ignore_ascii_case("array"))
     {
-        return;
+        return false;
     }
     let Some(arrays) = sleep.stmt.as_ref().and_then(property_name_arrays) else {
-        return;
+        return false;
     };
     if let Some(body) = sleep.stmt.as_mut() {
         nodewalk::inspect_mut(body, &mut |node| {
@@ -98,6 +100,7 @@ fn convert<'a>(arena: &'a Arena, sleep: &mut StmtClassMethod<'a>) {
         sleep.colon_tkn = Some(tokens::char_token(arena, b':'));
     }
     sleep.return_type = Some(methodreturn::type_identifier(arena, "array"));
+    true
 }
 
 /// The non-empty returned arrays, by address, when every return of the body is

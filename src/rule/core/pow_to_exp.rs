@@ -31,15 +31,16 @@ impl Rule for PowToExp {
         "pow-to-exp"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 6)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
         let mut tight_slots = HashSet::new();
+        let mut changed = false;
         replace(root, &mut |node| {
             if tight_slots.contains(&address(node)) {
                 return None;
@@ -47,8 +48,11 @@ impl Rule for PowToExp {
             if let Some(operand) = tight_operand(node) {
                 tight_slots.insert(address(operand));
             }
-            as_pow(arena, node)
+            let pow = as_pow(arena, node);
+            changed |= pow.is_some();
+            pow
         });
+        changed
     }
 }
 

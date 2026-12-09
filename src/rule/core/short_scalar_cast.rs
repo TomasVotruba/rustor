@@ -17,31 +17,38 @@ impl Rule for ShortScalarCast {
         "short-scalar-cast"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
-            match node {
+            changed |= match node {
                 Node::ExprCastBool(cast) => shorten_keyword(arena, &mut cast.cast_tkn, &["boolean"], "bool"),
                 Node::ExprCastInt(cast) => shorten_keyword(arena, &mut cast.cast_tkn, &["integer"], "int"),
                 Node::ExprCastDouble(cast) => shorten_keyword(arena, &mut cast.cast_tkn, &["double", "real"], "float"),
                 Node::ExprCastString(cast) => shorten_keyword(arena, &mut cast.cast_tkn, &["binary"], "string"),
-                _ => {}
-            }
+                _ => false,
+            };
             true
         });
+        changed
     }
 }
 
 /// Swaps the cast keyword for its short form when it is one of the long
 /// spellings, compared case-insensitively, keeping the parentheses and the
-/// spacing around it.
-fn shorten_keyword<'a>(arena: &'a Arena, cast: &mut Option<&'a Token<'a>>, long_forms: &[&str], short_form: &str) {
+/// spacing around it. Returns whether it swapped.
+fn shorten_keyword<'a>(
+    arena: &'a Arena,
+    cast: &mut Option<&'a Token<'a>>,
+    long_forms: &[&str],
+    short_form: &str,
+) -> bool {
     let Some(token) = *cast else {
-        return;
+        return false;
     };
     let value = token.bytes();
     let Some(start) = value.iter().position(u8::is_ascii_alphabetic) else {
-        return;
+        return false;
     };
     let end = value[start..]
         .iter()
@@ -49,7 +56,7 @@ fn shorten_keyword<'a>(arena: &'a Arena, cast: &mut Option<&'a Token<'a>>, long_
         .map_or(value.len(), |offset| start + offset);
     let keyword = value[start..end].to_ascii_lowercase();
     if !long_forms.iter().any(|form| form.as_bytes() == keyword) {
-        return;
+        return false;
     }
     let rebuilt = format!(
         "{}{short_form}{}",
@@ -57,6 +64,7 @@ fn shorten_keyword<'a>(arena: &'a Arena, cast: &mut Option<&'a Token<'a>>, long_
         String::from_utf8_lossy(&value[end..])
     );
     *cast = Some(tokens::with_value(arena, token, &rebuilt));
+    true
 }
 
 #[cfg(test)]

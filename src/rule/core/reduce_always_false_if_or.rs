@@ -28,7 +28,7 @@ impl Rule for ReduceAlwaysFalseIfOr {
         "reduce-always-false-if-or"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut reduced = HashSet::new();
         {
             let narrowed = narrowed_in_closures(root);
@@ -50,7 +50,7 @@ impl Rule for ReduceAlwaysFalseIfOr {
             });
         }
         if reduced.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -65,6 +65,7 @@ impl Rule for ReduceAlwaysFalseIfOr {
             }
             true
         });
+        true
     }
 }
 

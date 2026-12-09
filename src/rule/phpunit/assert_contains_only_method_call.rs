@@ -40,28 +40,31 @@ impl Rule for AssertContainsOnlyMethodCall {
         "assert-contains-only-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         classscope::walk_mut(root, &|class| extends_test_case(class), &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             if matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_))
                 && is_test_case_call(node, in_test_case)
             {
-                refactor(context.arena, node);
+                changed |= refactor(context.arena, node);
             }
             true
         });
+        changed
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>) {
+/// Whether the call changed.
+fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>) -> bool {
     let Some(new_name) = new_name(call) else {
-        return;
+        return false;
     };
     let Some(parts) = call_of(call) else {
-        return;
+        return false;
     };
     let Some(arguments) = parts.args.as_deref_mut() else {
-        return;
+        return false;
     };
     let mut exprs = Vec::new();
     if let Some(haystack) = argument_mut(arguments, "haystack", 1).and_then(|argument| argument.expr.take()) {
@@ -74,6 +77,7 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>) {
     *parts.args = Some(arguments);
     *parts.separator_tkns = Some(separators);
     rename_call(arena, call, new_name);
+    true
 }
 
 /// The type-specific method an assertContainsOnly() call can become.

@@ -34,7 +34,7 @@ impl Rule for RemoveUselessIsEmptyAssign {
         "doctrine-remove-useless-is-empty-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut removed = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -71,7 +71,7 @@ impl Rule for RemoveUselessIsEmptyAssign {
             });
         }
         if removed.is_empty() {
-            return;
+            return false;
         }
         ifunwrap::rewrite(context.arena, root, &mut |if_node| {
             if removed.contains(&(std::ptr::from_ref(&if_node.attributes) as usize)) {
@@ -80,6 +80,7 @@ impl Rule for RemoveUselessIsEmptyAssign {
                 Branch::Keep
             }
         });
+        true
     }
 }
 

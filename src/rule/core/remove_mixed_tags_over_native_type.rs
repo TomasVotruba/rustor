@@ -26,19 +26,20 @@ impl Rule for RemoveMixedTagsOverNativeType {
         "remove-mixed-tags-over-native-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
                     let typed_params = typed_params(method.params.as_deref());
                     let has_return_type = method.return_type.is_some();
-                    prune(arena, method_leading_token_mut(method), &typed_params, has_return_type);
+                    changed |= prune(arena, method_leading_token_mut(method), &typed_params, has_return_type);
                 }
                 Node::StmtFunction(function) => {
                     let typed_params = typed_params(function.params.as_deref());
                     let has_return_type = function.return_type.is_some();
-                    prune(
+                    changed |= prune(
                         arena,
                         function_leading_token_mut(function),
                         &typed_params,
@@ -49,6 +50,7 @@ impl Rule for RemoveMixedTagsOverNativeType {
             }
             true
         });
+        changed
     }
 }
 
@@ -70,7 +72,7 @@ fn prune<'a>(
     carrier: Option<&mut &'a Token<'a>>,
     typed_params: &HashSet<String>,
     has_return_type: bool,
-) {
+) -> bool {
     remove_tags(arena, carrier, |tag| {
         if !tag.description.is_empty() || !tag.r#type.eq_ignore_ascii_case("mixed") {
             return false;
@@ -80,7 +82,7 @@ fn prune<'a>(
             "@return" => has_return_type,
             _ => false,
         }
-    });
+    })
 }
 
 #[cfg(test)]

@@ -18,8 +18,9 @@ impl Rule for GetMockToCreateMock {
         "get-mock-to-create-mock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_test_case_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
@@ -31,6 +32,7 @@ impl Rule for GetMockToCreateMock {
                 if !is_own_call(node, &OLD_NAMES) {
                     return true;
                 }
+                changed = true;
                 if let Some(parts) = call_of(node)
                     && parts.args.as_ref().is_some_and(|arguments| arguments.len() > 1)
                 {
@@ -43,6 +45,7 @@ impl Rule for GetMockToCreateMock {
                 true
             });
         });
+        changed
     }
 }
 

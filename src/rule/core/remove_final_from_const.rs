@@ -16,8 +16,9 @@ impl Rule for RemoveFinalFromConst {
         "remove-final-from-const"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -27,52 +28,54 @@ impl Rule for RemoveFinalFromConst {
             }
             for statement in class.stmts.iter_mut().flatten() {
                 if let Node::StmtClassConstList(constant_list) = statement {
-                    remove_final(arena, constant_list);
+                    changed |= remove_final(arena, constant_list);
                 }
             }
             true
         });
+        changed
     }
 }
 
 /// Removes the `final` modifier of a constant declaration. Its leading trivia
 /// moves onto the token now opening the declaration; a comment that would be
-/// lost leaves the declaration alone.
-fn remove_final<'a>(arena: &'a Arena, constant_list: &mut StmtClassConstList<'a>) {
+/// lost leaves the declaration alone. Returns whether it removed it.
+fn remove_final<'a>(arena: &'a Arena, constant_list: &mut StmtClassConstList<'a>) -> bool {
     let Some(index) = final_index(constant_list.modifiers.as_deref()) else {
-        return;
+        return false;
     };
     let Some(modifiers) = constant_list.modifiers.as_mut() else {
-        return;
+        return false;
     };
     let Node::Identifier(final_modifier) = &modifiers[index] else {
-        return;
+        return false;
     };
     let final_tkn = final_modifier.identifier_tkn;
     if index > 0 && !nodewalk::token_comments(final_tkn).is_empty() {
-        return;
+        return false;
     }
     if index == 0 {
         let trivia = final_tkn.and_then(|token| token.free_floating);
         let next: &mut Option<&'a Token<'a>> = if index + 1 < modifiers.len() {
             match &mut modifiers[index + 1] {
                 Node::Identifier(identifier) => &mut identifier.identifier_tkn,
-                _ => return,
+                _ => return false,
             }
         } else {
             &mut constant_list.const_tkn
         };
         let Some(next_tkn) = *next else {
-            return;
+            return false;
         };
         if !nodewalk::token_comments(Some(next_tkn)).is_empty() {
-            return;
+            return false;
         }
         *next = Some(tokens::with_trivia(arena, next_tkn, trivia));
     }
     if let Some(modifiers) = constant_list.modifiers.as_mut() {
         modifiers.remove(index);
     }
+    true
 }
 
 /// The position of the `final` modifier.

@@ -25,9 +25,10 @@ impl Rule for NarrowPropertyUnionToCollection {
         "doctrine-narrow-property-union-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -41,7 +42,7 @@ impl Rule for NarrowPropertyUnionToCollection {
                     _ => continue,
                 };
                 if let Some(carrier) = leading_token_mut(statement) {
-                    rewrite_doc_tags(arena, carrier, &mut |tag| {
+                    changed |= rewrite_doc_tags(arena, carrier, &mut |tag| {
                         tag.name == "@var" && tag.first && narrow_collection_union(tag, native_collection, &imports)
                     });
                 }
@@ -50,10 +51,12 @@ impl Rule for NarrowPropertyUnionToCollection {
                 {
                     remove_default(list);
                     set_collection_type(arena, list);
+                    changed = true;
                 }
             }
             true
         });
+        changed
     }
 }
 

@@ -51,7 +51,7 @@ impl Rule for AddGetSupportedTypesToNormalizer {
         "add-get-supported-types-to-normalizer"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut indents: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -86,7 +86,7 @@ impl Rule for AddGetSupportedTypesToNormalizer {
             });
         }
         if indents.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -110,6 +110,7 @@ impl Rule for AddGetSupportedTypesToNormalizer {
             }
             true
         });
+        true
     }
 }
 

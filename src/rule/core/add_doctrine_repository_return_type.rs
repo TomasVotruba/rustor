@@ -121,12 +121,12 @@ impl Rule for AddDoctrineRepositoryReturnType {
         "add-doctrine-repository-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
 
         let mut changes = HashMap::new();
@@ -173,7 +173,7 @@ impl Rule for AddDoctrineRepositoryReturnType {
             });
         }
         if changes.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -206,6 +206,7 @@ impl Rule for AddDoctrineRepositoryReturnType {
             }
             true
         });
+        true
     }
 }
 

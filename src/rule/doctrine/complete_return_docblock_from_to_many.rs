@@ -152,7 +152,7 @@ impl Rule for CompleteReturnDocblockFromToMany {
         "doctrine-complete-return-docblock-from-to-many"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut types: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -179,13 +179,14 @@ impl Rule for CompleteReturnDocblockFromToMany {
             });
         }
         if types.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && let Some(type_text) = types.get(&(std::ptr::from_ref(&**method) as usize))
             {
-                arraydoc::set_tag_type(
+                changed |= arraydoc::set_tag_type(
                     context.arena,
                     method_leading_token_mut(method),
                     "@return",
@@ -195,6 +196,7 @@ impl Rule for CompleteReturnDocblockFromToMany {
             }
             true
         });
+        changed
     }
 }
 

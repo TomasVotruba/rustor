@@ -14,8 +14,14 @@ impl Rule for UnwrapSprintfOneArgument {
         "unwrap-sprintf-one-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        nodewalk::replace(root, &mut |node| unwrap(context.arena, node));
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let replacement = unwrap(context.arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

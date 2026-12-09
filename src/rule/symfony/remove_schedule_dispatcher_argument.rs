@@ -19,8 +19,9 @@ impl Rule for RemoveScheduleDispatcherArgument {
         "remove-schedule-dispatcher-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
                 return true;
@@ -31,6 +32,7 @@ impl Rule for RemoveScheduleDispatcherArgument {
                 return true;
             }
             let drop = [0];
+            changed = true;
             remove_items(
                 arena,
                 &mut new_expr.args,
@@ -40,6 +42,7 @@ impl Rule for RemoveScheduleDispatcherArgument {
             );
             true
         });
+        changed
     }
 }
 

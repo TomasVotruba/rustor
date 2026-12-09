@@ -42,7 +42,7 @@ impl Rule for DowngradeStandaloneNullTrueFalseReturnType {
         "downgrade-standalone-null-true-false-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changes = HashMap::new();
         objecttype::walk(root, &mut |node, scope| {
             let change = match node {
@@ -57,9 +57,10 @@ impl Rule for DowngradeStandaloneNullTrueFalseReturnType {
             }
         });
         if changes.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(change) = changes.get(&node_id(node)) else {
                 return true;
@@ -70,6 +71,7 @@ impl Rule for DowngradeStandaloneNullTrueFalseReturnType {
                         && add_return_tag(arena, function_leading_token_mut(function), &change.doc_type)
                     {
                         function.return_type = Some(replacement);
+                        changed = true;
                     }
                 }
                 Node::StmtClassMethod(method) => {
@@ -77,22 +79,26 @@ impl Rule for DowngradeStandaloneNullTrueFalseReturnType {
                         && add_return_tag(arena, method_leading_token_mut(method), &change.doc_type)
                     {
                         method.return_type = Some(replacement);
+                        changed = true;
                     }
                 }
                 Node::ExprClosure(closure) => {
                     if let Some(replacement) = replacement_type(arena, &change.native, closure.return_type.as_ref()) {
                         closure.return_type = Some(replacement);
+                        changed = true;
                     }
                 }
                 Node::ExprArrowFunction(arrow) => {
                     if let Some(replacement) = replacement_type(arena, &change.native, arrow.return_type.as_ref()) {
                         arrow.return_type = Some(replacement);
+                        changed = true;
                     }
                 }
                 _ => {}
             }
             true
         });
+        changed
     }
 }
 

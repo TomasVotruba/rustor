@@ -27,14 +27,24 @@ impl Rule for WhileEachToForeach {
         "while-each-to-foreach"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return false;
         }
-        nodewalk::replace(root, &mut |node| as_foreach(context.arena, node));
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            // the rewrite takes the loop apart once it is eligible, even when it then gives up
+            if let Node::StmtWhile(while_statement) = node
+                && eligible(while_statement).is_some()
+            {
+                changed = true;
+            }
+            as_foreach(context.arena, node)
+        });
+        changed
     }
 }
 

@@ -62,9 +62,9 @@ impl Rule for GetToConstructorInjection {
         "get-to-constructor-injection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.php_version.is_some_and(|version| version.less(&PHP_80)) {
-            return;
+            return false;
         }
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
@@ -83,9 +83,10 @@ impl Rule for GetToConstructorInjection {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -98,6 +99,7 @@ impl Rule for GetToConstructorInjection {
             else {
                 return true;
             };
+            changed = true;
             for statement in class.stmts.iter_mut().flatten() {
                 replace(statement, &mut |node| {
                     let property = plan.fetches.get(&node_address(node))?;
@@ -107,6 +109,7 @@ impl Rule for GetToConstructorInjection {
             insert_before_first_method(class, constructor);
             true
         });
+        changed
     }
 }
 

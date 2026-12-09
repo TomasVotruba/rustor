@@ -30,15 +30,16 @@ impl Rule for RegexDashEscape {
         "regex-dash-escape"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .as_ref()
             .is_some_and(|version| version.less(&Version::new(7, 3)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ScalarString(literal) = node else {
                 return true;
@@ -53,9 +54,11 @@ impl Rule for RegexDashEscape {
                     ..*token
                 }));
                 literal.value = Some(escaped);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

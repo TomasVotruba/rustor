@@ -17,8 +17,9 @@ impl Rule for DowngradeArrayMergeCallWithoutArguments {
         "downgrade-array-merge-call-without-arguments"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprFunctionCall(call) = node else {
                 return true;
@@ -48,8 +49,10 @@ impl Rule for DowngradeArrayMergeCallWithoutArguments {
                 .node(arena),
             );
             call.args = Some(arguments);
+            changed = true;
             true
         });
+        changed
     }
 }
 

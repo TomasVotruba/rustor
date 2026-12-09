@@ -40,7 +40,7 @@ impl Rule for RemoveAssertNotNullOnCollection {
         "doctrine-remove-assert-not-null-on-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut removed = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -61,13 +61,14 @@ impl Rule for RemoveAssertNotNullOnCollection {
             });
         }
         if removed.is_empty() {
-            return;
+            return false;
         }
         rewrite_statements(root, &mut |statements| {
             remove_statements(context.arena, statements, &mut |statement| {
                 removed.contains(&node_address(statement))
             });
         });
+        true
     }
 }
 

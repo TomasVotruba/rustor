@@ -25,8 +25,9 @@ impl Rule for RemoveUnusedPrivateClassConstant {
         "remove-unused-private-class-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let eligible = match node {
                 // an anonymous class is skipped, as Rector does, and a
@@ -50,12 +51,14 @@ impl Rule for RemoveUnusedPrivateClassConstant {
                 _ => return true,
             };
             if let Some(statements) = statements {
+                changed = true;
                 nodewalk::remove_statements(arena, statements, &mut |statement| {
                     unused.contains(&(std::ptr::from_ref(statement.attributes()) as usize))
                 });
             }
             true
         });
+        changed
     }
 }
 

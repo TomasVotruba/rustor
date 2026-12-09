@@ -63,19 +63,19 @@ impl Rule for ArrayToFirstClassCallable {
         "array-to-first-class-callable"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return false;
         }
         let Some(collector) = self.collector.as_deref() else {
-            return;
+            return false;
         };
         let plans = plans(root, collector);
         if plans.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -93,6 +93,7 @@ impl Rule for ArrayToFirstClassCallable {
             set_leading_trivia(arena, &mut replacement, trivia);
             Some(replacement)
         });
+        true
     }
 }
 

@@ -2,6 +2,9 @@
 //! every `$this->method(...)` call in the same class passes a string literal
 //! at that position. Scalar parameter types require PHP 7.0+.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 
@@ -43,16 +46,24 @@ impl Rule for AddPrivateMethodStringParamType {
         "add-private-method-string-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
+        let changed = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|_| {
-            same_argument_type(classify_string_argument)
+            let inner = same_argument_type(classify_string_argument);
+            let changed = Rc::clone(&changed);
+            Box::new(move |calls, index| {
+                let inferred = inner(calls, index);
+                changed.set(changed.get() || inferred.is_some());
+                inferred
+            })
         });
+        changed.get()
     }
 }
 

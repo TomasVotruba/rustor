@@ -29,7 +29,7 @@ impl Rule for ExplicitReturnNull {
         "explicit-return-null"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut never_functions = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
             if let Node::StmtFunction(function) = node
@@ -45,6 +45,7 @@ impl Rule for ExplicitReturnNull {
         });
 
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtFunction(_) => {
@@ -67,14 +68,16 @@ impl Rule for ExplicitReturnNull {
                     };
                     apply_plan(arena, &plan, &mut function.stmts, &indentation);
                     replace_void_in_return_tag(arena, docblock::function_leading_token_mut(function));
+                    changed = true;
                 }
-                Node::StmtClass(class) => rewrite_methods(arena, &mut class.stmts, &never_functions),
-                Node::StmtTrait(class) => rewrite_methods(arena, &mut class.stmts, &never_functions),
-                Node::StmtEnum(class) => rewrite_methods(arena, &mut class.stmts, &never_functions),
+                Node::StmtClass(class) => changed |= rewrite_methods(arena, &mut class.stmts, &never_functions),
+                Node::StmtTrait(class) => changed |= rewrite_methods(arena, &mut class.stmts, &never_functions),
+                Node::StmtEnum(class) => changed |= rewrite_methods(arena, &mut class.stmts, &never_functions),
                 _ => {}
             }
             true
         });
+        changed
     }
 }
 
@@ -82,7 +85,8 @@ fn rewrite_methods<'a>(
     arena: &'a Arena,
     class_statements: &mut Option<Vec<'a, Node<'a>>>,
     never_functions: &HashSet<String>,
-) {
+) -> bool {
+    let mut changed = false;
     let mut analyser = Completion {
         never_functions,
         never_methods: HashSet::new(),
@@ -121,7 +125,9 @@ fn rewrite_methods<'a>(
         };
         apply_plan(arena, &plan, &mut body.stmts, &indentation);
         replace_void_in_return_tag(arena, docblock::method_leading_token_mut(method));
+        changed = true;
     }
+    changed
 }
 
 /// What a body needs: the bare returns to spell out, and whether a closing

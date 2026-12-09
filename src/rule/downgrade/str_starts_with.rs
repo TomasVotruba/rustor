@@ -17,8 +17,9 @@ impl Rule for StrStartsWith {
 
     /// Rewrites every `str_starts_with()` call, folding a negation into `!== 0`. The needle is read twice, so a
     /// needle with side effects is left alone.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {
             let (operator, expr) = match &*node {
                 Node::ExprBooleanNot(negation) => ("!==", negation.expr.as_ref()?),
@@ -35,8 +36,11 @@ impl Rule for StrStartsWith {
             let haystack = source(haystack.expr.as_ref()?);
             let needle = source(needle);
             let code = format!("strncmp({haystack}, {needle}, strlen({needle})) {operator} 0");
-            replace_expression(arena, &code, node, parent)
+            let replacement = replace_expression(arena, &code, node, parent);
+            changed |= replacement.is_some();
+            replacement
         });
+        changed
     }
 }
 

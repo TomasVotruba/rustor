@@ -51,14 +51,15 @@ impl Rule for StringsAssertNaked {
         "strings-assert-naked"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprFunctionCall(call) = node else {
                 return true;
@@ -87,8 +88,10 @@ impl Rule for StringsAssertNaked {
                 .and_then(|leading| leading.free_floating);
             nodewalk::set_leading_trivia(arena, &mut expr, trivia);
             argument.expr = Some(expr);
+            changed = true;
             true
         });
+        changed
     }
 }
 

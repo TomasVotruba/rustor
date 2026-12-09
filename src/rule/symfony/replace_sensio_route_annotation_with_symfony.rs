@@ -24,30 +24,32 @@ impl Rule for ReplaceSensioRouteAnnotationWithSymfony {
         "replace-sensio-route-annotation-with-symfony"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
-                Node::StmtClass(_) => replace_routes(arena, node, true, &imports),
+                Node::StmtClass(_) => changed |= replace_routes(arena, node, true, &imports),
                 Node::StmtClassMethod(method)
                     if !has_modifier(method, "private") && !has_modifier(method, "protected") =>
                 {
-                    replace_routes(arena, node, false, &imports);
+                    changed |= replace_routes(arena, node, false, &imports);
                 }
                 _ => {}
             }
             true
         });
+        changed
     }
 }
 
-fn replace_routes<'a>(arena: &'a Arena, node: &mut Node<'a>, is_class: bool, imports: &Imports) {
+fn replace_routes<'a>(arena: &'a Arena, node: &mut Node<'a>, is_class: bool, imports: &Imports) -> bool {
     let Some((doc_index, comment)) = doc_comment(node) else {
-        return;
+        return false;
     };
     let Some(doc) = doctrineannotation::parse(comment) else {
-        return;
+        return false;
     };
     let mut replacements: Vec<Replacement> = Vec::new();
     let mut appended: Vec<String> = Vec::new();
@@ -73,13 +75,14 @@ fn replace_routes<'a>(arena: &'a Arena, node: &mut Node<'a>, is_class: bool, imp
         appended.push(print_annotation(&format!("\\{SYMFONY_ROUTE_CLASS}"), &items));
     }
     if replacements.is_empty() {
-        return;
+        return false;
     }
     if !appended.is_empty() {
         replacements.push(append_lines(comment.matches('\n').count() + 1, &appended));
     }
     let rewritten = doc.rewrite(&replacements);
     update_doc_comment(arena, node, doc_index, &rewritten);
+    true
 }
 
 /// Whether a route has no options or only the "/" path.

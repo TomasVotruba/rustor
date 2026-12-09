@@ -66,12 +66,12 @@ impl Rule for AddMagicMethodParamType {
         "add-magic-method-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let mixed_allowed = self
             .php_version
@@ -86,7 +86,7 @@ impl Rule for AddMagicMethodParamType {
             true
         });
         if decisions.is_empty() {
-            return;
+            return false;
         }
 
         inspect_mut(root, &mut |node| {
@@ -106,6 +106,7 @@ impl Rule for AddMagicMethodParamType {
             }
             true
         });
+        true
     }
 }
 

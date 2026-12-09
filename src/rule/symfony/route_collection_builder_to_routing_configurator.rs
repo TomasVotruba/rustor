@@ -46,7 +46,7 @@ impl Rule for RouteCollectionBuilderToRoutingConfigurator {
         "route-collection-builder-to-routing-configurator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods: HashMap<usize, HashSet<usize>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -83,7 +83,7 @@ impl Rule for RouteCollectionBuilderToRoutingConfigurator {
             });
         }
         if methods.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -95,6 +95,7 @@ impl Rule for RouteCollectionBuilderToRoutingConfigurator {
             }
             false
         });
+        true
     }
 }
 

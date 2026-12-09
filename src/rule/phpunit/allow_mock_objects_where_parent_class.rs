@@ -29,16 +29,16 @@ impl Rule for AllowMockObjectsWhereParentClass {
         "allow-mock-objects-where-parent-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let marked = type_test_cases(root);
         if marked.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
@@ -48,6 +48,7 @@ impl Rule for AllowMockObjectsWhereParentClass {
             }
             true
         });
+        true
     }
 }
 

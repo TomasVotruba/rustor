@@ -67,7 +67,7 @@ impl Rule for GetRequest {
         "symfony-get-request"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut actions: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -92,17 +92,19 @@ impl Rule for GetRequest {
             });
         }
         if actions.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && actions.contains(&(&**method as *const StmtClassMethod<'a> as usize))
             {
-                inject_request(arena, method);
+                changed |= inject_request(arena, method);
             }
             true
         });
+        changed
     }
 }
 
@@ -183,12 +185,12 @@ fn fetches_request(call: &ExprMethodCall<'_>) -> bool {
         .is_some_and(|value| value == b"request")
 }
 
-fn inject_request<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
+fn inject_request<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) -> bool {
     let Some(variable_name) = request_parameter(arena, method) else {
-        return;
+        return false;
     };
     let Some(body) = method.stmt.as_mut() else {
-        return;
+        return true;
     };
     replace(body, &mut |node| {
         let Node::ExprMethodCall(call) = node else {
@@ -201,6 +203,7 @@ fn inject_request<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>) {
         move_leading_trivia(arena, node, &mut variable);
         Some(variable)
     });
+    true
 }
 
 /// Types an untyped `$request` parameter, or adds one under a free name, and returns its name.

@@ -46,8 +46,9 @@ impl Rule for ColumnTypeToTypesConstant {
         "doctrine-column-type-to-types-constant"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let groups = match node {
                 Node::StmtPropertyList(typed) => typed.attr_groups.as_mut(),
@@ -62,41 +63,43 @@ impl Rule for ColumnTypeToTypesConstant {
                     if let Node::Attribute(attribute) = attribute
                         && is_attribute(attribute, &[COLUMN_CLASS])
                     {
-                        replace_type(arena, attribute);
+                        changed |= replace_type(arena, attribute);
                     }
                 }
             }
             true
         });
+        changed
     }
 }
 
-fn replace_type<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) {
+fn replace_type<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) -> bool {
     let Some(Node::Argument(argument)) = attribute.args.iter_mut().flatten().find(|argument| {
         matches!(argument, Node::Argument(argument) if identifier_name(argument.name.as_ref()) == Some("type"))
     }) else {
-        return;
+        return false;
     };
     let Some(literal) = argument.expr.as_mut() else {
-        return;
+        return false;
     };
     let Node::ScalarString(string) = &*literal else {
-        return;
+        return false;
     };
     let Some((value, _)) = decode(string.value.unwrap_or_default()) else {
-        return;
+        return false;
     };
     let Some((_, constant)) = TYPE_TO_CONSTANT
         .iter()
         .find(|(name, _)| name.as_bytes() == value.as_slice())
     else {
-        return;
+        return false;
     };
     let Some(fetch) = parse_expression(arena, &format!("\\Doctrine\\DBAL\\Types\\Types::{constant}")) else {
-        return;
+        return false;
     };
     let replaced = replacement(arena, fetch, literal);
     *literal = replaced;
+    true
 }
 
 #[cfg(test)]

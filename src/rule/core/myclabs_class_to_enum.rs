@@ -50,12 +50,12 @@ impl Rule for MyCLabsClassToEnum {
         "myclabs-class-to-enum"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return false;
         }
         let file_registry;
         let class_registry = match self.class_registry.as_deref() {
@@ -68,6 +68,7 @@ impl Rule for MyCLabsClassToEnum {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             let leading = nodewalk::leading_token(node).and_then(|leading| leading.free_floating);
             let Node::StmtClass(class) = node else {
@@ -77,8 +78,10 @@ impl Rule for MyCLabsClassToEnum {
                 return None;
             }
             let scalar_type = scalar_type(class)?;
+            changed = true;
             Some(to_enum(arena, class, leading, scalar_type))
         });
+        changed
     }
 }
 

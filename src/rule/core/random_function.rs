@@ -40,23 +40,25 @@ impl Rule for RandomFunction {
         "random-function"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
 
         let seeded = is_seeded(root);
         let bounds = known_bounds(root);
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprFunctionCall(call) = node {
-                rename(arena, call, seeded, &bounds);
+                changed |= rename(arena, call, seeded, &bounds);
             }
             true
         });
+        changed
     }
 }
 
@@ -149,30 +151,32 @@ fn is_self(class: &Node<'_>) -> bool {
     }
 }
 
-fn rename<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, seeded: bool, bounds: &HashMap<usize, i64>) {
+/// Renames the call, reporting whether it did.
+fn rename<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, seeded: bool, bounds: &HashMap<usize, i64>) -> bool {
     if !plain_arguments(call) {
-        return;
+        return false;
     }
     let Some(new_name) = replacement(&called_name(call)) else {
-        return;
+        return false;
     };
 
     if new_name == "random_int" {
         // random_int() ignores the seed and throws on min > max, unlike rand()
         if seeded {
-            return;
+            return false;
         }
         match call.args.as_deref().map_or(0, <[Node<'_>]>::len) {
             0 => add_full_range(arena, call),
             2 => {
                 if !order_literal_bounds(arena, call, bounds) {
-                    return;
+                    return false;
                 }
             }
-            _ => return,
+            _ => return false,
         }
     }
     funccall::rename(arena, call, new_name);
+    true
 }
 
 /// Whether the file calls `srand()` or `mt_srand()`, whose seeded sequence `rand()` follows and `random_int()`

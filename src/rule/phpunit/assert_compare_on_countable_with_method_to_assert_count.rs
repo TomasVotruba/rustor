@@ -42,12 +42,13 @@ impl Rule for AssertCompareOnCountableWithMethodToAssertCount {
         "assert-compare-on-countable-with-method-to-assert-count"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let decisions = decide(root);
         if decisions.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(&(renamed, counted)) = call_key(node).and_then(|key| decisions.get(&key)) else {
                 return true;
@@ -65,9 +66,11 @@ impl Rule for AssertCompareOnCountableWithMethodToAssertCount {
                 set_leading_trivia(arena, &mut inner, trivia);
                 argument.expr = Some(inner);
                 rename_call(arena, node, renamed);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

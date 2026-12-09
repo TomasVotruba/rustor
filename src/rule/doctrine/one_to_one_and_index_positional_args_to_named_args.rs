@@ -36,34 +36,35 @@ impl Rule for OneToOneAndIndexPositionalArgsToNamedArgs {
         "doctrine-one-to-one-and-index-positional-args-to-named-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        rename_innermost_first(root, context);
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        rename_innermost_first(root, context)
     }
 }
 
 /// Renames the children first, so an outer call prints the inner one already
-/// renamed.
-fn rename_innermost_first<'a>(node: &mut Node<'a>, context: &FileContext<'a>) {
-    for_each_child_mut(node, &mut |child| rename_innermost_first(child, context));
+/// renamed; reports whether anything was renamed.
+fn rename_innermost_first<'a>(node: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+    let mut changed = false;
+    for_each_child_mut(node, &mut |child| changed |= rename_innermost_first(child, context));
     let (class, arguments, separators) = match node {
         Node::Attribute(typed) => (typed.name.as_ref(), &mut typed.args, &mut typed.separator_tkns),
         Node::ExprNew(typed) => (typed.class.as_ref(), &mut typed.args, &mut typed.separator_tkns),
-        _ => return,
+        _ => return changed,
     };
     let Some(param_names) = class.and_then(|class| param_names(class, arguments.as_deref().unwrap_or_default())) else {
-        return;
+        return changed;
     };
     let mut rendered = Vec::new();
     for (position, argument) in arguments.iter().flatten().enumerate() {
         let Node::Argument(typed) = argument else {
-            return;
+            return changed;
         };
         if typed.name.is_some() {
             rendered.push(snippet::print(argument));
             continue;
         }
         let Some(expr) = typed.expr.as_ref() else {
-            return;
+            return changed;
         };
         // null is the default of every parameter, so it can be dropped
         if is_constant(expr, "null") {
@@ -74,10 +75,11 @@ fn rename_innermost_first<'a>(node: &mut Node<'a>, context: &FileContext<'a>) {
     let Some(Node::ExprFunctionCall(parsed)) =
         snippet::parse_expression(context.arena, &format!("f({})", rendered.join(", ")))
     else {
-        return;
+        return changed;
     };
     *arguments = parsed.args.take();
     *separators = parsed.separator_tkns.take();
+    true
 }
 
 /// The 2.x parameter names of the mapping the arguments are passed to, when

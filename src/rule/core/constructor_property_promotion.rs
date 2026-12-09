@@ -73,21 +73,24 @@ impl Rule for ConstructorPropertyPromotion {
         "constructor-property-promotion"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_))
                 && let Some(plan) = self.plan(node)
             {
                 promote_class(context.arena, node, plan);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

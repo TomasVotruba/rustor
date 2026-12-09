@@ -14,15 +14,20 @@ impl Rule for RemoveEmptyDocblockOpeningLine {
         "remove-empty-docblock-opening-line"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         commentwalk::edit(
             context.arena,
             root,
             &mut |comment| match remove_opening_empty_lines(comment) {
-                Some(trimmed) => Edit::Rewrite(trimmed),
+                Some(trimmed) => {
+                    changed = true;
+                    Edit::Rewrite(trimmed)
+                }
                 None => Edit::Keep,
             },
         );
+        changed
     }
 }
 

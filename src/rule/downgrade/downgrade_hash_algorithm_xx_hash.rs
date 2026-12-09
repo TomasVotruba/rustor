@@ -28,9 +28,10 @@ impl Rule for DowngradeHashAlgorithmXxHash {
         "downgrade-hash-algorithm-xx-hash"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let guarded = version_guarded_calls(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if guarded.contains(&node_id(node)) {
                 return true;
@@ -54,9 +55,11 @@ impl Rule for DowngradeHashAlgorithmXxHash {
             }
             if let (Some(md5), Some(replaced)) = (parse_expression(arena, "'md5'"), argument.expr.as_ref()) {
                 argument.expr = Some(replacement(arena, md5, replaced));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

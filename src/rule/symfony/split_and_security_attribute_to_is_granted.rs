@@ -20,14 +20,16 @@ impl Rule for SplitAndSecurityAttributeToIsGranted {
         "split-and-security-attribute-to-is-granted"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_) | Node::StmtClassMethod(_)) {
-                refactor(arena, node);
+                changed |= refactor(arena, node);
             }
             true
         });
+        changed
     }
 }
 
@@ -39,9 +41,9 @@ fn attribute_groups<'t, 'a>(node: &'t mut Node<'a>) -> Option<&'t mut Option<Vec
     }
 }
 
-fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     let Some(groups) = attribute_groups(node) else {
-        return;
+        return false;
     };
     let mut matched_groups: std::vec::Vec<bool> = std::vec::Vec::new();
     let mut added: std::vec::Vec<Node<'a>> = std::vec::Vec::new();
@@ -51,7 +53,7 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
             continue;
         };
         let Some((access_rights, matched)) = split_group(group) else {
-            return;
+            return false;
         };
         matched_groups.push(matched);
         if !matched {
@@ -59,13 +61,13 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         }
         for access_right in access_rights {
             let Some(granted) = is_granted(arena, &access_right) else {
-                return;
+                return false;
             };
             added.push(granted);
         }
     }
     if added.is_empty() {
-        return;
+        return false;
     }
     let mut kept = Vec::new_in(arena);
     let mut removed_leading = None;
@@ -91,6 +93,7 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) {
     append_groups(arena, node, added);
     // Rector reprints the changed class or method without its blank lines
     collapse_tree(arena, node);
+    true
 }
 
 /// The roles of the group's `and`-joined Security attribute, and whether the group matched; none when the node must

@@ -20,8 +20,9 @@ impl Rule for BinaryFileResponseCreateToNewInstance {
         "binary-file-response-create-to-new-instance"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
                 return None;
@@ -35,6 +36,7 @@ impl Rule for BinaryFileResponseCreateToNewInstance {
             {
                 return None;
             }
+            changed = true;
             if call.args.as_ref().is_none_or(|arguments| arguments.is_empty()) {
                 let null = parse_expression(arena, "null")?;
                 let mut arguments = Vec::new_in(arena);
@@ -50,6 +52,7 @@ impl Rule for BinaryFileResponseCreateToNewInstance {
             let class = call.class.take()?;
             Some(new_from_static_call(arena, call, class))
         });
+        changed
     }
 }
 

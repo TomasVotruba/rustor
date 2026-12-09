@@ -14,21 +14,23 @@ impl Rule for SimplifyFuncGetArgsCount {
         "simplify-func-get-args-count"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            simplify(context.arena, node);
+            changed |= simplify(context.arena, node);
             None
         });
+        changed
     }
 }
 
-fn simplify<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+fn simplify<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     // a second count() argument may count recursively, so only the plain form folds
     let Some(call) = funccall::named(node, "count", 1) else {
-        return;
+        return false;
     };
     let Some(Node::Argument(argument)) = call.args.as_ref().and_then(|args| args.first()) else {
-        return;
+        return false;
     };
     if argument
         .expr
@@ -36,15 +38,15 @@ fn simplify<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         .and_then(|expr| funccall::named(expr, "func_get_args", 0))
         .is_none()
     {
-        return;
+        return false;
     }
     // a comment inside the call goes with the dropped inner call
     if nodewalk::comment_text(node) != nodewalk::token_comments(nodewalk::leading_token(node)) {
-        return;
+        return false;
     }
 
     let Node::ExprFunctionCall(call) = node else {
-        return;
+        return false;
     };
     call.args = None;
     call.separator_tkns = None;
@@ -52,6 +54,7 @@ fn simplify<'a>(arena: &'a Arena, node: &mut Node<'a>) {
         call.close_parenthesis_tkn = Some(tokens::with_trivia(arena, close, None));
     }
     funccall::rename(arena, call, "func_num_args");
+    true
 }
 
 #[cfg(test)]

@@ -21,8 +21,9 @@ impl Rule for NarrowArrayCollectionUnionReturnTag {
         "narrow-array-collection-union-return-tag"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let carrier = match node {
                 Node::StmtClassMethod(method) => method_leading_token_mut(method),
@@ -30,30 +31,29 @@ impl Rule for NarrowArrayCollectionUnionReturnTag {
                 _ => return true,
             };
             if let Some(carrier) = carrier {
-                narrow_return_tag(arena, carrier);
+                changed |= narrow_return_tag(arena, carrier);
             }
             true
         });
+        changed
     }
 }
 
-fn narrow_return_tag<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>) {
+fn narrow_return_tag<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>) -> bool {
     let Some((_, comment)) = doc_comment(Some(carrier)) else {
-        return;
+        return false;
     };
     if count_tags(comment, "@return") != 1 {
-        return;
+        return false;
     }
     let Some(tag) = comment
         .split('\n')
         .filter_map(parse_tag_line)
         .find(|tag| tag.name == "@return")
     else {
-        return;
+        return false;
     };
-    if let Some(generic) = collection_generic(&tag.r#type) {
-        set_tag_type(arena, Some(carrier), "@return", "", &generic);
-    }
+    collection_generic(&tag.r#type).is_some_and(|generic| set_tag_type(arena, Some(carrier), "@return", "", &generic))
 }
 
 /// Turns `Item[]|Collection`, in either order, into `Collection<int, Item>`.

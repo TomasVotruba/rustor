@@ -61,7 +61,7 @@ impl Rule for EventSubscriberMethodReturnVoid {
         "event-subscriber-method-return-void"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
@@ -114,7 +114,7 @@ impl Rule for EventSubscriberMethodReturnVoid {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Some(plan) = plans.remove(&node_address(node))
@@ -124,6 +124,7 @@ impl Rule for EventSubscriberMethodReturnVoid {
             }
             true
         });
+        true
     }
 }
 

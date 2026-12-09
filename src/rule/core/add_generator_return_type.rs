@@ -50,12 +50,12 @@ impl Rule for AddGeneratorReturnType {
         "add-generator-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -66,6 +66,7 @@ impl Rule for AddGeneratorReturnType {
             }
         };
         let overridden = methodreturn::overridden_methods_in(root, class_registry);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
@@ -80,15 +81,18 @@ impl Rule for AddGeneratorReturnType {
                     };
                     if yields(body.stmts.as_deref()) {
                         method.return_type = Some(methodreturn::type_identifier(context.arena, GENERATOR_TYPE));
+                        changed = true;
                     }
                 }
                 Node::StmtFunction(function) if function.return_type.is_none() && yields(function.stmts.as_deref()) => {
                     function.return_type = Some(methodreturn::type_identifier(context.arena, GENERATOR_TYPE));
+                    changed = true;
                 }
                 _ => {}
             }
             true
         });
+        changed
     }
 }
 

@@ -35,12 +35,12 @@ impl Rule for EmptyStringToArrayForAppend {
         "empty-string-to-array-for-append"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return false;
         }
         let mut targets = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
@@ -73,10 +73,11 @@ impl Rule for EmptyStringToArrayForAppend {
             true
         });
         if targets.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let slot = match node {
                 Node::ExprAssign(assign) if targets.contains(&address(&**assign)) => &mut assign.expr,
@@ -85,9 +86,11 @@ impl Rule for EmptyStringToArrayForAppend {
             };
             if let Some(replaced) = slot.as_ref() {
                 *slot = Some(empty_array(arena, replaced));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

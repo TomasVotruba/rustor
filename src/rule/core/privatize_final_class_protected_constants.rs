@@ -42,7 +42,7 @@ impl Rule for PrivatizeFinalClassProtectedConstants {
         "privatize-final-class-protected-constants"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -62,12 +62,14 @@ impl Rule for PrivatizeFinalClassProtectedConstants {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                privatize_class(arena, class, class_registry, member_collector);
+                changed |= privatize_class(arena, class, class_registry, member_collector);
             }
             true
         });
+        changed
     }
 }
 
@@ -76,16 +78,17 @@ fn privatize_class<'a>(
     class: &mut StmtClass<'a>,
     class_registry: &Registry,
     member_collector: &memberaccess::Collector,
-) {
+) -> bool {
     if class.name.is_none() || !has_modifier(class.modifiers.as_deref(), "final") {
-        return;
+        return false;
     }
     let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
-        return;
+        return false;
     };
     if !class_registry.is_unique(class_fqn) {
-        return;
+        return false;
     }
+    let mut changed = false;
     for stmt in class.stmts.iter_mut().flatten() {
         let Node::StmtClassConstList(constant_list) = stmt else {
             continue;
@@ -102,10 +105,12 @@ fn privatize_class<'a>(
         if !name.is_some_and(|name| can_narrow(member_collector, class_fqn, name)) {
             continue;
         }
+        changed = true;
         privatize(arena, constant_list.modifiers.as_mut());
         // a private constant cannot be final
         remove_modifiers(arena, constant_list.modifiers.as_mut(), &|name| name == "final");
     }
+    changed
 }
 
 /// Whether no used trait and no ancestor declares or reaches the constant; an

@@ -19,7 +19,7 @@ impl Rule for ReturnArrayToNewArrayCollection {
         "doctrine-return-array-to-new-array-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut wrapped = HashSet::new();
         {
@@ -52,8 +52,9 @@ impl Rule for ReturnArrayToNewArrayCollection {
             });
         }
         if wrapped.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
             if let Node::StmtReturn(statement) = node
@@ -61,9 +62,11 @@ impl Rule for ReturnArrayToNewArrayCollection {
                 && let Some(expr) = statement.expr.take()
             {
                 statement.expr = Some(new_array_collection(arena, expr));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

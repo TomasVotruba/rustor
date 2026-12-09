@@ -67,12 +67,13 @@ impl Rule for ScalarArgumentToExpectedParamType {
         "scalar-argument-to-expected-param-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let replacements = self.replacements(root);
         if replacements.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::Argument(argument) = node else {
                 return true;
@@ -105,8 +106,10 @@ impl Rule for ScalarArgumentToExpectedParamType {
             };
             move_leading_trivia(arena, &old, &mut new);
             argument.expr = Some(new);
+            changed = true;
             true
         });
+        changed
     }
 }
 

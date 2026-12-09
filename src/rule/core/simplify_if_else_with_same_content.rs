@@ -22,8 +22,9 @@ impl Rule for SimplifyIfElseWithSameContent {
         "simplify-if-else-with-same-content"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::Root(n) => &mut n.stmts,
@@ -36,14 +37,16 @@ impl Rule for SimplifyIfElseWithSameContent {
                 _ => return true,
             };
             if let Some(statements) = statements {
-                unwrap(arena, statements);
+                changed |= unwrap(arena, statements);
             }
             true
         });
+        changed
     }
 }
 
-fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) {
+/// Unwraps the matching ifs of the list, reporting whether any went.
+fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) -> bool {
     let mut changed = false;
     let mut emptied = HashSet::new();
     let all = std::mem::replace(statements, ArenaVec::new_in(arena));
@@ -88,6 +91,7 @@ fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) {
             emptied.contains(&address(statement))
         });
     }
+    changed
 }
 
 fn address(node: &Node<'_>) -> usize {

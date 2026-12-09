@@ -26,7 +26,7 @@ impl Rule for AddParamArrayDocFromLocalCalls {
         "add-param-array-doc-from-local-calls"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let literals = Literals {
             imports: Some(&imports),
@@ -70,15 +70,16 @@ impl Rule for AddParamArrayDocFromLocalCalls {
             }
         });
         if writes.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && let Some(tags) = writes.get(&method_key(method))
             {
                 for (variable, type_text) in tags {
-                    arraydoc::set_tag_type(
+                    changed |= arraydoc::set_tag_type(
                         arena,
                         docblock::method_leading_token_mut(method),
                         "@param",
@@ -89,6 +90,7 @@ impl Rule for AddParamArrayDocFromLocalCalls {
             }
             true
         });
+        changed
     }
 }
 

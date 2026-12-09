@@ -39,7 +39,7 @@ impl Rule for ScheduleWithToAdd {
         "schedule-with-to-add"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -63,9 +63,10 @@ impl Rule for ScheduleWithToAdd {
             });
         }
         if calls.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
                 return true;
@@ -80,11 +81,13 @@ impl Rule for ScheduleWithToAdd {
                 set_leading(arena, &mut fresh, leading.free_floating);
             }
             call.var = Some(fresh);
+            changed = true;
             if let Some(method) = call.method.as_mut() {
                 rename(arena, method, "add");
             }
             true
         });
+        changed
     }
 }
 

@@ -9,6 +9,8 @@ use php_parser::version::Version;
 
 use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
+use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::setupvartype;
 
 /// Types test properties `setUp()` fills from a repository.
@@ -40,7 +42,14 @@ impl Rule for AddPrivatePropertyGetRepositoryType {
         "add-private-property-get-repository-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 4)))
+            || !declares_set_up(root)
+        {
+            return false;
+        }
         setupvartype::apply(
             context.arena,
             root,
@@ -48,7 +57,25 @@ impl Rule for AddPrivatePropertyGetRepositoryType {
             self.class_registry.as_deref(),
             &|expr| setupvartype::method_name(expr).is_some_and(|name| name == "getrepository"),
         );
+        true
     }
+}
+
+/// Whether a class declares `setUp()`, the only method the setup typing reads.
+fn declares_set_up(root: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && class.stmts.iter().flatten().any(|statement| {
+                matches!(statement, Node::StmtClassMethod(method)
+                    if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("setUp")))
+            })
+        {
+            found = true;
+        }
+        !found
+    });
+    found
 }
 
 #[cfg(test)]

@@ -69,7 +69,7 @@ impl Rule for RemoveIfInstanceofCollection {
         "doctrine-remove-if-instanceof-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut ifs = HashMap::new();
         let mut expressions = HashMap::new();
         {
@@ -100,6 +100,9 @@ impl Rule for RemoveIfInstanceofCollection {
                 }
             });
         }
+        if ifs.is_empty() && expressions.is_empty() {
+            return false;
+        }
 
         if ifs.values().any(|change| matches!(change, IfChange::IsEmpty)) {
             inspect_mut(root, &mut |node| {
@@ -123,7 +126,7 @@ impl Rule for RemoveIfInstanceofCollection {
             });
         }
         if expressions.is_empty() {
-            return;
+            return true;
         }
 
         let wrapped = RefCell::new(HashSet::new());
@@ -166,6 +169,7 @@ impl Rule for RemoveIfInstanceofCollection {
                 Some(replacement)
             },
         );
+        true
     }
 }
 

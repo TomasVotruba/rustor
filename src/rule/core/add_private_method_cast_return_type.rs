@@ -25,18 +25,24 @@ impl Rule for AddPrivateMethodCastReturnType {
         "add-private-method-cast-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let object_type_allowed = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(7, 2)));
-        let mut resolve = every_return(|expr| classify_cast_return(expr?, object_type_allowed));
-        type_methods(context.arena, root, &mut resolve);
+        let mut classify = every_return(|expr| classify_cast_return(expr?, object_type_allowed));
+        let mut resolved = false;
+        type_methods(context.arena, root, &mut |returns, body| {
+            let type_name = classify(returns, body);
+            resolved |= type_name.is_some();
+            type_name
+        });
+        resolved
     }
 }
 

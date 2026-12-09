@@ -30,12 +30,12 @@ impl Rule for TypedPropertyFromToManyRelationType {
         "doctrine-typed-property-from-to-many-relation-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
         let mut typed = HashSet::new();
@@ -66,7 +66,7 @@ impl Rule for TypedPropertyFromToManyRelationType {
             });
         }
         if typed.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -78,6 +78,7 @@ impl Rule for TypedPropertyFromToManyRelationType {
             }
             true
         });
+        true
     }
 }
 

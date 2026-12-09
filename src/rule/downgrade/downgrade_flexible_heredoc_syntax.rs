@@ -26,35 +26,38 @@ impl Rule for DowngradeFlexibleHeredocSyntax {
     /// re-escaped the way its printer writes it, so `\n` turns into a real line
     /// break; interpolations stay as written. A heredoc with an interpolation
     /// spanning lines is left alone.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut printer = Printer::new(std::vec::Vec::new());
         if printer.print(root).is_err() {
-            return;
+            return false;
         }
         let source = printer.into_inner();
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ScalarHeredoc(heredoc) = node {
-                downgrade(arena, heredoc, &source);
+                changed |= downgrade(arena, heredoc, &source);
             }
             true
         });
+        changed
     }
 }
 
-fn downgrade<'a>(arena: &'a Arena, heredoc: &mut ScalarHeredoc<'a>, source: &[u8]) {
+/// Rewrites the heredoc, reporting whether it did.
+fn downgrade<'a>(arena: &'a Arena, heredoc: &mut ScalarHeredoc<'a>, source: &[u8]) -> bool {
     let Some(position) = heredoc.position else {
-        return;
+        return false;
     };
     let parts_count = heredoc.parts.as_ref().map_or(0, |parts| parts.len());
     if parts_count == 0 {
-        return;
+        return false;
     }
     let Some(indent) = closing_indent(heredoc) else {
-        return;
+        return false;
     };
     if indent.is_empty() && followed_by_newline(source, position.end_pos) {
-        return;
+        return false;
     }
     let mut texts: HashMap<usize, std::vec::Vec<u8>> = HashMap::new();
     for (index, part) in heredoc.parts.as_deref().unwrap_or_default().iter().enumerate() {
@@ -82,6 +85,7 @@ fn downgrade<'a>(arena: &'a Arena, heredoc: &mut ScalarHeredoc<'a>, source: &[u8
         value.push(b'\n');
         heredoc.close_heredoc_tkn = Some(with_bytes(arena, token, arena.alloc_slice_copy(&value)));
     }
+    true
 }
 
 fn with_bytes<'a>(arena: &'a Arena, token: &Token<'a>, value: &'a [u8]) -> &'a Token<'a> {

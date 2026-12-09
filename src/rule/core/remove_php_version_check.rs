@@ -31,15 +31,16 @@ impl Rule for RemovePhpVersionCheck {
         "remove-php-version-check"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(minimum) = &self.php_version else {
-            return;
+            return false;
         };
+        let mut changed = false;
         ifunwrap::rewrite(context.arena, root, &mut |if_node| {
             let Some((outcome, true)) = if_node.cond.as_ref().map(|cond| evaluate(cond, minimum)) else {
                 return Branch::Keep;
             };
-            match outcome {
+            let branch = match outcome {
                 Outcome::Always => Branch::Body,
                 Outcome::Never => Branch::Else,
                 Outcome::Undecided
@@ -50,8 +51,11 @@ impl Rule for RemovePhpVersionCheck {
                     Branch::Else
                 }
                 Outcome::Undecided => Branch::Keep,
-            }
+            };
+            changed |= branch != Branch::Keep;
+            branch
         });
+        changed
     }
 }
 

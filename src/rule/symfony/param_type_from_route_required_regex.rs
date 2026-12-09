@@ -40,7 +40,7 @@ impl Rule for ParamTypeFromRouteRequiredRegex {
         "param-type-from-route-required-regex"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // the type of each typed parameter, by node address
         let mut typed: HashMap<usize, &'static str> = HashMap::new();
@@ -88,7 +88,7 @@ impl Rule for ParamTypeFromRouteRequiredRegex {
             });
         }
         if typed.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Some(type_name) = typed.get(&node_address(node))
@@ -98,6 +98,7 @@ impl Rule for ParamTypeFromRouteRequiredRegex {
             }
             true
         });
+        true
     }
 }
 

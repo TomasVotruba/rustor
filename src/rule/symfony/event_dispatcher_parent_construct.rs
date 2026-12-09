@@ -56,7 +56,7 @@ impl Rule for EventDispatcherParentConstruct {
         "symfony-event-dispatcher-parent-construct"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut constructors: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -74,7 +74,7 @@ impl Rule for EventDispatcherParentConstruct {
             });
         }
         if constructors.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -86,6 +86,7 @@ impl Rule for EventDispatcherParentConstruct {
             }
             true
         });
+        true
     }
 }
 
@@ -137,8 +138,14 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        EventDispatcherParentConstruct::with_registry(Some(Arc::new(registry))).apply(&mut root, &context);
+        let before = print(&root);
+        let changed =
+            EventDispatcherParentConstruct::with_registry(Some(Arc::new(registry))).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(
+            changed || before == actual,
+            "the rule changed the tree but reported no change"
+        );
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

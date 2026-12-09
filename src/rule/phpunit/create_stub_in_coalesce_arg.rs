@@ -44,7 +44,7 @@ impl Rule for CreateStubInCoalesceArg {
     /// its parameter takes no MockObject; an array item is renamed only in a
     /// test method of a class that configures no mock with expects(), since the
     /// array may be iterated or handed on to do so.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renamed = HashSet::new();
         let tree: &Node<'a> = root;
         each_test_case(tree, &mut |class| {
@@ -72,7 +72,7 @@ impl Rule for CreateStubInCoalesceArg {
             }
         });
         if renamed.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::ExprMethodCall(call) if renamed.contains(&address(call))) {
@@ -80,6 +80,7 @@ impl Rule for CreateStubInCoalesceArg {
             }
             true
         });
+        true
     }
 }
 

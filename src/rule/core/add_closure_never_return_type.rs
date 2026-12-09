@@ -27,13 +27,14 @@ impl Rule for AddClosureNeverReturnType {
         "add-closure-never-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprClosure(closure) = node else {
                 return true;
@@ -46,9 +47,11 @@ impl Rule for AddClosureNeverReturnType {
             }
             if is_never_body(closure.stmts.as_deref().unwrap_or_default()) {
                 closure.return_type = Some(type_identifier(context.arena, "never"));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

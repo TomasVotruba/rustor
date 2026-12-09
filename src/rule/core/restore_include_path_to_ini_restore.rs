@@ -27,14 +27,15 @@ impl Rule for RestoreIncludePathToIniRestore {
         "restore-include-path-to-ini-restore"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if named(node, "restore_include_path", 0).is_none() {
                 return true;
@@ -59,6 +60,7 @@ impl Rule for RestoreIncludePathToIniRestore {
                 .node(arena),
             );
             call.args = Some(arguments);
+            changed = true;
             let parts = match call.function.as_mut() {
                 Some(Node::Name(name)) => name.parts.as_deref_mut(),
                 Some(Node::NameFullyQualified(name)) => name.parts.as_deref_mut(),
@@ -72,6 +74,7 @@ impl Rule for RestoreIncludePathToIniRestore {
             }
             true
         });
+        changed
     }
 }
 

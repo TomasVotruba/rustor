@@ -27,13 +27,15 @@ impl Rule for InlineConstructorDefaultToProperty {
         "inline-constructor-default-to-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                inline_defaults(context.arena, class);
+                changed |= inline_defaults(context.arena, class);
             }
             true
         });
+        changed
     }
 }
 
@@ -59,36 +61,37 @@ struct Move {
     property: usize,
 }
 
-fn inline_defaults<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+/// Reports whether it changed the class.
+fn inline_defaults<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     let Some((constructor_index, moves)) = decide(class) else {
-        return;
+        return false;
     };
     if moves.is_empty() {
-        return;
+        return false;
     }
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return false;
     };
 
     // take each value out of its statement, with the statement's leading trivia
     let mut taken: Vec<(usize, usize, Node<'a>, Trivia<'a>)> = Vec::new();
     {
         let Some(body) = constructor_body_mut(&mut statements[constructor_index]) else {
-            return;
+            return !taken.is_empty();
         };
         for each in &moves {
             let Some(statement) = body.get_mut(each.statement) else {
-                return;
+                return !taken.is_empty();
             };
             let leading = leading_token(statement).and_then(|token| token.free_floating);
             let Node::StmtExpression(expression) = statement else {
-                return;
+                return !taken.is_empty();
             };
             let Some(Node::ExprAssign(assign)) = &mut expression.expr else {
-                return;
+                return !taken.is_empty();
             };
             let Some(value) = assign.expr.take() else {
-                return;
+                return !taken.is_empty();
             };
             taken.push((each.list, each.property, value, leading));
         }
@@ -118,6 +121,7 @@ fn inline_defaults<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
             move_comments(arena, leading, target);
         }
     }
+    true
 }
 
 /// The constructor index and the assignments to move, read before anything

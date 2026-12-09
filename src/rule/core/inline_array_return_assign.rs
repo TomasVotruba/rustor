@@ -29,11 +29,11 @@ impl Rule for InlineArrayReturnAssign {
         "inline-array-return-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut approved = HashSet::new();
         plan(root, None, &mut approved);
         if approved.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         nodewalk::rewrite_statements(root, &mut |statements| {
@@ -47,6 +47,7 @@ impl Rule for InlineArrayReturnAssign {
             statements.clear();
             statements.push(replacement);
         });
+        true
     }
 }
 

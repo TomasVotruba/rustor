@@ -47,18 +47,19 @@ impl Rule for SortCallLikeNamedArgs {
         "sort-call-like-named-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let reorders = plan(root);
         if reorders.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Some(reorder) = reorders.get(&address(node)) else {
                 return true;
@@ -72,9 +73,11 @@ impl Rule for SortCallLikeNamedArgs {
             };
             if let Some(arguments) = arguments {
                 apply_reorder(arena, arguments, reorder);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

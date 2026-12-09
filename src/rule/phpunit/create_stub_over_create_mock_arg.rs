@@ -52,7 +52,7 @@ impl Rule for CreateStubOverCreateMockArg {
     /// variable is never called on, passed on to a MockObject or unknown
     /// parameter, nor aliased while mocks are configured, nor handed to the
     /// test's own method that calls on it.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renames = Renames::new();
         let tree: &Node<'a> = root;
         each_test_case(tree, &mut |class| {
@@ -96,7 +96,7 @@ impl Rule for CreateStubOverCreateMockArg {
             }
         });
         if renames.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -107,6 +107,7 @@ impl Rule for CreateStubOverCreateMockArg {
             }
             true
         });
+        true
     }
 }
 

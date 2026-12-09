@@ -20,36 +20,41 @@ impl Rule for RemoveUselessComments {
         "remove-useless-comments"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        commentwalk::edit_with_id(arena, root, &mut edit_comment);
+        let mut changed = false;
+        commentwalk::edit_with_id(arena, root, &mut |id, comment| {
+            let edit = edit_comment(id, comment);
+            changed |= !matches!(edit, Edit::Keep);
+            edit
+        });
 
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClass(class) => {
                     if let Some(name) = nodeutil::identifier_name(class.name.as_ref()) {
-                        remove_name_repeat(arena, docblock::class_leading_token_mut(class), name);
+                        changed |= remove_name_repeat(arena, docblock::class_leading_token_mut(class), name);
                     }
                 }
                 Node::StmtInterface(interface) => {
                     if let Some(name) = nodeutil::identifier_name(interface.name.as_ref()) {
-                        remove_name_repeat(arena, docblock::interface_leading_token_mut(interface), name);
+                        changed |= remove_name_repeat(arena, docblock::interface_leading_token_mut(interface), name);
                     }
                 }
                 Node::StmtTrait(r#trait) => {
                     if let Some(name) = nodeutil::identifier_name(r#trait.name.as_ref()) {
-                        remove_name_repeat(arena, docblock::trait_leading_token_mut(r#trait), name);
+                        changed |= remove_name_repeat(arena, docblock::trait_leading_token_mut(r#trait), name);
                     }
                 }
                 Node::StmtClassMethod(method) => {
                     if let Some(name) = nodeutil::identifier_name(method.name.as_ref()) {
-                        remove_name_repeat(arena, docblock::leading_token_mut(method), name);
+                        changed |= remove_name_repeat(arena, docblock::leading_token_mut(method), name);
                         if equal_fold(name, "__construct") {
-                            remove_summary(arena, docblock::leading_token_mut(method), |comment| {
+                            changed |= remove_summary(arena, docblock::leading_token_mut(method), |comment| {
                                 drop_constructor_summary_lines(comment)
                             });
                         } else {
-                            remove_summary(arena, docblock::leading_token_mut(method), |comment| {
+                            changed |= remove_summary(arena, docblock::leading_token_mut(method), |comment| {
                                 drop_name_summary_lines(comment, name)
                             });
                         }
@@ -57,18 +62,19 @@ impl Rule for RemoveUselessComments {
                 }
                 Node::StmtFunction(function) => {
                     if let Some(name) = nodeutil::identifier_name(function.name.as_ref()) {
-                        remove_name_repeat(arena, docblock::function_leading_token_mut(function), name);
+                        changed |= remove_name_repeat(arena, docblock::function_leading_token_mut(function), name);
                     }
                 }
                 Node::StmtPropertyList(property) => {
                     if let Some(name) = first_property_name(property) {
-                        remove_name_repeat(arena, docblock::property_leading_token_mut(property), name);
+                        changed |= remove_name_repeat(arena, docblock::property_leading_token_mut(property), name);
                     }
                 }
                 _ => {}
             }
             true
         });
+        changed
     }
 }
 
@@ -163,38 +169,42 @@ fn is_ide_header_field(line: &str) -> bool {
     skip(bytes, 5, is_space) < bytes.len()
 }
 
-/// Drops the doc comment on the carrier when it only repeats the symbol name.
-fn remove_name_repeat<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, symbol_name: &str) {
+/// Drops the doc comment on the carrier when it only repeats the symbol name,
+/// reporting whether it did.
+fn remove_name_repeat<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, symbol_name: &str) -> bool {
     let Some(carrier) = carrier else {
-        return;
+        return false;
     };
     let Some((doc_index, comment)) = docblock::doc_comment(Some(carrier)) else {
-        return;
+        return false;
     };
-    if is_name_repeat_docblock(comment, symbol_name) {
-        let trivia = docblock::remove_comment(carrier.free_floating.unwrap_or_default(), doc_index);
-        let trivia = (!trivia.is_empty()).then(|| &*arena.alloc_slice_copy(&trivia));
-        *carrier = tokens::with_trivia(arena, carrier, trivia);
+    if !is_name_repeat_docblock(comment, symbol_name) {
+        return false;
     }
+    let trivia = docblock::remove_comment(carrier.free_floating.unwrap_or_default(), doc_index);
+    let trivia = (!trivia.is_empty()).then(|| &*arena.alloc_slice_copy(&trivia));
+    *carrier = tokens::with_trivia(arena, carrier, trivia);
+    true
 }
 
 /// Drops the summary lines drop picks from the doc comment on the carrier,
-/// removing the comment when nothing else is left.
+/// removing the comment when nothing else is left, reporting whether any went.
 fn remove_summary<'a>(
     arena: &'a Arena,
     carrier: Option<&mut &'a Token<'a>>,
     drop: impl FnOnce(&str) -> (String, bool),
-) {
+) -> bool {
     let Some(carrier) = carrier else {
-        return;
+        return false;
     };
     let Some((doc_index, comment)) = docblock::doc_comment(Some(carrier)) else {
-        return;
+        return false;
     };
     let (new_value, changed) = drop(comment);
     if changed {
         docblock::update(arena, carrier, doc_index, &docblock::tidy(&new_value));
     }
+    changed
 }
 
 /// Removes every `Constructor` / `Foo constructor.` summary line.

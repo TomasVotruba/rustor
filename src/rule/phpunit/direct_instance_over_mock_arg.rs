@@ -28,8 +28,9 @@ impl Rule for DirectInstanceOverMockArg {
         "direct-instance-over-mock-arg"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !matches!(node, Node::StmtClass(_)) {
                 return true;
@@ -39,14 +40,15 @@ impl Rule for DirectInstanceOverMockArg {
             }
             inspect_mut(node, &mut |inner| {
                 match inner {
-                    Node::ExprMethodCall(call) => replace_arguments(arena, call.args.as_deref_mut()),
-                    Node::ExprStaticCall(call) => replace_arguments(arena, call.args.as_deref_mut()),
-                    Node::ExprNew(call) => replace_arguments(arena, call.args.as_deref_mut()),
+                    Node::ExprMethodCall(call) => changed |= replace_arguments(arena, call.args.as_deref_mut()),
+                    Node::ExprStaticCall(call) => changed |= replace_arguments(arena, call.args.as_deref_mut()),
+                    Node::ExprNew(call) => changed |= replace_arguments(arena, call.args.as_deref_mut()),
                     Node::ExprArrayItem(item) if item.ellipsis_tkn.is_none() => {
                         if let Some(value) = &mut item.val
                             && let Some(instance) = direct_instance(arena, value)
                         {
                             *value = instance;
+                            changed = true;
                         }
                     }
                     _ => {}
@@ -55,10 +57,12 @@ impl Rule for DirectInstanceOverMockArg {
             });
             false
         });
+        changed
     }
 }
 
-fn replace_arguments<'a>(arena: &'a Arena, arguments: Option<&mut [Node<'a>]>) {
+fn replace_arguments<'a>(arena: &'a Arena, arguments: Option<&mut [Node<'a>]>) -> bool {
+    let mut changed = false;
     for argument in arguments.unwrap_or_default() {
         let Node::Argument(argument) = argument else {
             continue;
@@ -70,8 +74,10 @@ fn replace_arguments<'a>(arena: &'a Arena, arguments: Option<&mut [Node<'a>]>) {
             && let Some(instance) = direct_instance(arena, expr)
         {
             *expr = instance;
+            changed = true;
         }
     }
+    changed
 }
 
 /// Builds `new \Class()` for a `->createMock(Class::class)` call on one of the direct classes.

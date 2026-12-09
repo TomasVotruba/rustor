@@ -25,8 +25,9 @@ impl Rule for MergePhpstanDocTagIntoNative {
         "merge-phpstan-doc-tag-into-native"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let carrier = match node {
                 Node::StmtPropertyList(node) => property_leading_token_mut(node),
@@ -47,20 +48,23 @@ impl Rule for MergePhpstanDocTagIntoNative {
                 _ => None,
             };
             if let Some(carrier) = carrier {
-                merge_on(arena, carrier);
+                changed |= merge_on(arena, carrier);
             }
             true
         });
+        changed
     }
 }
 
-fn merge_on<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>) {
+fn merge_on<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>) -> bool {
     let Some((doc_index, comment)) = doc_comment(Some(carrier)) else {
-        return;
+        return false;
     };
-    if let Some(merged) = merge(comment) {
-        update(arena, carrier, doc_index, &merged);
-    }
+    let Some(merged) = merge(comment) else {
+        return false;
+    };
+    update(arena, carrier, doc_index, &merged);
+    true
 }
 
 /// A typed tag of the docblock, spanning its line and the description lines

@@ -28,23 +28,28 @@ impl Rule for RemoveDeadTryCatch {
         "remove-dead-try-catch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        rewrite_statements(root, &mut |statements| rewrite(arena, statements));
+        let mut changed = false;
+        rewrite_statements(root, &mut |statements| changed |= rewrite(arena, statements));
+        changed
     }
 }
 
-/// Drops the empty try statements of a list and unwraps the rethrowing ones.
-fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// Drops the empty try statements of a list and unwraps the rethrowing ones; whether it changed the list.
+fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
+    let mut removed = false;
     remove_statements(arena, statements, &mut |statement| {
-        matches!(statement, Node::StmtTry(try_statement)
+        let remove = matches!(statement, Node::StmtTry(try_statement)
             if is_removable(try_statement)
                 && is_empty(try_statement.stmts.as_deref())
-                && !has_comment(try_statement.try_tkn))
+                && !has_comment(try_statement.try_tkn));
+        removed |= remove;
+        remove
     });
 
     if !statements.iter().any(is_unwrappable) {
-        return;
+        return removed;
     }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     for statement in all {
@@ -56,6 +61,7 @@ fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
             statements.extend(unwrap(arena, try_statement));
         }
     }
+    true
 }
 
 fn is_unwrappable(statement: &Node<'_>) -> bool {

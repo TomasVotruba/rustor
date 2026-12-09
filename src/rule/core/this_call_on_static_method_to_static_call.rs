@@ -40,14 +40,15 @@ impl Rule for ThisCallOnStaticMethodToStaticCall {
         "this-call-on-static-method-to-static-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         classscope::walk_mut(root, &describe, &mut |node, scope| {
             let Node::ExprMethodCall(call) = node else {
                 return !matches!(node, Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_));
@@ -66,8 +67,10 @@ impl Rule for ThisCallOnStaticMethodToStaticCall {
             };
             let keyword = if is_private || class.is_final { "self" } else { "static" };
             *node = static_call(arena, call, keyword);
+            changed = true;
             true
         });
+        changed
     }
 }
 

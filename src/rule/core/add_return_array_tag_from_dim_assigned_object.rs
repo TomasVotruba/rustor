@@ -18,7 +18,7 @@ impl Rule for AddReturnArrayTagFromDimAssignedObject {
         "add-return-array-tag-from-dim-assigned-object"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut writes = TagWrites::default();
         arraydoc::each(root, &mut |function| {
             let return_tag = arraydoc::tag_type(function.carrier, "@return", "").unwrap_or_default();
@@ -36,7 +36,9 @@ impl Rule for AddReturnArrayTagFromDimAssignedObject {
                 writes.add(function, "@return", "", format!("{class_name}[]"));
             }
         });
+        let changed = !writes.is_empty();
         arraydoc::write_tags(context.arena, root, &writes);
+        changed
     }
 }
 

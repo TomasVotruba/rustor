@@ -16,7 +16,7 @@ impl Rule for AddParamArrayTagFromDimFetch {
         "add-param-array-tag-from-dim-fetch"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut writes = TagWrites::default();
         arraydoc::each(root, &mut |function| {
             if function.body.is_none() || !has_no_parent_contract(function) {
@@ -46,7 +46,11 @@ impl Rule for AddParamArrayTagFromDimFetch {
                 }
             }
         });
+        if writes.is_empty() {
+            return false;
+        }
         arraydoc::write_tags(context.arena, root, &writes);
+        true
     }
 }
 

@@ -22,31 +22,34 @@ impl Rule for DowngradeDeprecatedAttribute {
         "downgrade-deprecated-attribute"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
-            downgrade(arena, node);
+            changed |= downgrade(arena, node);
             true
         });
+        changed
     }
 }
 
 /// Walks the attributes of one declaration, turning each readable
-/// `#[\Deprecated]` into a tag.
-fn downgrade<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+/// `#[\Deprecated]` into a tag, reporting whether it changed any.
+fn downgrade<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
+    let mut changed = false;
     let mut group_index = 0;
     loop {
         let Some(group_count) = attribute_groups(node).map(<[Node<'a>]>::len) else {
-            return;
+            return changed;
         };
         if group_index >= group_count {
-            return;
+            return changed;
         }
         let mut attribute_index = 0;
         let mut group_removed = false;
         loop {
             let Some(groups) = attribute_groups(node) else {
-                return;
+                return changed;
             };
             let Node::AttributeGroup(group) = &groups[group_index] else {
                 break;
@@ -69,6 +72,7 @@ fn downgrade<'a>(arena: &'a Arena, node: &mut Node<'a>) {
                 continue;
             }
             attribute_index -= 1;
+            changed = true;
             remove_attribute(arena, node, group_index, attribute_index);
             add_tags(arena, leading_token_mut(node), &[tag]);
             if attribute_count == 1 {

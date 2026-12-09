@@ -35,22 +35,25 @@ impl Rule for ParseStrWithResultArgument {
         "parse-str-with-result-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return false;
         }
         if uses_result_variable(root) {
-            return;
+            return false;
         }
         let arena = context.arena;
-        rewrite_statements(root, &mut |statements| rewrite(arena, statements));
+        let mut changed = false;
+        rewrite_statements(root, &mut |statements| changed |= rewrite(arena, statements));
+        changed
     }
 }
 
-fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
+    let mut changed = false;
     let mut index = 0;
     while index + 1 < statements.len() {
         if !is_parse_str_call(&statements[index]) {
@@ -62,6 +65,7 @@ fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
             index += 1;
             continue;
         }
+        changed = true;
         if let Node::StmtExpression(expression) = &mut statements[index]
             && let Some(Node::ExprFunctionCall(call)) = &mut expression.expr
         {
@@ -87,6 +91,7 @@ fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
         });
         index += 2;
     }
+    changed
 }
 
 /// Whether the statement is `parse_str($query);`.

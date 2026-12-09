@@ -20,8 +20,9 @@ impl Rule for ColumnTypeInstanceToTypeName {
         "doctrine-column-type-instance-to-type-name"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_column) = node else {
                 return true;
@@ -39,6 +40,7 @@ impl Rule for ColumnTypeInstanceToTypeName {
                 return true;
             }
             let mut static_call = std::mem::replace(slot, ExprVariable::default().node(arena));
+            changed = true;
             let Node::ExprStaticCall(call) = &mut static_call else {
                 return true;
             };
@@ -51,6 +53,7 @@ impl Rule for ColumnTypeInstanceToTypeName {
             *slot = replacement(arena, type_name, &static_call);
             true
         });
+        changed
     }
 }
 

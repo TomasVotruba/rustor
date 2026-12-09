@@ -15,7 +15,8 @@ impl Rule for DowngradeArrowFunctionNeverReturnType {
         "downgrade-arrow-function-never-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprArrowFunction(arrow) = node
                 && let Some(name @ Node::Name(_)) = &arrow.return_type
@@ -23,9 +24,11 @@ impl Rule for DowngradeArrowFunctionNeverReturnType {
             {
                 arrow.colon_tkn = None;
                 arrow.return_type = None;
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

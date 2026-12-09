@@ -52,7 +52,7 @@ impl Rule for TwigBundleFilesystemLoaderToTwig {
         "symfony-twig-bundle-filesystem-loader-to-twig"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -81,18 +81,21 @@ impl Rule for TwigBundleFilesystemLoaderToTwig {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(plan) = plans.get(&node_address(node)) else {
                 return true;
             };
             if let Some(Some(list)) = statements_mut(node) {
                 apply_plan(arena, list, plan);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

@@ -17,8 +17,14 @@ impl Rule for ReplaceConstantBooleanNot {
         "replace-constant-boolean-not"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        nodewalk::replace(root, &mut |node| fold(context.arena, node));
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| {
+            let replacement = fold(context.arena, node);
+            changed |= replacement.is_some();
+            replacement
+        });
+        changed
     }
 }
 

@@ -55,7 +55,7 @@ impl Rule for PrivatizeFinalClassProtectedMethods {
         "privatize-final-class-protected-methods"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -90,12 +90,14 @@ impl Rule for PrivatizeFinalClassProtectedMethods {
             member_collector,
         };
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                privatizer.privatize_class(arena, class);
+                changed |= privatizer.privatize_class(arena, class);
             }
             true
         });
+        changed
     }
 }
 
@@ -106,23 +108,24 @@ struct Privatizer<'r> {
 }
 
 impl Privatizer<'_> {
-    fn privatize_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) {
+    fn privatize_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         if class.name.is_none() || !has_modifier(class.modifiers.as_deref(), "final") {
-            return;
+            return false;
         }
         let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
-            return;
+            return false;
         };
         if !self.class_registry.is_unique(class_fqn) {
-            return;
+            return false;
         }
         // a test may configure a protected method on a mock, never a private one
         if self.mock_collector.is_mocked(class_fqn) {
-            return;
+            return false;
         }
         let has_parent = class.extends.is_some();
         let parent_fqn = class.extends.as_ref().and_then(resolved_name);
         let is_laravel_model = self.class_registry.is_subtype_of(class_fqn, LARAVEL_MODEL);
+        let mut changed = false;
 
         for stmt in class.stmts.iter_mut().flatten() {
             let Node::StmtClassMethod(method) = stmt else {
@@ -168,11 +171,13 @@ impl Privatizer<'_> {
             }
 
             privatize(arena, method.modifiers.as_mut());
+            changed = true;
             // PHP warns on a final private method; only a constructor may be both
             if !is_constructor {
                 remove_modifiers(arena, method.modifiers.as_mut(), &|name| name == "final");
             }
         }
+        changed
     }
 
     /// Whether Laravel calls the method of a model by convention: an accessor

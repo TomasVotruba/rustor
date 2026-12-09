@@ -24,7 +24,7 @@ impl Rule for CompleteParamDocblockFromSetterToCollection {
         "doctrine-complete-param-docblock-from-setter-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let mut methods = Vec::new();
         each_class(root, &mut |class_node, class| {
@@ -40,18 +40,20 @@ impl Rule for CompleteParamDocblockFromSetterToCollection {
             }
         });
         if methods.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node {
                 let address = &**method as *const StmtClassMethod<'_> as usize;
                 if let Some((_, name, collection_type)) = methods.iter().find(|(method, _, _)| *method == address) {
-                    set_tag_type(arena, method_leading_token_mut(method), "@param", name, collection_type);
+                    changed |= set_tag_type(arena, method_leading_token_mut(method), "@param", name, collection_type);
                 }
             }
             true
         });
+        changed
     }
 }
 

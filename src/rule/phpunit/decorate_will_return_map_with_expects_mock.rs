@@ -22,7 +22,7 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
         "decorate-will-return-map-with-expects-mock"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut counts: HashMap<*const ExprMethodCall<'_>, usize> = HashMap::new();
         inspect(root, &mut |node| {
@@ -56,7 +56,7 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
             true
         });
         if counts.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
@@ -80,6 +80,7 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
             call.var = Some(expects);
             true
         });
+        true
     }
 }
 

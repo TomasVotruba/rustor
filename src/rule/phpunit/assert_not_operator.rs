@@ -15,7 +15,8 @@ impl Rule for AssertNotOperator {
         "assert-not-operator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_assert_calls(context.arena, root, &mut |call| {
             let opposite = if call.is_name(&["assertTrue"]) {
                 "assertFalse"
@@ -44,8 +45,10 @@ impl Rule for AssertNotOperator {
                 expressions
             }) {
                 call.rename(opposite);
+                changed = true;
             }
         });
+        changed
     }
 }
 

@@ -66,12 +66,12 @@ impl Rule for AddMethodGetRepositoryReturnType {
         "add-method-get-repository-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
 
         let mut types = HashMap::new();
@@ -117,7 +117,7 @@ impl Rule for AddMethodGetRepositoryReturnType {
             });
         }
         if types.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -132,6 +132,7 @@ impl Rule for AddMethodGetRepositoryReturnType {
             }
             true
         });
+        true
     }
 }
 

@@ -43,7 +43,7 @@ impl Rule for AddParamFromParentMethod {
         "add-param-from-parent-method"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_collector;
         let collector = match self.collector.as_deref() {
             Some(collector) => collector,
@@ -55,6 +55,7 @@ impl Rule for AddParamFromParentMethod {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -100,13 +101,14 @@ impl Rule for AddParamFromParentMethod {
                 let own_count = method.params.as_deref().unwrap_or_default().len();
                 let parent_count = parent_method.params.len();
                 if own_count < parent_count {
-                    append_parent_parameters(arena, method, &parent_method.params, &attributes);
+                    changed |= append_parent_parameters(arena, method, &parent_method.params, &attributes);
                 } else if own_count > parent_count {
-                    default_extra_parameters(arena, method, parent_count);
+                    changed |= default_extra_parameters(arena, method, parent_count);
                 }
             }
             true
         });
+        changed
     }
 }
 
@@ -158,22 +160,22 @@ fn append_parent_parameters<'a>(
     method: &mut StmtClassMethod<'a>,
     parent_parameters: &[Parameter],
     attributes: &[&'static [&'static str]],
-) {
+) -> bool {
     let own = method.params.as_deref().unwrap_or_default();
     // a trailing comma or a variadic leaves no room to append after
     if method.separator_tkns.as_deref().unwrap_or_default().len() >= own.len() && !own.is_empty() {
-        return;
+        return false;
     }
     let mut own_names = std::vec::Vec::new();
     for parameter in own {
         let Node::Parameter(parameter) = parameter else {
-            return;
+            return false;
         };
         if parameter.variadic_tkn.is_some() {
-            return;
+            return false;
         }
         let Some(name) = parameter_name(parameter) else {
-            return;
+            return false;
         };
         own_names.push(name.strip_prefix('$').unwrap_or(name).to_string());
     }
@@ -185,12 +187,12 @@ fn append_parent_parameters<'a>(
             || (!parent_parameter.r#type.text.is_empty() && parent_parameter.r#type.source.is_empty())
             || (parent_parameter.has_default && parent_parameter.default_source.is_empty())
         {
-            return;
+            return false;
         }
         if let Some(body) = method.stmt.as_ref()
             && (uses_variable(body, &format!("${}", parent_parameter.name)) || variablescope::has_hidden_access(body))
         {
-            return;
+            return false;
         }
     }
 
@@ -210,6 +212,7 @@ fn append_parent_parameters<'a>(
         }
         params.push(parameter);
     }
+    true
 }
 
 /// Writes the attributes ahead of the parameter, each on a line of its own at
@@ -294,7 +297,8 @@ fn identifier<'a>(arena: &'a Arena, token: &'a Token<'a>) -> Node<'a> {
 
 /// Gives every parameter past the parent's count a null default, so the
 /// override still accepts the parent's calls.
-fn default_extra_parameters<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, parent_count: usize) {
+fn default_extra_parameters<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, parent_count: usize) -> bool {
+    let mut changed = false;
     for parameter in method.params.iter_mut().flatten().skip(parent_count) {
         let Node::Parameter(parameter) = parameter else {
             continue;
@@ -305,7 +309,9 @@ fn default_extra_parameters<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'
         let (equal, null) = jmspropertytype::null_default(arena);
         parameter.equal_tkn = Some(equal);
         parameter.default_value = Some(null);
+        changed = true;
     }
+    changed
 }
 
 fn parameter_name<'a>(parameter: &ParameterNode<'a>) -> Option<&'a str> {

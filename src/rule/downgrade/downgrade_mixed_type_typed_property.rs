@@ -16,17 +16,19 @@ impl Rule for DowngradeMixedTypeTypedProperty {
         "downgrade-mixed-type-typed-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         each_class_property(root, &mut |property, class_name| {
             let is_mixed = match &property.r#type {
                 Some(type_node @ Node::Name(_)) => name_text(type_node).eq_ignore_ascii_case("mixed"),
                 _ => false,
             };
             if is_mixed {
-                move_property_type_to_doc(arena, property, class_name);
+                changed |= move_property_type_to_doc(arena, property, class_name);
             }
         });
+        changed
     }
 }
 

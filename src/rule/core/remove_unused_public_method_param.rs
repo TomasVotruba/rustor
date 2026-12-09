@@ -135,7 +135,7 @@ impl Rule for RemoveUnusedPublicMethodParam {
         "remove-unused-public-method-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_wide;
         let collector = match self.collector.as_deref() {
             Some(collector) => collector,
@@ -147,6 +147,7 @@ impl Rule for RemoveUnusedPublicMethodParam {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -184,20 +185,21 @@ impl Rule for RemoveUnusedPublicMethodParam {
                     continue;
                 }
                 let named_arguments = collector.named_arguments(&lower_name);
-                remove_trailing_params(arena, method, &named_arguments);
+                changed |= remove_trailing_params(arena, method, &named_arguments);
             }
             true
         });
+        changed
     }
 }
 
 /// Drops the unused parameters no used parameter follows, unless a call passes
-/// one of them by name.
+/// one of them by name, reporting whether it did.
 fn remove_trailing_params<'a>(
     arena: &'a php_parser::ast::Arena,
     method: &mut StmtClassMethod<'a>,
     named_arguments: &HashSet<&str>,
-) {
+) -> bool {
     let (unused, _) = paramremove::unused_params(method);
     let params = method.params.as_deref().unwrap_or_default();
     let mut drop = Vec::new();
@@ -208,16 +210,17 @@ fn remove_trailing_params<'a>(
         }
         let name = parameter_name(&params[index]);
         if named_arguments.contains(WILDCARD) || named_arguments.contains(name.strip_prefix('$').unwrap_or(name)) {
-            return;
+            return false;
         }
         drop.push(index);
         names.insert(name.to_string());
     }
     if drop.is_empty() || !paramremove::can_remove_param_tags(method, &names) {
-        return;
+        return false;
     }
     paramremove::remove_params(arena, method, &drop);
     paramremove::remove_param_tags(arena, method, &names);
+    true
 }
 
 fn parameter_name<'a>(node: &Node<'a>) -> &'a str {

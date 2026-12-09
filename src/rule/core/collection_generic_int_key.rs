@@ -25,8 +25,14 @@ impl Rule for CollectionGenericIntKey {
         "collection-generic-int-key"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        commentwalk::edit(context.arena, root, &mut fix_type_tags);
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
+        commentwalk::edit(context.arena, root, &mut |comment| {
+            let edit = fix_type_tags(comment);
+            changed |= !matches!(edit, Edit::Keep);
+            edit
+        });
+        changed
     }
 }
 

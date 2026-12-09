@@ -74,7 +74,7 @@ impl Rule for CompletePropertyDocblockFromToMany {
         "doctrine-complete-property-docblock-from-to-many"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut types: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -96,7 +96,7 @@ impl Rule for CompletePropertyDocblockFromToMany {
             });
         }
         if types.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Node::StmtPropertyList(list) = node else {
@@ -107,6 +107,7 @@ impl Rule for CompletePropertyDocblockFromToMany {
             }
             true
         });
+        true
     }
 }
 

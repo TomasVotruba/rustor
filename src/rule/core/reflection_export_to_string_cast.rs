@@ -37,14 +37,15 @@ impl Rule for ReflectionExportToStringCast {
         "reflection-export-to-string-cast"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         // static calls read through with `->`, `::` or `[` keep their spelling:
         // `new X('foo')->getName()` only parses from PHP 8.4 on
         let mut dereferenced = HashSet::new();
@@ -60,8 +61,11 @@ impl Rule for ReflectionExportToStringCast {
             let Node::ExprStaticCall(call) = node else {
                 return None;
             };
-            as_instantiation(arena, call)
+            let replacement = as_instantiation(arena, call);
+            changed |= replacement.is_some();
+            replacement
         });
+        changed
     }
 }
 

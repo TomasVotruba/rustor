@@ -52,7 +52,7 @@ impl Rule for RequestIsMain {
         "request-is-main"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut picked: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -85,7 +85,7 @@ impl Rule for RequestIsMain {
             });
         }
         if picked.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         let method_name = self.method_name();
@@ -106,6 +106,7 @@ impl Rule for RequestIsMain {
             }
             Some(call)
         });
+        true
     }
 }
 
@@ -145,8 +146,10 @@ mod tests {
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        RequestIsMain::with_registry(Arc::new(registry)).apply(&mut root, &context);
+        let before = print(&root);
+        let changed = RequestIsMain::with_registry(Arc::new(registry)).apply(&mut root, &context);
         let actual = print(&root);
+        assert!(changed || before == actual, "rule changed the tree but returned false");
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 

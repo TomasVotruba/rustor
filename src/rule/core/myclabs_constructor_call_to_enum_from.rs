@@ -46,12 +46,12 @@ impl Rule for MyCLabsConstructorCallToEnumFrom {
         "myclabs-constructor-call-to-enum-from"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return false;
         }
         let registry = self.class_registry.as_deref();
         let mut class_names: HashMap<usize, String> = HashMap::new();
@@ -85,7 +85,7 @@ impl Rule for MyCLabsConstructorCallToEnumFrom {
             });
         }
         if class_names.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -120,6 +120,7 @@ impl Rule for MyCLabsConstructorCallToEnumFrom {
                 .node(arena),
             )
         });
+        true
     }
 }
 
@@ -172,9 +173,12 @@ final class SomeClass {}
         let context = FileContext::new(&arena, &mut root);
         registry.collect(&root);
 
-        MyCLabsConstructorCallToEnumFrom::with_registry(Some(php_version), Arc::new(registry))
+        let before = print(&root);
+        let changed = MyCLabsConstructorCallToEnumFrom::with_registry(Some(php_version), Arc::new(registry))
             .apply(&mut root, &context);
-        print(&root)
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     fn check(source: &str, expected: &str) {

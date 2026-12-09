@@ -51,7 +51,7 @@ impl Rule for ConstraintValidatorValidateToValidateInContext {
         "constraint-validator-validate-to-validate-in-context"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changes: HashMap<usize, Change> = HashMap::new();
         {
@@ -96,7 +96,7 @@ impl Rule for ConstraintValidatorValidateToValidateInContext {
             });
         }
         if changes.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Some(change) = changes.get(&node_address(node)).copied() else {
@@ -143,6 +143,7 @@ impl Rule for ConstraintValidatorValidateToValidateInContext {
             }
             true
         });
+        true
     }
 }
 

@@ -18,8 +18,9 @@ impl Rule for DowngradeFinalPropertyPromotion {
         "downgrade-final-property-promotion"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !matches!(node, Node::StmtClassMethod(_)) {
                 return true;
@@ -41,10 +42,12 @@ impl Rule for DowngradeFinalPropertyPromotion {
                 if !remove_final_modifier(arena, modifiers) {
                     continue;
                 }
+                changed = true;
                 add_final_tag(arena, leading_token_mut(parameter_node), &indent);
             }
             true
         });
+        changed
     }
 }
 

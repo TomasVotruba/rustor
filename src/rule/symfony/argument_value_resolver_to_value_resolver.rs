@@ -27,8 +27,9 @@ impl Rule for ArgumentValueResolverToValueResolver {
         "argument-value-resolver-to-value-resolver"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -70,6 +71,7 @@ impl Rule for ArgumentValueResolverToValueResolver {
             let Some(guard) = guard_statement(arena, &code) else {
                 return true;
             };
+            changed = true;
 
             for implemented in class.implements.iter_mut().flatten() {
                 let resolved = resolved_name(implemented).unwrap_or_default();
@@ -104,6 +106,7 @@ impl Rule for ArgumentValueResolverToValueResolver {
             }
             true
         });
+        changed
     }
 }
 

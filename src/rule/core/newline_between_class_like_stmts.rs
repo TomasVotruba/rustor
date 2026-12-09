@@ -6,7 +6,7 @@ use php_parser::ast::Node;
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::blankline;
-use crate::rule::internal::nodewalk::inspect_mut;
+use crate::rule::internal::nodewalk::{inspect_mut, leading_token};
 
 /// Separates adjacent class-like members with a blank line.
 #[derive(Default)]
@@ -23,8 +23,9 @@ impl Rule for NewlineBetweenClassLikeStmts {
         "newline-between-class-like-stmts"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let members = match node {
                 Node::StmtClass(class) => class.stmts.as_deref_mut(),
@@ -38,11 +39,14 @@ impl Rule for NewlineBetweenClassLikeStmts {
             };
             for index in 1..members.len() {
                 if !stays_grouped(&members[index - 1], &members[index]) {
+                    let before = leading_token(&members[index]).map(std::ptr::from_ref);
                     blankline::insert_before(arena, &mut members[index]);
+                    changed |= leading_token(&members[index]).map(std::ptr::from_ref) != before;
                 }
             }
             true
         });
+        changed
     }
 }
 

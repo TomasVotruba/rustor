@@ -32,7 +32,7 @@ impl Rule for SimplifyIfNullableReturn {
         "simplify-if-nullable-return"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // statement list address -> index of the first statement of the triple to fold
         let mut folds: HashMap<usize, usize> = HashMap::new();
         inspect(root, &mut |node| {
@@ -48,14 +48,17 @@ impl Rule for SimplifyIfNullableReturn {
             true
         });
         if folds.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             if let Some(&index) = folds.get(&list_address(statements)) {
                 fold(arena, statements, index);
+                changed = true;
             }
         });
+        changed
     }
 }
 

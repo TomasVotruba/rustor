@@ -33,15 +33,16 @@ impl Rule for RemoveZeroBreakContinue {
         "remove-zero-break-continue"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
         let variable_levels = resolve_variable_levels(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let level = match node {
                 Node::StmtBreak(statement) => &mut statement.expr,
@@ -50,6 +51,7 @@ impl Rule for RemoveZeroBreakContinue {
             };
             if is_zero_level(level.as_ref()) {
                 *level = None;
+                changed = true;
                 return true;
             }
             let Some(variable @ Node::ExprVariable(expr_variable)) = level.as_ref() else {
@@ -60,7 +62,10 @@ impl Rule for RemoveZeroBreakContinue {
                 return true;
             }
             match variable_levels.get(&address(expr_variable)) {
-                None | Some(0) => *level = None,
+                None | Some(0) => {
+                    *level = None;
+                    changed = true;
+                }
                 Some(&value) if value > 0 => {
                     let number = tokens::token(arena, TokenId::T_LNUMBER, &value.to_string());
                     let number = tokens::with_trivia(arena, number, carrier.and_then(|carrier| carrier.free_floating));
@@ -72,11 +77,13 @@ impl Rule for RemoveZeroBreakContinue {
                         }
                         .node(arena),
                     );
+                    changed = true;
                 }
                 Some(_) => {}
             }
             true
         });
+        changed
     }
 }
 
@@ -239,8 +246,11 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        rule.apply(&mut root, &context);
-        print(&root)
+        let before = print(&root);
+        let changed = rule.apply(&mut root, &context);
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     fn check(source: &str, expected: &str) {

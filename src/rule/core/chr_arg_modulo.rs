@@ -34,18 +34,19 @@ impl Rule for ChrArgModulo {
         "chr-arg-modulo"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return;
+            return false;
         }
         let known_variables: HashMap<usize, i64> = literalvariable::arguments(root, "chr", 1, 0, &is_out_of_range)
             .into_iter()
             .filter_map(|(address, literal)| Some((address, integer_value(literal)?)))
             .collect();
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if funccall::named(node, "chr", 1).is_none() {
                 return true;
@@ -65,9 +66,11 @@ impl Rule for ChrArgModulo {
                 && let Some(expr) = argument.expr.take()
             {
                 argument.expr = Some(wrap(arena, expr, value));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

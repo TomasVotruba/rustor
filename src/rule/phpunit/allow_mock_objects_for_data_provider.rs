@@ -45,14 +45,15 @@ impl Rule for AllowMockObjectsForDataProvider {
         "allow-mock-objects-for-data-provider"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -68,9 +69,11 @@ impl Rule for AllowMockObjectsForDataProvider {
             }
             if has_data_provider_test_with_expectless_mock(class) {
                 add_class_attribute(arena, class, ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

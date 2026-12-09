@@ -19,14 +19,15 @@ impl Rule for ParenthesizeNestedTernary {
         "parenthesize-nested-ternary"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::ExprTernary(ternary) = node else {
                 return true;
@@ -43,6 +44,7 @@ impl Rule for ParenthesizeNestedTernary {
             let Some(mut nested) = ternary.cond.take() else {
                 return true;
             };
+            changed = true;
             // the leading trivia moves onto the parenthesis now preceding it
             let open = tokens::char_token(arena, b'(');
             let open = match nodewalk::leading_token(&nested) {
@@ -61,6 +63,7 @@ impl Rule for ParenthesizeNestedTernary {
             );
             true
         });
+        changed
     }
 }
 

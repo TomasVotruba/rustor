@@ -75,28 +75,33 @@ impl Rule for AddDoesNotPerformAssertionToNonAssertingTest {
         "add-does-not-perform-assertion-to-non-asserting-test"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return false;
         }
         let marked = marked_methods(root, self.parents.as_deref());
         if marked.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && marked.contains(&method_address(method))
                 && remove_add_to_assertion_count(arena, method)
-                && let Some(groups) = parse_attributes(arena, &[attribute("DoesNotPerformAssertions", &[] as &[&str])])
             {
-                append_attributes(arena, node, groups);
+                changed = true;
+                if let Some(groups) = parse_attributes(arena, &[attribute("DoesNotPerformAssertions", &[] as &[&str])])
+                {
+                    append_attributes(arena, node, groups);
+                }
             }
             true
         });
+        changed
     }
 }
 

@@ -30,22 +30,29 @@ impl Rule for UnsetCastToNull {
         "unset-cast-to-null"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
+            changed |= statements.iter().any(is_cast_statement);
             remove_statements(arena, statements, &mut is_cast_statement);
         });
-        replace(root, &mut |node| match node {
-            Node::ExprAssign(assign) => as_unset_call(arena, assign),
-            Node::ExprCastUnset(cast) if cast.expr.is_some() => Some(null_fetch(arena, cast.cast_tkn)),
-            _ => None,
+        replace(root, &mut |node| {
+            let replaced = match node {
+                Node::ExprAssign(assign) => as_unset_call(arena, assign),
+                Node::ExprCastUnset(cast) if cast.expr.is_some() => Some(null_fetch(arena, cast.cast_tkn)),
+                _ => None,
+            };
+            changed |= replaced.is_some();
+            replaced
         });
+        changed
     }
 }
 
@@ -107,8 +114,14 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        rule.apply(&mut root, &context);
-        print(&root)
+        let before = print(&root);
+        let changed = rule.apply(&mut root, &context);
+        let after = print(&root);
+        assert!(
+            changed || before == after,
+            "rule changed the tree but reported no change"
+        );
+        after
     }
 
     fn check(source: &str, expected: &str) {

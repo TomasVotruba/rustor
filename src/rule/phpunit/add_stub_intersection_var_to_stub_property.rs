@@ -7,7 +7,8 @@ use php_parser::ast::Node;
 
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::mockpropertyvar::{self, Options};
-use crate::rule::internal::phpunit::STUB_CLASS;
+use crate::rule::internal::nodewalk::inspect;
+use crate::rule::internal::phpunit::{STUB_CLASS, extends_test_case};
 
 /// Adds the intersection @var tags.
 pub struct AddStubIntersectionVarToStubProperty;
@@ -17,7 +18,15 @@ impl Rule for AddStubIntersectionVarToStubProperty {
         "add-stub-intersection-var-to-stub-property"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut has_test_case = false;
+        inspect(root, &mut |node| {
+            has_test_case |= matches!(node, Node::StmtClass(class) if extends_test_case(class));
+            !has_test_case
+        });
+        if !has_test_case {
+            return false;
+        }
         mockpropertyvar::apply(
             context.arena,
             root,
@@ -27,6 +36,7 @@ impl Rule for AddStubIntersectionVarToStubProperty {
                 var_tag_fallback: true,
             },
         );
+        true
     }
 }
 

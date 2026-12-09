@@ -35,7 +35,7 @@ impl Rule for DowngradeReflectionMethodHasPrototype {
         "downgrade-reflection-method-has-prototype"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         let mut variables = HashSet::new();
         {
@@ -66,7 +66,7 @@ impl Rule for DowngradeReflectionMethodHasPrototype {
             });
         }
         if calls.is_empty() {
-            return;
+            return false;
         }
 
         // the innermost statement holding a call sets the closure's indentation
@@ -85,6 +85,7 @@ impl Rule for DowngradeReflectionMethodHasPrototype {
 
         let arena = context.arena;
         let parameter = parameter_name(&variables);
+        let mut changed = false;
         replace(root, &mut |node| {
             let id = node_id(node);
             if !calls.remove(&id) {
@@ -105,11 +106,13 @@ impl Rule for DowngradeReflectionMethodHasPrototype {
                  {indent}    }}\n\
                  {indent}}})($__var)"
             );
+            changed = true;
             let var = call.var.take()?;
             let mut replacement = expression(arena, &code, HashMap::from([("var", var)]))?;
             set_leading_trivia(arena, &mut replacement, trivia);
             Some(replacement)
         });
+        changed
     }
 }
 

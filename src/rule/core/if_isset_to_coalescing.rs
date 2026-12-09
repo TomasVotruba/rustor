@@ -29,21 +29,21 @@ impl Rule for IfIssetToCoalescing {
         "if-isset-to-coalescing"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
-        walk(context.arena, root, false);
+        walk(context.arena, root, false)
     }
 }
 
 /// Folds the statement list of every node holding one. A function returning
 /// by reference returns `$x` as a reference, which `$x ?? $fallback` cannot,
-/// so every list inside one is skipped.
-fn walk<'a>(arena: &'a Arena, node: &mut Node<'a>, skipped: bool) {
+/// so every list inside one is skipped. Reports whether it changed the tree.
+fn walk<'a>(arena: &'a Arena, node: &mut Node<'a>, skipped: bool) -> bool {
     let skipped = skipped
         || match node {
             Node::StmtFunction(function) => function.ampersand_tkn.is_some(),
@@ -51,10 +51,12 @@ fn walk<'a>(arena: &'a Arena, node: &mut Node<'a>, skipped: bool) {
             Node::ExprClosure(closure) => closure.ampersand_tkn.is_some(),
             _ => false,
         };
+    let mut changed = false;
     if !skipped && let Some(statements) = statements_mut(node) {
-        fold(arena, statements);
+        changed = fold(arena, statements);
     }
-    for_each_child_mut(node, &mut |child| walk(arena, child, skipped));
+    for_each_child_mut(node, &mut |child| changed |= walk(arena, child, skipped));
+    changed
 }
 
 fn statements_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<&'t mut Vec<'a, Node<'a>>> {
@@ -73,11 +75,11 @@ fn statements_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<&'t mut Vec<'a, Node
     }
 }
 
-/// Merges every eligible `if` into the return that follows it.
-fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// Merges every eligible `if` into the return that follows it, reporting whether any was.
+fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let foldable = statements.windows(2).any(|pair| can_fold(&pair[0], &pair[1]));
     if !foldable {
-        return;
+        return false;
     }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     let mut remaining = all.into_iter().peekable();
@@ -90,6 +92,7 @@ fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
         }
         statements.push(statement);
     }
+    true
 }
 
 /// Whether statement is the guarding `if` the return after it can absorb.

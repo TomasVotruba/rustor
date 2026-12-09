@@ -58,17 +58,19 @@ impl Rule for ClosureFromCallableToFirstClassCallable {
         "closure-from-callable-to-first-class-callable"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return;
+            return false;
         }
         let objects = object_parameter_uses(root);
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let plan = plan(node, &objects)?;
+            changed = true;
             let trivia = leading_token(node).and_then(|token| token.free_floating);
             let Node::ExprStaticCall(call) = node else {
                 return None;
@@ -80,6 +82,7 @@ impl Rule for ClosureFromCallableToFirstClassCallable {
             set_leading_trivia(arena, &mut replacement, trivia);
             Some(replacement)
         });
+        changed
     }
 }
 

@@ -27,30 +27,33 @@ impl Rule for RemoveRedundantReadonlyOnReadonlyClass {
         "remove-redundant-readonly-on-readonly-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 2)))
         {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && index_of(class.modifiers.as_deref(), "readonly").is_some()
             {
-                clean_class(context.arena, class);
+                changed |= clean_class(context.arena, class);
             }
             true
         });
+        changed
     }
 }
 
-fn clean_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+fn clean_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
+    let mut changed = false;
     for statement in class.stmts.iter_mut().flatten() {
         match statement {
             Node::StmtPropertyList(member) => {
                 let (property_type, props) = (&mut member.r#type, &mut member.props);
-                drop_readonly(arena, &mut member.modifiers, || match property_type {
+                changed |= drop_readonly(arena, &mut member.modifiers, || match property_type {
                     Some(property_type) => leading_token_mut(property_type),
                     None => props
                         .as_mut()
@@ -73,7 +76,7 @@ fn clean_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
                         &mut parameter.var,
                     );
                     // the first token printed after the parameter's modifiers
-                    drop_readonly(arena, &mut parameter.modifiers, || {
+                    changed |= drop_readonly(arena, &mut parameter.modifiers, || {
                         if let Some(parameter_type) = parameter_type {
                             return leading_token_mut(parameter_type);
                         }
@@ -90,34 +93,37 @@ fn clean_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
             _ => {}
         }
     }
+    changed
 }
 
 /// Removes `readonly` from a modifier list. A sole `readonly` implies public, so it becomes `public` instead. When
 /// `readonly` leads, its trivia moves onto the token printed next; a comment that would be lost leaves the list alone.
+/// Whether the list changed.
 fn drop_readonly<'t, 'a>(
     arena: &'a Arena,
     modifiers: &mut Option<Vec<'a, Node<'a>>>,
     body_token: impl FnOnce() -> Option<&'t mut &'a Token<'a>>,
-) where
+) -> bool
+where
     'a: 't,
 {
     let Some(index) = index_of(modifiers.as_deref(), "readonly") else {
-        return;
+        return false;
     };
     let has_visibility = visibility::has(modifiers.as_deref());
     let Some(list) = modifiers.as_mut() else {
-        return;
+        return false;
     };
     let Some(Node::Identifier(readonly)) = list.get(index) else {
-        return;
+        return false;
     };
     let Some(readonly_token) = readonly.identifier_tkn else {
-        return;
+        return false;
     };
 
     if !has_visibility {
         if list.len() != 1 {
-            return;
+            return false;
         }
         if let Some(Node::Identifier(readonly)) = list.get_mut(index) {
             let public = tokens::with_trivia(
@@ -127,34 +133,36 @@ fn drop_readonly<'t, 'a>(
             );
             readonly.value = public.value;
             readonly.identifier_tkn = Some(public);
+            return true;
         }
-        return;
+        return false;
     }
 
     if index > 0 {
         if has_comment(readonly_token) {
-            return;
+            return false;
         }
         list.remove(index);
-        return;
+        return true;
     }
 
     let next = if index + 1 < list.len() {
         let Some(Node::Identifier(identifier)) = list.get_mut(index + 1) else {
-            return;
+            return false;
         };
         identifier.identifier_tkn.as_mut()
     } else {
         body_token()
     };
     let Some(next) = next else {
-        return;
+        return false;
     };
     if has_comment(next) {
-        return;
+        return false;
     }
     *next = tokens::with_trivia(arena, next, readonly_token.free_floating);
     list.remove(0);
+    true
 }
 
 fn index_of(modifiers: Option<&[Node<'_>]>, keyword: &str) -> Option<usize> {

@@ -20,8 +20,9 @@ impl Rule for AbsolutizeRequireAndIncludePath {
         "absolutize-require-and-include-path"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let path = match node {
                 Node::ExprInclude(include) => &mut include.expr,
@@ -30,9 +31,13 @@ impl Rule for AbsolutizeRequireAndIncludePath {
                 Node::ExprRequireOnce(include) => &mut include.expr,
                 _ => return true,
             };
+            if path.as_ref().is_some_and(would_absolutize) {
+                changed = true;
+            }
             *path = path.take().map(|path| absolutize(arena, path));
             true
         });
+        changed
     }
 }
 
@@ -49,6 +54,21 @@ fn absolutize<'a>(arena: &'a Arena, path: Node<'a>) -> Node<'a> {
         }
         path => prefix_with_dir(arena, path),
     }
+}
+
+/// Whether absolutize would change the path expression.
+fn would_absolutize(path: &Node<'_>) -> bool {
+    match path {
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(would_absolutize),
+        Node::ExprBinaryConcat(concat) => concat.left.as_ref().is_some_and(would_prefix),
+        path => would_prefix(path),
+    }
+}
+
+/// Whether prefix_with_dir would replace the node.
+fn would_prefix(node: &Node<'_>) -> bool {
+    plain_string(node).is_some_and(is_relative)
+        && matches!(node, Node::ScalarString(literal) if literal.string_tkn.is_some())
 }
 
 /// Builds `__DIR__ . '/path'` from a relative path literal, the literal's

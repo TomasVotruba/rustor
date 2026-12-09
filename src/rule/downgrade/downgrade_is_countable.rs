@@ -20,7 +20,8 @@ impl Rule for DowngradeIsCountable {
 
     /// The argument is written twice, so a call whose argument could do
     /// something when evaluated is left alone.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {
             let call = named(node, "is_countable", 1)?;
             let Some([Node::Argument(argument)]) = call.args.as_deref() else {
@@ -32,8 +33,11 @@ impl Rule for DowngradeIsCountable {
             }
             let printed = print(argument);
             let code = format!("is_array({printed}) || {printed} instanceof \\Countable");
-            replace_expression(context.arena, &code, node, parent)
+            let replacement = replace_expression(context.arena, &code, node, parent);
+            changed |= replacement.is_some();
+            replacement
         });
+        changed
     }
 }
 

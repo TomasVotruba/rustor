@@ -82,7 +82,7 @@ impl Rule for ArbitraryJoinWithToOn {
         "doctrine-arbitrary-join-with-to-on"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // condition type argument address -> whether it is a 'WITH' string, else a `Join::WITH` fetch
         let mut condition_types = HashMap::new();
         {
@@ -94,7 +94,7 @@ impl Rule for ArbitraryJoinWithToOn {
             });
         }
         if condition_types.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -123,6 +123,7 @@ impl Rule for ArbitraryJoinWithToOn {
             }
             true
         });
+        true
     }
 }
 

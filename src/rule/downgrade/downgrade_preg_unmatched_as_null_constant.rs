@@ -30,8 +30,9 @@ impl Rule for DowngradePregUnmatchedAsNullConstant {
     }
 
     /// Rewrites a call in an expression statement or an if condition, its matches written to a plain variable.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClassConstList(constants) = node else {
                 return true;
@@ -49,6 +50,7 @@ impl Rule for DowngradePregUnmatchedAsNullConstant {
                     && let Some(replacement) = replace_expression(arena, "512", expr, parent)
                 {
                     constant.expr = Some(replacement);
+                    changed = true;
                 }
                 break;
             }
@@ -59,22 +61,24 @@ impl Rule for DowngradePregUnmatchedAsNullConstant {
         rewrite_statements(root, &mut |statements| {
             let original = std::mem::replace(statements, Vec::new_in(arena));
             for mut statement in original {
-                let walk = rewrite(arena, &mut statement, &dynamic_names);
+                let walk = rewrite(arena, &mut statement, &dynamic_names, &mut changed);
                 statements.push(statement);
                 if let Some(walk) = walk {
                     statements.extend(walk);
                 }
             }
         });
+        changed
     }
 }
 
 /// Removes the flag from the first regex call of the statement, returning the walk to put after it; the walk
-/// goes into the body instead, and none is returned, for an if on the call.
+/// goes into the body instead, and none is returned, for an if on the call. Sets changed when it removed the flag.
 fn rewrite<'a>(
     arena: &'a Arena,
     statement: &mut Node<'a>,
     dynamic_names: &HashSet<usize>,
+    changed: &mut bool,
 ) -> Option<Vec<'a, Node<'a>>> {
     let searched = match &*statement {
         Node::StmtExpression(typed) => typed.expr.as_ref()?,
@@ -135,6 +139,7 @@ fn rewrite<'a>(
     if !removed {
         return None;
     }
+    *changed = true;
 
     if in_body {
         if let Node::StmtIf(typed) = statement

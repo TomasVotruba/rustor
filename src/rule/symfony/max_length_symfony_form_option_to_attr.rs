@@ -35,7 +35,7 @@ impl Rule for MaxLengthSymfonyFormOptionToAttr {
         "max-length-symfony-form-option-to-attr"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut moves: HashMap<usize, (usize, &'static str)> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -76,7 +76,7 @@ impl Rule for MaxLengthSymfonyFormOptionToAttr {
             });
         }
         if moves.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -90,6 +90,7 @@ impl Rule for MaxLengthSymfonyFormOptionToAttr {
             }
             true
         });
+        true
     }
 }
 

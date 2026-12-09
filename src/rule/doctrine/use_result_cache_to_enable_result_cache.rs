@@ -36,7 +36,7 @@ impl Rule for UseResultCacheToEnableResultCache {
         "doctrine-use-result-cache-to-enable-result-cache"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // call address -> whether the cache is enabled
         let mut changed: HashMap<usize, bool> = HashMap::new();
@@ -68,7 +68,7 @@ impl Rule for UseResultCacheToEnableResultCache {
             });
         }
         if changed.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -107,6 +107,7 @@ impl Rule for UseResultCacheToEnableResultCache {
             }
             true
         });
+        true
     }
 }
 

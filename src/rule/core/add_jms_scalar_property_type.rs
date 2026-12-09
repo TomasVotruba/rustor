@@ -44,7 +44,7 @@ impl Rule for AddJmsScalarPropertyType {
         "add-jms-scalar-property-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         jmspropertytype::apply(
             context.arena,
             root,
@@ -52,6 +52,7 @@ impl Rule for AddJmsScalarPropertyType {
             self.class_registry.as_deref(),
             &scalar_type,
         );
+        true
     }
 }
 

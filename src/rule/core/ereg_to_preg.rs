@@ -50,15 +50,15 @@ impl Rule for EregToPreg {
         "ereg-to-preg"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return;
+            return false;
         }
         if !calls_ereg_function(root) {
-            return;
+            return false;
         }
         let mut literal_patterns = HashSet::new();
         for (function, _) in PREG_BY_EREG {
@@ -69,36 +69,40 @@ impl Rule for EregToPreg {
             }
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
-                Node::ExprAssign(assign) => convert_match_length_assign(arena, assign, &literal_patterns),
-                Node::ExprFunctionCall(call) => {
-                    convert(arena, call, &literal_patterns);
-                }
+                Node::ExprAssign(assign) => changed |= convert_match_length_assign(arena, assign, &literal_patterns),
+                Node::ExprFunctionCall(call) => changed |= convert(arena, call, &literal_patterns),
                 _ => {}
             }
             true
         });
+        changed
     }
 }
 
 /// Turns `$length = ereg($pattern, $text, $matches)` into `$length = preg_match(...) ? strlen($matches[0]) :
-/// false`, as ereg() returned the length of the match.
-fn convert_match_length_assign<'a>(arena: &'a Arena, assign: &mut ExprAssign<'a>, literal_patterns: &HashSet<usize>) {
+/// false`, as ereg() returned the length of the match. Reports whether it changed the tree.
+fn convert_match_length_assign<'a>(
+    arena: &'a Arena,
+    assign: &mut ExprAssign<'a>,
+    literal_patterns: &HashSet<usize>,
+) -> bool {
     let Some(Node::ExprFunctionCall(call)) = assign.expr.as_mut() else {
-        return;
+        return false;
     };
     if call.args.as_ref().is_none_or(|args| args.len() < 3) {
-        return;
+        return false;
     }
     if !matches!(ereg_function(call).as_deref(), Some("ereg" | "eregi")) || !convert(arena, call, literal_patterns) {
-        return;
+        return false;
     }
     let Some(Node::Argument(argument)) = call.args.as_deref().and_then(|args| args.get(2)) else {
-        return;
+        return true;
     };
     let Some(matches_expr) = argument.expr.as_ref() else {
-        return;
+        return true;
     };
     let mut matches_var = nodewalk::clone(arena, matches_expr);
     nodewalk::set_leading_trivia(arena, &mut matches_var, None);
@@ -126,7 +130,7 @@ fn convert_match_length_assign<'a>(arena: &'a Arena, assign: &mut ExprAssign<'a>
     let mut strlen = funccall::new(arena, "strlen", vec![first_match]);
     nodewalk::set_leading_trivia(arena, &mut strlen, spaced(arena));
     let Some(call) = assign.expr.take() else {
-        return;
+        return true;
     };
     assign.expr = Some(
         ExprTernary {
@@ -147,6 +151,7 @@ fn convert_match_length_assign<'a>(arena: &'a Arena, assign: &mut ExprAssign<'a>
         }
         .node(arena),
     );
+    true
 }
 
 /// Rewrites an ereg*() or split*() call in place, reporting whether it did; a call already converted reads as

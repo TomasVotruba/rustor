@@ -23,8 +23,9 @@ impl Rule for LowercaseTypeKeyword {
         "lowercase-type-keyword"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let type_node = match node {
                 Node::Parameter(node) => node.r#type.as_mut(),
@@ -36,9 +37,10 @@ impl Rule for LowercaseTypeKeyword {
                 Node::ExprArrowFunction(node) => node.return_type.as_mut(),
                 _ => None,
             };
-            lower_type(arena, type_node);
+            changed |= lower_type(arena, type_node);
             true
         });
+        changed
     }
 }
 
@@ -51,46 +53,61 @@ fn reserved_lowercase(value: Option<&[u8]>) -> Option<String> {
 }
 
 /// Lowercases a reserved type keyword reachable from the type node, walking
-/// through nullable, union and intersection wrappers to every plain name.
-fn lower_type<'a>(arena: &'a Arena, type_node: Option<&mut Node<'a>>) {
+/// through nullable, union and intersection wrappers to every plain name;
+/// whether it changed any.
+fn lower_type<'a>(arena: &'a Arena, type_node: Option<&mut Node<'a>>) -> bool {
     let Some(type_node) = type_node else {
-        return;
+        return false;
     };
     match type_node {
         Node::Name(name) => {
             let Some([Node::NamePart(part)]) = name.parts.as_deref_mut() else {
-                return;
+                return false;
             };
             let Some(lowercased) = reserved_lowercase(part.value) else {
-                return;
+                return false;
             };
+            let changed = part.value != Some(lowercased.as_bytes())
+                || part
+                    .string_tkn
+                    .is_some_and(|token| token.value != Some(lowercased.as_bytes()));
             part.value = Some(arena.alloc_str(&lowercased).as_bytes());
             if let Some(token) = part.string_tkn {
                 part.string_tkn = Some(tokens::with_value(arena, token, &lowercased));
             }
+            changed
         }
         // keywords that are reserved tokens reach the type position as an identifier
         Node::Identifier(identifier) => {
             let Some(lowercased) = reserved_lowercase(identifier.value) else {
-                return;
+                return false;
             };
+            let changed = identifier.value != Some(lowercased.as_bytes())
+                || identifier
+                    .identifier_tkn
+                    .is_some_and(|token| token.value != Some(lowercased.as_bytes()));
             identifier.value = Some(arena.alloc_str(&lowercased).as_bytes());
             if let Some(token) = identifier.identifier_tkn {
                 identifier.identifier_tkn = Some(tokens::with_value(arena, token, &lowercased));
             }
+            changed
         }
         Node::Nullable(nullable) => lower_type(arena, nullable.expr.as_mut()),
         Node::Union(union) => {
+            let mut changed = false;
             for member in union.types.iter_mut().flatten() {
-                lower_type(arena, Some(member));
+                changed |= lower_type(arena, Some(member));
             }
+            changed
         }
         Node::Intersection(intersection) => {
+            let mut changed = false;
             for member in intersection.types.iter_mut().flatten() {
-                lower_type(arena, Some(member));
+                changed |= lower_type(arena, Some(member));
             }
+            changed
         }
-        _ => {}
+        _ => false,
     }
 }
 

@@ -80,13 +80,14 @@ impl Rule for RemoveUnusedVariableAssign {
         "remove-unused-variable-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let remover = Remover {
             test_case_methods: test_case_methods(root),
             has_no_discard: has_no_discard_attribute(root),
             has_destructor: declares_destructor(root),
         };
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let has_body = match &*node {
                 Node::StmtClassMethod(method) => matches!(method.stmt, Some(Node::StmtStmtList(_))),
@@ -111,6 +112,7 @@ impl Rule for RemoveUnusedVariableAssign {
             let Some(statements) = statements else {
                 return true;
             };
+            changed = true;
             for index in replaced {
                 keep_value(arena, statements, index);
             }
@@ -121,6 +123,7 @@ impl Rule for RemoveUnusedVariableAssign {
             });
             true
         });
+        changed
     }
 }
 

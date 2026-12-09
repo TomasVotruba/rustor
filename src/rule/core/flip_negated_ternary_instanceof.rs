@@ -16,55 +16,57 @@ impl Rule for FlipNegatedTernaryInstanceof {
         "flip-negated-ternary-instanceof"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         walk_mut(root, &mut |node| {
             if let Node::ExprTernary(ternary) = node {
-                flip(context.arena, ternary);
+                changed |= flip(context.arena, ternary);
             }
         });
+        changed
     }
 }
 
-fn flip<'a>(arena: &'a Arena, ternary: &mut ExprTernary<'a>) {
+fn flip<'a>(arena: &'a Arena, ternary: &mut ExprTernary<'a>) -> bool {
     if ternary.if_true.is_none() {
-        return;
+        return false;
     }
     let Some(Node::ExprBooleanNot(not)) = &ternary.cond else {
-        return;
+        return false;
     };
     if !token_comments(not.exclamation_tkn).is_empty() {
-        return;
+        return false;
     }
     let mut condition = not.expr.as_ref();
     if let Some(Node::ExprBrackets(brackets)) = condition {
         if !token_comments(brackets.open_parenthesis_tkn).is_empty()
             || !token_comments(brackets.close_parenthesis_tkn).is_empty()
         {
-            return;
+            return false;
         }
         condition = brackets.expr.as_ref();
     }
     let Some(condition) = condition else {
-        return;
+        return false;
     };
     if !matches!(condition, Node::ExprInstanceOf(_)) {
-        return;
+        return false;
     }
     match leading_token(condition) {
         Some(leading) if token_comments(Some(leading)).is_empty() => {}
-        _ => return,
+        _ => return false,
     }
     let trivia = not.exclamation_tkn.and_then(|token| token.free_floating);
 
     let Some(Node::ExprBooleanNot(not)) = ternary.cond.take() else {
-        return;
+        return true;
     };
     let Some(mut condition) = not.expr.take() else {
-        return;
+        return true;
     };
     if let Node::ExprBrackets(brackets) = condition {
         let Some(inner) = brackets.expr.take() else {
-            return;
+            return true;
         };
         condition = inner;
     }
@@ -78,6 +80,7 @@ fn flip<'a>(arena: &'a Arena, ternary: &mut ExprTernary<'a>) {
         set_leading_trivia(arena, if_false, true_leading.free_floating);
     }
     std::mem::swap(&mut ternary.if_true, &mut ternary.if_false);
+    true
 }
 
 #[cfg(test)]

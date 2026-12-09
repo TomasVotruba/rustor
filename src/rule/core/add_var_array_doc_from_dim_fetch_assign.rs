@@ -23,13 +23,14 @@ impl Rule for AddVarArrayDocFromDimFetchAssign {
         "add-var-array-doc-from-dim-fetch-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let literals = Literals {
             imports: Some(&imports),
             keep_sole_constant: false,
         };
         let mut writes = VarWrites::default();
+        let mut changed = false;
         localcallee::each_class(root, &mut |class_node, class| {
             let properties = arraydoc::untyped_array_properties(class);
             if properties.is_empty() {
@@ -51,11 +52,13 @@ impl Rule for AddVarArrayDocFromDimFetchAssign {
                     continue;
                 }
                 if let Some(item) = item_type(&literals, &values) {
+                    changed = true;
                     writes.set_var_type(&property, &arraydoc::array_of(item));
                 }
             }
         });
         arraydoc::write_var_tags(context.arena, root, &writes);
+        changed
     }
 }
 

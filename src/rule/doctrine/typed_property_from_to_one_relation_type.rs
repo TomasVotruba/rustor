@@ -46,12 +46,12 @@ impl Rule for TypedPropertyFromToOneRelationType {
         "doctrine-typed-property-from-to-one-relation-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
         let mut typed: HashMap<usize, String> = HashMap::new();
@@ -85,7 +85,7 @@ impl Rule for TypedPropertyFromToOneRelationType {
             });
         }
         if typed.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -96,6 +96,7 @@ impl Rule for TypedPropertyFromToOneRelationType {
             }
             true
         });
+        true
     }
 }
 

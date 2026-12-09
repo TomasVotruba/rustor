@@ -37,7 +37,7 @@ impl Rule for CollectionGetterNativeType {
         "doctrine-collection-getter-native-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods = Vec::new();
         {
             let detector = CollectionTypes::new(root, self.class_registry.as_deref());
@@ -79,7 +79,7 @@ impl Rule for CollectionGetterNativeType {
             });
         }
         if methods.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -94,6 +94,7 @@ impl Rule for CollectionGetterNativeType {
             }
             true
         });
+        true
     }
 }
 

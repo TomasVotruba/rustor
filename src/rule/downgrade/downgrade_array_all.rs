@@ -3,7 +3,8 @@
 use php_parser::ast::Node;
 
 use crate::rector::{FileContext, Rule};
-use crate::rule::internal::downgrade::{ArrayLoop, rewrite_array_loops};
+use crate::rule::internal::downgrade::{ArrayLoop, global_call, rewrite_array_loops};
+use crate::rule::internal::nodewalk::inspect;
 
 /// Replaces `$found = array_all($items, fn($item) => ...)` with a loop setting it to false at the first item
 /// failing the callback.
@@ -14,7 +15,15 @@ impl Rule for DowngradeArrayAll {
         "downgrade-array-all"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut has_call = false;
+        inspect(root, &mut |node| {
+            has_call |= global_call(node, &["array_all"]).is_some();
+            !has_call
+        });
+        if !has_call {
+            return false;
+        }
         rewrite_array_loops(
             context.arena,
             root,
@@ -26,6 +35,7 @@ impl Rule for DowngradeArrayAll {
                 needs_key: false,
             },
         );
+        true
     }
 }
 

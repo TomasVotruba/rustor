@@ -210,7 +210,7 @@ impl AddPrivateMethodExactClassReturnType {
         }
     }
 
-    fn type_functions<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn type_functions<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut types: HashMap<usize, String> = HashMap::new();
         {
             let scopes = typescope::collect(root);
@@ -238,17 +238,20 @@ impl AddPrivateMethodExactClassReturnType {
             });
         }
         if types.is_empty() {
-            return;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let node_address = address(node);
             if let Node::StmtFunction(function) = node
                 && let Some(type_name) = types.get(&node_address)
             {
                 function.return_type = Some(type_identifier(context.arena, type_name));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 
@@ -261,13 +264,12 @@ impl Rule for AddPrivateMethodExactClassReturnType {
         }
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.below(7, 0) {
-            return;
+            return false;
         }
         if self.mode == Mode::Function {
-            self.type_functions(root, context);
-            return;
+            return self.type_functions(root, context);
         }
 
         let types = {
@@ -321,7 +323,11 @@ impl Rule for AddPrivateMethodExactClassReturnType {
             });
             types
         };
+        if types.is_empty() {
+            return false;
+        }
         add_types(context.arena, root, &types);
+        true
     }
 }
 

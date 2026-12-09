@@ -58,7 +58,7 @@ impl Rule for TypeWillReturnCallableArrowFunction {
         "type-will-return-callable-arrow-function"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local;
         let signatures = match &self.signatures {
             Some(signatures) => &**signatures,
@@ -109,18 +109,20 @@ impl Rule for TypeWillReturnCallableArrowFunction {
             true
         });
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprMethodCall(call) = node
                 && let Some(plan) = plans.get(&address(call))
                 && let Some(function) = inner_function_mut(call)
             {
-                apply_plan(arena, function, plan);
+                changed |= apply_plan(arena, function, plan);
             }
             true
         });
+        changed
     }
 }
 
@@ -248,7 +250,9 @@ fn return_type(function: &Node<'_>, mocked: &Method, strict: bool) -> Option<Str
     Some(declared.source.clone())
 }
 
-fn apply_plan<'a>(arena: &'a Arena, function: &mut Node<'a>, plan: &Plan) {
+/// Adds the planned types, telling whether any was added.
+fn apply_plan<'a>(arena: &'a Arena, function: &mut Node<'a>, plan: &Plan) -> bool {
+    let mut changed = false;
     let mut params = match function {
         Node::ExprClosure(closure) => closure.params.as_mut(),
         Node::ExprArrowFunction(arrow) => arrow.params.as_mut(),
@@ -269,22 +273,24 @@ fn apply_plan<'a>(arena: &'a Arena, function: &mut Node<'a>, plan: &Plan) {
             continue;
         };
         set_leading_trivia(arena, parameter, tokens::whitespace(arena, " "));
+        changed = true;
         if let Node::Parameter(parameter) = parameter {
             parameter.r#type = Some(type_node);
         }
     }
     let Some(source) = &plan.return_type else {
-        return;
+        return changed;
     };
     let Some(mut type_node) = parse_type(arena, source) else {
-        return;
+        return changed;
     };
     set_leading_trivia(arena, &mut type_node, tokens::whitespace(arena, " "));
     match function {
         Node::ExprClosure(closure) => closure.return_type = Some(type_node),
         Node::ExprArrowFunction(arrow) => arrow.return_type = Some(type_node),
-        _ => {}
+        _ => return changed,
     }
+    true
 }
 
 /// What the closure body returns, outside nested functions; none when a bare

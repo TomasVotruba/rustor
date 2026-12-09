@@ -38,22 +38,23 @@ impl Rule for FuncGetArgsToVariadicParam {
         "func-get-args-to-variadic-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 6)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtFunction(function) if function.params.as_deref().unwrap_or_default().is_empty() => {
-                    convert(arena, &mut function.params, &mut function.stmts, &HashSet::new());
+                    changed |= convert(arena, &mut function.params, &mut function.stmts, &HashSet::new());
                 }
                 Node::ExprClosure(closure) if closure.params.as_deref().unwrap_or_default().is_empty() => {
                     let reserved = closure_use_names(closure.uses.as_deref().unwrap_or_default());
-                    convert(arena, &mut closure.params, &mut closure.stmts, &reserved);
+                    changed |= convert(arena, &mut closure.params, &mut closure.stmts, &reserved);
                 }
                 _ => {}
             }
@@ -83,40 +84,41 @@ impl Rule for FuncGetArgsToVariadicParam {
                 let Some(Node::StmtStmtList(body)) = &mut method.stmt else {
                     continue;
                 };
-                convert(arena, &mut method.params, &mut body.stmts, &HashSet::new());
+                changed |= convert(arena, &mut method.params, &mut body.stmts, &HashSet::new());
             }
             true
         });
+        changed
     }
 }
 
 /// Moves a leading func_get_args() assignment into a variadic parameter. An
-/// assignment to anything but a plain variable stays, reading a new `$args`.
+/// assignment to anything but a plain variable stays, reading a new `$args`. Tells whether it converted.
 fn convert<'a>(
     arena: &'a Arena,
     params: &mut Option<Vec<'a, Node<'a>>>,
     statements: &mut Option<Vec<'a, Node<'a>>>,
     reserved_names: &HashSet<String>,
-) {
+) -> bool {
     let Some(statements) = statements.as_mut() else {
-        return;
+        return false;
     };
     let Some(first) = statements.first() else {
-        return;
+        return false;
     };
     let Some(target) = func_get_args_target(first) else {
-        return;
+        return false;
     };
 
     let Node::ExprVariable(variable) = target else {
         if !args_name_free(statements, reserved_names) {
-            return;
+            return false;
         }
         let Some(Node::StmtExpression(expression)) = statements.first_mut() else {
-            return;
+            return false;
         };
         let Some(Node::ExprAssign(assign)) = &mut expression.expr else {
-            return;
+            return false;
         };
         let trivia = assign
             .expr
@@ -127,13 +129,13 @@ fn convert<'a>(
         set_leading_trivia(arena, &mut args_variable, trivia);
         assign.expr = Some(args_variable);
         *params = Some(variadic_parameter(arena, variable_named(arena, ARGS_NAME)));
-        return;
+        return true;
     };
     let Some(name) = identifier_name(variable.name.as_ref()) else {
-        return;
+        return false;
     };
     if name == "$this" || reserved_names.contains(name) {
-        return;
+        return false;
     }
 
     let mut variable = nodewalk::clone(arena, target);
@@ -144,6 +146,7 @@ fn convert<'a>(
     });
     set_leading_trivia(arena, &mut variable, None);
     *params = Some(variadic_parameter(arena, variable));
+    true
 }
 
 fn variable_named<'a>(arena: &'a Arena, name: &str) -> Node<'a> {

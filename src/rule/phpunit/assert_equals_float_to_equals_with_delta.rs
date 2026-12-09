@@ -19,14 +19,15 @@ impl Rule for AssertEqualsFloatToEqualsWithDelta {
         "assert-equals-float-to-equals-with-delta"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_assert_calls(arena, root, &mut |call| {
             if !call.is_name(&["assertEquals", "assertSame"]) {
                 return;
@@ -56,8 +57,10 @@ impl Rule for AssertEqualsFloatToEqualsWithDelta {
                 expressions
             }) {
                 call.rename("assertEqualsWithDelta");
+                changed = true;
             }
         });
+        changed
     }
 }
 

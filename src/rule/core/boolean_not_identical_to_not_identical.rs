@@ -33,7 +33,7 @@ impl Rule for BooleanNotIdenticalToNotIdentical {
         "boolean-not-identical-to-not-identical"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut actions = HashMap::new();
         {
             let resolver = nativetype::Resolver::new(root);
@@ -41,13 +41,14 @@ impl Rule for BooleanNotIdenticalToNotIdentical {
             for_each_child(tree, &mut |child| decide(child, tree, &resolver, &mut actions));
         }
         if actions.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
             let action = actions.get(&address(node)).copied()?;
             build(arena, node, action)
         });
+        true
     }
 }
 

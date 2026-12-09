@@ -19,8 +19,9 @@ impl Rule for EmptyBasePathToRoot {
         "empty-base-path-to-root"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
                 return true;
@@ -45,8 +46,10 @@ impl Rule for EmptyBasePathToRoot {
                 return true;
             }
             replace_expr(arena, argument, single_quoted_string(arena, "/"));
+            changed = true;
             true
         });
+        changed
     }
 }
 

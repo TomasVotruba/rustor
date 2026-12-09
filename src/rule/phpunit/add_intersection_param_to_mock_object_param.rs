@@ -36,8 +36,9 @@ impl Rule for AddIntersectionParamToMockObjectParam {
         "add-intersection-param-to-mock-object-param"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -51,11 +52,12 @@ impl Rule for AddIntersectionParamToMockObjectParam {
             };
             for (index, tags) in documented {
                 if let Some(Node::StmtClassMethod(method)) = statements.get_mut(index) {
-                    add_tags(arena, method_leading_token_mut(method), &tags);
+                    changed |= add_tags(arena, method_leading_token_mut(method), &tags);
                 }
             }
             false
         });
+        changed
     }
 }
 

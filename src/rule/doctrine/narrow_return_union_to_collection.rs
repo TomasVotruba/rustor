@@ -51,7 +51,7 @@ impl Rule for NarrowReturnUnionToCollection {
         "doctrine-narrow-return-union-to-collection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
         let mut narrowable = HashSet::new();
@@ -74,10 +74,11 @@ impl Rule for NarrowReturnUnionToCollection {
             });
         }
 
+        let mut changed = false;
         each_method_mut(root, &mut |method| {
             let native_collection = is_name(method.return_type.as_ref(), COLLECTION_CLASS);
             if let Some(carrier) = method_leading_token_mut(method) {
-                rewrite_doc_tags(arena, carrier, &mut |tag| {
+                changed |= rewrite_doc_tags(arena, carrier, &mut |tag| {
                     tag.name == "@return" && tag.first && narrow_collection_union(tag, native_collection, &imports)
                 });
             }
@@ -103,8 +104,10 @@ impl Rule for NarrowReturnUnionToCollection {
             };
             if let Some(narrowed) = narrowed {
                 method.return_type = Some(narrowed);
+                changed = true;
             }
         });
+        changed
     }
 }
 

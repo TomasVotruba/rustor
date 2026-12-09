@@ -32,7 +32,7 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
         "with-callback-identical-to-standalone-asserts"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // the indentation of the line each arrow function starts on, read before any change
         let mut starts = std::collections::HashSet::new();
@@ -44,6 +44,7 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
         });
         let indentations = line_indentations(root, &starts);
 
+        let mut changed = false;
         inspect_test_classes(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) || call_arguments(node, &["with"]).is_none() {
                 return true;
@@ -62,7 +63,7 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
                     continue;
                 };
                 if matches!(function, Node::ExprClosure(_)) {
-                    refactor_closure(arena, function);
+                    changed |= refactor_closure(arena, function);
                     continue;
                 }
                 let line_indentation = leading_token(function)
@@ -71,10 +72,12 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
                     .unwrap_or_default();
                 if let Some(closure) = arrow_to_closure(arena, function, &line_indentation) {
                     *function = closure;
+                    changed = true;
                 }
             }
             true
         });
+        changed
     }
 }
 
@@ -106,37 +109,38 @@ fn callback_function<'t, 'a>(expr: Option<&'t mut Node<'a>>) -> Option<&'t mut N
 }
 
 /// Swaps the closure's final return for the asserts and a `return true;`. The
-/// return must be the closure's only one.
-fn refactor_closure<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+/// return must be the closure's only one. Tells whether it did.
+fn refactor_closure<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
     if !comment_text(node).is_empty() {
-        return;
+        return false;
     }
     let Node::ExprClosure(closure) = node else {
-        return;
+        return false;
     };
     let is_static = closure.static_tkn.is_some();
     let Some(statements) = closure.stmts.as_mut() else {
-        return;
+        return false;
     };
     if statements.is_empty() || count_returns(statements) != 1 {
-        return;
+        return false;
     }
     let Some(returned @ Node::StmtReturn(_)) = statements.last_mut() else {
-        return;
+        return false;
     };
     let indent = indentation(returned);
     let Node::StmtReturn(typed) = returned else {
-        return;
+        return false;
     };
     if !typed.expr.as_ref().is_some_and(|expr| plan(expr).is_some()) {
-        return;
+        return false;
     }
     let Some(expr) = typed.expr.take() else {
-        return;
+        return false;
     };
     statements.pop();
     statements.extend(create_asserts(arena, expr, is_static, &indent));
     statements.push(return_true(arena, &indent));
+    true
 }
 
 /// Turns `fn ($args) => checks` into a closure running the asserts, capturing
@@ -663,12 +667,26 @@ mod tests {
         let expected = "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test()\n    {\n        $service = new Service($this->createMock(Repository::class), $this->createMock(VersionService::class), $this->createMock(LoggerInterface::class));\n        $someMock->with(\n            $this->callback(function ($data): bool {\n                $this->assertSame('http://example.com', $data['url']);\n                return true;\n            })\n        );\n    }\n}";
         let actual = with_root(source, |arena, root| {
             let context = FileContext { arena, path: None };
-            BareCreateMockAssignToDirectUse.apply(root, &context);
-            WithCallbackIdenticalToStandaloneAsserts.apply(root, &context);
-            let mut printer = Printer::new(std::vec::Vec::new());
-            printer.print(root).expect("print");
-            String::from_utf8(printer.into_inner()).expect("utf-8")
+            for rule in [
+                &BareCreateMockAssignToDirectUse as &dyn Rule,
+                &WithCallbackIdenticalToStandaloneAsserts,
+            ] {
+                let before = print(root);
+                let changed = rule.apply(root, &context);
+                assert!(
+                    changed || print(root) == before,
+                    "{} changed the tree but returned false",
+                    rule.name()
+                );
+            }
+            print(root)
         });
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+    }
+
+    fn print(root: &php_parser::ast::Node<'_>) -> String {
+        let mut printer = Printer::new(std::vec::Vec::new());
+        printer.print(root).expect("print");
+        String::from_utf8(printer.into_inner()).expect("utf-8")
     }
 }

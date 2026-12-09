@@ -22,8 +22,9 @@ impl Rule for DowngradePropertyPromotion {
         "downgrade-property-promotion"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let statements = match node {
                 Node::StmtClass(typed) => &mut typed.stmts,
@@ -31,10 +32,11 @@ impl Rule for DowngradePropertyPromotion {
                 _ => return true,
             };
             if let Some(statements) = statements.as_mut() {
-                demote(arena, statements);
+                changed |= demote(arena, statements);
             }
             true
         });
+        changed
     }
 }
 
@@ -45,19 +47,20 @@ struct Promoted {
     comments: std::vec::Vec<String>,
 }
 
-fn demote<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
+/// Moves promoted parameters to properties, returns whether it changed anything.
+fn demote<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let Some(constructor_index) = statements.iter().position(|statement| {
         matches!(statement, Node::StmtClassMethod(method)
             if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct")))
     }) else {
-        return;
+        return false;
     };
     let member_indent = indentation(&statements[constructor_index]);
     let Node::StmtClassMethod(constructor) = &mut statements[constructor_index] else {
-        return;
+        return false;
     };
     if !matches!(constructor.stmt, Some(Node::StmtStmtList(_))) {
-        return;
+        return false;
     }
     let mut promoted = std::vec::Vec::new();
     for (index, parameter) in constructor.params.iter().flatten().enumerate() {
@@ -72,10 +75,10 @@ fn demote<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
             continue;
         }
         let Some(name) = variable_name(parameter.var.as_ref()) else {
-            return;
+            return false;
         };
         if parameter.hooks.is_some() {
-            return;
+            return false;
         }
         promoted.push(Promoted {
             index,
@@ -84,7 +87,7 @@ fn demote<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
         });
     }
     if promoted.is_empty() {
-        return;
+        return false;
     }
 
     let doc_carrier = method_leading_token(constructor);
@@ -97,10 +100,10 @@ fn demote<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
         }
     }
     let Some(members) = parse_members(arena, &properties) else {
-        return;
+        return false;
     };
     if members.len() != promoted.len() {
-        return;
+        return false;
     }
 
     for current in &mut promoted {
@@ -122,6 +125,7 @@ fn demote<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) {
 
     let original = std::mem::replace(statements, members);
     statements.extend(original);
+    true
 }
 
 fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {

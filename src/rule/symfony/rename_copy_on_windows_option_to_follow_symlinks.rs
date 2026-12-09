@@ -37,7 +37,7 @@ impl Rule for RenameCopyOnWindowsOptionToFollowSymlinks {
         "rename-copy-on-windows-option-to-follow-symlinks"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -60,9 +60,10 @@ impl Rule for RenameCopyOnWindowsOptionToFollowSymlinks {
             });
         }
         if calls.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
                 return true;
@@ -85,11 +86,13 @@ impl Rule for RenameCopyOnWindowsOptionToFollowSymlinks {
                     .and_then(phpstring::decode)
                     .is_some_and(|(value, _)| value == b"copy_on_windows");
                 if is_copy_on_windows {
+                    changed = true;
                     rename_key(arena, item, "follow_symlinks");
                 }
             }
             true
         });
+        changed
     }
 }
 

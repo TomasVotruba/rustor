@@ -38,16 +38,18 @@ impl Rule for InlineStubPropertyToCreateStubMethodCall {
         "inline-stub-property-to-create-stub-method-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
             if extends_test_case(class) {
-                refactor_class(context.arena, class);
+                changed |= refactor_class(context.arena, class);
             }
             false
         });
+        changed
     }
 }
 
@@ -58,11 +60,11 @@ struct MethodUses {
     fetches: HashSet<usize>,
 }
 
-fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     let mut set_up_index = None;
     for (index, statement) in class.stmts.iter().flatten().enumerate() {
         match statement {
-            Node::StmtTraitUse(_) => return,
+            Node::StmtTraitUse(_) => return false,
             Node::StmtClassMethod(method)
                 if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("setUp")) =>
             {
@@ -72,10 +74,10 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
         }
     }
     let Some(set_up_index) = set_up_index else {
-        return;
+        return false;
     };
     let Some((stubs, assignments)) = set_up_body(class, set_up_index).map(set_up_stubs) else {
-        return;
+        return false;
     };
 
     let is_final = has_modifier(class.modifiers.as_deref(), "final");
@@ -134,6 +136,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
             &mut |statement| matches!(statement, Node::StmtPropertyList(list) if removed.contains(&property_address(list))),
         );
     }
+    !removed.is_empty()
 }
 
 fn property_address(property_list: &StmtPropertyList<'_>) -> usize {

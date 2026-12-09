@@ -39,7 +39,7 @@ impl Rule for UrlGeneratorReferenceType {
         "url-generator-reference-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changes: HashMap<usize, &'static str> = HashMap::new();
         {
             let tree: &Node<'a> = root;
@@ -68,9 +68,10 @@ impl Rule for UrlGeneratorReferenceType {
             });
         }
         if changes.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(constant) = changes.get(&node_address(node)).copied() else {
                 return true;
@@ -86,9 +87,11 @@ impl Rule for UrlGeneratorReferenceType {
                     argument,
                     class_constant(arena, URL_GENERATOR_INTERFACE, constant),
                 );
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

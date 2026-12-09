@@ -41,7 +41,7 @@ impl Rule for ControllerGetByTypeToConstructorInjection {
         "controller-get-by-type-to-constructor-injection"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut picked = HashSet::new();
         {
@@ -54,13 +54,14 @@ impl Rule for ControllerGetByTypeToConstructorInjection {
             });
         }
         if picked.is_empty() {
-            return;
+            return false;
         }
         each_class_mut(root, &mut |class, _| {
             if picked.contains(&(std::ptr::from_ref(&class.attributes) as usize)) {
                 inject_container_gets(arena, class, &class_type_dependency, self.php_version);
             }
         });
+        true
     }
 }
 

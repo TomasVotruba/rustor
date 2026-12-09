@@ -76,12 +76,12 @@ impl Rule for PregReplaceEModifierToCallback {
         "preg-replace-e-modifier-to-callback"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 5)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
         let mut conversions = HashMap::new();
@@ -91,7 +91,7 @@ impl Rule for PregReplaceEModifierToCallback {
             self.walk(arena, root, "", &resolver, &mut conversions);
         }
         if conversions.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Node::ExprFunctionCall(call) = node
@@ -101,6 +101,7 @@ impl Rule for PregReplaceEModifierToCallback {
             }
             true
         });
+        true
     }
 }
 

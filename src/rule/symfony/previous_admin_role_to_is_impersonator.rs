@@ -15,8 +15,9 @@ impl Rule for PreviousAdminRoleToIsImpersonator {
         "previous-admin-role-to-is-impersonator"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ScalarString(literal) = node else {
                 return true;
@@ -34,8 +35,10 @@ impl Rule for PreviousAdminRoleToIsImpersonator {
             let replaced = format!("{quote}IS_IMPERSONATOR{quote}");
             literal.value = Some(arena.alloc_str(&replaced).as_bytes());
             literal.string_tkn = Some(tokens::with_value(arena, token, &replaced));
+            changed = true;
             true
         });
+        changed
     }
 }
 

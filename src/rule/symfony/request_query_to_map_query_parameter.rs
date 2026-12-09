@@ -75,9 +75,9 @@ impl Rule for RequestQueryToMapQueryParameter {
         "request-query-to-map-query-parameter"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.php_version.is_some_and(|version| version.major < 8) {
-            return;
+            return false;
         }
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
@@ -109,7 +109,7 @@ impl Rule for RequestQueryToMapQueryParameter {
             });
         }
         if plans.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -121,6 +121,7 @@ impl Rule for RequestQueryToMapQueryParameter {
             }
             true
         });
+        true
     }
 }
 

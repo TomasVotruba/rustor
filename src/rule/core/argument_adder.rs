@@ -162,11 +162,12 @@ impl Rule for ArgumentAdder {
         "argument-adder"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.additions.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
 
         // declarations first, as Rector enters a class before the calls inside it
         let mut declarations: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -194,7 +195,7 @@ impl Rule for ArgumentAdder {
                     && let Node::StmtClassMethod(method) = node
                 {
                     for &index in indexes {
-                        add_parameter(arena, method, &self.additions[index]);
+                        changed |= add_parameter(arena, method, &self.additions[index]);
                     }
                 }
                 true
@@ -264,7 +265,7 @@ impl Rule for ArgumentAdder {
             }
         }
         if plans.is_empty() {
-            return;
+            return changed;
         }
 
         inspect_mut(root, &mut |node| {
@@ -279,16 +280,20 @@ impl Rule for ArgumentAdder {
             for mut plan in planned {
                 let addition = &self.additions[plan.addition];
                 match plan.parent_call {
-                    None => add_method_call_argument(arena, arguments, separators, addition, &mut plan.method),
+                    None => {
+                        changed |= add_method_call_argument(arena, arguments, separators, addition, &mut plan.method);
+                    }
                     Some(declared) => {
                         if declared {
-                            add_parent_call_argument(arena, arguments, separators, addition, &mut plan.method);
+                            changed |=
+                                add_parent_call_argument(arena, arguments, separators, addition, &mut plan.method);
                         }
                     }
                 }
             }
             true
         });
+        changed
     }
 }
 
@@ -311,19 +316,19 @@ fn declares_parameter(function: Option<&Node<'_>>, addition: &Addition) -> bool 
 
 /// Adds the parameter at its position, or completes the one there with the configured type and default when it
 /// already has the same name, and neither a different default nor a different type.
-fn add_parameter<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, addition: &Addition) {
+fn add_parameter<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, addition: &Addition) -> bool {
     let param_count = method.params.as_ref().map_or(0, |params| params.len());
     if addition.position > param_count {
-        return;
+        return false;
     }
     let Some(mut built) = build_parameter(arena, addition) else {
-        return;
+        return false;
     };
 
     if addition.position == param_count {
         let separator_count = method.separator_tkns.as_ref().map_or(0, |separators| separators.len());
         if separator_count == param_count && param_count > 0 {
-            return;
+            return false;
         }
         if param_count > 0 {
             let last = method.params.as_deref().and_then(<[Node<'a>]>::last);
@@ -331,7 +336,7 @@ fn add_parameter<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, additio
                 .and_then(leading_token)
                 .is_some_and(|leading| whitespace(leading).contains('\n'))
             {
-                return;
+                return false;
             }
             set_leading_trivia(arena, &mut built, tokens::whitespace(arena, " "));
             method
@@ -342,21 +347,21 @@ fn add_parameter<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, additio
             set_leading_trivia(arena, &mut built, None);
         }
         method.params.get_or_insert_with(|| ArenaVec::new_in(arena)).push(built);
-        return;
+        return true;
     }
 
     let Node::Parameter(built) = &mut built else {
-        return;
+        return false;
     };
     let Some(Node::Parameter(parameter)) = method
         .params
         .as_mut()
         .and_then(|params| params.get_mut(addition.position))
     else {
-        return;
+        return false;
     };
     if variable_name(parameter) != format!("${}", addition.name) {
-        return;
+        return false;
     }
     if parameter.attr_groups.as_ref().is_some_and(|groups| !groups.is_empty())
         || parameter
@@ -367,43 +372,47 @@ fn add_parameter<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, additio
         || parameter.variadic_tkn.is_some()
         || parameter.hooks.is_some()
     {
-        return;
+        return false;
     }
     if let Some(default_value) = &parameter.default_value {
         // a parameter without default in the configuration would lose its default
         let Some(configured) = &addition.default_value else {
-            return;
+            return false;
         };
         let written = literalvalue::from_expr(default_value);
         if written.is_none_or(|written| written.key != configured.key) {
-            return;
+            return false;
         }
     }
     if let Some(type_node) = &parameter.r#type
         && (addition.type_name.is_empty() || !type_text(type_node).eq_ignore_ascii_case(&addition.type_name))
     {
-        return;
+        return false;
     }
 
+    let mut changed = false;
     if parameter.r#type.is_none()
         && let Some(mut built_type) = built.r#type.take()
     {
         let Some(variable_token) = parameter.var.as_ref().and_then(leading_token) else {
-            return;
+            return false;
         };
         if leading_token(&built_type).is_none() {
-            return;
+            return false;
         }
         set_leading_trivia(arena, &mut built_type, variable_token.free_floating);
         if let Some(var) = &mut parameter.var {
             set_leading_trivia(arena, var, tokens::whitespace(arena, " "));
         }
         parameter.r#type = Some(built_type);
+        changed = true;
     }
     if parameter.default_value.is_none() && built.default_value.is_some() {
         parameter.equal_tkn = built.equal_tkn;
         parameter.default_value = built.default_value.take();
+        changed = true;
     }
+    changed
 }
 
 /// Parses `type $name = default` fresh, so it carries its tokens.
@@ -458,23 +467,23 @@ fn add_method_call_argument<'a>(
     separators: &mut Option<ArenaVec<'a, &'a Token<'a>>>,
     addition: &Addition,
     method: &mut CalledMethod<'a>,
-) {
+) -> bool {
     let Some(default_value) = &addition.default_value else {
-        return;
+        return false;
     };
     if !addition.scope.is_empty() && addition.scope != SCOPE_METHOD_CALL {
-        return;
+        return false;
     }
     let Some(named) = call_shape(arguments.as_deref(), separators.as_deref(), addition) else {
-        return;
+        return false;
     };
     if !method.needs_argument(addition) {
-        return;
+        return false;
     }
     let Some(value) = literalvalue::expr(arena, default_value) else {
-        return;
+        return false;
     };
-    append_argument(arena, arguments, separators, addition, named, value, method);
+    append_argument(arena, arguments, separators, addition, named, value, method)
 }
 
 /// Forwards the parameter to a `parent::` call, from an override that declares it at the same position.
@@ -484,28 +493,28 @@ fn add_parent_call_argument<'a>(
     separators: &mut Option<ArenaVec<'a, &'a Token<'a>>>,
     addition: &Addition,
     method: &mut CalledMethod<'a>,
-) {
+) -> bool {
     if addition.default_value.is_none() || (!addition.scope.is_empty() && addition.scope != SCOPE_PARENT_CALL) {
-        return;
+        return false;
     }
     let Some(named) = call_shape(arguments.as_deref(), separators.as_deref(), addition) else {
-        return;
+        return false;
     };
     let argument_count = arguments.as_ref().map_or(0, |arguments| arguments.len());
     if method.found || method.parameter_count >= 0 {
         if !method.needs_argument(addition) {
-            return;
+            return false;
         }
     } else if named || addition.position != argument_count {
         // an unknown parent may lack the named parameter, or the defaults of a gap
-        return;
+        return false;
     }
     let variable = ExprVariable {
         name: Some(identifier(arena, TokenId::T_VARIABLE, &format!("${}", addition.name))),
         ..Default::default()
     }
     .node(arena);
-    append_argument(arena, arguments, separators, addition, named, variable, method);
+    append_argument(arena, arguments, separators, addition, named, variable, method)
 }
 
 /// Whether the call takes the argument, and whether it goes in named: a call already passing it, by position or
@@ -548,13 +557,13 @@ fn append_argument<'a>(
     named: bool,
     mut value: Node<'a>,
     method: &mut CalledMethod<'a>,
-) {
+) -> bool {
     let argument_count = arguments.as_ref().map_or(0, |arguments| arguments.len());
     let mut added = Vec::new();
     if !named {
         for index in argument_count..addition.position {
             let Some(gap_default) = method.parameter_default(index) else {
-                return;
+                return false;
             };
             added.push(
                 Argument {
@@ -593,6 +602,7 @@ fn append_argument<'a>(
         }
         arguments.push(item);
     }
+    true
 }
 
 /// A parameter of a called method: whether it is a parameter node at all, and its default, cloned, with the key

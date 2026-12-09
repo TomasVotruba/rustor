@@ -19,7 +19,7 @@ impl Rule for MergeServiceNameType {
         "merge-service-name-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut calls: HashSet<usize> = HashSet::new();
         inspect(root, &mut |node| {
             let Some(config_closure) = ConfigClosure::new(node) else {
@@ -48,7 +48,7 @@ impl Rule for MergeServiceNameType {
             true
         });
         if calls.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
@@ -62,6 +62,7 @@ impl Rule for MergeServiceNameType {
             }
             true
         });
+        true
     }
 }
 

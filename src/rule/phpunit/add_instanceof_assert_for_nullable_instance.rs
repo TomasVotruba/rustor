@@ -51,15 +51,17 @@ impl Rule for AddInstanceofAssertForNullableInstance {
         "add-instanceof-assert-for-nullable-instance"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && extends_test_case(class)
             {
-                self.refactor_class(context.arena, class);
+                self.refactor_class(context.arena, class, &mut changed);
             }
             true
         });
+        changed
     }
 }
 
@@ -67,7 +69,7 @@ impl Rule for AddInstanceofAssertForNullableInstance {
 type Classes = HashMap<String, String>;
 
 impl AddInstanceofAssertForNullableInstance {
-    fn refactor_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) {
+    fn refactor_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>, changed: &mut bool) {
         let nullable_methods = nullable_methods(class);
         if nullable_methods.is_empty() {
             return;
@@ -90,13 +92,13 @@ impl AddInstanceofAssertForNullableInstance {
                 collector: self.collector.as_deref(),
             };
             if let Node::StmtStmtList(list) = body {
-                add_asserts_to(arena, &mut list.stmts, &seeds);
+                add_asserts_to(arena, &mut list.stmts, &seeds, changed);
             }
             inspect_mut(body, &mut |node| match node {
                 Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) | Node::StmtFunction(_) => false,
                 Node::StmtForeach(foreach) => {
                     if let Some(Node::StmtStmtList(list)) = &mut foreach.stmt {
-                        add_asserts_to(arena, &mut list.stmts, &seeds);
+                        add_asserts_to(arena, &mut list.stmts, &seeds, changed);
                     }
                     true
                 }
@@ -165,16 +167,26 @@ struct Seeds<'s, 'a> {
     collector: Option<&'s Collector>,
 }
 
-fn add_asserts_to<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, seeds: &Seeds<'_, 'a>) {
+fn add_asserts_to<'a>(
+    arena: &'a Arena,
+    statements: &mut Option<Vec<'a, Node<'a>>>,
+    seeds: &Seeds<'_, 'a>,
+    changed: &mut bool,
+) {
     if let Some(list) = statements.take() {
-        *statements = Some(add_asserts(arena, list, seeds));
+        *statements = Some(add_asserts(arena, list, seeds, changed));
     }
 }
 
 /// Walks a statement list made only of expression statements, as Rector
 /// requires, and inserts the assertion before the first statement calling a
 /// method on each nullable variable.
-fn add_asserts<'a>(arena: &'a Arena, statements: Vec<'a, Node<'a>>, seeds: &Seeds<'_, 'a>) -> Vec<'a, Node<'a>> {
+fn add_asserts<'a>(
+    arena: &'a Arena,
+    statements: Vec<'a, Node<'a>>,
+    seeds: &Seeds<'_, 'a>,
+    changed: &mut bool,
+) -> Vec<'a, Node<'a>> {
     if statements.len() < 2
         || !statements
             .iter()
@@ -189,6 +201,7 @@ fn add_asserts<'a>(arena: &'a Arena, statements: Vec<'a, Node<'a>>, seeds: &Seed
     let mut result = Vec::with_capacity_in(statements.len(), arena);
     for statement in statements {
         if added.is_redundant(&statement) {
+            *changed = true;
             continue;
         }
         let Node::StmtExpression(expression) = &statement else {
@@ -210,6 +223,7 @@ fn add_asserts<'a>(arena: &'a Arena, statements: Vec<'a, Node<'a>>, seeds: &Seed
             };
             if let Some(assert) = assert_instance_of(arena, &class_name, &name, &statement) {
                 result.push(assert);
+                *changed = true;
                 added.add(&name, &class_name);
                 asserted.insert(name, class_name);
             }

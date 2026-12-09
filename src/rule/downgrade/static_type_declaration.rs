@@ -40,8 +40,9 @@ impl Rule for StaticTypeDeclaration {
         "downgrade-static-type-declaration"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let (statements, class_name) = match node {
                 Node::StmtClass(class) => (&mut class.stmts, attributes_resolved_name(&class.attributes)),
@@ -66,9 +67,11 @@ impl Rule for StaticTypeDeclaration {
                 }
                 method.return_type = None;
                 method.colon_tkn = None;
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

@@ -16,12 +16,14 @@ impl Rule for ReplaceMultipleBooleanNot {
         "replace-multiple-boolean-not"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
-        nodewalk::replace(root, &mut |node| collapse(context.arena, node));
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
+        nodewalk::replace(root, &mut |node| collapse(context.arena, node, &mut changed));
+        changed
     }
 }
 
-fn collapse<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
+fn collapse<'a>(arena: &'a Arena, node: &mut Node<'a>, changed: &mut bool) -> Option<Node<'a>> {
     if !matches!(node, Node::ExprBooleanNot(_)) {
         return None;
     }
@@ -41,6 +43,7 @@ fn collapse<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
     if nodewalk::comment_text(node) != nodewalk::token_comments(outer.exclamation_tkn) {
         return None;
     }
+    *changed = true;
 
     let Node::ExprBooleanNot(outer) = node else {
         return None;

@@ -37,14 +37,15 @@ impl Rule for AddCsvEscapeArgument {
         "add-csv-escape-argument"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
 
         let mut method_calls: Vec<*const ExprMethodCall<'a>> = Vec::new();
         localobject::calls(root, SPL_FILE_OBJECT_CLASSES, &mut |call| method_calls.push(call));
@@ -54,14 +55,14 @@ impl Rule for AddCsvEscapeArgument {
                 let position = single_name_part(call.function.as_ref())
                     .and_then(|part| function_escape_position(&text(part.value).to_lowercase()));
                 if let Some(position) = position {
-                    add_escape(arena, &mut call.args, &mut call.separator_tkns, position);
+                    changed |= add_escape(arena, &mut call.args, &mut call.separator_tkns, position);
                 }
             }
             true
         });
 
         if method_calls.is_empty() {
-            return;
+            return changed;
         }
         inspect_mut(root, &mut |node| {
             if let Node::ExprMethodCall(call) = node
@@ -71,11 +72,12 @@ impl Rule for AddCsvEscapeArgument {
                     return true;
                 };
                 if let Some(position) = method_escape_position(&text(method.value).to_lowercase()) {
-                    add_escape(arena, &mut call.args, &mut call.separator_tkns, position);
+                    changed |= add_escape(arena, &mut call.args, &mut call.separator_tkns, position);
                 }
             }
             true
         });
+        changed
     }
 }
 
@@ -104,22 +106,22 @@ fn add_escape<'a>(
     args: &mut Option<ArenaVec<'a, Node<'a>>>,
     separators: &mut Option<ArenaVec<'a, &'a Token<'a>>>,
     escape_position: usize,
-) {
+) -> bool {
     let (Some(arguments), separator_count) = (args.as_mut(), separators.as_ref().map_or(0, |each| each.len())) else {
-        return;
+        return false;
     };
     if arguments.is_empty() || arguments.len() > escape_position || separator_count != arguments.len() - 1 {
-        return;
+        return false;
     }
     for argument in arguments.iter() {
         let Node::Argument(argument) = argument else {
-            return;
+            return false;
         };
         if argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() || argument.expr.is_none() {
-            return;
+            return false;
         }
         if matches!(&argument.name, Some(Node::Identifier(name)) if text(name.value).eq_ignore_ascii_case("escape")) {
-            return;
+            return false;
         }
     }
 
@@ -151,6 +153,7 @@ fn add_escape<'a>(
     separators
         .get_or_insert_with(|| ArenaVec::new_in(arena))
         .push(tokens::char_token(arena, b','));
+    true
 }
 
 fn spaced_token<'a>(arena: &'a Arena, id: TokenId, value: &str) -> &'a Token<'a> {

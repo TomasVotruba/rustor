@@ -40,15 +40,16 @@ impl Rule for UseClassKeywordForClassNameResolution {
     }
 
     /// Rewrites each single-quoted string naming a known class followed by `::`.
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // PHP 5.6 allows a concatenation in a constant expression
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 6)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         let declared_names = collect_declared_names(root);
         let is_known = |class_name: &str| {
             declared_names.contains(&class_name.to_lowercase())
@@ -69,9 +70,12 @@ impl Rule for UseClassKeywordForClassNameResolution {
                 };
                 let pieces = split_pieces(string, &is_known)?;
                 let trivia = string.string_tkn.and_then(|token| token.free_floating);
-                build_concat(arena, pieces, trivia)
+                let concat = build_concat(arena, pieces, trivia);
+                changed |= concat.is_some();
+                concat
             },
         );
+        changed
     }
 }
 

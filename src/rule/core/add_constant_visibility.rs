@@ -21,15 +21,18 @@ impl Rule for AddConstantVisibility {
         "add-constant-visibility"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassConstList(list) = node
                 && !visibility::has(list.modifiers.as_deref())
             {
                 visibility::insert(context.arena, &mut list.modifiers, Some(&mut list.const_tkn));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

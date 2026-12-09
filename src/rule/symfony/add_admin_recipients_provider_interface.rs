@@ -42,7 +42,7 @@ impl Rule for AddAdminRecipientsProviderInterface {
         "add-admin-recipients-provider-interface"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut classes = Vec::new();
         {
             let tree: &Node<'a> = root;
@@ -59,7 +59,7 @@ impl Rule for AddAdminRecipientsProviderInterface {
             });
         }
         if classes.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
@@ -70,6 +70,7 @@ impl Rule for AddAdminRecipientsProviderInterface {
             }
             true
         });
+        true
     }
 }
 

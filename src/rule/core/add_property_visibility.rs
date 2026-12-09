@@ -24,8 +24,9 @@ impl Rule for AddPropertyVisibility {
         "add-property-visibility"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtPropertyList(list) = node else {
                 return true;
@@ -41,14 +42,17 @@ impl Rule for AddPropertyVisibility {
                     if let Some(token) = identifier.identifier_tkn {
                         identifier.identifier_tkn = Some(tokens::with_value(arena, token, "public"));
                     }
+                    changed = true;
                     return true;
                 }
             }
             if !visibility::has(list.modifiers.as_deref()) {
                 visibility::insert(arena, &mut list.modifiers, None);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

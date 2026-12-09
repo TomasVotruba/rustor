@@ -41,7 +41,7 @@ impl Rule for ContravariantArgumentType {
         "downgrade-contravariant-argument-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changes = HashMap::new();
         inspect(root, &mut |node| {
             let (attributes, statements) = match node {
@@ -62,7 +62,7 @@ impl Rule for ContravariantArgumentType {
             true
         });
         if changes.is_empty() {
-            return;
+            return false;
         }
 
         let arena = context.arena;
@@ -86,6 +86,7 @@ impl Rule for ContravariantArgumentType {
             }
             true
         });
+        true
     }
 }
 

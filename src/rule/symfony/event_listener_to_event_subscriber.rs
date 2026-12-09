@@ -115,20 +115,22 @@ impl Rule for EventListenerToEventSubscriber {
         "event-listener-to-event-subscriber"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let events_by_class = self.events_by_class();
         if events_by_class.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         each_class_mut(root, &mut |class, class_name| {
             if should_skip(class) {
                 return;
             }
             if let Some(class_events) = events_by_class.get(&class_name.to_lowercase()) {
-                self.refactor(arena, class, class_events);
+                changed |= self.refactor(arena, class, class_events);
             }
         });
+        changed
     }
 }
 
@@ -162,9 +164,9 @@ impl EventListenerToEventSubscriber {
         events_by_class
     }
 
-    fn refactor<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>, class_events: &Events) {
+    fn refactor<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>, class_events: &Events) -> bool {
         let Some(items) = self.event_items(class, class_events) else {
-            return;
+            return false;
         };
         let indent = member_indent(class);
         let return_type = match &self.php_version {
@@ -176,16 +178,16 @@ impl EventListenerToEventSubscriber {
              getSubscribedEvents(){return_type}\n{indent}{{\n{indent}    return [{items}];\n{indent}}}"
         );
         let Some(mut members) = parse_members(arena, &code) else {
-            return;
+            return false;
         };
         if members.len() != 1 {
-            return;
+            return false;
         }
         let Some(Node::Identifier(identifier)) = class.name.as_mut() else {
-            return;
+            return false;
         };
         let Some(member) = members.pop() else {
-            return;
+            return false;
         };
 
         let name = String::from_utf8_lossy(identifier.value.unwrap_or_default()).into_owned();
@@ -197,6 +199,7 @@ impl EventListenerToEventSubscriber {
         }
         add_implements(arena, class);
         class.stmts.get_or_insert_with(|| ArenaVec::new_in(arena)).push(member);
+        true
     }
 
     fn event_items(&self, class: &StmtClass<'_>, class_events: &Events) -> Option<String> {

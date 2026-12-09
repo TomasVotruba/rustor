@@ -42,9 +42,9 @@ impl Rule for RemoveFuncCall {
         "remove-func-call"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.removed_functions.is_empty() {
-            return;
+            return false;
         }
 
         let mut removed_calls = HashSet::new();
@@ -54,19 +54,23 @@ impl Rule for RemoveFuncCall {
             }
         });
         if removed_calls.is_empty() {
-            return;
+            return false;
         }
 
         // only a call standing as its own statement goes; one inside a condition
         // or an assignment is kept
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             remove_statements(arena, statements, &mut |statement| {
-                matches!(statement, Node::StmtExpression(expression)
+                let remove = matches!(statement, Node::StmtExpression(expression)
                     if matches!(&expression.expr, Some(Node::ExprFunctionCall(call))
-                        if removed_calls.contains(&(std::ptr::from_ref(&call.attributes) as usize))))
+                        if removed_calls.contains(&(std::ptr::from_ref(&call.attributes) as usize))));
+                changed |= remove;
+                remove
             });
         });
+        changed
     }
 }
 

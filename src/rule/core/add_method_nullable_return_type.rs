@@ -40,12 +40,12 @@ impl Rule for AddMethodNullableReturnType {
         "add-method-nullable-return-type"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return;
+            return false;
         }
         let false_type_allowed = self
             .php_version
@@ -58,12 +58,16 @@ impl Rule for AddMethodNullableReturnType {
                 &built
             }
         };
+        let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
             if methodreturn::contains_yield(body) {
                 return None;
             }
-            resolve_nullable(returns, false_type_allowed)
+            let type_name = resolve_nullable(returns, false_type_allowed);
+            changed |= type_name.is_some();
+            type_name
         });
+        changed
     }
 }
 

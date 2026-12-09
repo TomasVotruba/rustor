@@ -65,7 +65,7 @@ impl Rule for StringFormTypeToClass {
         "string-form-type-to-class"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let custom_types = self.custom_form_types();
         let mut classes: HashMap<usize, String> = HashMap::new();
         {
@@ -95,9 +95,10 @@ impl Rule for StringFormTypeToClass {
             });
         }
         if classes.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(class) = classes.get(&node_address(node)) else {
                 return true;
@@ -107,9 +108,11 @@ impl Rule for StringFormTypeToClass {
             {
                 let replaced = argument.expr.take();
                 argument.expr = Some(class_reference(arena, class, replaced.as_ref()));
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

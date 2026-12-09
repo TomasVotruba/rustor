@@ -35,22 +35,25 @@ impl Rule for IfToNullCoalescingAssign {
         "if-to-null-coalescing-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return;
+            return false;
         }
         let nullable_properties = property_nullability(root);
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             for statement in statements.iter_mut() {
                 if can_fold(statement, &nullable_properties) {
                     fold(arena, statement);
+                    changed = true;
                 }
             }
         });
+        changed
     }
 }
 

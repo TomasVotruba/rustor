@@ -37,7 +37,7 @@ impl Rule for TranslatableMessageStringCastToGetMessage {
         "translatable-message-string-cast-to-get-message"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut casts: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
@@ -54,9 +54,10 @@ impl Rule for TranslatableMessageStringCastToGetMessage {
             });
         }
         if casts.is_empty() {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             if !casts.contains(&node_address(node)) {
                 return None;
@@ -69,10 +70,12 @@ impl Rule for TranslatableMessageStringCastToGetMessage {
                 return None;
             };
             let expr = cast.expr.take()?;
+            changed = true;
             method_call.var = Some(dereferenceable(arena, expr));
             move_leading_trivia(arena, node, &mut call);
             Some(call)
         });
+        changed
     }
 }
 

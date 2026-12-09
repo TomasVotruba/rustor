@@ -19,7 +19,8 @@ impl Rule for StripTagsCallWithArray {
         "downgrade-strip-tags-call-with-array"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprFunctionCall(call) = node else {
                 return true;
@@ -42,9 +43,11 @@ impl Rule for StripTagsCallWithArray {
                 && let Some(parsed) = parse_expression(context.arena, &code)
             {
                 *expr = replacement(context.arena, parsed, expr);
+                changed = true;
             }
             true
         });
+        changed
     }
 }
 

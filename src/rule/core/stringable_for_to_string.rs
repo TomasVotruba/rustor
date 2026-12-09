@@ -59,12 +59,12 @@ impl Rule for StringableForToString {
         "stringable-for-to-string"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return;
+            return false;
         }
         let own_signatures;
         let signatures = match &self.signatures {
@@ -109,20 +109,26 @@ impl Rule for StringableForToString {
             });
         }
 
+        if plans.is_empty() {
+            return false;
+        }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && let Some(plan) = plans.get(&class_address(class))
             {
                 if let Some(method) = to_string_method_mut(class) {
-                    apply_to_method(arena, method, plan);
+                    changed |= apply_to_method(arena, method, plan);
                 }
                 if plan.add_interface {
                     add_stringable_interface(arena, class);
+                    changed = true;
                 }
             }
             true
         });
+        changed
     }
 }
 
@@ -169,7 +175,9 @@ fn non_string_returns(method: &StmtClassMethod<'_>, context: &Context<'_, '_, '_
         .collect()
 }
 
-fn apply_to_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &Plan) {
+/// Casts the planned returns and declares `: string`, reporting whether anything changed.
+fn apply_to_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan: &Plan) -> bool {
+    let mut changed = false;
     if !plan.casts.is_empty()
         && let Some(body) = method.stmt.as_mut()
     {
@@ -178,13 +186,16 @@ fn apply_to_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, plan:
                 && plan.casts.contains(&return_address(statement))
             {
                 cast_to_string(arena, statement);
+                changed = true;
             }
             true
         });
     }
     if can_declare_string_return(arena, method, &plan.method_indent) {
         methodreturn::add_type(arena, method, "string");
+        changed = true;
     }
+    changed
 }
 
 /// Whether `: string` may be added: the method has no return type yet and is no generator. A bare `return;`

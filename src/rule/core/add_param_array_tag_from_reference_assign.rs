@@ -16,7 +16,7 @@ impl Rule for AddParamArrayTagFromReferenceAssign {
         "add-param-array-tag-from-reference-assign"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut writes = TagWrites::default();
         arraydoc::each(root, &mut |function| {
             // a by-reference parameter type is invariant, so narrowing it breaks callers that only a private
@@ -55,7 +55,11 @@ impl Rule for AddParamArrayTagFromReferenceAssign {
                 }
             }
         });
+        if writes.is_empty() {
+            return false;
+        }
         arraydoc::write_tags(context.arena, root, &writes);
+        true
     }
 }
 

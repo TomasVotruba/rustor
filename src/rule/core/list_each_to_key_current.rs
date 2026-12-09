@@ -31,23 +31,28 @@ impl Rule for ListEachToKeyCurrent {
         "list-each-to-key-current"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             let all = std::mem::replace(statements, Vec::new_in(arena));
             for statement in all {
                 match split(arena, &statement) {
-                    Some(replacement) => statements.extend(replacement),
+                    Some(replacement) => {
+                        statements.extend(replacement);
+                        changed = true;
+                    }
                     None => statements.push(statement),
                 }
             }
         });
+        changed
     }
 }
 

@@ -19,37 +19,39 @@ impl Rule for AlternativeIfToBracket {
         "alternative-if-to-bracket"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut has_inline_html = false;
         nodewalk::inspect(root, &mut |node| {
             has_inline_html |= matches!(node, Node::StmtInlineHtml(_));
             !has_inline_html
         });
         if has_inline_html {
-            return;
+            return false;
         }
-        convert_innermost_first(context.arena, root);
+        convert_innermost_first(context.arena, root)
     }
 }
 
 /// Converts nested ifs before the ones holding them, so an outer else can fold
-/// a converted sole if into `else if`.
-fn convert_innermost_first<'a>(arena: &'a Arena, node: &mut Node<'a>) {
-    for_each_child_mut(node, &mut |child| convert_innermost_first(arena, child));
+/// a converted sole if into `else if`. Tells whether any if was converted.
+fn convert_innermost_first<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
+    let mut changed = false;
+    for_each_child_mut(node, &mut |child| changed |= convert_innermost_first(arena, child));
     if let Node::StmtIf(if_statement) = node
         && if_statement.colon_tkn.is_some()
     {
-        convert(arena, if_statement);
+        changed |= convert(arena, if_statement);
     }
+    changed
 }
 
-fn convert<'a>(arena: &'a Arena, if_statement: &mut StmtIf<'a>) {
+fn convert<'a>(arena: &'a Arena, if_statement: &mut StmtIf<'a>) -> bool {
     let Some(closer_trivia) = closer_trivia(if_statement) else {
-        return;
+        return false;
     };
     let semicolon = if_statement.semi_colon_tkn;
     if semicolon.is_some_and(has_comment) {
-        return;
+        return false;
     }
 
     let mut closers = closer_trivia.into_iter();
@@ -84,6 +86,7 @@ fn convert<'a>(arena: &'a Arena, if_statement: &mut StmtIf<'a>) {
             }));
         }
     }
+    true
 }
 
 /// The trivia of the keyword ending each branch, in branch order, or none when

@@ -117,13 +117,12 @@ impl Rule for AddPrivateMethodCallReturnType {
         }
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.below(7) {
-            return;
+            return false;
         }
         if self.mode == Mode::Function {
-            self.type_functions(root, context);
-            return;
+            return self.type_functions(root, context);
         }
 
         let types = {
@@ -162,7 +161,11 @@ impl Rule for AddPrivateMethodCallReturnType {
             });
             types
         };
+        if types.is_empty() {
+            return false;
+        }
         add_types(context.arena, root, &types);
+        true
     }
 }
 
@@ -212,7 +215,7 @@ impl AddPrivateMethodCallReturnType {
 
     /// Types every untyped function whose returns all delegate to a call of a
     /// known return type.
-    fn type_functions<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn type_functions<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut types: HashMap<usize, String> = HashMap::new();
         {
             let declarations = Declarations::collect(root);
@@ -226,7 +229,7 @@ impl AddPrivateMethodCallReturnType {
             });
         }
         if types.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let node_address = address(node);
@@ -237,6 +240,7 @@ impl AddPrivateMethodCallReturnType {
             }
             true
         });
+        true
     }
 
     fn function_type(&self, function: &StmtFunction<'_>, declarations: &Declarations<'_, '_>) -> Option<String> {
