@@ -75,6 +75,9 @@ impl Rule for RemoveIfInstanceofCollection {
         {
             let tree: &Node<'a> = root;
             let types = CollectionTypes::new(tree, self.class_registry.as_deref());
+            if !types.names_collection_class(tree) {
+                return false;
+            }
             let test_classes = TestClasses::new(tree, None);
             objecttype::walk(tree, &mut |node, scope| {
                 if let Some(Node::StmtClass(class)) = scope.class_like {
@@ -294,8 +297,153 @@ fn ternary_branch<'t, 'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveIfInstanceofCollection;
-    use crate::testing::assert_rule;
+    use crate::classresolver::Registry;
+    use crate::testing::{apply_and_print, assert_rule, with_root};
+
+    /// The rule with a registry collected from another file.
+    fn with_registry(other_file: &str) -> RemoveIfInstanceofCollection {
+        let mut registry = Registry::new();
+        with_root(other_file, |_, root| registry.collect(root));
+        RemoveIfInstanceofCollection::with_registry(Arc::new(registry))
+    }
+
+    #[test]
+    fn reads_a_collection_named_only_in_a_property_docblock() {
+        assert_rule(
+            &RemoveIfInstanceofCollection::default(),
+            r#"<?php
+namespace App;
+
+final class DocOnly
+{
+    /** @var \Doctrine\Common\Collections\Collection */
+    private $items;
+
+    public function someMethod()
+    {
+        return $this->items ?? [];
+    }
+}
+"#,
+            r#"<?php
+namespace App;
+
+final class DocOnly
+{
+    /** @var \Doctrine\Common\Collections\Collection */
+    private $items;
+
+    public function someMethod()
+    {
+        return $this->items;
+    }
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn reads_a_collection_subclass_declared_in_another_file() {
+        let rule = with_registry(
+            r#"<?php
+namespace App;
+
+abstract class ItemList implements \Doctrine\Common\Collections\Collection
+{
+}
+"#,
+        );
+        assert_rule(
+            &rule,
+            r#"<?php
+namespace App;
+
+final class UsesItemList
+{
+    public function someMethod(ItemList $items)
+    {
+        if (! $items) {
+            return null;
+        }
+
+        return $items;
+    }
+}
+"#,
+            r#"<?php
+namespace App;
+
+final class UsesItemList
+{
+    public function someMethod(ItemList $items)
+    {
+        if ($items->isEmpty()) {
+            return null;
+        }
+
+        return $items;
+    }
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn reads_a_self_typed_property_of_a_class_extending_a_collection_from_another_file() {
+        let rule = with_registry(
+            r#"<?php
+namespace App;
+
+abstract class BaseList implements \Doctrine\Common\Collections\Collection
+{
+}
+"#,
+        );
+        let source = r#"<?php
+namespace App;
+
+abstract class Node extends BaseList
+{
+    public function __construct(private self $next)
+    {
+    }
+
+    public function someMethod()
+    {
+        return $this->next ?? null;
+    }
+}
+"#;
+        assert_rule(&rule, source, &source.replace("$this->next ?? null", "$this->next"));
+        assert_eq!(
+            apply_and_print(&RemoveIfInstanceofCollection::default(), source),
+            source
+        );
+    }
+
+    #[test]
+    fn leaves_a_file_naming_no_collection() {
+        let rule = with_registry("<?php\nnamespace App;\n\nclass Other\n{\n}\n");
+        let source = r#"<?php
+namespace App;
+
+final class NoCollection
+{
+    public function someMethod(Other $other)
+    {
+        if (! $other) {
+            return null;
+        }
+
+        return $other ?? null;
+    }
+}
+"#;
+        assert_eq!(apply_and_print(&rule, source), source);
+    }
 
     #[test]
     fn keeps_the_body_of_an_instanceof_check() {
