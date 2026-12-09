@@ -43,6 +43,14 @@ fn narrow_union(tag: &mut DocTag, native_collection: bool, imports: &Imports) ->
         .types
         .iter()
         .any(|member| is_collection_identifier(member, imports));
+    // A generic iterable becomes a Collection only next to one, never in a plain union like
+    // `iterable<string>|string`, as rector-doctrine #577.
+    let collection_context = has_collection
+        || native_collection
+        || union
+            .types
+            .iter()
+            .any(|member| is_doc_class_spelled(&member.name, ARRAY_COLLECTION_CLASS, imports));
 
     let (mut changed, mut has_array, mut has_generic_iterable) = (false, false, false);
     let (mut array_value, mut array_key): (Option<DocType>, Option<DocType>) = (None, None);
@@ -68,7 +76,8 @@ fn narrow_union(tag: &mut DocTag, native_collection: bool, imports: &Imports) ->
             member = DocType::identifier(&collection_name());
             changed = true;
         } else if member.kind == DocTypeKind::Generic
-            && (member.name == "iterable" || is_doc_class_spelled(&member.name, ARRAY_COLLECTION_CLASS, imports))
+            && ((member.name == "iterable" && collection_context)
+                || is_doc_class_spelled(&member.name, ARRAY_COLLECTION_CLASS, imports))
         {
             member.name = collection_name();
             member.raw.clear();
@@ -166,6 +175,13 @@ mod tests {
             ("?Collection<Item>", false, ""),
             ("Item[]|null", false, ""),
             ("Collection<int, Item>", true, ""),
+            ("iterable<string>|string", false, ""),
+            ("iterable<Item>|Item[]", false, ""),
+            (
+                "iterable<Item>|null",
+                true,
+                "\\Doctrine\\Common\\Collections\\Collection<Item>",
+            ),
         ];
         let source = "<?php namespace App; use Doctrine\\Common\\Collections\\Collection; use Doctrine\\Common\\Collections\\ArrayCollection;";
         with_root(source, |_, root| {
