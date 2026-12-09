@@ -30,6 +30,9 @@ cargo build --release
 # print the diff, change nothing
 target/release/rustor run --set phpunit --dry-run tests
 
+# list the rules that would apply and how many files each changes, most first, no diff
+target/release/rustor run --set phpunit --dry-run --table tests
+
 # rewrite the files
 target/release/rustor run --set phpunit --set phpunit-upgrade tests
 

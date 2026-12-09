@@ -1,4 +1,4 @@
-//! The `rustor` command line: `rustor run --set phpunit [--rule <name>] [--dry-run] <paths...>`.
+//! The `rustor` command line: `rustor run --set phpunit [--rule <name>] [--dry-run] [--table] <paths...>`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,6 +53,9 @@ enum Command {
         /// Print the diff instead of writing the files.
         #[arg(long)]
         dry_run: bool,
+        /// Print a table of the applied rules and their changed files, most first, instead of the diff.
+        #[arg(long)]
+        table: bool,
         /// Files or directories, `vendor` directories are skipped.
         #[arg(required = true)]
         paths: Vec<PathBuf>,
@@ -71,6 +74,7 @@ pub fn run() -> ExitCode {
             sets,
             rules,
             dry_run,
+            table,
             import_names,
             no_import_names,
             paths,
@@ -80,7 +84,7 @@ pub fn run() -> ExitCode {
                 (_, true) => Some(false),
                 _ => None,
             };
-            run_sets(&sets, &rules, import_flag, dry_run, &paths)
+            run_sets(&sets, &rules, import_flag, dry_run, table, &paths)
         }
         Command::TypeCoverage { paths } => type_coverage(&paths),
     };
@@ -111,6 +115,7 @@ fn run_sets(
     rule_names: &[String],
     import_flag: Option<bool>,
     dry_run: bool,
+    table: bool,
     paths: &[PathBuf],
 ) -> Result<(), String> {
     let mut files = Vec::new();
@@ -195,7 +200,9 @@ fn run_sets(
                     *rule_counts.entry(rule).or_default() += 1;
                 }
                 if dry_run {
-                    print!("{}", unified_diff(&path.display().to_string(), source, &output));
+                    if !table {
+                        print!("{}", unified_diff(&path.display().to_string(), source, &output));
+                    }
                 } else {
                     fs::write(path, &output).map_err(|error| format!("{}: {error}", path.display()))?;
                 }
@@ -207,8 +214,12 @@ fn run_sets(
     eprintln!("{changed_files} of {} files {verb}", sources.len());
     let mut counts: Vec<(&str, usize)> = rule_counts.into_iter().collect();
     counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    for (rule, count) in counts {
-        eprintln!("{count:>6}  {rule}");
+    if table {
+        print!("{}", rule_table(&counts, changed_files));
+    } else {
+        for (rule, count) in counts {
+            eprintln!("{count:>6}  {rule}");
+        }
     }
     namespaces.sort();
     for line in decision.describe(&namespaces) {
@@ -227,6 +238,33 @@ fn run_sets(
         }
     }
     Ok(())
+}
+
+/// A bordered table of the rules and how many files each changed, then the changed files.
+fn rule_table(counts: &[(&str, usize)], changed_files: usize) -> String {
+    let total = "Changed files";
+    let rule_width = counts
+        .iter()
+        .map(|(rule, _)| rule.len())
+        .chain([total.len()])
+        .max()
+        .unwrap_or_default();
+    let files_width = counts
+        .iter()
+        .map(|(_, count)| *count)
+        .chain([changed_files])
+        .map(|count| count.to_string().len())
+        .chain(["Files".len()])
+        .max()
+        .unwrap_or_default();
+    let border = format!("+-{}-+-{}-+\n", "-".repeat(rule_width), "-".repeat(files_width));
+    let row = |rule: &str, files: &str| format!("| {rule:<rule_width$} | {files:>files_width$} |\n");
+
+    let mut out = border.clone() + &row("Rule", "Files") + &border;
+    for (rule, count) in counts {
+        out += &row(rule, &count.to_string());
+    }
+    out + &border + &row(total, &changed_files.to_string()) + &border
 }
 
 /// Prints the type coverage of the PHP files under the paths.
@@ -466,6 +504,22 @@ mod tests {
   property                0.0%  (0/1)
     public+protected    100.0%  (0/0)
     private               0.0%  (0/1)
+"
+        );
+    }
+
+    #[test]
+    fn prints_rule_table() {
+        assert_eq!(
+            rule_table(&[("assert-not-operator", 12), ("add-void-return", 3)], 14),
+            "+---------------------+-------+
+| Rule                | Files |
++---------------------+-------+
+| assert-not-operator |    12 |
+| add-void-return     |     3 |
++---------------------+-------+
+| Changed files       |    14 |
++---------------------+-------+
 "
         );
     }
