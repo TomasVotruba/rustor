@@ -10,3 +10,7 @@ php_parser = { path = "../php-parser-in-rust-wt-walk-mut" }
 rayon = "1"
 serde_json = "1"
 similar = "3"
+
+# rebuilds after a change in one rule take ~8 s instead of ~60 s, the binary is as fast
+[profile.release]
+incremental = true
