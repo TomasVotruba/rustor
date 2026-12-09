@@ -6,6 +6,7 @@ use super::callarg::is_first_class_callable;
 use super::funccall::single_name_part;
 use super::nodeutil::text;
 
+mod parameters;
 mod signatures;
 
 /// The single non-bool return type a known native function's PHP 8.0+
@@ -246,10 +247,58 @@ pub fn lookup(name: &str) -> Option<Function> {
     })
 }
 
+/// One parameter of a native function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Parameter {
+    pub name: &'static str,
+    pub by_reference: bool,
+    pub variadic: bool,
+}
+
+/// The parameters of the native function of a name, matched like [`lookup`].
+pub fn parameters(name: &str) -> Option<std::vec::Vec<Parameter>> {
+    let name = name.strip_prefix('\\').unwrap_or(name).to_lowercase();
+    let index = parameters::FUNCTION_PARAMETERS
+        .binary_search_by(|(known, _)| known.as_bytes().cmp(name.as_bytes()))
+        .ok()?;
+    let found = parameters::FUNCTION_PARAMETERS[index].1.iter().map(|encoded| {
+        let (by_reference, rest) = match encoded.strip_prefix('&') {
+            Some(rest) => (true, rest),
+            None => (false, *encoded),
+        };
+        let (variadic, name) = match rest.strip_prefix("...") {
+            Some(name) => (true, name),
+            None => (false, rest),
+        };
+        Parameter {
+            name,
+            by_reference,
+            variadic,
+        }
+    });
+    Some(found.collect())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Function, lookup, return_type};
+    use super::{Function, Parameter, lookup, parameters, return_type};
     use crate::testing::with_expression;
+
+    #[test]
+    fn lists_native_parameters() {
+        let preg_match = parameters("\\PREG_MATCH").expect("known function");
+        assert_eq!(preg_match.len(), 5);
+        assert_eq!(
+            preg_match[2],
+            Parameter {
+                name: "matches",
+                by_reference: true,
+                variadic: false
+            }
+        );
+        assert!(parameters("sprintf").is_some_and(|sprintf| sprintf[1].variadic));
+        assert_eq!(parameters("unknown_function"), None);
+    }
 
     #[test]
     fn maps_native_calls() {

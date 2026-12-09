@@ -15,7 +15,6 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 
 ## Sets
 
-22 of reco's 29 sets exist in rustor. Rules of a missing set still run with `--rule`.
-The `rector-<set>` mirrors of Rector's own sets are not ported either.
-
-Missing: `carbon`, `code-quality`, `coding-style`, `early-return`, `enum-migration`, `psr-12`, `solid`.
+rustor has exactly Rector's sets, with the same rules: 53 sets of rector-src, rector-phpunit, rector-symfony,
+rector-doctrine, rector-downgrade-php and rector-pest. Configured rules and imported sets are left out.
+CI checks it with `scripts/compare_sets.py`. Rules in no Rector set still run with `--rule`.

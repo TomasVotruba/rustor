@@ -60,6 +60,26 @@ jobs:
         working-directory: rustor
         run: cargo build --release --locked
 
+  # rustor must have exactly the sets of Rector and its extensions, with exactly the same rules
+  rector-sets:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+
+      - name: clone Rector repositories
+        run: |
+          for repository in rector-src rector-phpunit rector-symfony rector-doctrine rector-downgrade-php rector-pest; do
+            git clone --depth 1 "https://github.com/rectorphp/$repository.git" "../$repository"
+          done
+
+      - name: compare sets
+        run: >-
+          python3 scripts/compare_sets.py
+          ../rector-src ../rector-phpunit ../rector-symfony ../rector-doctrine ../rector-downgrade-php ../rector-pest
+
   typos-check:
     runs-on: ubuntu-latest
     permissions:

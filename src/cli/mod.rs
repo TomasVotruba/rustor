@@ -1,4 +1,4 @@
-//! The `rustor` command line: `rustor run --set phpunit [--rule <name>] [--dry-run] [--table] <paths...>`.
+//! The `rustor` command line: `rustor run --set phpunit-code-quality [--rule <name>] [--dry-run] [--table] <paths...>`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -35,10 +35,8 @@ struct Cli {
 enum Command {
     /// Applies the rules of the sets to the PHP files under the paths.
     Run {
-        /// Set to apply, repeat for more: phpunit, phpunit-upgrade, phpunit-style, return-type, dead-code, types, php,
-        /// dead-doc, doctrine, doctrine-upgrade, pest-upgrade, symfony, symfony-upgrade, downgrade-php86,
-        /// downgrade-php85, downgrade-php84, downgrade-php83, downgrade-php82, downgrade-php81, downgrade-php80,
-        /// downgrade-php74, downgrade-php73, downgrade-php72
+        /// Rector set to apply, e.g. dead-code, type-declaration, php-version-based, phpunit-code-quality or
+        /// downgrade-php81, repeat for more
         #[arg(long = "set", required_unless_present = "rules")]
         sets: Vec<String>,
         /// Single rule to apply, repeat for more.

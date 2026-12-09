@@ -13,7 +13,14 @@ import subprocess
 import sys
 import time
 
-SETS = ["types", "dead-code", "php", "dead-doc", "phpunit", "symfony", "doctrine"]
+SETS = [
+    "type-declaration",
+    "dead-code",
+    "php-version-based",
+    "phpunit-code-quality",
+    "symfony-code-quality",
+    "doctrine-code-quality",
+]
 MAX_CPU_GROWTH = 0.15
 MAX_MEMORY_GROWTH = 0.20
 
