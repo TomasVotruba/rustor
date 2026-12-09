@@ -61,23 +61,26 @@ impl Rector {
 
     /// Applies every rule to the file at path and returns the names of those that changed the
     /// tree, in the order they fired, judged by comparing the printed tree
-    /// before and after each rule.
+    /// before and after each rule. The source is what the root prints before any rule,
+    /// print_into replaces the buffer contents with the printed root.
     pub fn process_tracked<'a>(
         &self,
         arena: &'a Arena,
         root: &mut Node<'a>,
         path: &'a Path,
-        print_root: &dyn Fn(&Node<'a>) -> Vec<u8>,
+        source: &[u8],
+        print_into: &dyn Fn(&Node<'a>, &mut Vec<u8>),
     ) -> Vec<&'static str> {
         let context = FileContext::for_path(arena, root, path);
-        let mut previous = print_root(root);
+        let mut previous = source.to_vec();
+        let mut current = Vec::with_capacity(source.len());
         let mut changed_by_rules = Vec::new();
         for rule in &self.rules {
             rule.apply(root, &context);
-            let current = print_root(root);
+            print_into(root, &mut current);
             if current != previous {
                 changed_by_rules.push(rule.name());
-                previous = current;
+                std::mem::swap(&mut previous, &mut current);
             }
         }
         changed_by_rules
