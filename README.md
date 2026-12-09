@@ -139,14 +139,13 @@ Every ported rule keeps the name of its reco rule and passes all of reco's test 
 Layout
 ------
 
-- `src/rector.rs` - the `Rule` trait, `FileContext` and `Rector`, which applies an ordered set of rules to one file.
-- `src/rule/<package>/` - the rules, one file per rule, e.g. `src/rule/phpunit/assert_not_operator.rs`.
-- `crates/rustor-base/` - the `Rule` trait, class and signature analysis, and `rule/internal/`: analysis and edits
-  shared by the rules: node walking, docblocks, types, PHPUnit calls and mocks.
-- `crates/rustor-symfony/` - the symfony rules, in their own crate so a change rebuilds only them.
-- `src/classsignature.rs` - method signatures collected across the project, for rules that need a parent's signature.
+- `crates/rustor-base/` - `rector.rs` with the `Rule` trait, `FileContext` and `Rector`, which applies an ordered set
+  of rules to one file; `classsignature.rs`, method signatures collected across the project; `testing.rs`, test helpers
+  like `assert_rule(&rule, source, expected)`; and `rule/internal/`, analysis and edits shared by the rules: node
+  walking, docblocks, types, PHPUnit calls and mocks.
+- `crates/rustor-<package>/` - the rules of one set, one file per rule, e.g.
+  `crates/rustor-phpunit/src/assert_not_operator.rs`. Each set is its own crate, so a change rebuilds only that set.
 - `src/cli/` - the `rustor` command, `src/set.rs` - the sets, `src/registry.rs` - builds the rules with project data.
-- `src/testing.rs` - test helpers, `assert_rule(&rule, source, expected)`.
 
 Development
 -----------

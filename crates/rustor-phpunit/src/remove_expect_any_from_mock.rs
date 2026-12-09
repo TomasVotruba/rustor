@@ -1,0 +1,133 @@
+//! Drops the no-op `->expects($this->any())` from a mock's
+//! `$mock->expects($this->any())->method('name')` chain, as
+//! `$mock->method('name')` sets up the same stub.
+//!
+//! Only a call chained straight into `->method()` is dropped, so the mock and
+//! the invocation builder never trade places anywhere else.
+
+use std::collections::HashSet;
+
+use php_parser::ast::Node;
+
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::callarg::positional_arguments;
+use rustor_base::rule::internal::classscope;
+use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodewalk::replace_with_parent;
+use rustor_base::rule::internal::phpunit::TestClasses;
+
+/// Removes expects($this->any()) from mock chains.
+pub struct RemoveExpectAnyFromMock;
+
+impl Rule for RemoveExpectAnyFromMock {
+    fn name(&self) -> &'static str {
+        "remove-expect-any-from-mock"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::new(root, None);
+        let mut removed = HashSet::new();
+        classscope::walk(root, &mut |node, scope| {
+            let Node::ExprMethodCall(call) = node else {
+                return true;
+            };
+            if !test_classes.in_test_case(scope) || identifier_name(call.method.as_ref()) != Some("expects") {
+                return true;
+            }
+            let Some(arguments) = positional_arguments(call.args.as_deref().unwrap_or_default()) else {
+                return true;
+            };
+            let [argument] = arguments.as_slice() else {
+                return true;
+            };
+            let Some(expr) = &argument.expr else {
+                return true;
+            };
+            if test_classes.call_name(expr, true) == Some("any")
+                && let Node::ExprMethodCall(any_call) = expr
+                && any_call.args.as_deref().unwrap_or_default().is_empty()
+            {
+                removed.insert(method_call_key(node));
+            }
+            true
+        });
+        if removed.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        replace_with_parent(
+            root,
+            &mut |child, parent| {
+                let Node::ExprMethodCall(chained) = parent else {
+                    return false;
+                };
+                removed.contains(&method_call_key(child))
+                    && chained.var.as_ref().map(method_call_key) == Some(method_call_key(child))
+                    && identifier_name(chained.method.as_ref()) == Some("method")
+            },
+            &mut |child| {
+                let replacement = match child {
+                    Node::ExprMethodCall(call) => call.var.take(),
+                    _ => None,
+                };
+                changed |= replacement.is_some();
+                replacement
+            },
+        );
+        changed
+    }
+}
+
+fn method_call_key(node: &Node<'_>) -> Option<usize> {
+    match node {
+        Node::ExprMethodCall(call) => Some(&**call as *const _ as usize),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RemoveExpectAnyFromMock;
+    use rustor_base::testing::assert_rule;
+
+    const TEMPLATE: &str = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        BODY\n    }\n}\n";
+
+    #[test]
+    fn applies() {
+        let cases = [
+            (
+                "$translator->expects($this->any())\n            ->method('trans')\n            ->willReturn('translated');",
+                "$translator\n            ->method('trans')\n            ->willReturn('translated');",
+            ),
+            (
+                "$translator->expects($this->once())\n            ->method('trans');",
+                "$translator->expects($this->once())\n            ->method('trans');",
+            ),
+            (
+                "$translator->expects($this->any());",
+                "$translator->expects($this->any());",
+            ),
+            (
+                "$builder = $translator->expects($this->any());",
+                "$builder = $translator->expects($this->any());",
+            ),
+        ];
+        for (body, expected) in cases {
+            assert_rule(
+                &RemoveExpectAnyFromMock,
+                &TEMPLATE.replacen("BODY", body, 1),
+                &TEMPLATE.replacen("BODY", expected, 1),
+            );
+        }
+    }
+
+    #[test]
+    fn skips_non_test_class() {
+        let source = TEMPLATE.replacen(" extends \\PHPUnit\\Framework\\TestCase", "", 1).replacen(
+            "BODY",
+            "$translator->expects($this->any())\n            ->method('trans')\n            ->willReturn('translated');",
+            1,
+        );
+        assert_rule(&RemoveExpectAnyFromMock, &source, &source);
+    }
+}

@@ -1,0 +1,650 @@
+//! Rewrites a `match` expression, which PHP 8.0 introduced, into a `switch`. A
+//! match assigned, returned, echoed or standing alone becomes a switch in its
+//! statement's place; a match passed as an argument or listed in an array
+//! becomes an immediately invoked closure holding the switch; an arrow function
+//! returning a match becomes a closure.
+//!
+//! As in Rector, the switch compares loosely where match compared strictly, and
+//! an unmatched value falls through instead of throwing UnhandledMatchError.
+//! Unlike Rector it leaves a match nested in an expression it would drop, such
+//! as `return (string) match (...)`, and a match carrying comments.
+
+use std::collections::HashSet;
+
+use php_parser::ast::{Arena, ExprArrowFunction, ExprMatch, Node, Vec};
+use php_parser::visitor::walk_mut::for_each_child_mut;
+
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::downgrade::{line_indentation, node_id, use_variables, uses_variable, variable};
+use rustor_base::rule::internal::nodewalk::{
+    comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia,
+};
+use rustor_base::rule::internal::snippet::{parse_expression, parse_statements, print};
+use rustor_base::rule::internal::tokens;
+
+/// Stands in for each arm's value while a binary operation around the match is
+/// printed.
+const ARM_MARKER: &str = "\u{0}match-arm\u{0}";
+
+/// Turns match expressions into switch statements.
+#[derive(Default)]
+pub struct DowngradeMatchToSwitch;
+
+/// What each switch case does with its arm's value.
+#[derive(Clone, Copy)]
+enum ArmMode {
+    Return,
+    Assign,
+    Echo,
+    Discard,
+}
+
+impl Rule for DowngradeMatchToSwitch {
+    fn name(&self) -> &'static str {
+        "downgrade-match-to-switch"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let arena = context.arena;
+        let match_name_taken = uses_variable(root, "$match");
+        let mut changed = false;
+        rewrite_statements(root, &mut |statements| {
+            let original = std::mem::replace(statements, Vec::new_in(arena));
+            for statement in original {
+                statements.extend(downgrade_statement(arena, statement, match_name_taken, &mut changed));
+            }
+        });
+        changed
+    }
+}
+
+/// The statements replacing one holding a match, the statement itself when
+/// left alone or changed in place; sets `any_changed` when it changed anything.
+fn downgrade_statement<'a>(
+    arena: &'a Arena,
+    mut statement: Node<'a>,
+    match_name_taken: bool,
+    any_changed: &mut bool,
+) -> std::vec::Vec<Node<'a>> {
+    let indent = indentation(&statement);
+    if matches!(statement, Node::StmtExpression(_))
+        && let Some(mut statements) = dim_fetch_match(arena, &mut statement, &indent, match_name_taken)
+    {
+        *any_changed = true;
+        statements.push(statement);
+        return statements;
+    }
+    let expressions: std::vec::Vec<&mut Node<'a>> = match &mut statement {
+        Node::StmtExpression(typed) => typed.expr.iter_mut().collect(),
+        Node::StmtReturn(typed) => typed.expr.iter_mut().collect(),
+        Node::StmtEcho(typed) => typed.exprs.iter_mut().flatten().collect(),
+        _ => return vec![statement],
+    };
+    if expressions.is_empty() {
+        return vec![statement];
+    }
+
+    let mut changed = false;
+    let mut found: Option<(usize, bool)> = None;
+    for expression in expressions {
+        let (inline_changed, matched) = inline(arena, expression, &indent);
+        if inline_changed {
+            changed = true;
+        } else if found.is_none() {
+            found = matched;
+        }
+    }
+    if changed {
+        *any_changed = true;
+        return vec![statement];
+    }
+    let Some((match_id, false)) = found else {
+        return vec![statement];
+    };
+    // the switch may take the match out of a binary operation even when it fails
+    *any_changed = true;
+    match switch_statement(arena, &mut statement, match_id, &indent) {
+        Some(statements) => statements,
+        None => vec![statement],
+    }
+}
+
+/// The walk state of [`inline`]: whether a match or an arrow function was
+/// rewritten, and the first match met otherwise, with whether it carries
+/// comments.
+struct Inline {
+    changed: bool,
+    found: Option<(usize, bool)>,
+}
+
+/// Rewrites the matches an expression passes as an argument or lists in an
+/// array, and the arrow functions returning a match, reporting whether it did;
+/// otherwise reports the first match it meets in the statement's own scope.
+fn inline<'a>(arena: &'a Arena, expression: &mut Node<'a>, indent: &str) -> (bool, Option<(usize, bool)>) {
+    if let Node::ExprArrowFunction(arrow) = expression
+        && matches!(arrow.expr, Some(Node::ExprMatch(_)))
+    {
+        if let Some(closure) = closure_from_arrow(arena, arrow, indent) {
+            let closure = with_leading_of(arena, closure, expression);
+            *expression = closure;
+            return (true, None);
+        }
+        return (false, None);
+    }
+    let mut state = Inline {
+        changed: false,
+        found: None,
+    };
+    // the expression sits in a statement of its own
+    visit_slot(arena, expression, false, true, indent, &mut state);
+    (state.changed, state.found)
+}
+
+fn visit_slot<'a>(
+    arena: &'a Arena,
+    child: &mut Node<'a>,
+    parent_is_argument_or_item: bool,
+    parent_holds_arrow: bool,
+    line_indent: &str,
+    state: &mut Inline,
+) {
+    if state.found.is_some() {
+        return;
+    }
+    let child_indent = line_indentation(child).unwrap_or_else(|| line_indent.to_string());
+    match child {
+        Node::ExprMatch(_) => {
+            let has_comments = !comment_text(child).is_empty();
+            if parent_is_argument_or_item
+                && !has_comments
+                && let Some(closure) = invoked_closure(arena, child, &child_indent)
+            {
+                let closure = with_leading_of(arena, closure, child);
+                state.changed = true;
+                *child = closure;
+                return;
+            }
+            state.found = Some((node_id(child), has_comments));
+            return;
+        }
+        Node::ExprArrowFunction(typed) => {
+            if matches!(typed.expr, Some(Node::ExprMatch(_)))
+                && parent_holds_arrow
+                && let Some(closure) = closure_from_arrow(arena, typed, &child_indent)
+            {
+                let closure = with_leading_of(arena, closure, child);
+                state.changed = true;
+                *child = closure;
+            }
+            return;
+        }
+        Node::ExprClosure(_) | Node::StmtClass(_) | Node::StmtFunction(_) => return,
+        _ => {}
+    }
+    let is_argument_or_item = matches!(child, Node::Argument(_) | Node::ExprArrayItem(_));
+    let holds_arrow = matches!(
+        child,
+        Node::Argument(_) | Node::ExprAssign(_) | Node::ExprBrackets(_) | Node::StmtExpression(_)
+    );
+    for_each_child_mut(child, &mut |grandchild| {
+        visit_slot(
+            arena,
+            grandchild,
+            is_argument_or_item,
+            holds_arrow,
+            &child_indent,
+            state,
+        );
+    });
+}
+
+/// Builds `(function () use (...) { switch ... })()` returning each arm's
+/// value.
+fn invoked_closure<'a>(arena: &'a Arena, node: &Node<'a>, indent: &str) -> Option<Node<'a>> {
+    let Node::ExprMatch(matched) = node else {
+        return None;
+    };
+    let unit = indent_unit(indent);
+    let switch = switch_source(matched, &format!("{indent}{unit}"), ArmMode::Return, "")?;
+    let uses = use_variables(&[node], &HashSet::new());
+    parse_expression(
+        arena,
+        &format!("(function () {}{{{switch}\n{indent}}})()", use_clause(&uses)),
+    )
+}
+
+/// Builds the closure an arrow function returning a match becomes, its body
+/// the switch returning each arm's value.
+fn closure_from_arrow<'a>(arena: &'a Arena, arrow: &ExprArrowFunction<'a>, indent: &str) -> Option<Node<'a>> {
+    let Some(match_node @ Node::ExprMatch(matched)) = arrow.expr.as_ref() else {
+        return None;
+    };
+    let has_attributes = arrow.attr_groups.as_ref().is_some_and(|groups| !groups.is_empty());
+    if !comment_text(match_node).is_empty() || arrow.ampersand_tkn.is_some() || has_attributes {
+        return None;
+    }
+    let unit = indent_unit(indent);
+    let switch = switch_source(matched, &format!("{indent}{unit}"), ArmMode::Return, "")?;
+    let mut parameters = std::vec::Vec::new();
+    let mut excluded = HashSet::new();
+    for parameter in arrow.params.iter().flatten() {
+        let Node::Parameter(typed) = parameter else {
+            return None;
+        };
+        if let Some(var @ Node::ExprVariable(_)) = typed.var.as_ref() {
+            excluded.insert(print(var));
+        }
+        parameters.push(print(parameter));
+    }
+    let mut source = String::new();
+    if arrow.static_tkn.is_some() {
+        source.push_str("static ");
+    }
+    source.push_str(&format!("function ({})", parameters.join(", ")));
+    if let Some(return_type) = arrow.return_type.as_ref() {
+        source.push_str(&format!(": {}", print(return_type)));
+    }
+    source.push(' ');
+    source.push_str(&use_clause(&use_variables(&[match_node], &excluded)));
+    source.push_str(&format!("{{{switch}\n{indent}}}"));
+    parse_expression(arena, &source)
+}
+
+fn use_clause(uses: &[String]) -> String {
+    if uses.is_empty() {
+        return String::new();
+    }
+    format!("use ({}) ", uses.join(", "))
+}
+
+/// Hands a parsed replacement the replaced node's leading trivia.
+fn with_leading_of<'a>(arena: &'a Arena, mut expression: Node<'a>, replaced: &Node<'a>) -> Node<'a> {
+    if let Some(from) = leading_token(replaced)
+        && leading_token(&expression).is_some()
+    {
+        set_leading_trivia(arena, &mut expression, from.free_floating);
+    }
+    expression
+}
+
+/// Turns a statement holding a match into a switch that does the statement's
+/// work in every case.
+fn switch_statement<'a>(
+    arena: &'a Arena,
+    statement: &mut Node<'a>,
+    match_id: usize,
+    indent: &str,
+) -> Option<std::vec::Vec<Node<'a>>> {
+    let is_match = |node: &Option<Node<'_>>| node.as_ref().is_some_and(|node| node_id(node) == match_id);
+    let source = match &mut *statement {
+        Node::StmtReturn(typed) => {
+            if is_match(&typed.expr) {
+                switch_source(expr_match(typed.expr.as_ref())?, indent, ArmMode::Return, "")
+            } else {
+                let expression = typed.expr.as_mut()?;
+                let (template, matched) = binary_template(arena, expression, match_id)?;
+                let Node::ExprMatch(matched) = &matched else {
+                    return None;
+                };
+                switch_source_with(matched, indent, &|body| {
+                    format!("return {};", template.replace(ARM_MARKER, body))
+                })
+            }
+        }
+        Node::StmtEcho(typed) => match typed.exprs.as_deref() {
+            Some([only]) if node_id(only) == match_id => {
+                switch_source(expr_match(Some(only))?, indent, ArmMode::Echo, "")
+            }
+            _ => None,
+        },
+        Node::StmtExpression(typed) => {
+            if is_match(&typed.expr) {
+                switch_source(expr_match(typed.expr.as_ref())?, indent, ArmMode::Discard, "")
+            } else if let Some(Node::ExprAssign(assign)) = typed.expr.as_ref()
+                && is_match(&assign.expr)
+            {
+                let target = assign.var.as_ref().map(print).unwrap_or_default();
+                switch_source(expr_match(assign.expr.as_ref())?, indent, ArmMode::Assign, &target)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }?;
+    parse_replacing(arena, statement, &source)
+}
+
+fn expr_match<'t, 'a>(node: Option<&'t Node<'a>>) -> Option<&'t ExprMatch<'a>> {
+    match node {
+        Some(Node::ExprMatch(matched)) => Some(matched),
+        _ => None,
+    }
+}
+
+/// Parses statements taking the replaced statement's place, the first one
+/// keeping its leading trivia.
+fn parse_replacing<'a>(arena: &'a Arena, replaced: &Node<'a>, source: &str) -> Option<std::vec::Vec<Node<'a>>> {
+    let statements = parse_statements(arena, source)?;
+    let mut statements: std::vec::Vec<Node<'a>> = statements.into_iter().collect();
+    let first = statements.first_mut()?;
+    if let Some(from) = leading_token(replaced)
+        && leading_token(first).is_some()
+    {
+        set_leading_trivia(arena, first, from.free_floating);
+    }
+    Some(statements)
+}
+
+/// Handles `$items[match (...) {...}][$key] = $value;`: the match value lands
+/// in `$match` first, as Rector does. Returns the statements to put before the
+/// changed statement.
+fn dim_fetch_match<'a>(
+    arena: &'a Arena,
+    statement: &mut Node<'a>,
+    indent: &str,
+    match_name_taken: bool,
+) -> Option<std::vec::Vec<Node<'a>>> {
+    let source = {
+        let Node::StmtExpression(typed) = &*statement else {
+            return None;
+        };
+        let Some(Node::ExprAssign(assign)) = typed.expr.as_ref() else {
+            return None;
+        };
+        let Some(Node::ExprArrayDimFetch(outer)) = assign.var.as_ref() else {
+            return None;
+        };
+        let Some(Node::ExprArrayDimFetch(inner)) = outer.var.as_ref() else {
+            return None;
+        };
+        let Some(match_node @ Node::ExprMatch(matched)) = inner.dim.as_ref() else {
+            return None;
+        };
+        if match_name_taken || !comment_text(match_node).is_empty() {
+            return None;
+        }
+        switch_source(matched, indent, ArmMode::Assign, "$match")?
+    };
+    let statements = parse_replacing(arena, statement, &source)?;
+    if let Node::StmtExpression(typed) = statement
+        && let Some(Node::ExprAssign(assign)) = typed.expr.as_mut()
+        && let Some(Node::ExprArrayDimFetch(outer)) = assign.var.as_mut()
+        && let Some(Node::ExprArrayDimFetch(inner)) = outer.var.as_mut()
+    {
+        inner.dim = Some(variable(arena, "$match"));
+    }
+    if leading_token(statement).is_some() {
+        set_leading_trivia(arena, statement, tokens::whitespace(arena, &format!("\n{indent}")));
+    }
+    Some(statements)
+}
+
+/// Writes the switch for a match, each case acting on the arm's value by mode;
+/// target is the assigned variable.
+fn switch_source(matched: &ExprMatch<'_>, indent: &str, mode: ArmMode, target: &str) -> Option<String> {
+    switch_source_with(matched, indent, &|body| match mode {
+        ArmMode::Return => format!("return {body};"),
+        ArmMode::Assign => format!("{target} = {body};\nbreak;"),
+        ArmMode::Echo => format!("echo {body};\nbreak;"),
+        ArmMode::Discard => format!("{body};\nbreak;"),
+    })
+}
+
+fn switch_source_with(
+    matched: &ExprMatch<'_>,
+    indent: &str,
+    arm_statements: &dyn Fn(&str) -> String,
+) -> Option<String> {
+    let unit = indent_unit(indent);
+    let subject = matched.expr.as_ref().map(print).unwrap_or_default();
+    let mut source = format!("\n{indent}switch ({subject}) {{");
+    for arm in matched.arms.iter().flatten() {
+        let Node::MatchArm(arm) = arm else {
+            return None;
+        };
+        if arm.default_tkn.is_some() {
+            source.push_str(&format!("\n{indent}{unit}default:"));
+        }
+        for condition in arm.exprs.iter().flatten() {
+            source.push_str(&format!("\n{indent}{unit}case {}:", print(unwrap_brackets(condition))));
+        }
+        let statements = match arm.return_expr.as_ref() {
+            Some(throw @ Node::ExprThrow(_)) => format!("{};", print(throw)),
+            other => arm_statements(&other.map(print).unwrap_or_default()),
+        };
+        for line in statements.split('\n') {
+            source.push_str(&format!("\n{indent}{unit}{unit}{line}"));
+        }
+    }
+    source.push_str(&format!("\n{indent}}}"));
+    Some(source)
+}
+
+fn unwrap_brackets<'t, 'a>(mut node: &'t Node<'a>) -> &'t Node<'a> {
+    while let Node::ExprBrackets(brackets) = node {
+        let Some(inner) = brackets.expr.as_ref() else {
+            return node;
+        };
+        node = inner;
+    }
+    node
+}
+
+macro_rules! binary_operands {
+    ($node:expr, $($variant:ident),*) => {
+        match $node {
+            $(Node::$variant(binary) => Some((&mut binary.left, &mut binary.right)),)*
+            _ => None,
+        }
+    };
+}
+
+/// The operand slots of a binary operation.
+fn binary_operands<'t, 'a>(node: &'t mut Node<'a>) -> Option<(&'t mut Option<Node<'a>>, &'t mut Option<Node<'a>>)> {
+    binary_operands!(
+        node,
+        ExprBinaryBitwiseAnd,
+        ExprBinaryBitwiseOr,
+        ExprBinaryBitwiseXor,
+        ExprBinaryBooleanAnd,
+        ExprBinaryBooleanOr,
+        ExprBinaryCoalesce,
+        ExprBinaryConcat,
+        ExprBinaryDiv,
+        ExprBinaryEqual,
+        ExprBinaryGreater,
+        ExprBinaryGreaterOrEqual,
+        ExprBinaryIdentical,
+        ExprBinaryLogicalAnd,
+        ExprBinaryLogicalOr,
+        ExprBinaryLogicalXor,
+        ExprBinaryMinus,
+        ExprBinaryMod,
+        ExprBinaryMul,
+        ExprBinaryNotEqual,
+        ExprBinaryNotIdentical,
+        ExprBinaryPlus,
+        ExprBinaryPow,
+        ExprBinaryShiftLeft,
+        ExprBinaryShiftRight,
+        ExprBinarySmaller,
+        ExprBinarySmallerOrEqual,
+        ExprBinarySpaceship
+    )
+}
+
+/// Prints a binary operation with the match as one operand, [`ARM_MARKER`]
+/// in the match's place for each arm's value to take. The match is taken out
+/// of the operation and handed back, a placeholder left in its place, as the
+/// statement is replaced anyway.
+fn binary_template<'a>(arena: &'a Arena, expression: &mut Node<'a>, match_id: usize) -> Option<(String, Node<'a>)> {
+    let (left, right) = binary_operands(expression)?;
+    let operand = [left, right]
+        .into_iter()
+        .rfind(|operand| operand.as_ref().is_some_and(|node| node_id(node) == match_id))?;
+    let matched = operand.replace(variable(arena, &format!(" {ARM_MARKER}")))?;
+    Some((print(expression), matched))
+}
+
+fn indent_unit(indent: &str) -> &'static str {
+    if indent.starts_with('\t') { "\t" } else { "    " }
+}
+
+#[cfg(test)]
+mod tests {
+    use php_parser::version::Version;
+
+    use super::DowngradeMatchToSwitch;
+    use rustor_base::testing::assert_rule_as;
+
+    fn check(source: &str, expected: &str) {
+        assert_rule_as(&DowngradeMatchToSwitch, Version::new(8, 0), source, expected);
+    }
+
+    #[test]
+    fn turns_an_assigned_match_into_a_switch() {
+        check(
+            "<?php
+function run($statusCode)
+{
+    $message = match ($statusCode) {
+        200, 300 => null,
+        400 => 'not found',
+        default => 'unknown status code',
+    };
+}",
+            "<?php
+function run($statusCode)
+{
+    switch ($statusCode) {
+        case 200:
+        case 300:
+            $message = null;
+            break;
+        case 400:
+            $message = 'not found';
+            break;
+        default:
+            $message = 'unknown status code';
+            break;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn turns_a_returned_match_into_a_switch_of_returns_and_throws() {
+        check(
+            "<?php
+function run($param)
+{
+    return match ($param) {
+        'a' => 'hi',
+        default => throw new Exception('no salutation'),
+    };
+}",
+            "<?php
+function run($param)
+{
+    switch ($param) {
+        case 'a':
+            return 'hi';
+        default:
+            throw new Exception('no salutation');
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn wraps_a_match_argument_in_an_invoked_closure() {
+        check(
+            "<?php
+function run($statusCode)
+{
+    output(match ($statusCode) {
+        200 => null,
+        default => 'unknown',
+    });
+}",
+            "<?php
+function run($statusCode)
+{
+    output((function () use ($statusCode) {
+        switch ($statusCode) {
+            case 200:
+                return null;
+            default:
+                return 'unknown';
+        }
+    })());
+}",
+        );
+    }
+
+    #[test]
+    fn turns_an_arrow_function_returning_a_match_into_a_closure() {
+        check(
+            "<?php
+function run()
+{
+    $mapped = static fn (mixed $default): mixed => match (true) {
+        is_string($default) => sprintf('\"%s\"', $default),
+        default => $default,
+    };
+}",
+            "<?php
+function run()
+{
+    $mapped = static function (mixed $default): mixed {
+        switch (true) {
+            case is_string($default):
+                return sprintf('\"%s\"', $default);
+            default:
+                return $default;
+        }
+    };
+}",
+        );
+    }
+
+    #[test]
+    fn assigns_a_match_in_a_dim_fetch_to_a_variable_first() {
+        check(
+            "<?php
+function run($c, $n, $v)
+{
+    $properties[match ($c) {
+        'Error' => 'TypeError',
+        default => $c,
+    }][$n] = $v;
+}",
+            "<?php
+function run($c, $n, $v)
+{
+    switch ($c) {
+        case 'Error':
+            $match = 'TypeError';
+            break;
+        default:
+            $match = $c;
+            break;
+    }
+    $properties[$match][$n] = $v;
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_match_nested_in_an_expression_it_would_drop() {
+        let source = "<?php
+function run($value)
+{
+    return (string) match ($value) {
+        1 => 'one',
+        default => 'other',
+    };
+}";
+        check(source, source);
+    }
+}

@@ -1,0 +1,265 @@
+//! Splits a chained assignment statement into one assignment per variable, so
+//! `$one = $two = 1;` becomes `$one = 1; $two = 1;`.
+
+use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, Vec};
+
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodewalk::{
+    clone, comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia, token_comments,
+};
+use rustor_base::rule::internal::tokens;
+
+/// Splits chained assignments to plain local variables. A literal value is
+/// repeated on each line; a call or `new` runs once into the first variable
+/// and the rest copy that variable. Any other value, or a target that is not
+/// a plain variable, is left alone.
+pub struct SplitDoubleAssign;
+
+impl Rule for SplitDoubleAssign {
+    fn name(&self) -> &'static str {
+        "split-double-assign"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let arena = context.arena;
+        let mut changed = false;
+        rewrite_statements(root, &mut |statements| {
+            if !statements.iter().any(|statement| splittable(statement).is_some()) {
+                return;
+            }
+            changed = true;
+            let all = std::mem::replace(statements, Vec::new_in(arena));
+            for mut statement in all {
+                match splittable(&statement) {
+                    Some(call_like) => statements.extend(split_statement(arena, &mut statement, call_like)),
+                    None => statements.push(statement),
+                }
+            }
+        });
+        changed
+    }
+}
+
+/// Whether a statement is a chained assignment this rule can split safely,
+/// and if so whether its value is call-like.
+fn splittable(statement: &Node<'_>) -> Option<bool> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(first)) = &expression.expr else {
+        return None;
+    };
+    let Some(Node::ExprAssign(_)) = &first.expr else {
+        return None;
+    };
+    let mut value = &first.expr;
+    if !is_plain_variable(first.var.as_ref()) {
+        return None;
+    }
+    while let Some(Node::ExprAssign(inner)) = value {
+        if !is_plain_variable(inner.var.as_ref()) {
+            return None;
+        }
+        value = &inner.expr;
+    }
+    let value = value.as_ref()?;
+    let call_like = is_call_like(value);
+    if !call_like && !is_literal(value) {
+        return None;
+    }
+    // only the leading comments are kept, on the first statement
+    if comment_text(statement) != token_comments(leading_token(statement)) {
+        return None;
+    }
+    Some(call_like)
+}
+
+/// The statements replacing one chained assignment statement.
+fn split_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>, call_like: bool) -> std::vec::Vec<Node<'a>> {
+    let line_start = format!("\n{}", indentation(statement));
+    let Node::StmtExpression(expression) = statement else {
+        return std::vec::Vec::new();
+    };
+    let original_semicolon = expression.semi_colon_tkn;
+    let Some(Node::ExprAssign(first)) = &mut expression.expr else {
+        return std::vec::Vec::new();
+    };
+
+    let mut assigns = std::vec::Vec::new();
+    let mut value = first.expr.take();
+    while let Some(Node::ExprAssign(inner)) = &mut value {
+        let rest = inner.expr.take();
+        assigns.push(value.take());
+        value = rest;
+    }
+    first.expr = value;
+
+    let mut copies = std::vec::Vec::with_capacity(assigns.len());
+    for _ in &assigns {
+        let copy = if call_like {
+            first.var.as_ref().map(|variable| {
+                let mut copied = clone(arena, variable);
+                set_leading_trivia(arena, &mut copied, tokens::whitespace(arena, " "));
+                copied
+            })
+        } else {
+            first.expr.as_ref().map(|value| clone(arena, value))
+        };
+        copies.push(copy);
+    }
+
+    expression.semi_colon_tkn = Some(tokens::char_token(arena, b';'));
+    let mut split = std::vec::Vec::with_capacity(assigns.len() + 1);
+    let original = std::mem::replace(statement, StmtExpression::default().node(arena));
+    split.push(original);
+    for (mut assign, copy) in assigns.into_iter().flatten().zip(copies) {
+        if let Node::ExprAssign(inner) = &mut assign {
+            if let Some(variable) = inner.var.as_mut() {
+                set_leading_trivia(arena, variable, tokens::whitespace(arena, &line_start));
+            }
+            inner.expr = copy;
+        }
+        split.push(
+            StmtExpression {
+                expr: Some(assign),
+                semi_colon_tkn: Some(tokens::char_token(arena, b';')),
+                ..Default::default()
+            }
+            .node(arena),
+        );
+    }
+    if let Some(Node::StmtExpression(last)) = split.last_mut() {
+        last.semi_colon_tkn = original_semicolon;
+    }
+    split
+}
+
+/// Accepts `$name`, rejecting `$this`, variable variables and every fetch
+/// that could reach a magic setter or an array offset.
+fn is_plain_variable(node: Option<&Node<'_>>) -> bool {
+    let Some(Node::ExprVariable(variable)) = node else {
+        return false;
+    };
+    matches!(&variable.name, Some(Node::Identifier(identifier)) if identifier.value != Some(b"$this"))
+}
+
+fn is_call_like(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::ExprFunctionCall(_)
+            | Node::ExprMethodCall(_)
+            | Node::ExprNullsafeMethodCall(_)
+            | Node::ExprStaticCall(_)
+            | Node::ExprNew(_)
+    )
+}
+
+/// Accepts values that read no variable and evaluate the same each time.
+/// `__LINE__` and the other magic constants are left out, as their value
+/// depends on where they sit.
+fn is_literal(node: &Node<'_>) -> bool {
+    match node {
+        Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ScalarString(_) | Node::ExprConstFetch(_) => true,
+        Node::ExprClassConstFetch(fetch) => is_name(fetch.class.as_ref()),
+        Node::ExprUnaryMinus(unary) => unary.expr.as_ref().is_some_and(is_literal),
+        Node::ExprUnaryPlus(unary) => unary.expr.as_ref().is_some_and(is_literal),
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| {
+            let Node::ExprArrayItem(item) = item else {
+                return false;
+            };
+            item.ampersand_tkn.is_none()
+                && item.ellipsis_tkn.is_none()
+                && item.key.as_ref().is_none_or(is_literal)
+                && item.val.as_ref().is_none_or(is_literal)
+        }),
+        _ => false,
+    }
+}
+
+fn is_name(node: Option<&Node<'_>>) -> bool {
+    matches!(
+        node,
+        Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustor_base::testing::assert_rule;
+
+    #[test]
+    fn repeats_a_literal_on_each_line() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\nfunction run()\n{\n    $one = $two = 1;\n}\n",
+            "<?php\nfunction run()\n{\n    $one = 1;\n    $two = 1;\n}\n",
+        );
+    }
+
+    #[test]
+    fn splits_a_longer_chain() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\n$foo = $bar = $hello = $world = '';\n",
+            "<?php\n$foo = '';\n$bar = '';\n$hello = '';\n$world = '';\n",
+        );
+    }
+
+    #[test]
+    fn calls_once_and_copies_the_first_variable() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\nfunction run()\n{\n    $one = $two = $three = $this->execute();\n    $anotherOne = $anotherTwo = new \\stdClass;\n}\n",
+            "<?php\nfunction run()\n{\n    $one = $this->execute();\n    $two = $one;\n    $three = $one;\n    $anotherOne = new \\stdClass;\n    $anotherTwo = $anotherOne;\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_the_leading_comment_on_the_first_statement() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\nfunction run()\n{\n\t// some comment\n\t$one = $two = [1, 'a' => null];\n}\n",
+            "<?php\nfunction run()\n{\n\t// some comment\n\t$one = [1, 'a' => null];\n\t$two = [1, 'a' => null];\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_the_closing_tag_on_the_last_statement() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\n$one = $two = 1;\n?>\n",
+            "<?php\n$one = 1;\n$two = 1;\n?>\n",
+        );
+    }
+
+    #[test]
+    fn skips_an_array_dim_fetch_target() {
+        let source = "<?php\n$vouchers[] = $voucher = new stdClass;\n";
+        assert_rule(&SplitDoubleAssign, source, source);
+    }
+
+    #[test]
+    fn skips_a_property_target() {
+        let source = "<?php\n$this->one = $two = 1;\n";
+        assert_rule(&SplitDoubleAssign, source, source);
+    }
+
+    #[test]
+    fn skips_a_value_that_is_not_a_literal_or_a_call() {
+        let source = "<?php\n$one = $two = $one + 1;\n$one = $two = $three;\n$one = $two = __LINE__;\n";
+        assert_rule(&SplitDoubleAssign, source, source);
+    }
+
+    #[test]
+    fn skips_an_assignment_that_is_not_a_statement() {
+        let source = "<?php\nif ($one = $two = 1) {\n}\n";
+        assert_rule(&SplitDoubleAssign, source, source);
+    }
+
+    #[test]
+    fn skips_a_comment_inside_the_chain() {
+        let source = "<?php\n$one = /* keep */ $two = 1;\n";
+        assert_rule(&SplitDoubleAssign, source, source);
+    }
+}

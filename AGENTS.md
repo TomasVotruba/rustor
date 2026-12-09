@@ -11,8 +11,8 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 ## Porting a rule
 
 - Source: reco `rector/rule/<package>/<dir>/rule.go` and `rule_test.go`.
-- Target: `src/rule/<package>/<snake case of Name()>.rs`, declared in the package `mod.rs` (keep the list sorted).
-  Symfony rules live in their own crate: `crates/rustor-symfony/src/<snake case of Name()>.rs`, declared in its `lib.rs`.
+- Target: `crates/rustor-<package>/src/<snake case of Name()>.rs`, declared in that crate's `lib.rs` (keep the list
+  sorted). Each rule set is its own crate, depending only on `rustor-base`.
   The struct implements `crate::rector::Rule` and returns the same `name()` as Go's `Name()`.
 - Behavior must match Go exactly: same edge cases, same printed output.
   One exception: a changed call in a chain keeps its own line, never joined to the call before.
@@ -39,4 +39,4 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 ## Before you finish
 
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass - CI runs
-  the same checks. While iterating on one crate, `cargo test -p rustor-symfony` rebuilds only that crate.
+  the same checks. While iterating on one crate, `cargo test -p rustor-<package>` rebuilds only that crate.

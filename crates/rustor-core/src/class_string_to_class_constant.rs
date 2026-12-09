@@ -1,0 +1,798 @@
+//! Replaces a string holding a known qualified class name with the `::class`
+//! constant PHP 5.5 added, so `'App\Event\OrderPlaced'` becomes
+//! `\App\Event\OrderPlaced::class`.
+//!
+//! A `'App\SomeClass::run'` member reference naming a known class becomes
+//! `\App\SomeClass::class . '::run'`, and so does an `'App\SomeClass::'` prefix
+//! on the left of a concatenation. Inside the named class itself - not a
+//! trait, where self is the using class - the class is spelled `self::class`.
+//! An enum declared in another file counts as known when the project's enums
+//! are given.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use php_parser::ast::{
+    Arena, ExprBinaryConcat, ExprClassConstFetch, IntoNode, NameFullyQualified, Node, ScalarString, Vec,
+};
+use php_parser::token::TokenId;
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::walk::for_each_child;
+
+use rustor_base::classresolver::Registry;
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::classscope;
+use rustor_base::rule::internal::enumcollector::EnumCollector;
+use rustor_base::rule::internal::nodeutil::{identifier, text};
+use rustor_base::rule::internal::nodewalk::{inspect, replace};
+use rustor_base::rule::internal::tokens::{self, Trivia};
+
+/// Answers whether a fully qualified name is an enum the project declares,
+/// with the scalar type its cases share.
+pub trait EnumLookup: Send + Sync {
+    fn scalar_type(&self, class_name: &str) -> Option<String>;
+}
+
+impl EnumLookup for EnumCollector {
+    fn scalar_type(&self, class_name: &str) -> Option<String> {
+        EnumCollector::scalar_type(self, class_name).map(str::to_string)
+    }
+}
+
+/// Replaces class-name strings with the matching `::class` constant.
+#[derive(Default)]
+pub struct ClassStringToClassConstant {
+    pub php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
+    enums: Option<Arc<dyn EnumLookup>>,
+}
+
+impl ClassStringToClassConstant {
+    pub fn new(php_version: Option<Version>) -> Self {
+        ClassStringToClassConstant {
+            php_version,
+            ..Default::default()
+        }
+    }
+
+    /// Adds the project-wide class registry to the evidence, so a string
+    /// naming a class declared in another file of the run is rewritten too.
+    pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
+        ClassStringToClassConstant {
+            php_version,
+            class_registry: Some(class_registry),
+            enums: None,
+        }
+    }
+
+    /// Like [`Self::with_registry`], also counting the enums the project
+    /// declares as known classes.
+    pub fn with_registry_and_enums(
+        php_version: Option<Version>,
+        class_registry: Arc<Registry>,
+        enums: Arc<dyn EnumLookup>,
+    ) -> Self {
+        ClassStringToClassConstant {
+            php_version,
+            class_registry: Some(class_registry),
+            enums: Some(enums),
+        }
+    }
+
+    /// Whether the run has evidence that a name is a class: the file declares
+    /// or imports it, or the project registry resolves it to exactly one
+    /// declaration.
+    fn is_known(&self, class_name: &str, known_names: &HashSet<String>) -> bool {
+        if known_names.contains(&class_name.to_lowercase()) {
+            return true;
+        }
+        if self
+            .enums
+            .as_ref()
+            .is_some_and(|enums| enums.scalar_type(class_name).is_some())
+        {
+            return true;
+        }
+        self.class_registry
+            .as_ref()
+            .is_some_and(|class_registry| class_registry.is_unique(class_name))
+    }
+
+    /// Plans the rewrite of each string the file has evidence is a class name.
+    fn plan<'a>(
+        &self,
+        node: &Node<'a>,
+        parent: Option<&Node<'a>>,
+        facts: &Facts<'_>,
+        plans: &mut HashMap<usize, Plan>,
+    ) {
+        if let (Node::ScalarString(string), Some(parent)) = (node, parent) {
+            let key = address(node);
+            if !facts.is_a_arguments.contains(&key) {
+                let enclosing = facts.enclosing_classes.get(&key).copied().unwrap_or_default();
+                if let Some(plan) = self.member_reference(node, string, parent, enclosing, &facts.known_names) {
+                    plans.insert(key, plan);
+                } else if let Some(class_name) = qualified_class_name(string)
+                    && self.is_known(&class_name, &facts.known_names)
+                {
+                    let class = (class_name != enclosing).then_some(class_name);
+                    plans.insert(key, Plan { class, member: None });
+                }
+            }
+        }
+        for_each_child(node, &mut |child| self.plan(child, Some(node), facts, plans));
+    }
+
+    /// Plans `'App\SomeClass::run'` as `\App\SomeClass::class . '::run'`, or a
+    /// `'App\SomeClass::'` left of a concatenation as `\App\SomeClass::class .
+    /// '::'`, when the class named is known; the enclosing class is spelled
+    /// `self::class`. Concatenation is associative, so the rewrite reads the
+    /// same next to another `.`; anywhere else the operator would bind
+    /// differently, so only plain value slots qualify.
+    fn member_reference(
+        &self,
+        node: &Node<'_>,
+        string: &ScalarString<'_>,
+        parent: &Node<'_>,
+        enclosing_class: &str,
+        known_names: &HashSet<String>,
+    ) -> Option<Plan> {
+        let literal = literal_text(string)?;
+        let (class_name, member) = literal.strip_prefix('\\').unwrap_or(&literal).split_once("::")?;
+        if member.contains("::") {
+            return None;
+        }
+        let is_self = !enclosing_class.is_empty() && class_name == enclosing_class;
+        if !is_self && (!is_qualified_class_name(class_name) || !self.is_known(class_name, known_names)) {
+            return None;
+        }
+        match parent {
+            Node::ExprBinaryConcat(concat) => {
+                if member.is_empty() && concat.left.as_ref().map(address) != Some(address(node)) {
+                    return None;
+                }
+            }
+            Node::ExprArrayItem(_)
+            | Node::StmtReturn(_)
+            | Node::ExprAssign(_)
+            | Node::Argument(_)
+            | Node::ExprArrowFunction(_) => {
+                if member.is_empty() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        if !member.is_empty() && !is_identifier(member) {
+            return None;
+        }
+        Some(Plan {
+            class: (!is_self).then(|| class_name.to_string()),
+            member: Some(member.to_string()),
+        })
+    }
+}
+
+impl Rule for ClassStringToClassConstant {
+    fn name(&self) -> &'static str {
+        "class-string-to-class-constant"
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(5, 5)))
+        {
+            return false;
+        }
+        let plans = {
+            let facts = Facts {
+                known_names: collect_known_names(root),
+                is_a_arguments: collect_is_a_arguments(root),
+                enclosing_classes: collect_enclosing_classes(root),
+            };
+            let mut plans = HashMap::new();
+            for_each_child(root, &mut |child| self.plan(child, Some(root), &facts, &mut plans));
+            plans
+        };
+        if plans.is_empty() {
+            return false;
+        }
+        let arena = context.arena;
+        replace(root, &mut |node| {
+            let plan = plans.get(&address(node))?;
+            let Node::ScalarString(string) = node else {
+                return None;
+            };
+            let trivia = string.string_tkn.and_then(|token| token.free_floating);
+            let constant = match &plan.class {
+                Some(class_name) => class_const_fetch(arena, class_name, trivia),
+                None => self_class_const_fetch(arena, trivia),
+            };
+            let Some(member) = &plan.member else {
+                return Some(constant);
+            };
+            let suffix = format!("'::{member}'");
+            let suffix_token = tokens::with_trivia(
+                arena,
+                tokens::token(arena, TokenId::T_CONSTANT_ENCAPSED_STRING, &suffix),
+                tokens::whitespace(arena, " "),
+            );
+            Some(
+                ExprBinaryConcat {
+                    left: Some(constant),
+                    op_tkn: Some(tokens::with_trivia(
+                        arena,
+                        tokens::char_token(arena, b'.'),
+                        tokens::whitespace(arena, " "),
+                    )),
+                    right: Some(
+                        ScalarString {
+                            string_tkn: Some(suffix_token),
+                            value: suffix_token.value,
+                            ..Default::default()
+                        }
+                        .node(arena),
+                    ),
+                    ..Default::default()
+                }
+                .node(arena),
+            )
+        });
+        true
+    }
+}
+
+/// What the file vouches for, gathered before any rewrite.
+struct Facts<'n> {
+    known_names: HashSet<String>,
+    is_a_arguments: HashSet<usize>,
+    enclosing_classes: HashMap<usize, &'n str>,
+}
+
+/// The rewrite of one string: the class to name, none for `self`, and the
+/// member a reference appends.
+struct Plan {
+    class: Option<String>,
+    member: Option<String>,
+}
+
+/// Identifies a node by its payload, which stays put while slots move.
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+/// The strings passed straight to is_a(), which Rector leaves as strings.
+fn collect_is_a_arguments(root: &Node<'_>) -> HashSet<usize> {
+    let mut arguments = HashSet::new();
+    inspect(root, &mut |node| {
+        let Node::ExprFunctionCall(call) = node else {
+            return true;
+        };
+        if !last_name_part(call.function.as_ref()).eq_ignore_ascii_case("is_a") {
+            return true;
+        }
+        for argument in call.args.iter().flatten() {
+            if let Node::Argument(argument) = argument
+                && let Some(string @ Node::ScalarString(_)) = &argument.expr
+            {
+                arguments.insert(address(string));
+            }
+        }
+        true
+    });
+    arguments
+}
+
+/// The last part of a called function's name, or "" for a call through a
+/// variable or a closure.
+fn last_name_part<'a>(node: Option<&Node<'a>>) -> &'a str {
+    let parts = match node {
+        Some(Node::Name(name)) => name.parts.as_deref(),
+        Some(Node::NameFullyQualified(name)) => name.parts.as_deref(),
+        _ => return "",
+    };
+    match parts.unwrap_or_default().last() {
+        Some(Node::NamePart(part)) => text(part.value),
+        _ => "",
+    }
+}
+
+/// The fully qualified names the file itself vouches for - every type it
+/// declares and every class it imports - lowercased, since PHP matches class
+/// names without regard to case.
+fn collect_known_names(root: &Node<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut add = |name: &str| {
+        if !name.is_empty() {
+            names.insert(name.strip_prefix('\\').unwrap_or(name).to_lowercase());
+        }
+    };
+    inspect(root, &mut |node| {
+        match node {
+            // an anonymous class has no resolved name and is skipped
+            Node::StmtClass(_) | Node::StmtInterface(_) | Node::StmtTrait(_) | Node::StmtEnum(_) => {
+                if let Some(name) = resolved_name(node) {
+                    add(name);
+                }
+            }
+            // only a plain class import counts: `use function` and `use
+            // const` name something else
+            Node::StmtUseList(list) if list.r#type.is_none() => {
+                for use_node in list.uses.iter().flatten() {
+                    if let Node::StmtUse(declaration) = use_node
+                        && declaration.r#type.is_none()
+                    {
+                        add(&declaration.r#use.as_ref().map(name_text).unwrap_or_default());
+                    }
+                }
+            }
+            Node::StmtGroupUseList(list) if list.r#type.is_none() => {
+                let prefix = list.prefix.as_ref().map(name_text).unwrap_or_default();
+                for use_node in list.uses.iter().flatten() {
+                    if let Node::StmtUse(declaration) = use_node
+                        && declaration.r#type.is_none()
+                    {
+                        let name = declaration.r#use.as_ref().map(name_text).unwrap_or_default();
+                        add(&format!("{prefix}\\{name}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    names
+}
+
+/// The parts of a name joined back into `Foo\Bar`, without any leading
+/// separator; "" for a relative name.
+fn name_text(node: &Node<'_>) -> String {
+    let parts = match node {
+        Node::Name(name) => name.parts.as_deref(),
+        Node::NameFullyQualified(name) => name.parts.as_deref(),
+        _ => return String::new(),
+    };
+    let mut segments = std::vec::Vec::new();
+    for part in parts.unwrap_or_default() {
+        let Node::NamePart(part) = part else {
+            return String::new();
+        };
+        segments.push(text(part.value));
+    }
+    segments.join("\\")
+}
+
+/// The `\Foo\Bar::class` node standing for a string, its leading separator
+/// taking over the string's whitespace and comments.
+fn class_const_fetch<'a>(arena: &'a Arena, class_name: &str, trivia: Trivia<'a>) -> Node<'a> {
+    let mut parts = Vec::new_in(arena);
+    for segment in class_name.split('\\') {
+        parts.push(rustor_base::rule::internal::nodeutil::name_part(arena, segment, None));
+    }
+    let separator = tokens::with_trivia(arena, tokens::token(arena, TokenId::T_NS_SEPARATOR, "\\"), trivia);
+    let class = NameFullyQualified {
+        ns_separator_tkn: Some(separator),
+        parts: Some(parts),
+        ..Default::default()
+    }
+    .node(arena);
+    class_constant(arena, class)
+}
+
+/// The `self::class` node standing for a string naming its enclosing class.
+fn self_class_const_fetch<'a>(arena: &'a Arena, trivia: Trivia<'a>) -> Node<'a> {
+    class_constant(arena, classscope::keyword(arena, "self", trivia))
+}
+
+fn class_constant<'a>(arena: &'a Arena, class: Node<'a>) -> Node<'a> {
+    ExprClassConstFetch {
+        class: Some(class),
+        double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+        r#const: Some(identifier(arena, TokenId::T_CLASS, "class")),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Maps each string inside a named class, interface or enum - its
+/// attributes, constants, defaults and method bodies, closures included - to
+/// its fully qualified name, leaving out nested functions and classes, where
+/// self names something else or nothing. A trait is left out too: self inside
+/// it is the class using it.
+fn collect_enclosing_classes<'a>(root: &Node<'a>) -> HashMap<usize, &'a str> {
+    let mut enclosing = HashMap::new();
+    inspect(root, &mut |node| {
+        if !matches!(node, Node::StmtClass(_) | Node::StmtInterface(_) | Node::StmtEnum(_)) {
+            return true;
+        }
+        let Some(class_name) = resolved_name(node) else {
+            return true;
+        };
+        let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+        let own = address(node);
+        inspect(node, &mut |inner| {
+            if address(inner) == own {
+                return true;
+            }
+            match inner {
+                Node::StmtClass(_)
+                | Node::StmtInterface(_)
+                | Node::StmtEnum(_)
+                | Node::StmtTrait(_)
+                | Node::StmtFunction(_) => false,
+                Node::ScalarString(_) => {
+                    enclosing.insert(address(inner), class_name);
+                    true
+                }
+                _ => true,
+            }
+        });
+        true
+    });
+    enclosing
+}
+
+/// The class name a string literal spells, without a leading separator:
+/// `\Foo\Bar` and `Foo\Bar` name the same class, and the `::class` constant
+/// only ever spells the name without one.
+fn qualified_class_name(string: &ScalarString<'_>) -> Option<String> {
+    let literal = literal_text(string)?;
+    let literal = literal.strip_prefix('\\').unwrap_or(&literal);
+    is_qualified_class_name(literal).then(|| literal.to_string())
+}
+
+/// The text a single- or double-quoted literal holds, none for a
+/// double-quoted one with escapes beyond `\\`.
+fn literal_text(string: &ScalarString<'_>) -> Option<String> {
+    if string.minus_tkn.is_some() {
+        return None;
+    }
+    let raw = match string.string_tkn {
+        Some(token) => token.bytes(),
+        None => string.value.unwrap_or_default(),
+    };
+    let raw = std::str::from_utf8(raw).ok()?;
+    let bytes = raw.as_bytes();
+    if bytes.len() < 2 || bytes[0] != bytes[bytes.len() - 1] {
+        return None;
+    }
+    let body = &raw[1..raw.len() - 1];
+    match bytes[0] {
+        b'\'' => Some(unescape_single_quoted(body)),
+        b'"' => unescape_double_quoted(body),
+        _ => None,
+    }
+}
+
+/// Resolves the two escapes a single-quoted string has. Any other backslash
+/// stands for itself, exactly as PHP reads it.
+fn unescape_single_quoted(body: &str) -> String {
+    let bytes = body.as_bytes();
+    let mut result = std::vec::Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' && index + 1 < bytes.len() && matches!(bytes[index + 1], b'\\' | b'\'') {
+            result.push(bytes[index + 1]);
+            index += 2;
+            continue;
+        }
+        result.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&result).into_owned()
+}
+
+/// Resolves `\\` and rejects every other escape. A name spelled with `\n` or
+/// `\x5c` may still denote a class, but reading those back correctly is not
+/// worth the risk of reading one of them wrong.
+fn unescape_double_quoted(body: &str) -> Option<String> {
+    let bytes = body.as_bytes();
+    let mut result = std::vec::Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'\\' {
+            result.push(bytes[index]);
+            index += 1;
+            continue;
+        }
+        if bytes.get(index + 1) != Some(&b'\\') {
+            return None;
+        }
+        result.push(b'\\');
+        index += 2;
+    }
+    Some(String::from_utf8_lossy(&result).into_owned())
+}
+
+/// Whether text, carrying no leading separator, is a namespace-qualified
+/// class name.
+fn is_qualified_class_name(text: &str) -> bool {
+    text.contains('\\') && text.split('\\').all(is_identifier)
+}
+
+/// Whether a segment is a PHP label: a letter, underscore or high byte, then
+/// any number of those or digits.
+fn is_identifier(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.bytes().enumerate().all(|(index, character)| {
+            character.is_ascii_alphabetic()
+                || character == b'_'
+                || character >= 0x80
+                || (index > 0 && character.is_ascii_digit())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use php_parser::ast::Node;
+    use php_parser::version::Version;
+    use php_parser::visitor::nsresolver::resolved_name;
+
+    use super::{ClassStringToClassConstant, EnumLookup};
+    use rustor_base::classresolver::Registry;
+    use rustor_base::rule::internal::nodewalk::inspect;
+    use rustor_base::testing::{apply_and_print, assert_rule, with_root};
+
+    fn check(source: &str, expected: &str) {
+        assert_rule(&ClassStringToClassConstant::default(), source, expected);
+    }
+
+    #[test]
+    fn rewrites_a_name_imported_by_use() {
+        check(
+            "<?php use App\\Order; $class = 'App\\Order';",
+            "<?php use App\\Order; $class = \\App\\Order::class;",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_name_imported_under_an_alias() {
+        check(
+            "<?php use App\\Order as Purchase; $class = 'App\\Order';",
+            "<?php use App\\Order as Purchase; $class = \\App\\Order::class;",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_name_imported_by_a_grouped_use() {
+        check(
+            "<?php use App\\{Order, Basket}; $class = 'App\\Basket';",
+            "<?php use App\\{Order, Basket}; $class = \\App\\Basket::class;",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_class_declared_in_the_same_namespace() {
+        check(
+            "<?php namespace App; class Order {} $class = 'App\\Order';",
+            "<?php namespace App; class Order {} $class = \\App\\Order::class;",
+        );
+    }
+
+    #[test]
+    fn rewrites_an_interface_declared_in_the_file() {
+        check(
+            "<?php namespace App; interface Payable {} $class = 'App\\Payable';",
+            "<?php namespace App; interface Payable {} $class = \\App\\Payable::class;",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_method_reference_to_the_enclosing_class() {
+        check(
+            "<?php namespace App; class Order { function run() { return 'App\\Order::index'; } }",
+            "<?php namespace App; class Order { function run() { return self::class . '::index'; } }",
+        );
+    }
+
+    #[test]
+    fn spells_the_enclosing_class_as_self() {
+        check(
+            "<?php namespace App; #[Tag('App\\Order')] class Order { const NAME = 'App\\Order'; function run($value = 'App\\Order') { return '\\App\\Order'; } }",
+            "<?php namespace App; #[Tag(self::class)] class Order { const NAME = self::class; function run($value = self::class) { return self::class; } }",
+        );
+    }
+
+    #[test]
+    fn keeps_the_trait_name_inside_the_trait() {
+        check(
+            "<?php namespace App; trait Loggable { function run() { return 'App\\Loggable'; } }",
+            "<?php namespace App; trait Loggable { function run() { return \\App\\Loggable::class; } }",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_method_prefix_left_of_a_concatenation() {
+        check(
+            "<?php namespace App; class Order { function run($name) { return 'App\\Order::' . $name; } }",
+            "<?php namespace App; class Order { function run($name) { return self::class . '::' . $name; } }",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_method_reference_inside_an_arrow_function() {
+        check(
+            "<?php namespace App; class Order { function run() { return fn () => 'App\\Order::index'; } }",
+            "<?php namespace App; class Order { function run() { return fn () => self::class . '::index'; } }",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_method_reference_to_another_known_class() {
+        check(
+            "<?php namespace App; use App\\Basket; class Order { function run($name) { return ['App\\Basket::index', 'App\\Basket::' . $name]; } }",
+            "<?php namespace App; use App\\Basket; class Order { function run($name) { return [\\App\\Basket::class . '::index', \\App\\Basket::class . '::' . $name]; } }",
+        );
+    }
+
+    #[test]
+    fn spells_the_outer_class_in_full_inside_an_anonymous_class() {
+        check(
+            "<?php namespace App; class Order { function run() { return new class { function run() { return 'App\\Order::index'; } }; } }",
+            "<?php namespace App; class Order { function run() { return new class { function run() { return \\App\\Order::class . '::index'; } }; } }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_method_reference_to_an_unknown_class() {
+        let source = "<?php namespace App; class Order { function run() { return 'Vendor\\Basket::index'; } }";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_method_reference_compared_with_another_operator() {
+        let source =
+            "<?php namespace App; class Order { function run($name) { return 'App\\Order::index' === $name; } }";
+        check(source, source);
+    }
+
+    #[test]
+    fn rewrites_a_double_quoted_name() {
+        check(
+            "<?php use App\\Order; $class = \"App\\\\Order\";",
+            "<?php use App\\Order; $class = \\App\\Order::class;",
+        );
+    }
+
+    #[test]
+    fn rewrites_inside_an_array_literal() {
+        check(
+            "<?php use App\\Order; $map = ['order' => 'App\\Order'];",
+            "<?php use App\\Order; $map = ['order' => \\App\\Order::class];",
+        );
+    }
+
+    #[test]
+    fn rewrites_an_argument() {
+        check(
+            "<?php use App\\Order; $container->get('App\\Order');",
+            "<?php use App\\Order; $container->get(\\App\\Order::class);",
+        );
+    }
+
+    #[test]
+    fn keeps_the_spelling_the_string_used() {
+        check(
+            "<?php use App\\Order; $class = 'app\\order';",
+            "<?php use App\\Order; $class = \\app\\order::class;",
+        );
+    }
+
+    #[test]
+    fn leaves_an_unqualified_name() {
+        let source = "<?php class Order {} $class = 'Order';";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_name_the_file_knows_nothing_about() {
+        let source = "<?php $class = 'App\\Order';";
+        check(source, source);
+    }
+
+    #[test]
+    fn rewrites_a_name_written_with_a_leading_separator() {
+        check(
+            "<?php use App\\Order; $class = '\\App\\Order';",
+            "<?php use App\\Order; $class = \\App\\Order::class;",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_double_quoted_name_with_a_leading_separator() {
+        check(
+            "<?php use App\\Order; $class = \"\\\\App\\\\Order\";",
+            "<?php use App\\Order; $class = \\App\\Order::class;",
+        );
+    }
+
+    #[test]
+    fn leaves_a_function_import() {
+        let source = "<?php use function App\\order; $name = 'App\\order';";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_double_quoted_string_holding_another_escape() {
+        let source = "<?php use App\\Order; $text = \"App\\\\Order\\n\";";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_string_that_is_not_a_name() {
+        let source = "<?php use App\\Order; $path = 'App\\Order file';";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_an_is_a_argument_as_rector_does() {
+        let source = "<?php use App\\Order; $isOrder = is_a($value, 'App\\Order', true);";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_the_use_statement_itself() {
+        let source = "<?php use App\\Order;";
+        check(source, source);
+    }
+
+    #[test]
+    fn rewrites_with_registry() {
+        let mut registry = Registry::new();
+        with_root("<?php namespace App; class Order {}", |_, root| registry.collect(root));
+        let rule = ClassStringToClassConstant::with_registry(Some(Version::new(8, 0)), Arc::new(registry));
+        assert_rule(
+            &rule,
+            "<?php $class = 'App\\Order';",
+            "<?php $class = \\App\\Order::class;",
+        );
+    }
+
+    /// Stands in for the downgrade package's enum collector: the enums a file
+    /// declares, by lowercased fully qualified name.
+    struct DeclaredEnums(HashSet<String>);
+
+    impl EnumLookup for DeclaredEnums {
+        fn scalar_type(&self, class_name: &str) -> Option<String> {
+            let key = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();
+            self.0.contains(&key).then(String::new)
+        }
+    }
+
+    #[test]
+    fn rewrites_with_enums() {
+        let mut enums = HashSet::new();
+        with_root("<?php namespace App; enum Status {}", |_, root| {
+            inspect(root, &mut |node| {
+                if let Node::StmtEnum(_) = node
+                    && let Some(name) = resolved_name(node)
+                {
+                    enums.insert(name.strip_prefix('\\').unwrap_or(name).to_lowercase());
+                }
+                true
+            });
+        });
+        let rule = ClassStringToClassConstant::with_registry_and_enums(
+            Some(Version::new(8, 0)),
+            Arc::new(Registry::new()),
+            Arc::new(DeclaredEnums(enums)),
+        );
+        assert_rule(
+            &rule,
+            "<?php $class = 'App\\Status';",
+            "<?php $class = \\App\\Status::class;",
+        );
+    }
+
+    #[test]
+    fn skips_before_php_55() {
+        let source = "<?php use App\\Order; $class = 'App\\Order';";
+        let rule = ClassStringToClassConstant::new(Some(Version::new(5, 4)));
+        assert_eq!(apply_and_print(&rule, source), source);
+    }
+}
