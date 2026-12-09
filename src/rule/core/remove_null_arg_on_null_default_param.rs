@@ -2,7 +2,7 @@
 //! `null` already. Only callees whose signature is certain are touched: a
 //! function declared once at the top level of the same namespace and called by
 //! its bare name, and a method of the enclosing class called as `self::name()`,
-//! or as `$this->name()` or `static::name()` when its binding is fixed. Given
+//! `$this->name()` or `static::name()`, like Rector reads its declaration. Given
 //! the project's class signatures, it also trims a static call, a `new` and a
 //! method call on a typed object whose method no subclass can redeclare. The
 //! named variant drops instead each `name: null` argument whose parameter
@@ -412,13 +412,8 @@ fn process_function_calls(file: &Root<'_>, trim: &mut Trim<'_>) {
 }
 
 fn process_class(class: &StmtClass<'_>, trim: &mut Trim<'_>) {
-    if has_hidden_members(class) {
-        return;
-    }
-    let final_class = has_modifier(class.modifiers.as_deref(), "final");
-    // lowercased name -> method, and whether its binding is fixed for $this-> and static::
+    // lowercased name -> method
     let mut methods = HashMap::new();
-    let mut fixed = HashMap::new();
     for statement in class.stmts.iter().flatten() {
         let Node::StmtClassMethod(method) = statement else {
             continue;
@@ -429,12 +424,9 @@ fn process_class(class: &StmtClass<'_>, trim: &mut Trim<'_>) {
         let Some(name) = identifier_name(method.name.as_ref()) else {
             continue;
         };
-        let key = name.to_lowercase();
-        methods.insert(key.clone(), Callee::of(method.params.as_deref(), body.stmts.as_deref()));
-        let modifiers = method.modifiers.as_deref();
-        fixed.insert(
-            key,
-            final_class || has_modifier(modifiers, "private") || has_modifier(modifiers, "final"),
+        methods.insert(
+            name.to_lowercase(),
+            Callee::of(method.params.as_deref(), body.stmts.as_deref()),
         );
     }
     if methods.is_empty() {
@@ -459,10 +451,7 @@ fn process_class(class: &StmtClass<'_>, trim: &mut Trim<'_>) {
                     if !is_this(call.var.as_ref()) {
                         return true;
                     }
-                    let key = name.to_lowercase();
-                    if let Some(target) = methods.get(&key)
-                        && fixed.get(&key) == Some(&true)
-                    {
+                    if let Some(target) = methods.get(&name.to_lowercase()) {
                         trim(node, target);
                     }
                 }
@@ -470,15 +459,12 @@ fn process_class(class: &StmtClass<'_>, trim: &mut Trim<'_>) {
                     let Some(name) = identifier_name(call.call.as_ref()) else {
                         return true;
                     };
-                    let reference = class_reference(call.class.as_ref());
-                    let key = name.to_lowercase();
-                    let Some(target) = methods.get(&key) else {
-                        return true;
-                    };
-                    if reference != "self" && (reference != "static" || fixed.get(&key) != Some(&true)) {
+                    if class_reference(call.class.as_ref()).is_empty() {
                         return true;
                     }
-                    trim(node, target);
+                    if let Some(target) = methods.get(&name.to_lowercase()) {
+                        trim(node, target);
+                    }
                 }
                 _ => {}
             }
@@ -596,22 +582,6 @@ fn class_reference(node: Option<&Node<'_>>) -> &'static str {
     }
 }
 
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers
-        .unwrap_or_default()
-        .iter()
-        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|value| value.eq_ignore_ascii_case(name)))
-}
-
-/// Whether the class uses a trait or declares property hooks.
-fn has_hidden_members(class: &StmtClass<'_>) -> bool {
-    class.stmts.iter().flatten().any(|statement| match statement {
-        Node::StmtTraitUse(_) => true,
-        Node::StmtPropertyList(list) => list.hooks.is_some(),
-        _ => false,
-    })
-}
-
 fn address(node: &Node<'_>) -> usize {
     std::ptr::from_ref(node.attributes()) as usize
 }
@@ -665,7 +635,7 @@ run(null, 2, 'item');",
     }
 
     #[test]
-    fn drops_null_arguments_to_methods_with_a_fixed_binding() {
+    fn drops_null_arguments_to_methods_of_the_same_class() {
         check(
             "<?php
 class SomeClass
@@ -707,21 +677,65 @@ class SomeClass
     }
 
     #[test]
-    fn keeps_calls_to_an_overridable_method_a_required_param_and_an_unknown_callee() {
+    fn drops_null_arguments_to_a_public_method_of_a_class_using_a_trait() {
+        check(
+            "<?php
+class Entry
+{
+    use EntityTimestampsTrait;
+
+    public function updateArchived($isArchived = false): static
+    {
+        $this->setArchivedAt(null);
+        static::setArchivedAt(null);
+
+        if ($isArchived) {
+            $this->setArchivedAt(new \\DateTime());
+        }
+
+        return $this;
+    }
+
+    public function setArchivedAt($archivedAt = null): static
+    {
+        return $this;
+    }
+}",
+            "<?php
+class Entry
+{
+    use EntityTimestampsTrait;
+
+    public function updateArchived($isArchived = false): static
+    {
+        $this->setArchivedAt();
+        static::setArchivedAt();
+
+        if ($isArchived) {
+            $this->setArchivedAt(new \\DateTime());
+        }
+
+        return $this;
+    }
+
+    public function setArchivedAt($archivedAt = null): static
+    {
+        return $this;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_calls_to_a_required_param_and_an_unknown_callee() {
         let source = "<?php
 class SomeClass
 {
     public function run($object)
     {
-        $this->publicOne(null);
-        static::publicOne(null);
         $this->required(null);
         $object->privateOne(null);
         unknown(null);
-    }
-
-    public function publicOne($value = null)
-    {
     }
 
     private function required(?int $value)
@@ -749,6 +763,29 @@ function counted($a, $b = null)
 
 named(someClass: null);
 counted(1, null);";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_call_to_a_method_counting_its_arguments() {
+        let source = "<?php
+final class SkipWithUseOfFuncNumArgs
+{
+    private $b = 1;
+
+    public function set($a, $b = null)
+    {
+        if (func_num_args() > 1) {
+            $this->b = $b;
+        }
+    }
+
+    public function get()
+    {
+        $this->set(1, null);
+        return $this->b;
+    }
+}";
         check(source, source);
     }
 
