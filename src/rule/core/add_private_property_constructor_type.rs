@@ -85,7 +85,7 @@ impl Rule for AddPrivatePropertyConstructorType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -105,15 +105,17 @@ impl Rule for AddPrivatePropertyConstructorType {
                 .is_none_or(|version| !version.less(&Version::new(8, 0))),
         };
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_))
                 && let Some(plan) = typer.plan(node)
             {
+                changed |= !plan.docs.is_empty() || !plan.typings.is_empty();
                 apply_plan(arena, node, plan);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -950,8 +952,11 @@ mod tests {
         let result = parse(&arena, source.as_bytes(), Config { version: Some(version) }).expect("supported version");
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        AddPrivatePropertyConstructorType::new(Some(version)).apply(&mut root, &context);
-        print(&root)
+        let before = print(&root);
+        let changed = AddPrivatePropertyConstructorType::new(Some(version)).apply(&mut root, &context);
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     #[test]

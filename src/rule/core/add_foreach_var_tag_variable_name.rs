@@ -38,6 +38,7 @@ impl Rule for AddForeachVarTagVariableName {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtForeach(foreach) = node else {
                 return true;
@@ -68,10 +69,11 @@ impl Rule for AddForeachVarTagVariableName {
             let comment = nodeutil::text(free_floating[doc_index].value);
             if let Some(new_value) = add_variable_name(comment, nodeutil::text(identifier.value)) {
                 docblock::update(arena, foreach_tkn, doc_index, &new_value);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

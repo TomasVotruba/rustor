@@ -46,7 +46,7 @@ impl Rule for AddArrowFunctionReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
         let php80 = self
             .php_version
@@ -70,7 +70,7 @@ impl Rule for AddArrowFunctionReturnType {
             true
         });
         if types.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

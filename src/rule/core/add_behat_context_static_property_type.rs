@@ -69,7 +69,7 @@ impl Rule for AddBehatContextStaticPropertyType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
         let class_registry = self.class_registry.as_deref();
         let imports = docclass::collect(root);
@@ -95,7 +95,7 @@ impl Rule for AddBehatContextStaticPropertyType {
             });
         }
         if typings.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
@@ -220,9 +220,12 @@ use App\\Service\\SomeObject;
         let context = FileContext::new(&arena, &mut root);
         let mut registry = Registry::new();
         registry.collect(&root);
-        AddBehatContextStaticPropertyType::with_registry(Some(php_version), Arc::new(registry))
+        let before = print(&root);
+        let changed = AddBehatContextStaticPropertyType::with_registry(Some(php_version), Arc::new(registry))
             .apply(&mut root, &context);
-        print(&root)
+        let after = print(&root);
+        assert!(changed || before == after, "changed the tree but returned false");
+        after
     }
 
     fn check(body: &str, expected_body: Option<&str>) {

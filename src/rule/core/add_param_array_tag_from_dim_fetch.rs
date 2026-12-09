@@ -46,6 +46,9 @@ impl Rule for AddParamArrayTagFromDimFetch {
                 }
             }
         });
+        if writes.is_empty() {
+            return false;
+        }
         arraydoc::write_tags(context.arena, root, &writes);
         true
     }

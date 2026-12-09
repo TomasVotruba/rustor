@@ -32,8 +32,9 @@ impl Rule for AddClosureVoidReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 1)))
         {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprClosure(closure) = node else {
                 return true;
@@ -47,10 +48,11 @@ impl Rule for AddClosureVoidReturnType {
             }
             if is_void_body(closure.stmts.as_deref().unwrap_or_default()) {
                 closure.return_type = Some(type_identifier(context.arena, "void"));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

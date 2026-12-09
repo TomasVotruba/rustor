@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use php_parser::ast::Node;
+use php_parser::ast::{Node, StmtReturn};
 use php_parser::version::Version;
 
 use crate::classresolver::Registry;
@@ -45,7 +45,7 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -56,7 +56,13 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
             }
         };
         let overridden = methodreturn::overridden_methods_in(root, class_registry);
-        let mut resolve = methodreturn::every_return(|expr| matches!(expr?, Node::ExprArray(_)).then_some("array"));
+        let mut every = methodreturn::every_return(|expr| matches!(expr?, Node::ExprArray(_)).then_some("array"));
+        let mut changed = false;
+        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
+            let type_name = every(returns, body);
+            changed |= type_name.is_some();
+            type_name
+        };
         methodreturn::type_methods_matching(
             context.arena,
             root,
@@ -68,7 +74,7 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
             },
             &mut resolve,
         );
-        true
+        changed
     }
 }
 

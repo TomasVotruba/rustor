@@ -66,7 +66,7 @@ impl Rule for AddTypeToConst {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 3)))
         {
-            return true;
+            return false;
         }
 
         let mut decisions: HashMap<usize, &'static str> = HashMap::new();
@@ -88,7 +88,7 @@ impl Rule for AddTypeToConst {
             });
         }
         if decisions.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

@@ -61,13 +61,13 @@ impl Rule for AddClosureIterableMethodCallParamType {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(collector) = &self.collector else {
-            return true;
+            return false;
         };
         if self
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let typer = ClosureTyper {
             collector,
@@ -97,6 +97,9 @@ impl Rule for AddClosureIterableMethodCallParamType {
             }
             true
         });
+        if decisions.is_empty() {
+            return false;
+        }
 
         inspect_mut(root, &mut |node| {
             if let Node::Parameter(parameter) = node

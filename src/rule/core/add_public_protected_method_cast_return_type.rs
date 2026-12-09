@@ -54,7 +54,7 @@ impl Rule for AddPublicProtectedMethodCastReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let object_type_allowed = self
             .php_version
@@ -69,6 +69,7 @@ impl Rule for AddPublicProtectedMethodCastReturnType {
         };
         let overridden = methodreturn::overridden_methods_in(root, class_registry);
         let mut resolve = methodreturn::every_return(|expr| classify_cast_return(expr?, object_type_allowed));
+        let mut changed = false;
         methodreturn::type_methods_matching(
             context.arena,
             root,
@@ -78,9 +79,13 @@ impl Rule for AddPublicProtectedMethodCastReturnType {
                     && !is_return_type_forbidden(method)
                     && !overridden.contains(&std::ptr::from_ref(method))
             },
-            &mut resolve,
+            &mut |returns, body| {
+                let type_name = resolve(returns, body);
+                changed |= type_name.is_some();
+                type_name
+            },
         );
-        true
+        changed
     }
 }
 

@@ -59,7 +59,7 @@ impl Rule for AddUnionReturnType {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.below(8, 0) {
-            return true;
+            return false;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -73,6 +73,7 @@ impl Rule for AddUnionReturnType {
         let class_methods = class_methods(root);
         let no_methods = ThisMethods::new();
 
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
@@ -94,6 +95,7 @@ impl Rule for AddUnionReturnType {
                         this_methods,
                     };
                     if let Some(type_name) = self.resolve(&body) {
+                        changed = true;
                         methodreturn::add_type(context.arena, method, &type_name);
                     }
                 }
@@ -107,6 +109,7 @@ impl Rule for AddUnionReturnType {
                         this_methods: &no_methods,
                     };
                     if let Some(type_name) = self.resolve(&body) {
+                        changed = true;
                         function.return_type = Some(methodreturn::type_identifier(context.arena, &type_name));
                     }
                 }
@@ -114,7 +117,7 @@ impl Rule for AddUnionReturnType {
             }
             true
         });
-        true
+        changed
     }
 }
 

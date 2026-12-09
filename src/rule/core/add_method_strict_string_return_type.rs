@@ -62,7 +62,7 @@ impl Rule for AddMethodStrictStringReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let parameter_types = method_parameter_types(root);
         let no_types = HashMap::new();
@@ -74,6 +74,7 @@ impl Rule for AddMethodStrictStringReturnType {
                 &file_wide
             }
         };
+        let mut changed = false;
         type_overridable_methods(context.arena, root, class_registry, &mut |returns, method_body| {
             if contains_yield(method_body) {
                 return None;
@@ -89,9 +90,10 @@ impl Rule for AddMethodStrictStringReturnType {
             if kinds.len() == 1 && !kinds.contains(&Kind::Operation) {
                 return None;
             }
+            changed = true;
             Some("string".to_string())
         });
-        true
+        changed
     }
 }
 

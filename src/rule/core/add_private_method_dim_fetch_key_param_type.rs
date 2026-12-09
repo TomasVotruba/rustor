@@ -85,7 +85,7 @@ impl Rule for AddPrivateMethodDimFetchKeyParamType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -141,9 +141,10 @@ impl Rule for AddPrivateMethodDimFetchKeyParamType {
             true
         });
         if decisions.is_empty() {
-            return true;
+            return false;
         }
 
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && let Some(types) = decisions.get(&method_address(method))
@@ -153,12 +154,13 @@ impl Rule for AddPrivateMethodDimFetchKeyParamType {
                         method.params.as_mut().and_then(|params| params.get_mut(*index))
                     {
                         add_type(context.arena, parameter, type_name);
+                        changed = true;
                     }
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 

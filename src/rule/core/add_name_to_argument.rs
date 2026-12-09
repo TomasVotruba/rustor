@@ -103,7 +103,7 @@ impl Rule for AddNameToArgument {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
 
         let mut decisions: HashMap<usize, Vec<Parameter>> = HashMap::new();
@@ -155,48 +155,57 @@ impl Rule for AddNameToArgument {
             });
         }
         if decisions.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(parameters) = decisions.get(&address(node)) else {
                 return true;
             };
             match node {
-                Node::ExprFunctionCall(call) => self.name_arguments(
-                    arena,
-                    &mut call.args,
-                    &mut call.separator_tkns,
-                    &mut call.close_parenthesis_tkn,
-                    parameters,
-                ),
-                Node::ExprNew(call) => self.name_arguments(
-                    arena,
-                    &mut call.args,
-                    &mut call.separator_tkns,
-                    &mut call.close_parenthesis_tkn,
-                    parameters,
-                ),
-                Node::ExprMethodCall(call) => self.name_arguments(
-                    arena,
-                    &mut call.args,
-                    &mut call.separator_tkns,
-                    &mut call.close_parenthesis_tkn,
-                    parameters,
-                ),
-                Node::ExprStaticCall(call) => self.name_arguments(
-                    arena,
-                    &mut call.args,
-                    &mut call.separator_tkns,
-                    &mut call.close_parenthesis_tkn,
-                    parameters,
-                ),
+                Node::ExprFunctionCall(call) => {
+                    changed |= self.name_arguments(
+                        arena,
+                        &mut call.args,
+                        &mut call.separator_tkns,
+                        &mut call.close_parenthesis_tkn,
+                        parameters,
+                    )
+                }
+                Node::ExprNew(call) => {
+                    changed |= self.name_arguments(
+                        arena,
+                        &mut call.args,
+                        &mut call.separator_tkns,
+                        &mut call.close_parenthesis_tkn,
+                        parameters,
+                    )
+                }
+                Node::ExprMethodCall(call) => {
+                    changed |= self.name_arguments(
+                        arena,
+                        &mut call.args,
+                        &mut call.separator_tkns,
+                        &mut call.close_parenthesis_tkn,
+                        parameters,
+                    )
+                }
+                Node::ExprStaticCall(call) => {
+                    changed |= self.name_arguments(
+                        arena,
+                        &mut call.args,
+                        &mut call.separator_tkns,
+                        &mut call.close_parenthesis_tkn,
+                        parameters,
+                    )
+                }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -210,19 +219,19 @@ impl AddNameToArgument {
         separators: &mut Option<ArenaVec<'a, &'a Token<'a>>>,
         close_token: &mut Option<&'a Token<'a>>,
         parameters: &[Parameter],
-    ) {
+    ) -> bool {
         let Some(list) = arguments.as_mut() else {
-            return;
+            return false;
         };
         if list.is_empty() {
-            return;
+            return false;
         }
         for argument in list.iter() {
             let Node::Argument(argument) = argument else {
-                return;
+                return false;
             };
             if argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() || argument.expr.is_none() {
-                return;
+                return false;
             }
         }
 
@@ -256,8 +265,9 @@ impl AddNameToArgument {
                 }
             }
             paramremove::remove_items(arena, arguments, separators, close_token, &drop);
-            return;
+            return true;
         }
+        false
     }
 }
 

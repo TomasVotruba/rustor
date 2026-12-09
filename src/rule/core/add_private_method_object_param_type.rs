@@ -3,6 +3,9 @@
 //! but at least two distinct classes appear across the calls. Requires
 //! PHP 7.2+.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use php_parser::ast::{Node, StmtClass};
 use php_parser::typescope::{self, Scopes};
 use php_parser::version::Version;
@@ -43,14 +46,20 @@ impl Rule for AddPrivateMethodObjectParamType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return true;
+            return false;
         }
         let treats_as_final = |class: &StmtClass<'a>| self.treat_classes_as_final && !is_abstract(class);
+        let inferred = Rc::new(Cell::new(false));
         methodparam::type_parameters(context.arena, root, &treats_as_final, &|class| {
             let scopes = typescope::collect(class);
-            Box::new(move |calls, index| infer_object(calls, index, &scopes))
+            let inferred = Rc::clone(&inferred);
+            Box::new(move |calls, index| {
+                let type_name = infer_object(calls, index, &scopes);
+                inferred.set(inferred.get() || type_name.is_some());
+                type_name
+            })
         });
-        true
+        inferred.get()
     }
 }
 

@@ -13,6 +13,7 @@ use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::localcallee::is_this;
 use crate::rule::internal::nodeutil::identifier_name;
+use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::setupvartype;
 
 /// Types test properties `setUp()` fetches from the container.
@@ -45,6 +46,13 @@ impl Rule for AddPrivatePropertyContainerGetType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 4)))
+            || !declares_set_up(root)
+        {
+            return false;
+        }
         setupvartype::apply(
             context.arena,
             root,
@@ -54,6 +62,23 @@ impl Rule for AddPrivatePropertyContainerGetType {
         );
         true
     }
+}
+
+/// Whether a class declares `setUp()`, the only method the setup typing reads.
+fn declares_set_up(root: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && class.stmts.iter().flatten().any(|statement| {
+                matches!(statement, Node::StmtClassMethod(method)
+                    if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("setUp")))
+            })
+        {
+            found = true;
+        }
+        !found
+    });
+    found
 }
 
 fn is_container_get(expr: &Node<'_>) -> bool {

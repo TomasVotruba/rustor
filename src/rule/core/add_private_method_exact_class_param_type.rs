@@ -3,7 +3,9 @@
 //! at that position. On PHP 8.0+, calls passing different classes type the
 //! parameter with their union, in call order, when every class is a bare name.
 
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::typescope::{self, Scopes};
@@ -53,15 +55,19 @@ impl Rule for AddPrivateMethodExactClassParamType {
         let union_allowed = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
+        let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
             let scopes = typescope::collect(class);
             let imports = imports.clone();
+            let inferred = Rc::clone(&inferred);
             Box::new(move |calls, index| {
-                infer_exact_class(calls, index, &scopes, union_allowed)
-                    .map(|type_name| imports.qualify_type(&type_name))
+                let type_name = infer_exact_class(calls, index, &scopes, union_allowed)
+                    .map(|type_name| imports.qualify_type(&type_name));
+                inferred.set(inferred.get() || type_name.is_some());
+                type_name
             })
         });
-        true
+        inferred.get()
     }
 }
 

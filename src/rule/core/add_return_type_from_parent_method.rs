@@ -53,7 +53,7 @@ impl Rule for AddReturnTypeFromParentMethod {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let built;
         let collector = match &self.collector {
@@ -101,8 +101,9 @@ impl Rule for AddReturnTypeFromParentMethod {
             }
             true
         });
+        let changed = !types.is_empty();
         methodreturn::add_types(context.arena, root, &types);
-        true
+        changed
     }
 }
 

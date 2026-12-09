@@ -2,6 +2,9 @@
 //! every `$this->method(...)` call traces its argument through scope to
 //! `array`. The `array` type hint requires PHP 5.1+.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 
@@ -49,12 +52,19 @@ impl Rule for AddPrivateMethodInferredArrayParamType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 1)))
         {
-            return true;
+            return false;
         }
+        let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
-            inferparam::inferrer(class, |type_name| type_name == "array" || type_name == "iterable")
+            let infer = inferparam::inferrer(class, |type_name| type_name == "array" || type_name == "iterable");
+            let inferred = Rc::clone(&inferred);
+            Box::new(move |calls, index| {
+                let type_name = infer(calls, index);
+                inferred.set(inferred.get() || type_name.is_some());
+                type_name
+            })
         });
-        true
+        inferred.get()
     }
 }
 

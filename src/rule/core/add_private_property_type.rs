@@ -120,7 +120,7 @@ impl Rule for AddPrivatePropertyType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -140,14 +140,16 @@ impl Rule for AddPrivatePropertyType {
             php_version: self.php_version,
         };
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_)) {
                 let typings = typer.typings(node);
+                changed |= !typings.is_empty();
                 apply_typings(arena, node, typings);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -1579,7 +1581,7 @@ class Counter
         .expect("supported version");
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        AddPrivatePropertyType::new(Some(Version::new(7, 3))).apply(&mut root, &context);
+        assert!(!AddPrivatePropertyType::new(Some(Version::new(7, 3))).apply(&mut root, &context));
         assert_eq!(print(&root), source);
     }
 

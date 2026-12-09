@@ -68,13 +68,13 @@ impl Rule for AddPrivateMethodPropertyReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
 
         let classes = collect_classes(root);
         let imports = docclass::collect(root);
         let php_version = self.php_version.as_ref();
-        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
+        let resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
             // a generator's runtime return type is Generator, not what it returns
             if methodreturn::contains_yield(body) {
                 return None;
@@ -96,10 +96,16 @@ impl Rule for AddPrivateMethodPropertyReturnType {
             }
             (!type_name.is_empty()).then(|| imports.qualify_type(&type_name))
         };
+        let mut changed = false;
+        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
+            let type_name = resolve(returns, body);
+            changed |= type_name.is_some();
+            type_name
+        };
 
         if !self.public_protected {
             methodreturn::type_methods(context.arena, root, &mut resolve);
-            return true;
+            return changed;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -111,7 +117,7 @@ impl Rule for AddPrivateMethodPropertyReturnType {
         };
         let gate = methodreturn::public_protected_gate(root, class_registry);
         methodreturn::type_methods_matching(context.arena, root, &mut |method| gate(method), &mut resolve);
-        true
+        changed
     }
 }
 

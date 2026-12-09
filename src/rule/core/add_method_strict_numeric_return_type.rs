@@ -56,7 +56,7 @@ impl Rule for AddMethodStrictNumericReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let parameter_types = methodreturn::method_parameter_types(root);
         let built;
@@ -68,6 +68,7 @@ impl Rule for AddMethodStrictNumericReturnType {
             }
         };
         let empty = HashMap::new();
+        let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
             if methodreturn::contains_yield(body) {
                 return None;
@@ -90,9 +91,10 @@ impl Rule for AddMethodStrictNumericReturnType {
             if kinds.len() == 1 && !kinds.contains(&Kind::Operation) {
                 return None;
             }
+            changed |= type_name.is_some();
             type_name.map(str::to_string)
         });
-        true
+        changed
     }
 }
 

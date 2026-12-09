@@ -25,6 +25,7 @@ impl Rule for AddMissingPropertyVarTag {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtPropertyList(property) = node else {
                 return true;
@@ -38,10 +39,11 @@ impl Rule for AddMissingPropertyVarTag {
             };
             if let Some(updated) = add_var_tag(text(free_floating[doc_index].value)) {
                 update(arena, carrier, doc_index, &updated);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

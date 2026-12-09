@@ -22,15 +22,17 @@ impl Rule for AddMethodVisibility {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && !visibility::has(method.modifiers.as_deref())
             {
                 visibility::insert(context.arena, &mut method.modifiers, Some(&mut method.function_tkn));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

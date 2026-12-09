@@ -24,21 +24,22 @@ impl Rule for AddParamTypeSplFixedArray {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
                     let parameters = fixed_array_parameters(method.params.as_deref());
-                    document(arena, method_leading_token_mut(method), &parameters);
+                    changed |= document(arena, method_leading_token_mut(method), &parameters);
                 }
                 Node::StmtFunction(function) => {
                     let parameters = fixed_array_parameters(function.params.as_deref());
-                    document(arena, function_leading_token_mut(function), &parameters);
+                    changed |= document(arena, function_leading_token_mut(function), &parameters);
                 }
                 _ => {}
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -81,9 +82,10 @@ fn fixed_array_parameter(parameter: &Parameter<'_>) -> Option<(String, String)> 
 
 /// Writes a tag for every fixed-array parameter: into a new docblock, as a new
 /// line of the existing one, or over a plain @param type naming no item type.
-fn document<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, parameters: &[(String, String)]) {
+/// Returns whether there was any parameter to write a tag for.
+fn document<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, parameters: &[(String, String)]) -> bool {
     let Some(carrier) = carrier else {
-        return;
+        return false;
     };
     let mut new_tags = Vec::new();
     for (variable_name, doc_type) in parameters {
@@ -94,6 +96,7 @@ fn document<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, parameter
     if !new_tags.is_empty() {
         add_tags(arena, carrier, &new_tags);
     }
+    !parameters.is_empty()
 }
 
 /// Rewrites the @param tag for the variable when its type is a plain name.

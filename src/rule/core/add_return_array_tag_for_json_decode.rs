@@ -34,8 +34,9 @@ impl Rule for AddReturnArrayTagForJsonDecode {
             }
             writes.add(function, "@return", "", DECODED_ARRAY_TYPE.to_string());
         });
+        let changed = !writes.is_empty();
         arraydoc::write_tags(context.arena, root, &writes);
-        true
+        changed
     }
 }
 

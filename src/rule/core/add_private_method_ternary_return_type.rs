@@ -112,7 +112,7 @@ impl AddPrivateMethodTernaryReturnType {
         Some(imports.qualify_type(&type_name))
     }
 
-    fn type_functions<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) {
+    fn type_functions<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut types: HashMap<usize, String> = HashMap::new();
         {
             let imports = docclass::collect(root);
@@ -136,7 +136,7 @@ impl AddPrivateMethodTernaryReturnType {
             });
         }
         if types.is_empty() {
-            return;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let node_address = address(node);
@@ -147,6 +147,7 @@ impl AddPrivateMethodTernaryReturnType {
             }
             true
         });
+        true
     }
 }
 
@@ -161,11 +162,10 @@ impl Rule for AddPrivateMethodTernaryReturnType {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.below(7, 0) {
-            return true;
+            return false;
         }
         if self.mode == Mode::Function {
-            self.type_functions(root, context);
-            return true;
+            return self.type_functions(root, context);
         }
 
         let types = {
@@ -225,6 +225,9 @@ impl Rule for AddPrivateMethodTernaryReturnType {
             });
             types
         };
+        if types.is_empty() {
+            return false;
+        }
         add_types(context.arena, root, &types);
         true
     }

@@ -71,7 +71,7 @@ impl Rule for AddMethodGetRepositoryReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
 
         let mut types = HashMap::new();
@@ -117,7 +117,7 @@ impl Rule for AddMethodGetRepositoryReturnType {
             });
         }
         if types.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

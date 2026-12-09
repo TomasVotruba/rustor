@@ -58,13 +58,14 @@ impl Rule for AddGetterArrayReturnTagFromPropertyVar {
             true
         });
         if return_types.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && let Some(var_type) = return_types.get(&(std::ptr::from_ref::<StmtClassMethod<'a>>(method) as usize))
             {
-                set_tag_type(
+                changed |= set_tag_type(
                     context.arena,
                     docblock::method_leading_token_mut(method),
                     "@return",
@@ -74,7 +75,7 @@ impl Rule for AddGetterArrayReturnTagFromPropertyVar {
             }
             true
         });
-        true
+        changed
     }
 }
 

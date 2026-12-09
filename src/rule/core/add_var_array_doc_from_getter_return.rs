@@ -19,6 +19,7 @@ impl Rule for AddVarArrayDocFromGetterReturn {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let mut writes = VarWrites::default();
+        let mut changed = false;
         localcallee::each_class(root, &mut |_, class| {
             for property in arraydoc::untyped_array_properties(class) {
                 let Some(getter) = find_getter(class, property.name) else {
@@ -32,12 +33,13 @@ impl Rule for AddVarArrayDocFromGetterReturn {
                     continue;
                 }
                 if let Some(typ) = arraydoc::parse_doc(&return_type, Some(&imports)) {
+                    changed = true;
                     writes.set_var_type(&property, &typ);
                 }
             }
         });
         arraydoc::write_var_tags(context.arena, root, &writes);
-        true
+        changed
     }
 }
 

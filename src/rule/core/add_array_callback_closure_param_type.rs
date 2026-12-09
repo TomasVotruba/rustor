@@ -169,11 +169,12 @@ impl Rule for AddArrayCallbackClosureParamType {
             _ => Version::new(7, 0),
         };
         if self.php_version.is_some_and(|version| version.less(&minimum)) {
-            return true;
+            return false;
         }
         // a callback typed here may be the function-like whose parameter types a
         // nested call reads, so repeat until nothing changes, as typing in walk
         // order does
+        let mut changed = false;
         loop {
             let typer = ClosureTyper {
                 declared_functions: declared_functions(root),
@@ -184,8 +185,9 @@ impl Rule for AddArrayCallbackClosureParamType {
             let mut decisions = Decisions::new();
             typer.walk_scope(std::slice::from_ref(root), true, None, false, &mut decisions);
             if decisions.is_empty() {
-                return true;
+                return changed;
             }
+            changed = true;
             apply_changes(context.arena, root, &decisions);
         }
     }

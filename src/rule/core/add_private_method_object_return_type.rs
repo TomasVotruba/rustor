@@ -30,12 +30,15 @@ impl Rule for AddPrivateMethodObjectReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 2)))
         {
-            return true;
+            return false;
         }
         let types = {
             let scopes = typescope::collect(root);
             methodreturn::private_method_types(root, &mut |returns, _| resolve_object_return(returns, &scopes))
         };
+        if types.is_empty() {
+            return false;
+        }
         methodreturn::add_types(context.arena, root, &types);
         true
     }

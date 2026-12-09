@@ -3,6 +3,9 @@
 //! the same kind at that position, or the nullable form when the other calls
 //! pass `null`. Scalar parameter types require PHP 7.0+, nullable ones 7.1+.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 
@@ -50,15 +53,21 @@ impl Rule for AddPrivateMethodIntFloatParamType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let allows_nullable = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(7, 1)));
+        let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|_| {
-            Box::new(move |calls, index| infer_numeric_type(calls, index, allows_nullable))
+            let inferred = Rc::clone(&inferred);
+            Box::new(move |calls, index| {
+                let type_name = infer_numeric_type(calls, index, allows_nullable);
+                inferred.set(inferred.get() || type_name.is_some());
+                type_name
+            })
         });
-        true
+        inferred.get()
     }
 }
 

@@ -125,7 +125,7 @@ impl Rule for AddMethodPropertyParamType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 4)))
         {
-            return true;
+            return false;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -159,7 +159,7 @@ impl Rule for AddMethodPropertyParamType {
             true
         });
         if decisions.is_empty() {
-            return true;
+            return false;
         }
 
         inspect_mut(root, &mut |node| {

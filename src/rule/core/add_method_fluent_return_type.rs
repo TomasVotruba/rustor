@@ -65,7 +65,7 @@ impl Rule for AddMethodFluentReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let static_allowed = self
             .php_version
@@ -82,6 +82,7 @@ impl Rule for AddMethodFluentReturnType {
                 &file_wide
             }
         };
+        let mut changed = false;
         type_overridable_methods(context.arena, root, class_registry, &mut |returns, method_body| {
             if contains_yield(method_body) {
                 return None;
@@ -102,11 +103,13 @@ impl Rule for AddMethodFluentReturnType {
                 {
                     return None;
                 }
+                changed = true;
                 return Some("static".to_string());
             }
+            changed |= kind.is_some();
             kind.map(|_| "self".to_string())
         });
-        true
+        changed
     }
 }
 

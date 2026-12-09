@@ -31,6 +31,7 @@ impl Rule for AddScalarArrayReturnTagFromAssigns {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
@@ -44,6 +45,7 @@ impl Rule for AddScalarArrayReturnTagFromAssigns {
                         list.stmts.as_deref().unwrap_or_default(),
                     );
                     if let Some(item_type) = item_type {
+                        changed = true;
                         set_tag_type(arena, method_leading_token_mut(method), "@return", "", &item_type);
                     }
                 }
@@ -55,6 +57,7 @@ impl Rule for AddScalarArrayReturnTagFromAssigns {
                         function.stmts.as_deref().unwrap_or_default(),
                     );
                     if let Some(item_type) = item_type {
+                        changed = true;
                         set_tag_type(arena, function_leading_token_mut(function), "@return", "", &item_type);
                     }
                 }
@@ -62,7 +65,7 @@ impl Rule for AddScalarArrayReturnTagFromAssigns {
             }
             true
         });
-        true
+        changed
     }
 }
 

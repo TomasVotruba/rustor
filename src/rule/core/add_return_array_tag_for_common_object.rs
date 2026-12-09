@@ -135,8 +135,9 @@ impl Rule for AddReturnArrayTagForCommonObject {
                 writes.add(function, "@return", "", doc_type);
             }
         });
+        let changed = !writes.is_empty();
         arraydoc::write_tags(context.arena, root, &writes);
-        true
+        changed
     }
 }
 

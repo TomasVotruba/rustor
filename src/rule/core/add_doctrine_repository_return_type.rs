@@ -126,7 +126,7 @@ impl Rule for AddDoctrineRepositoryReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
 
         let mut changes = HashMap::new();
@@ -173,7 +173,7 @@ impl Rule for AddDoctrineRepositoryReturnType {
             });
         }
         if changes.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;

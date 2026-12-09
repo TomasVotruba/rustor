@@ -56,11 +56,11 @@ impl Rule for AddMethodMockObjectReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let test_case_bodies = test_case_method_bodies(root);
         if test_case_bodies.is_empty() {
-            return true;
+            return false;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -70,6 +70,7 @@ impl Rule for AddMethodMockObjectReturnType {
                 &file_wide
             }
         };
+        let mut changed = false;
         type_overridable_methods(context.arena, root, class_registry, &mut |returns, method_body| {
             if !test_case_bodies.contains(&(std::ptr::from_ref(method_body) as usize)) || contains_yield(method_body) {
                 return None;
@@ -83,9 +84,10 @@ impl Rule for AddMethodMockObjectReturnType {
                     return None;
                 }
             }
+            changed = true;
             Some(MOCK_OBJECT_TYPE.to_string())
         });
-        true
+        changed
     }
 }
 

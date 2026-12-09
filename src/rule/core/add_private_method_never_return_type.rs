@@ -15,7 +15,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
-use crate::rule::internal::methodnever::{type_functions, type_methods};
+use crate::rule::internal::methodnever::{body_statements, never_returns, type_functions, type_methods};
 use crate::rule::internal::methodreturn::file_registry;
 use crate::rule::internal::methodvoid::is_private;
 use crate::rule::internal::nodeutil::{identifier_name, text};
@@ -89,8 +89,9 @@ impl Rule for AddPrivateMethodNeverReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
+        let may_change = has_never_returning_body(root, self.mode == Mode::Function);
         match self.mode {
             Mode::Function => type_functions(context.arena, root),
             Mode::Private => type_methods(context.arena, root, &|method| is_private(method)),
@@ -109,8 +110,26 @@ impl Rule for AddPrivateMethodNeverReturnType {
                 });
             }
         }
-        true
+        may_change
     }
+}
+
+/// Whether a function, or a method unless functions, throws on every path: the
+/// precondition of typing anything `never`.
+fn has_never_returning_body(root: &Node<'_>, functions: bool) -> bool {
+    let mut found = false;
+    inspect(root, &mut |node| {
+        found |= match node {
+            Node::StmtFunction(function) if functions => never_returns(function.stmts.as_deref().unwrap_or_default()),
+            Node::StmtClassMethod(method) if !functions => method
+                .stmt
+                .as_ref()
+                .is_some_and(|body| never_returns(body_statements(body))),
+            _ => false,
+        };
+        !found
+    });
+    found
 }
 
 /// What the gate needs of a method's class.

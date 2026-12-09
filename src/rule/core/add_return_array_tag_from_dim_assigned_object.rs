@@ -36,8 +36,9 @@ impl Rule for AddReturnArrayTagFromDimAssignedObject {
                 writes.add(function, "@return", "", format!("{class_name}[]"));
             }
         });
+        let changed = !writes.is_empty();
         arraydoc::write_tags(context.arena, root, &writes);
-        true
+        changed
     }
 }
 

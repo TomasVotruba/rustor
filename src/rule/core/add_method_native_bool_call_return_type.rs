@@ -57,7 +57,7 @@ impl Rule for AddMethodNativeBoolCallReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -68,8 +68,11 @@ impl Rule for AddMethodNativeBoolCallReturnType {
             }
         };
         let untyped_methods = collect_untyped_methods(root);
+        let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
-            resolve_bool_return(returns, body)
+            let type_name = resolve_bool_return(returns, body);
+            changed |= type_name.is_some();
+            type_name
         });
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
@@ -80,7 +83,7 @@ impl Rule for AddMethodNativeBoolCallReturnType {
             }
             true
         });
-        true
+        changed
     }
 }
 

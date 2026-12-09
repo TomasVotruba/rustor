@@ -70,15 +70,16 @@ impl Rule for AddParamArrayDocFromLocalCalls {
             }
         });
         if writes.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && let Some(tags) = writes.get(&method_key(method))
             {
                 for (variable, type_text) in tags {
-                    arraydoc::set_tag_type(
+                    changed |= arraydoc::set_tag_type(
                         arena,
                         docblock::method_leading_token_mut(method),
                         "@param",
@@ -89,7 +90,7 @@ impl Rule for AddParamArrayDocFromLocalCalls {
             }
             true
         });
-        true
+        changed
     }
 }
 

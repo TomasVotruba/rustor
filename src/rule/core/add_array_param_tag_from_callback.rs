@@ -54,8 +54,9 @@ impl Rule for AddArrayParamTagFromCallback {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut writes = TagWrites::default();
         arraydoc::each(root, &mut |function| add_param_tags(function, &mut writes));
+        let changed = !writes.is_empty();
         arraydoc::write_tags(context.arena, root, &writes);
-        true
+        changed
     }
 }
 

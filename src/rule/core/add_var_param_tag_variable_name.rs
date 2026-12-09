@@ -20,6 +20,7 @@ impl Rule for AddVarParamTagVariableName {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
                 Node::ExprAssign(assign) => {
@@ -39,6 +40,7 @@ impl Rule for AddVarParamTagVariableName {
                     };
                     let name = String::from_utf8_lossy(identifier.value.unwrap_or_default()).into_owned();
                     if let Some(new_value) = add_variable_name(comment, &name, assigns_array_literal) {
+                        changed = true;
                         set_comment(arena, carrier, doc_index, &new_value);
                     }
                 }
@@ -53,6 +55,7 @@ impl Rule for AddVarParamTagVariableName {
                         return true;
                     };
                     if let Some(new_value) = add_param_variable_name(comment, &name) {
+                        changed = true;
                         set_comment(arena, carrier, doc_index, &new_value);
                     }
                 }
@@ -60,7 +63,7 @@ impl Rule for AddVarParamTagVariableName {
             }
             true
         });
-        true
+        changed
     }
 }
 

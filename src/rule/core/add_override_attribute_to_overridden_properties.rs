@@ -51,7 +51,7 @@ impl Rule for AddOverrideAttributeToOverriddenProperties {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 5)))
         {
-            return true;
+            return false;
         }
         let local_registry;
         let class_registry = match &self.class_registry {
@@ -64,6 +64,7 @@ impl Rule for AddOverrideAttributeToOverriddenProperties {
             }
         };
         let arena = context.arena;
+        let mut changed = false;
 
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
@@ -87,11 +88,12 @@ impl Rule for AddOverrideAttributeToOverriddenProperties {
                     .any(|name| class_registry.inherits_visible_property(parent_fqn, name).0)
                 {
                     add_override(arena, statement);
+                    changed = true;
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 

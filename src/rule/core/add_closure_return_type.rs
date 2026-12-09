@@ -71,12 +71,13 @@ impl Rule for AddClosureReturnType {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !self.allows(7, 0) {
-            return true;
+            return false;
         }
         let object_allowed = self.allows(7, 2);
         let static_allowed = self.allows(8, 0);
         let scopes = closure_scopes(root);
         let no_properties = PropertyTypes::new();
+        let mut changed = false;
 
         inspect_mut(root, &mut |node| {
             let Node::ExprClosure(closure) = node else {
@@ -126,9 +127,10 @@ impl Rule for AddClosureReturnType {
                 return true;
             }
             closure.return_type = Some(methodreturn::type_identifier(context.arena, &type_name));
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

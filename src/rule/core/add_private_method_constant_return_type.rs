@@ -64,11 +64,11 @@ impl Rule for AddPrivateMethodConstantReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
 
         let (class_constants, global_constant_types) = collect_constants(root);
-        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
+        let classify = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
             // a generator's runtime return type is Generator, not what it returns
             if methodreturn::contains_yield(body) {
                 return None;
@@ -86,10 +86,16 @@ impl Rule for AddPrivateMethodConstantReturnType {
             }
             type_name.filter(|type_name| !type_name.eq_ignore_ascii_case("mixed"))
         };
+        let mut typed = false;
+        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| {
+            let type_name = classify(returns, body);
+            typed |= type_name.is_some();
+            type_name
+        };
 
         if !self.public_protected {
             methodreturn::type_methods(context.arena, root, &mut resolve);
-            return true;
+            return typed;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -101,7 +107,7 @@ impl Rule for AddPrivateMethodConstantReturnType {
         };
         let gate = methodreturn::public_protected_gate(root, class_registry);
         methodreturn::type_methods_matching(context.arena, root, &mut |method| gate(method), &mut resolve);
-        true
+        typed
     }
 }
 

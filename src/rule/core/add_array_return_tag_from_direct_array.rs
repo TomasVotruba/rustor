@@ -76,7 +76,7 @@ impl Rule for AddArrayReturnTagFromDirectArray {
             collect_tags(root, &guard)
         };
         if tags.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let (key, carrier) = match node {

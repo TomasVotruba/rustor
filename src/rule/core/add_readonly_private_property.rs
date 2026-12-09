@@ -92,7 +92,7 @@ impl Rule for AddReadonlyPrivateProperty {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 1)))
         {
-            return true;
+            return false;
         }
 
         let marked = {
@@ -135,7 +135,7 @@ impl Rule for AddReadonlyPrivateProperty {
             marked
         };
         if marked.is_empty() {
-            return true;
+            return false;
         }
 
         let arena = context.arena;
@@ -1975,7 +1975,12 @@ final class Collector
         let mut root = result.root.expect("root node");
         let context = crate::rector::FileContext::new(&arena, &mut root);
 
-        AddReadonlyPrivateProperty::new(Some(php_version)).apply(&mut root, &context);
+        let before = crate::testing::print(&root);
+        let changed = AddReadonlyPrivateProperty::new(Some(php_version)).apply(&mut root, &context);
+        assert!(
+            changed || crate::testing::print(&root) == before,
+            "add-readonly-private-property changed the tree but returned false"
+        );
         let mut class_registry = Registry::new();
         class_registry.collect(&root);
         ReadonlyClass::with_registry(Some(php_version), Arc::new(class_registry), None).apply(&mut root, &context);

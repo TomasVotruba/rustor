@@ -104,7 +104,7 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(7, 0)))
         {
-            return true;
+            return false;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -142,6 +142,7 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
             },
         );
 
+        let mut changed = false;
         // a candidate is only offered while untyped, so a return type now means
         // this rule added it
         inspect_mut(root, &mut |node| {
@@ -157,6 +158,7 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
             let address = std::ptr::from_ref(body) as usize;
             let parameters = parameters_by_body.get(&address);
             let array_call = |expr: &Node<'_>| self.is_parameter_array_call(expr, parameters);
+            changed = true;
             add_return_doc_with_array_methods(
                 context.arena,
                 method,
@@ -165,7 +167,7 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
             );
             true
         });
-        true
+        changed
     }
 }
 
@@ -1363,7 +1365,9 @@ class Repository
         let result = parse(&arena, source.as_bytes(), config).expect("supported version");
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        AddPublicProtectedMethodArrayVariableReturnType::new(Some(Version::new(5, 6))).apply(&mut root, &context);
+        assert!(
+            !AddPublicProtectedMethodArrayVariableReturnType::new(Some(Version::new(5, 6))).apply(&mut root, &context)
+        );
         assert_eq!(print(&root), source);
     }
 

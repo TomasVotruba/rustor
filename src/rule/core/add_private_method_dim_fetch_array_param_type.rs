@@ -69,7 +69,7 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(5, 1)))
         {
-            return true;
+            return false;
         }
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -117,18 +117,20 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
             });
         }
         if typed.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let address = std::ptr::from_ref::<Node<'a>>(node) as usize;
             if typed.contains(&address)
                 && let Node::Parameter(parameter) = node
             {
                 add_type(context.arena, parameter, "array");
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -56,7 +56,7 @@ impl Rule for AddMethodNativeCallReturnType {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let built;
         let class_registry = match &self.class_registry {
@@ -67,10 +67,13 @@ impl Rule for AddMethodNativeCallReturnType {
             }
         };
         let method_call_types = native_method_call_types(root);
+        let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
-            resolve_native_call_return(returns, body, &method_call_types)
+            let type_name = resolve_native_call_return(returns, body, &method_call_types);
+            changed |= type_name.is_some();
+            type_name
         });
-        true
+        changed
     }
 }
 
