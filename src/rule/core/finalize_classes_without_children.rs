@@ -64,8 +64,6 @@ impl Rule for FinalizeClassesWithoutChildren {
                 &file_collector
             }
         };
-        let extended = class_registry.extended_class_names();
-
         let arena = context.arena;
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
@@ -79,7 +77,7 @@ impl Rule for FinalizeClassesWithoutChildren {
                 return true;
             };
             if !class_registry.is_unique(class_fqn)
-                || extended.contains(class_fqn)
+                || class_registry.is_extended(class_fqn)
                 || has_modifier(class, "abstract")
                 || has_modifier(class, "final")
                 || doctrine::is_mapped(class)

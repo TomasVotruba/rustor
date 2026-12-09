@@ -67,9 +67,7 @@ pub fn property_locked(class: &StmtClass<'_>, property_name: &str, class_registr
     let Some(class_name) = attributes_resolved_name(&class.attributes) else {
         return true;
     };
-    class_registry
-        .extended_class_names()
-        .contains(class_name.trim_start_matches('\\'))
+    class_registry.is_extended(class_name.trim_start_matches('\\'))
 }
 
 /// [`signature_locked`] for narrowing a return type, which an interface's implementations may declare wider.

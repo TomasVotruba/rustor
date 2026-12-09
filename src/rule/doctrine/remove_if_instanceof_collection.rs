@@ -392,6 +392,54 @@ final class UsesItemList
     }
 
     #[test]
+    fn reads_a_subclass_of_array_collection_declared_in_another_file() {
+        let rule = with_registry(
+            r#"<?php
+namespace App;
+
+use Doctrine\Common\Collections\ArrayCollection;
+
+final class ItemList extends ArrayCollection
+{
+}
+"#,
+        );
+        assert_rule(
+            &rule,
+            r#"<?php
+namespace App;
+
+final class UsesItemList
+{
+    public function someMethod(ItemList $items)
+    {
+        if (! $items) {
+            return null;
+        }
+
+        return $items;
+    }
+}
+"#,
+            r#"<?php
+namespace App;
+
+final class UsesItemList
+{
+    public function someMethod(ItemList $items)
+    {
+        if ($items->isEmpty()) {
+            return null;
+        }
+
+        return $items;
+    }
+}
+"#,
+        );
+    }
+
+    #[test]
     fn reads_a_self_typed_property_of_a_class_extending_a_collection_from_another_file() {
         let rule = with_registry(
             r#"<?php
