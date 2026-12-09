@@ -57,6 +57,9 @@ impl Rule for EregToPreg {
         {
             return;
         }
+        if !calls_ereg_function(root) {
+            return;
+        }
         let mut literal_patterns = HashSet::new();
         for (function, _) in PREG_BY_EREG {
             for argument_count in 2..=4 {
@@ -217,6 +220,20 @@ fn convert<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, literal_patter
         funccall::rename(arena, call, preg);
     }
     true
+}
+
+/// Whether the file has any ereg*() or split*() call, so the costlier walks can be skipped.
+fn calls_ereg_function(root: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::ExprFunctionCall(call) = node
+            && ereg_function(call).is_some()
+        {
+            found = true;
+        }
+        !found
+    });
+    found
 }
 
 fn ereg_function(call: &ExprFunctionCall<'_>) -> Option<String> {
