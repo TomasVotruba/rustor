@@ -9,10 +9,10 @@ use rustor_base::rector::{FileContext, Rule};
 use crate::closure_to_arrow_function;
 
 /// The longest line, indentation not counted, an arrow function is worth converting to.
-const MAX_LENGTH: usize = 60;
+const MAX_LENGTH: usize = 80;
 
 /// Replaces a single-return closure with an arrow function when its line, indentation not counted, stays
-/// within 60 characters.
+/// within 80 characters.
 #[derive(Default)]
 pub struct ExtraShortClosureToArrowFunction {
     pub php_version: Option<Version>,
@@ -60,24 +60,24 @@ mod tests {
     }
 
     #[test]
-    fn converts_a_line_of_exactly_60_characters() {
-        // $upper = (fn (string $named): string => strtoupper($named)); is 60 characters
+    fn converts_a_line_of_exactly_80_characters() {
+        // $upperCasedNameOfTheUserAb = (fn (string $named): string => strtoupper($named)); is 80 characters
         check(
-            "<?php\n$upper = function (string $named): string { return strtoupper($named); };",
-            "<?php\n$upper = (fn(string $named): string => strtoupper($named));",
+            "<?php\n$upperCasedNameOfTheUserAb = function (string $named): string { return strtoupper($named); };",
+            "<?php\n$upperCasedNameOfTheUserAb = (fn(string $named): string => strtoupper($named));",
         );
     }
 
     #[test]
-    fn leaves_a_line_of_61_characters() {
-        let source = "<?php\n$uppers = function (string $named): string { return strtoupper($named); };";
+    fn leaves_a_line_of_81_characters() {
+        let source =
+            "<?php\n$upperCasedNameOfTheUserAbc = function (string $named): string { return strtoupper($named); };";
         check(source, source);
     }
 
     #[test]
     fn counts_the_code_around_the_closure() {
-        let source =
-            "<?php\nBlade::extend(function ($view) {\n    return preg_replace('/\\s*@trim\\s*/m', '', $view);\n});";
+        let source = "<?php\nBlade::extendTheCompilerWithAnotherDirective(function ($view) {\n    return preg_replace('/\\s*@trim\\s*/m', '', $view);\n});";
         check(source, source);
     }
 
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn counts_the_static_marker() {
-        let source = "<?php\n$upper = static function (string $nam): string { return strtoupper($nam); };";
+        let source = "<?php\n$upperCasedNameOfTheUserAb = static function (string $named): string { return strtoupper($named); };";
         check(source, source);
     }
 
