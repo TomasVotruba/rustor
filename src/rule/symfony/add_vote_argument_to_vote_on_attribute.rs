@@ -24,6 +24,7 @@ impl Rule for AddVoteArgumentToVoteOnAttribute {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -38,9 +39,10 @@ impl Rule for AddVoteArgumentToVoteOnAttribute {
                 return true;
             };
             append_to_list(arena, &mut method.params, &mut method.separator_tkns, parameter);
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

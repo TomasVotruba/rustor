@@ -90,9 +90,10 @@ impl Rule for FormBuilderSetDataMapper {
             });
         }
         if arguments.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let address = node_address(node);
             if let Node::Argument(argument) = node
@@ -100,13 +101,16 @@ impl Rule for FormBuilderSetDataMapper {
                 && let Some(expr) = argument.expr.take()
             {
                 argument.expr = Some(match new_property_path_data_mapper(arena, expr) {
-                    Ok(data_mapper) => data_mapper,
+                    Ok(data_mapper) => {
+                        changed = true;
+                        data_mapper
+                    }
                     Err(expr) => expr,
                 });
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -63,9 +63,10 @@ impl Rule for ScheduleWithToAdd {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
                 return true;
@@ -80,12 +81,13 @@ impl Rule for ScheduleWithToAdd {
                 set_leading(arena, &mut fresh, leading.free_floating);
             }
             call.var = Some(fresh);
+            changed = true;
             if let Some(method) = call.method.as_mut() {
                 rename(arena, method, "add");
             }
             true
         });
-        true
+        changed
     }
 }
 

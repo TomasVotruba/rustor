@@ -105,14 +105,17 @@ impl Rule for GetCurrencyBundleMethodCallsToIntl {
             });
         }
         if replacements.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             let (new_class, new_method) = replacements.get(&node_address(node)).copied()?;
-            to_static_call(arena, node, new_class, new_method)
+            let replacement = to_static_call(arena, node, new_class, new_method);
+            changed |= replacement.is_some();
+            replacement
         });
-        true
+        changed
     }
 }
 

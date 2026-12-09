@@ -66,7 +66,7 @@ impl Rule for RemoveAnnotatedClassesToCompile {
             });
         }
         if classes.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Some(&is_extension) = classes.get(&node_address(node)) else {

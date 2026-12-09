@@ -28,6 +28,7 @@ impl Rule for ParamAndEnvAttribute {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -53,7 +54,7 @@ impl Rule for ParamAndEnvAttribute {
                             };
                             let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
                             if is_name(resolved, AUTOWIRE_ATTRIBUTE) {
-                                convert_value(arena, attribute.args.iter_mut().flatten());
+                                changed |= convert_value(arena, attribute.args.iter_mut().flatten());
                             }
                         }
                     }
@@ -61,11 +62,12 @@ impl Rule for ParamAndEnvAttribute {
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn convert_value<'t, 'a: 't>(arena: &'a Arena, arguments: impl Iterator<Item = &'t mut Node<'a>>) {
+fn convert_value<'t, 'a: 't>(arena: &'a Arena, arguments: impl Iterator<Item = &'t mut Node<'a>>) -> bool {
+    let mut changed = false;
     for (index, node) in arguments.enumerate() {
         let leading = leading_token(node).and_then(|token| token.free_floating);
         let Node::Argument(argument) = node else {
@@ -85,10 +87,13 @@ fn convert_value<'t, 'a: 't>(arena: &'a Arena, arguments: impl Iterator<Item = &
         };
         if let Some(name) = environment_name(&value) {
             rename(arena, argument, leading, "env", name);
+            changed = true;
         } else if let Some(name) = parameter_name(&value) {
             rename(arena, argument, leading, "param", name);
+            changed = true;
         }
     }
+    changed
 }
 
 /// Reports the first positional or the named value argument.

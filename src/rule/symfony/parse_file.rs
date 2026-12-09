@@ -21,6 +21,7 @@ impl Rule for ParseFile {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
                 return true;
@@ -45,9 +46,10 @@ impl Rule for ParseFile {
                 return true;
             }
             argument.expr = Some(file_get_contents(arena, path));
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

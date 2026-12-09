@@ -106,7 +106,7 @@ impl Rule for StringToArrayArgumentProcess {
             });
         }
         if rewrites.is_empty() {
-            return true;
+            return false;
         }
         rewrite(arena, root, &rewrites);
         true

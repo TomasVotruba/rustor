@@ -77,9 +77,10 @@ impl Rule for ValidatorBuilderEnableAnnotationMapping {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             if !calls.remove(&node_address(node)) {
                 return None;
@@ -92,6 +93,7 @@ impl Rule for ValidatorBuilderEnableAnnotationMapping {
             let Some(Node::Argument(argument)) = call.args.as_mut().and_then(|arguments| arguments.first_mut()) else {
                 return None;
             };
+            changed = true;
             let mut reader = argument.expr.replace(enabled)?;
             set_leading_trivia(arena, &mut reader, None);
             let Node::ExprMethodCall(setter_call) = &mut setter else {
@@ -105,7 +107,7 @@ impl Rule for ValidatorBuilderEnableAnnotationMapping {
             setter_call.var = Some(std::mem::replace(node, ExprVariable::default().node(arena)));
             Some(setter)
         });
-        true
+        changed
     }
 }
 

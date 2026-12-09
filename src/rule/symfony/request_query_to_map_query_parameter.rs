@@ -77,7 +77,7 @@ impl Rule for RequestQueryToMapQueryParameter {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.php_version.is_some_and(|version| version.major < 8) {
-            return true;
+            return false;
         }
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
@@ -109,7 +109,7 @@ impl Rule for RequestQueryToMapQueryParameter {
             });
         }
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

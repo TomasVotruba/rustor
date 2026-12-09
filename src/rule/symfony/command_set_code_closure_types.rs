@@ -110,22 +110,25 @@ impl Rule for CommandSetCodeClosureTypes {
             });
         }
         if plans.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(plan) = plans.remove(&node_address(node)) else {
                 return true;
             };
             match node {
                 Node::ExprClosure(closure) => {
-                    type_parameters(arena, closure.params.as_deref_mut().unwrap_or_default());
+                    changed |= type_parameters(arena, closure.params.as_deref_mut().unwrap_or_default());
                     if plan == Return::Int || (plan == Return::AppendSuccess && append_success_return(arena, closure)) {
+                        changed = true;
                         closure.return_type = Some(type_identifier(arena, "int"));
                     }
                 }
                 Node::ExprArrowFunction(arrow) => {
-                    type_parameters(arena, arrow.params.as_deref_mut().unwrap_or_default());
+                    changed |= type_parameters(arena, arrow.params.as_deref_mut().unwrap_or_default());
                     if plan == Return::Int {
+                        changed = true;
                         arrow.return_type = Some(type_identifier(arena, "int"));
                     }
                 }
@@ -133,7 +136,7 @@ impl Rule for CommandSetCodeClosureTypes {
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -159,7 +162,8 @@ fn closure_return(closure: &ExprClosure<'_>, is_int: &dyn Fn(&Node<'_>) -> bool)
 }
 
 /// Declares the input and output types on the parameters declaring none.
-fn type_parameters<'a>(arena: &'a Arena, parameters: &mut [Node<'a>]) {
+fn type_parameters<'a>(arena: &'a Arena, parameters: &mut [Node<'a>]) -> bool {
+    let mut changed = false;
     for (position, parameter_node) in parameters.iter_mut().enumerate() {
         let mut type_name = fully_qualified_name(arena, PARAMETER_TYPES[position], None);
         let Node::Parameter(parameter) = &*parameter_node else {
@@ -168,6 +172,7 @@ fn type_parameters<'a>(arena: &'a Arena, parameters: &mut [Node<'a>]) {
         if parameter.r#type.is_some() || parameter.variadic_tkn.is_some() {
             continue;
         }
+        changed = true;
         if parameter.attr_groups.as_ref().is_none_or(|groups| groups.is_empty())
             && parameter
                 .modifiers
@@ -188,6 +193,7 @@ fn type_parameters<'a>(arena: &'a Arena, parameters: &mut [Node<'a>]) {
             set_leading_trivia(arena, variable, space(arena));
         }
     }
+    changed
 }
 
 /// Adds `return \...\Command::SUCCESS;` after the last statement, indented like it; an empty body is indented one

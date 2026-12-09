@@ -23,27 +23,28 @@ impl Rule for RemoveEraseCredentials {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && implements_user_interface(class)
             {
-                remove_erase_credentials(arena, class);
+                changed |= remove_erase_credentials(arena, class);
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn remove_erase_credentials<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+fn remove_erase_credentials<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     let Some(statements) = class.stmts.as_mut() else {
-        return;
+        return false;
     };
     let Some(method_node) = statements
         .iter_mut()
         .find(|statement| is_method(statement, "eraseCredentials"))
     else {
-        return;
+        return false;
     };
     let indent = indentation(method_node);
     let address = node_address(method_node);
@@ -55,37 +56,38 @@ fn remove_erase_credentials<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
     };
     remove_statements(arena, statements, &mut |statement| node_address(statement) == address);
     let Some(body) = body.filter(|body| !body.is_empty()) else {
-        return;
+        return true;
     };
     if let Some(target) = method_mut(statements, "__serialize").and_then(|method| body_mut(arena, method)) {
         let existing = std::mem::replace(target, body);
         target.extend(existing);
-        return;
+        return true;
     }
     if let Some(target) = method_mut(statements, "serialize").and_then(|method| body_mut(arena, method)) {
         target.extend(body);
-        return;
+        return true;
     }
     let Some(mut members) = parse_members(
         arena,
         &format!("\n{indent}public function serialize()\n{indent}{{\n{indent}}}"),
     ) else {
-        return;
+        return true;
     };
     if members.len() != 1 {
-        return;
+        return true;
     }
     let Some(mut member) = members.pop() else {
-        return;
+        return true;
     };
     let Some(target) = (match &mut member {
         Node::StmtClassMethod(method) => body_mut(arena, method),
         _ => None,
     }) else {
-        return;
+        return true;
     };
     *target = body;
     statements.push(member);
+    true
 }
 
 fn implements_user_interface(class: &StmtClass<'_>) -> bool {

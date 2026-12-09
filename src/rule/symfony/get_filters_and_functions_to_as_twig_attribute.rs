@@ -216,7 +216,7 @@ impl Rule for GetFiltersAndFunctionsToAsTwigAttribute {
             });
         }
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

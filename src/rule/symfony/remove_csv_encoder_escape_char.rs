@@ -106,8 +106,9 @@ impl Rule for RemoveCsvEncoderEscapeChar {
                 true
             });
         }
+        let changed = !arrays.is_empty() || !picked.is_empty();
         remove_fluent_calls(arena, root, &picked);
-        true
+        changed
     }
 }
 

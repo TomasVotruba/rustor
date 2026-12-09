@@ -58,7 +58,7 @@ impl Rule for RemoveBrowserUseHtml5ParserCall {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return true;
+            return false;
         }
         let mut picked = HashSet::new();
         {
@@ -77,6 +77,9 @@ impl Rule for RemoveBrowserUseHtml5ParserCall {
                     picked.insert(node_address(node));
                 }
             });
+        }
+        if picked.is_empty() {
+            return false;
         }
         remove_fluent_calls(context.arena, root, &picked);
         true

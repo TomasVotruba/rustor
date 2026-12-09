@@ -60,9 +60,10 @@ impl Rule for RenameCopyOnWindowsOptionToFollowSymlinks {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
                 return true;
@@ -85,12 +86,13 @@ impl Rule for RenameCopyOnWindowsOptionToFollowSymlinks {
                     .and_then(phpstring::decode)
                     .is_some_and(|(value, _)| value == b"copy_on_windows");
                 if is_copy_on_windows {
+                    changed = true;
                     rename_key(arena, item, "follow_symlinks");
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 

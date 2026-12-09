@@ -73,8 +73,9 @@ impl Rule for RedispatchMessageToTransportNamesStamp {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
                 return true;
@@ -92,6 +93,7 @@ impl Rule for RedispatchMessageToTransportNamesStamp {
             let Some(redispatch) = argument.expr.take() else {
                 return true;
             };
+            changed = true;
             let Node::ExprNew(redispatch_new) = redispatch else {
                 argument.expr = Some(redispatch);
                 return true;
@@ -127,7 +129,7 @@ impl Rule for RedispatchMessageToTransportNamesStamp {
             append_to_list(arena, &mut call.args, &mut call.separator_tkns, stamps_argument);
             true
         });
-        true
+        changed
     }
 }
 

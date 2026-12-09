@@ -87,7 +87,7 @@ impl Rule for RemoveRememberMeDetailsUserFqcnArgument {
             });
         }
         if drops.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Some(drop) = drops.get(&node_address(node))

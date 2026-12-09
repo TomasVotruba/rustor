@@ -88,7 +88,7 @@ impl Rule for AddDefaultProtocolToUrlType {
             });
         }
         if changes.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let address = node_address(node);

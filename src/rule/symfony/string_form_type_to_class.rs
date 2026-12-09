@@ -95,9 +95,10 @@ impl Rule for StringFormTypeToClass {
             });
         }
         if classes.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(class) = classes.get(&node_address(node)) else {
                 return true;
@@ -107,10 +108,11 @@ impl Rule for StringFormTypeToClass {
             {
                 let replaced = argument.expr.take();
                 argument.expr = Some(class_reference(arena, class, replaced.as_ref()));
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

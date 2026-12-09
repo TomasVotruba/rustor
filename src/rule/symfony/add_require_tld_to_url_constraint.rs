@@ -48,9 +48,10 @@ impl Rule for AddRequireTldToUrlConstraint {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if !self.enabled {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::ExprNew(typed)
@@ -59,7 +60,7 @@ impl Rule for AddRequireTldToUrlConstraint {
                         .as_ref()
                         .is_some_and(|class| is_class_name(class, URL_CLASS)) =>
                 {
-                    add_require_tld(
+                    changed |= add_require_tld(
                         arena,
                         &mut typed.args,
                         &mut typed.separator_tkns,
@@ -68,7 +69,7 @@ impl Rule for AddRequireTldToUrlConstraint {
                     );
                 }
                 Node::Attribute(typed) if typed.name.as_ref().is_some_and(|name| is_class_name(name, URL_CLASS)) => {
-                    add_require_tld(
+                    changed |= add_require_tld(
                         arena,
                         &mut typed.args,
                         &mut typed.separator_tkns,
@@ -80,34 +81,34 @@ impl Rule for AddRequireTldToUrlConstraint {
             }
             true
         });
-        true
+        changed
     }
 }
 
 /// Adds `requireTld: false` to the arguments, or to the options array literal passed first, unless requireTld is
-/// passed already.
+/// passed already. Returns whether it added it.
 fn add_require_tld<'a>(
     arena: &'a Arena,
     arguments: &mut Option<ArenaVec<'a, Node<'a>>>,
     separators: &mut Option<ArenaVec<'a, &'a Token<'a>>>,
     open_parenthesis: &mut Option<&'a Token<'a>>,
     close_parenthesis: &mut Option<&'a Token<'a>>,
-) {
+) -> bool {
     for (position, argument) in arguments.iter().flatten().enumerate() {
         let Node::Argument(argument) = argument else {
-            return;
+            return false;
         };
         if argument.variadic_tkn.is_some() || argument.expr.is_none() {
-            return;
+            return false;
         }
         if let Some(name) = identifier_name(argument.name.as_ref()) {
             if name == REQUIRE_TLD {
-                return;
+                return false;
             }
             continue;
         }
         if position >= REQUIRE_TLD_POSITION {
-            return;
+            return false;
         }
     }
     if let Some(Node::Argument(first)) = arguments.as_deref_mut().and_then(<[Node<'a>]>::first_mut) {
@@ -117,18 +118,20 @@ fn add_require_tld<'a>(
                 && lacks_option(options, REQUIRE_TLD)
             {
                 append_option(arena, options, REQUIRE_TLD, constant(arena, "false"));
+                return true;
             }
-            return;
+            return false;
         }
     }
     let Some(argument) = named_argument(arena) else {
-        return;
+        return false;
     };
     if open_parenthesis.is_none() {
         *open_parenthesis = Some(char_token(arena, b'('));
         *close_parenthesis = Some(char_token(arena, b')'));
     }
     append_to_list(arena, arguments, separators, argument);
+    true
 }
 
 /// Whether the first argument is the options array: named options, or passed positionally and not null.

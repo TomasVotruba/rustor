@@ -58,19 +58,21 @@ impl Rule for KernelTestCaseContainerPropertyDeprecation {
             });
         }
         if fetches.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace_with_parent(
             root,
             &mut |child, parent| fetches.contains(&node_address(child)) && is_read(child, parent),
             &mut |child| {
                 let mut call = parse_expression(arena, "self::getContainer()")?;
                 move_leading_trivia(arena, child, &mut call);
+                changed = true;
                 Some(call)
             },
         );
-        true
+        changed
     }
 }
 

@@ -120,7 +120,7 @@ impl Rule for ApplicationAddToAddCommand {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
@@ -180,9 +180,19 @@ mod tests {
         assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        rule.apply(&mut root, &context);
+        let before = print(&root);
+        let changed = rule.apply(&mut root, &context);
+        let after = print(&root);
+        assert!(
+            changed || before == after,
+            "the rule changed the tree but reported no change"
+        );
+        after
+    }
+
+    fn print(root: &php_parser::ast::Node<'_>) -> String {
         let mut printer = Printer::new(Vec::new());
-        printer.print(&root).expect("print");
+        printer.print(root).expect("print");
         String::from_utf8(printer.into_inner()).expect("utf-8")
     }
 

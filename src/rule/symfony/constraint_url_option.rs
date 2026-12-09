@@ -65,7 +65,7 @@ impl Rule for ConstraintUrlOption {
             });
         }
         if replacements.is_empty() {
-            return true;
+            return false;
         }
         replace(root, &mut |node| replacements.remove(&node_address(node)));
         true

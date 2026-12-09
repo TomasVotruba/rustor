@@ -36,9 +36,10 @@ impl Rule for RemoveCrawlerUseHtml5ParserArgument {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 4)))
         {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
                 return true;
@@ -55,10 +56,11 @@ impl Rule for RemoveCrawlerUseHtml5ParserArgument {
                     &mut new_expr.close_parenthesis_tkn,
                     &[index],
                 );
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

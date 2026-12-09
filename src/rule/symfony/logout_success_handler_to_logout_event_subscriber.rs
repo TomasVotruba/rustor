@@ -40,6 +40,7 @@ impl Rule for LogoutSuccessHandlerToLogoutEventSubscriber {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -51,10 +52,11 @@ impl Rule for LogoutSuccessHandlerToLogoutEventSubscriber {
             {
                 return true;
             }
+            changed = true;
             refactor(arena, class);
             true
         });
-        true
+        changed
     }
 }
 

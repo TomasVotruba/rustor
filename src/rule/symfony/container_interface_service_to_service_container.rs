@@ -51,7 +51,7 @@ impl Rule for ContainerInterfaceServiceToServiceContainer {
             }
         });
         if calls.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {

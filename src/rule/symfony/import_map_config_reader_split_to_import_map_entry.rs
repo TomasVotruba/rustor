@@ -21,6 +21,7 @@ impl Rule for ImportMapConfigReaderSplitToImportMapEntry {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprStaticCall(call) = node else {
                 return true;
@@ -35,9 +36,10 @@ impl Rule for ImportMapConfigReaderSplitToImportMapEntry {
             }
             let trivia = leading_token(class).and_then(|token| token.free_floating);
             call.class = Some(fully_qualified_name(arena, ENTRY_CLASS, trivia));
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

@@ -22,6 +22,7 @@ impl Rule for PropertyAccessorCreationBooleanToFlags {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_accessor) = node else {
                 return true;
@@ -51,9 +52,10 @@ impl Rule for PropertyAccessorCreationBooleanToFlags {
             };
             move_leading_trivia(arena, expr, &mut flags);
             *expr = flags;
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

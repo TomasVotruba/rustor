@@ -27,6 +27,7 @@ impl Rule for SecurityAttributeToIsGrantedAttribute {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let groups = match node {
                 Node::StmtClass(typed) => &mut typed.attr_groups,
@@ -41,13 +42,13 @@ impl Rule for SecurityAttributeToIsGrantedAttribute {
                     if let Node::Attribute(attribute) = attribute
                         && is_security(attribute)
                     {
-                        convert(arena, attribute);
+                        changed |= convert(arena, attribute);
                     }
                 }
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -59,17 +60,17 @@ fn is_security(attribute: &Attribute<'_>) -> bool {
         .eq_ignore_ascii_case(SECURITY_ATTRIBUTE)
 }
 
-fn convert<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) {
+fn convert<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) -> bool {
     let Some(args) = attribute.args.as_deref().filter(|args| !args.is_empty()) else {
-        return;
+        return false;
     };
     let mut arguments: std::vec::Vec<String> = std::vec::Vec::new();
     for (index, argument_node) in args.iter().enumerate() {
         let Node::Argument(argument) = argument_node else {
-            return;
+            return false;
         };
         if argument.variadic_tkn.is_some() {
-            return;
+            return false;
         }
         if index == 0 {
             if argument
@@ -77,32 +78,33 @@ fn convert<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) {
                 .as_ref()
                 .is_some_and(|name| token_text(name) != "expression")
             {
-                return;
+                return false;
             }
             let Some(expr) = argument.expr.as_ref() else {
-                return;
+                return false;
             };
             arguments.extend(expression_arguments(expr));
             continue;
         }
         if argument.name.is_none() {
-            return;
+            return false;
         }
         arguments.push(print_node(argument_node).trim().to_string());
     }
     let Some(Node::AttributeGroup(group)) =
         parse_attribute(arena, &format!("\\{IS_GRANTED_ATTRIBUTE}({})", arguments.join(", ")))
     else {
-        return;
+        return false;
     };
     let Some(Node::Attribute(parsed)) = group.attrs.as_mut().and_then(|attrs| attrs.pop()) else {
-        return;
+        return false;
     };
     attribute.name = parsed.name.take();
     attribute.open_parenthesis_tkn = parsed.open_parenthesis_tkn;
     attribute.args = parsed.args.take();
     attribute.separator_tkns = parsed.separator_tkns.take();
     attribute.close_parenthesis_tkn = parsed.close_parenthesis_tkn;
+    true
 }
 
 /// The security expression mapped to the attribute and subject arguments.

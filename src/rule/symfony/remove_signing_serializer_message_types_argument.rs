@@ -52,7 +52,7 @@ impl Rule for RemoveSigningSerializerMessageTypesArgument {
             });
         }
         if found.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if found.contains(&node_address(node))

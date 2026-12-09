@@ -63,7 +63,7 @@ impl Rule for ParameterBagTypedGetMethodCall {
             });
         }
         if replaced.is_empty() {
-            return true;
+            return false;
         }
         replace(root, &mut |node| {
             if !replaced.contains(&node_address(node)) {

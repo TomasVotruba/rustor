@@ -22,6 +22,7 @@ impl Rule for EnableValidationAttributes {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
                 return true;
@@ -60,9 +61,10 @@ impl Rule for EnableValidationAttributes {
             let mut replacement = constant(arena, "true");
             move_leading_trivia(arena, old, &mut replacement);
             enable_attributes.val = Some(replacement);
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

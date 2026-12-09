@@ -81,19 +81,21 @@ impl Rule for TwigBundleFilesystemLoaderToTwig {
             });
         }
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(plan) = plans.get(&node_address(node)) else {
                 return true;
             };
             if let Some(Some(list)) = statements_mut(node) {
                 apply_plan(arena, list, plan);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

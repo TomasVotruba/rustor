@@ -85,7 +85,7 @@ impl Rule for RootNodeTreeBuilder {
             });
         }
         if moves.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let mut taken: HashMap<usize, Arguments<'a>> = HashMap::new();

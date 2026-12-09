@@ -48,6 +48,7 @@ impl Rule for RouteRequirementStringToConstant {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::Attribute(attribute) = node else {
                 return true;
@@ -83,10 +84,11 @@ impl Rule for RouteRequirementStringToConstant {
                 let mut fetch = class_constant(arena, REQUIREMENT_CLASS, constant);
                 set_leading_trivia(arena, &mut fetch, trivia);
                 item.val = Some(fetch);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

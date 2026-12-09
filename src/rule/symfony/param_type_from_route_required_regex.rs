@@ -88,7 +88,7 @@ impl Rule for ParamTypeFromRouteRequiredRegex {
             });
         }
         if typed.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             if let Some(type_name) = typed.get(&node_address(node))

@@ -62,7 +62,7 @@ impl Rule for RemoveRememberMeDetailsSubclassUserFqcnParam {
             });
         }
         if classes.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Some(&argument_count) = classes.get(&node_address(node)) else {

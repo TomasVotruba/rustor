@@ -52,7 +52,7 @@ impl GetHelperControllerToService {
         GetHelperControllerToService { php_version }
     }
 
-    fn refactor<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) {
+    fn refactor<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         let mut dependencies: Vec<Dependency> = Vec::new();
         for statement in class.stmts.iter().flatten() {
             inspect(statement, &mut |node| {
@@ -71,16 +71,16 @@ impl GetHelperControllerToService {
             });
         }
         if dependencies.is_empty() {
-            return;
+            return false;
         }
         if dependencies
             .iter()
             .any(|added| declares_property(class, added.property_name))
         {
-            return;
+            return false;
         }
         let Some(constructor) = self.constructor(arena, class, &dependencies) else {
-            return;
+            return false;
         };
 
         for statement in class.stmts.iter_mut().flatten() {
@@ -106,6 +106,7 @@ impl GetHelperControllerToService {
             });
         }
         insert_constructor(arena, class, constructor);
+        true
     }
 
     fn constructor<'a>(
@@ -150,19 +151,20 @@ impl Rule for GetHelperControllerToService {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.php_version.is_some_and(|version| version.less(&PHP_80)) {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && class.extends.as_ref().is_some_and(is_controller)
                 && !has_constructor(class)
             {
-                self.refactor(arena, class);
+                changed |= self.refactor(arena, class);
             }
             true
         });
-        true
+        changed
     }
 }
 

@@ -73,8 +73,9 @@ impl Rule for CommandDefaultNameToAsCommandAttribute {
             });
         }
         if classes.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(moved) = classes.get(&node_address(node)) else {
                 return true;
@@ -97,6 +98,7 @@ impl Rule for CommandDefaultNameToAsCommandAttribute {
             let Node::StmtClass(class) = node else {
                 return true;
             };
+            changed = true;
             let values = take_values(class, moved);
             if values.len() != moved.len() {
                 return true;
@@ -114,7 +116,7 @@ impl Rule for CommandDefaultNameToAsCommandAttribute {
             append_groups(arena, node, vec![group]);
             true
         });
-        true
+        changed
     }
 }
 

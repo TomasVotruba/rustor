@@ -68,9 +68,10 @@ impl Rule for UrlGeneratorReferenceType {
             });
         }
         if changes.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(constant) = changes.get(&node_address(node)).copied() else {
                 return true;
@@ -86,10 +87,11 @@ impl Rule for UrlGeneratorReferenceType {
                     argument,
                     class_constant(arena, URL_GENERATOR_INTERFACE, constant),
                 );
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

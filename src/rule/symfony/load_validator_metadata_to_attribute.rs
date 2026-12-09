@@ -86,7 +86,7 @@ impl Rule for LoadValidatorMetadataToAttribute {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)))
         {
-            return true;
+            return false;
         }
         let mut plans: HashMap<usize, Plan<'a>> = HashMap::new();
         {
@@ -111,7 +111,7 @@ impl Rule for LoadValidatorMetadataToAttribute {
             });
         }
         if plans.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

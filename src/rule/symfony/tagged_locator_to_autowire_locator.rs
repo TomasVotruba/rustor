@@ -23,6 +23,7 @@ impl Rule for TaggedLocatorToAutowireLocator {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::Attribute(attribute) = node else {
                 return true;
@@ -35,6 +36,7 @@ impl Rule for TaggedLocatorToAutowireLocator {
             }
             let trivia = leading_token(name).and_then(|token| token.free_floating);
             *name = fully_qualified_name(arena, AUTOWIRE_LOCATOR_CLASS, trivia);
+            changed = true;
             for argument in attribute.args.iter_mut().flatten() {
                 let Node::Argument(argument) = argument else {
                     continue;
@@ -50,7 +52,7 @@ impl Rule for TaggedLocatorToAutowireLocator {
             }
             true
         });
-        true
+        changed
     }
 }
 

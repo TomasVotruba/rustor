@@ -54,9 +54,10 @@ impl Rule for TranslatableMessageStringCastToGetMessage {
             });
         }
         if casts.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         replace(root, &mut |node| {
             if !casts.contains(&node_address(node)) {
                 return None;
@@ -69,11 +70,12 @@ impl Rule for TranslatableMessageStringCastToGetMessage {
                 return None;
             };
             let expr = cast.expr.take()?;
+            changed = true;
             method_call.var = Some(dereferenceable(arena, expr));
             move_leading_trivia(arena, node, &mut call);
             Some(call)
         });
-        true
+        changed
     }
 }
 

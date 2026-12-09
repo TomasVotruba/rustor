@@ -53,7 +53,7 @@ impl Rule for ContainerGetNameToTypeInTests {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(service_map) = self.service_map.as_deref() else {
-            return true;
+            return false;
         };
         let mut classes: HashMap<usize, String> = HashMap::new();
         {
@@ -93,7 +93,7 @@ impl Rule for ContainerGetNameToTypeInTests {
             });
         }
         if classes.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         inspect_mut(root, &mut |node| {

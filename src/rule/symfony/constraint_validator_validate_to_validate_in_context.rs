@@ -96,7 +96,7 @@ impl Rule for ConstraintValidatorValidateToValidateInContext {
             });
         }
         if changes.is_empty() {
-            return true;
+            return false;
         }
         inspect_mut(root, &mut |node| {
             let Some(change) = changes.get(&node_address(node)).copied() else {

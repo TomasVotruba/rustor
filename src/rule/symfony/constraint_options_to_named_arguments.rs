@@ -36,6 +36,7 @@ impl Rule for ConstraintOptionsToNamedArguments {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
                 return true;
@@ -65,13 +66,14 @@ impl Rule for ConstraintOptionsToNamedArguments {
             if is_name(&resolved, COLLECTION_CLASS) {
                 if first_name.is_none() {
                     to_collection_fields(arena, new_expr);
+                    changed = true;
                 }
                 return true;
             }
-            to_named_arguments(arena, new_expr);
+            changed |= to_named_arguments(arena, new_expr);
             true
         });
-        true
+        changed
     }
 }
 
@@ -137,12 +139,12 @@ fn is_false(expr: &Node<'_>) -> bool {
     )
 }
 
-fn to_named_arguments<'a>(arena: &'a Arena, new_expr: &mut ExprNew<'a>) {
+fn to_named_arguments<'a>(arena: &'a Arena, new_expr: &mut ExprNew<'a>) -> bool {
     let Some(names) = option_names(new_expr) else {
-        return;
+        return false;
     };
     let Some(old_arguments) = new_expr.args.take() else {
-        return;
+        return false;
     };
     let mut old_arguments = old_arguments.into_iter();
     let mut values = Vec::new();
@@ -179,6 +181,7 @@ fn to_named_arguments<'a>(arena: &'a Arena, new_expr: &mut ExprNew<'a>) {
     }
     new_expr.args = arguments;
     new_expr.separator_tkns = separators;
+    true
 }
 
 /// The option names of the first argument's array, in order, when every item is a `'name' => value` pair, no name

@@ -226,9 +226,10 @@ impl Rule for WebLinkStringRelationsToConstants {
             });
         }
         if constants.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Some(constant) = constants.get(&node_address(node)) else {
                 return true;
@@ -243,9 +244,10 @@ impl Rule for WebLinkStringRelationsToConstants {
                 adopt_leading_trivia(arena, &mut fetch, old);
             }
             argument.expr = Some(fetch);
+            changed = true;
             true
         });
-        true
+        changed
     }
 }
 

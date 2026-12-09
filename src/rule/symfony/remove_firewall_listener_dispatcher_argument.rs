@@ -26,6 +26,7 @@ impl Rule for RemoveFirewallListenerDispatcherArgument {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::ExprNew(new_expr) = node else {
                 return true;
@@ -39,6 +40,7 @@ impl Rule for RemoveFirewallListenerDispatcherArgument {
                 return true;
             }
             let drop = [1];
+            changed = true;
             remove_items(
                 arena,
                 &mut new_expr.args,
@@ -48,7 +50,7 @@ impl Rule for RemoveFirewallListenerDispatcherArgument {
             );
             true
         });
-        true
+        changed
     }
 }
 

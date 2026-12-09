@@ -70,7 +70,7 @@ impl Rule for RemoveConstructorAutowireService {
             });
         }
         if removed.is_empty() {
-            return true;
+            return false;
         }
         replace(root, &mut |node| {
             if !removed.contains(&node_address(node)) {

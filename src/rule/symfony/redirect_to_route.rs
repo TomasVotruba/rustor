@@ -59,7 +59,7 @@ impl Rule for RedirectToRoute {
             });
         }
         if redirects.is_empty() {
-            return true;
+            return false;
         }
         replace(root, &mut |node| {
             if !redirects.contains(&node_address(node)) {

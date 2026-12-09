@@ -74,9 +74,10 @@ impl Rule for DefinitionAliasSetPrivateToSetPublic {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !calls.contains(&node_address(node)) {
                 return true;
@@ -97,12 +98,13 @@ impl Rule for DefinitionAliasSetPrivateToSetPublic {
                 Ok(flipped) => {
                     rename(arena, method, "setPublic");
                     argument.expr = Some(flipped);
+                    changed = true;
                 }
                 Err(expr) => argument.expr = Some(expr),
             }
             true
         });
-        true
+        changed
     }
 }
 

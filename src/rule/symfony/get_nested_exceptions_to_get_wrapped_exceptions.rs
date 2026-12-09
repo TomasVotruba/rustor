@@ -71,8 +71,9 @@ impl Rule for GetNestedExceptionsToGetWrappedExceptions {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
+        let mut changed = false;
         replace(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
                 return None;
@@ -81,6 +82,7 @@ impl Rule for GetNestedExceptionsToGetWrappedExceptions {
             if !calls.remove(&call_address(call)) {
                 return None;
             }
+            changed = true;
             let mut wrapper = snippet::parse_expression(arena, "array_values(null)")?;
             if let Some(method) = call.method.as_mut() {
                 rename(arena, method, "getWrappedExceptions");
@@ -97,7 +99,7 @@ impl Rule for GetNestedExceptionsToGetWrappedExceptions {
             argument.expr = Some(call);
             Some(wrapper)
         });
-        true
+        changed
     }
 }
 

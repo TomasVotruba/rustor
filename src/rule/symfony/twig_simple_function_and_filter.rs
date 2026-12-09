@@ -62,9 +62,10 @@ impl Rule for TwigSimpleFunctionAndFilter {
             });
         }
         if extensions.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         each_class_mut(root, &mut |class, class_name| {
             if !extensions.contains(class_name) {
                 return;
@@ -80,11 +81,11 @@ impl Rule for TwigSimpleFunctionAndFilter {
                 if let Some(returned) = first_return(method)
                     && let Some(expr) = returned.expr.as_mut()
                 {
-                    refactor_return(arena, expr);
+                    changed |= refactor_return(arena, expr);
                 }
             }
         });
-        true
+        changed
     }
 }
 
@@ -102,18 +103,20 @@ fn first_return<'t, 'a>(method: &'t mut StmtClassMethod<'a>) -> Option<&'t mut S
         })
 }
 
-fn refactor_return<'a>(arena: &'a Arena, expr: &mut Node<'a>) {
+fn refactor_return<'a>(arena: &'a Arena, expr: &mut Node<'a>) -> bool {
+    let mut changed = false;
     inspect_mut(expr, &mut |node| {
         if let Node::ExprArrayItem(item) = node {
-            refactor_item(arena, item);
+            changed |= refactor_item(arena, item);
         }
         true
     });
+    changed
 }
 
-fn refactor_item<'a>(arena: &'a Arena, item: &mut ExprArrayItem<'a>) {
+fn refactor_item<'a>(arena: &'a Arena, item: &mut ExprArrayItem<'a>) -> bool {
     let Some(Node::ExprNew(new_expr)) = item.val.as_mut() else {
-        return;
+        return false;
     };
     let Some(class) = new_expr
         .class
@@ -121,28 +124,28 @@ fn refactor_item<'a>(arena: &'a Arena, item: &mut ExprArrayItem<'a>) {
         .and_then(resolved_name)
         .and_then(|name| new_class(name.strip_prefix('\\').unwrap_or(name)))
     else {
-        return;
+        return false;
     };
     let Some(Node::ScalarString(key)) = item.key.as_ref() else {
-        return;
+        return false;
     };
     let Some((name, _)) = decode(key.value.unwrap_or_default()) else {
-        return;
+        return false;
     };
     let arguments = new_expr.args.as_deref().unwrap_or_default();
     if positional_arguments(arguments).is_none() || arguments.is_empty() {
-        return;
+        return false;
     }
     let first_is_array = matches!(arguments.first(), Some(Node::Argument(argument)) if matches!(argument.expr, Some(Node::ExprArray(_))));
     if !first_is_array && arguments.len() != 2 {
-        return;
+        return false;
     }
     let quoted = String::from_utf8_lossy(&encode(&name, b'\'')).into_owned();
     let Some(mut replacement) = simple_object(arena, class, &quoted, first_is_array) else {
-        return;
+        return false;
     };
     let Some(old_arguments) = new_expr.args.take() else {
-        return;
+        return false;
     };
     fill(arena, &mut replacement, old_arguments, first_is_array);
     if let Some(leading) = item.key.as_ref().and_then(leading_token) {
@@ -151,6 +154,7 @@ fn refactor_item<'a>(arena: &'a Arena, item: &mut ExprArrayItem<'a>) {
     item.key = None;
     item.double_arrow_tkn = None;
     item.val = Some(replacement);
+    true
 }
 
 /// Builds `new \Twig_SimpleFunction('name')`, with a `[null, null]` callable to fill when the old callable is no

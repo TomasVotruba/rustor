@@ -70,7 +70,7 @@ impl Rule for AuthorizationCheckerIsGrantedExtractor {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
         let bracketed: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());

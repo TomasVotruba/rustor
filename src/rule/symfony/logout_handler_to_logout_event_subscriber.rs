@@ -46,6 +46,7 @@ impl Rule for LogoutHandlerToLogoutEventSubscriber {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -57,13 +58,14 @@ impl Rule for LogoutHandlerToLogoutEventSubscriber {
             {
                 return true;
             }
+            changed = true;
             if refactor(arena, class) {
                 // Rector reprints the class without its blank lines
                 blankline::collapse_tree(arena, node);
             }
             true
         });
-        true
+        changed
     }
 }
 

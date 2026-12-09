@@ -97,18 +97,20 @@ impl Rule for VarDumperTestTraitMethodArgs {
             });
         }
         if calls.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if calls.contains(&node_address(node))
                 && let Node::ExprMethodCall(call) = node
             {
                 insert_filter(arena, call);
+                changed = true;
             }
             true
         });
-        true
+        changed
     }
 }
 

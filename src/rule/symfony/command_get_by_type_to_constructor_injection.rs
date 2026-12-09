@@ -57,7 +57,7 @@ impl Rule for CommandGetByTypeToConstructorInjection {
             });
         }
         if picked.is_empty() {
-            return true;
+            return false;
         }
         each_class_mut(root, &mut |class, _| {
             if !picked.contains(&(std::ptr::from_ref(&class.attributes) as usize)) {

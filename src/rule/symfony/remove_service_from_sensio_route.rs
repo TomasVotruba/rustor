@@ -20,33 +20,34 @@ impl Rule for RemoveServiceFromSensioRoute {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_) | Node::StmtClassMethod(_)) {
-                remove_service(arena, node, &imports);
+                changed |= remove_service(arena, node, &imports);
             }
             true
         });
-        true
+        changed
     }
 }
 
-fn remove_service<'a>(arena: &'a Arena, node: &mut Node<'a>, imports: &Imports) {
+fn remove_service<'a>(arena: &'a Arena, node: &mut Node<'a>, imports: &Imports) -> bool {
     let Some((doc_index, comment)) = doctrineannotation::doc_comment(node) else {
-        return;
+        return false;
     };
     let Some(doc) = doctrineannotation::parse(comment) else {
-        return;
+        return false;
     };
     for tag in doc.tags() {
         if !is_annotation_of(&tag, SENSIO_ROUTE_CLASS, imports) {
             continue;
         }
         let Some(annotation) = tag.annotation.as_ref() else {
-            return;
+            return false;
         };
         let items = without_key(&annotation.items, "service");
         if items.len() == annotation.items.len() {
-            return;
+            return false;
         }
         let mut line = print_annotation(&tag.name, &items);
         if !tag.trailing.is_empty() {
@@ -59,8 +60,9 @@ fn remove_service<'a>(arena: &'a Arena, node: &mut Node<'a>, imports: &Imports) 
             lines: vec![line],
         };
         doctrineannotation::update_doc_comment(arena, node, doc_index, &doc.rewrite(&[replacement]));
-        return;
+        return true;
     }
+    false
 }
 
 #[cfg(test)]

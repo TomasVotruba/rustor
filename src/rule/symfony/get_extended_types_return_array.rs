@@ -55,19 +55,20 @@ impl Rule for GetExtendedTypesReturnArray {
             });
         }
         if classes.is_empty() {
-            return true;
+            return false;
         }
         let arena = context.arena;
+        let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !classes.contains(&node_address(node)) {
                 return true;
             }
             if let Node::StmtClass(class) = node {
-                wrap_returns(arena, class);
+                changed |= wrap_returns(arena, class);
             }
             true
         });
-        true
+        changed
     }
 }
 
@@ -84,17 +85,18 @@ fn extended_types_method(class: &StmtClass<'_>) -> Option<usize> {
     None
 }
 
-fn wrap_returns<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+fn wrap_returns<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
     let Some(index) = extended_types_method(class) else {
-        return;
+        return false;
     };
     let Some(Node::StmtClassMethod(method)) = class.stmts.as_mut().and_then(|statements| statements.get_mut(index))
     else {
-        return;
+        return false;
     };
     let Some(Node::StmtStmtList(body)) = method.stmt.as_mut() else {
-        return;
+        return false;
     };
+    let mut changed = false;
     for statement in body.stmts.iter_mut().flatten() {
         let Node::StmtReturn(return_statement) = statement else {
             continue;
@@ -104,8 +106,10 @@ fn wrap_returns<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
         }
         if let Some(expr) = return_statement.expr.take() {
             return_statement.expr = Some(wrap_in_array(arena, expr));
+            changed = true;
         }
     }
+    changed
 }
 
 /// Builds `[expr]`, the bracket taking over the leading whitespace.
