@@ -327,6 +327,13 @@ impl Registry {
         self.inherits_visible(start_fqn, |data| data.visibility.get(method_name).copied())
     }
 
+    /// Whether a collected ancestor of the class declares the method protected
+    /// or public, so the class overrides it.
+    pub fn overrides_inherited_method(&self, class_fqn: &str, method_name: &str) -> bool {
+        self.unambiguous(class_fqn)
+            .is_some_and(|data| self.inherits_visible_method(&data.parent, method_name).0)
+    }
+
     /// [`Registry::inherits_visible_method`] for a property (without $).
     pub fn inherits_visible_property(&self, start_fqn: &str, property_name: &str) -> (bool, bool) {
         self.inherits_visible(start_fqn, |data| data.property_visibility.get(property_name).copied())

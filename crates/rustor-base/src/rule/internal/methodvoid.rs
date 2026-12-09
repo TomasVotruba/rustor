@@ -74,7 +74,15 @@ pub fn override_keeps_void(r#override: &Override, class_registry: &Registry, acc
     }
     r#override.takes_void
         && accept(&r#override.method.visibility)
-        && !class_registry.uses_unresolved_trait(&r#override.class_fqn)
+        && !unresolved_trait_may_declare(class_registry, &r#override.class_fqn, &r#override.method.name)
+}
+
+/// Whether an unscanned trait may declare the method abstract. An override of
+/// a collected ancestor method follows the ancestor, so its subclass-side
+/// `void` comes along with the ancestor's.
+pub fn unresolved_trait_may_declare(class_registry: &Registry, class_fqn: &str, method_name: &str) -> bool {
+    class_registry.uses_unresolved_trait(class_fqn)
+        && !class_registry.overrides_inherited_method(class_fqn, method_name)
 }
 
 /// Whether a method throwing on every path belongs to the never rules: any

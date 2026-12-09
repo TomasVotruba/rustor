@@ -15,7 +15,9 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use crate::classresolver::Registry;
 use crate::rector::{FileContext, Rule};
 use crate::rule::internal::methodreturn::file_registry;
-use crate::rule::internal::methodvoid::{is_overridable_hook, is_public, override_keeps_void, type_methods};
+use crate::rule::internal::methodvoid::{
+    is_overridable_hook, is_public, override_keeps_void, type_methods, unresolved_trait_may_declare,
+};
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name};
 use crate::rule::internal::nodewalk::inspect;
 
@@ -145,13 +147,12 @@ fn override_safe(
     if is_overridable_hook(class, method) {
         return false;
     }
-    // an unscanned trait may declare the method abstract
-    let Some(class_fqn) = class_fqn.filter(|class_fqn| !class_registry.uses_unresolved_trait(class_fqn)) else {
+    let (Some(class_fqn), Some(method_name)) = (class_fqn, identifier_name(method.name.as_ref())) else {
         return false;
     };
-    let Some(method_name) = identifier_name(method.name.as_ref()) else {
+    if unresolved_trait_may_declare(class_registry, class_fqn, method_name) {
         return false;
-    };
+    }
     class_registry
         .descendant_overrides(class_fqn, method_name)
         .is_some_and(|overrides| {
@@ -949,6 +950,68 @@ class ImporterTest extends TestCase
 {
     public function testImport(): void
     {
+    }
+}"#,
+            ),
+            // types an override in a class using an unscanned trait along with its parent, the trait binds to the parent
+            (
+                r#"<?php
+class MailableTestCase
+{
+    public function defineEnvironment($app)
+    {
+        $app->boot();
+    }
+}
+
+class MailableTest extends MailableTestCase
+{
+    use RefreshDatabase;
+
+    public function defineEnvironment($app)
+    {
+        parent::defineEnvironment($app);
+    }
+}"#,
+                r#"<?php
+class MailableTestCase
+{
+    public function defineEnvironment($app): void
+    {
+        $app->boot();
+    }
+}
+
+class MailableTest extends MailableTestCase
+{
+    use RefreshDatabase;
+
+    public function defineEnvironment($app): void
+    {
+        parent::defineEnvironment($app);
+    }
+}"#,
+            ),
+            // keeps a method of a class using an unscanned trait, which may declare it abstract
+            (
+                r#"<?php
+class Mailer
+{
+    use SendsMail;
+
+    public function send($message)
+    {
+        $this->queue[] = $message;
+    }
+}"#,
+                r#"<?php
+class Mailer
+{
+    use SendsMail;
+
+    public function send($message)
+    {
+        $this->queue[] = $message;
     }
 }"#,
             ),
