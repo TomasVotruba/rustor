@@ -1,6 +1,7 @@
 //! Adds a return type to a closure whose every return yields a value of one
-//! type its syntax fixes: a literal, a cast, `+`, `-` or `*` over numbers, a
-//! bool expression, a native function call by the return type PHPStan knows,
+//! type its syntax fixes: a literal, a cast, `+`, `-`, `*` or `%` over numbers
+//! or untyped parameters, a bool expression, a native function call by the
+//! return type PHPStan knows,
 //! a concatenation, `new` of a plainly named class, `new self`/`new parent`
 //! (and `new static` on PHP 8.0+) inside a class-like, a scalar typed parameter
 //! the body never writes, a `$this->name` read of a natively typed property in
@@ -119,6 +120,7 @@ impl Rule for AddClosureReturnType {
             let relative_allowed = scopes.in_class_like.contains(&address);
             let classifier = ReturnClassifier {
                 parameter_types: methodreturn::scalar_parameter_types(closure.params.as_deref()),
+                untyped_parameters: untyped_parameters(closure.params.as_deref().unwrap_or_default(), statements),
                 statements,
                 relative_allowed,
                 this_properties: scopes
@@ -169,6 +171,8 @@ impl Rule for AddClosureReturnType {
 /// class.
 struct ReturnClassifier<'t, 'a> {
     parameter_types: HashMap<String, String>,
+    /// Untyped parameters the body never writes, of PHPStan's native type mixed.
+    untyped_parameters: HashSet<String>,
     statements: &'t [Node<'a>],
     relative_allowed: bool,
     this_properties: &'t PropertyTypes,
@@ -217,10 +221,37 @@ impl ReturnClassifier<'_, '_> {
             Node::ExprUnaryMinus(node) => self.number_type(node.expr.as_ref()?),
             Node::ExprUnaryPlus(node) => self.number_type(node.expr.as_ref()?),
             Node::ExprBrackets(node) => self.classify(node.expr.as_ref()?),
-            Node::ExprBinaryPlus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryPlus(node) => {
+                let (left, right) = (node.left.as_ref()?, node.right.as_ref()?);
+                if self.is_mixed(left) && self.is_mixed(right) {
+                    // two arrays add up to an array
+                    return self.static_allowed.then(|| "float|int|array".to_string());
+                }
+                self.arithmetic_type(left, right)
+            }
             Node::ExprBinaryMinus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
             Node::ExprBinaryMul(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryMod(node) => {
+                let is_operand = |operand: &Node<'_>| {
+                    self.is_mixed(operand) || matches!(self.classify(operand).as_deref(), Some("int" | "float"))
+                };
+                (is_operand(node.left.as_ref()?) && is_operand(node.right.as_ref()?)).then(|| "int".to_string())
+            }
             _ => None,
+        }
+    }
+
+    /// An untyped parameter, or a key fetch on one, typed mixed.
+    fn is_mixed(&self, expr: &Node<'_>) -> bool {
+        match expr {
+            Node::ExprVariable(variable) => {
+                identifier_name(variable.name.as_ref()).is_some_and(|name| self.untyped_parameters.contains(name))
+            }
+            Node::ExprArrayDimFetch(fetch) => {
+                fetch.dim.is_some() && fetch.var.as_ref().is_some_and(|var| self.is_mixed(var))
+            }
+            Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(|inner| self.is_mixed(inner)),
+            _ => false,
         }
     }
 
@@ -262,10 +293,18 @@ impl ReturnClassifier<'_, '_> {
     }
 
     /// Types `+`, `-` or `*` over two numbers: float when either side is one.
+    /// With a mixed side PHPStan types it `int|float`.
     fn arithmetic_type(&self, left: &Node<'_>, right: &Node<'_>) -> Option<String> {
         let left_type = self.classify(left);
         let right_type = self.classify(right);
         let is_number = |type_name: &Option<String>| matches!(type_name.as_deref(), Some("int" | "float"));
+        let (left_mixed, right_mixed) = (self.is_mixed(left), self.is_mixed(right));
+        if (left_mixed || right_mixed)
+            && (left_mixed || is_number(&left_type))
+            && (right_mixed || is_number(&right_type))
+        {
+            return self.static_allowed.then(|| "int|float".to_string());
+        }
         if !is_number(&left_type) || !is_number(&right_type) {
             return None;
         }
@@ -485,6 +524,34 @@ fn resolved_type(
         names.push("null".to_string());
     }
     Some(names.join("|"))
+}
+
+/// The untyped parameters, named with their `$`, passed by value, not variadic
+/// and never written.
+fn untyped_parameters(params: &[Node<'_>], statements: &[Node<'_>]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for parameter in params {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if parameter.r#type.is_some() || parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+            continue;
+        }
+        let Some(Node::ExprVariable(variable)) = &parameter.var else {
+            continue;
+        };
+        let Some(name) = identifier_name(variable.name.as_ref()) else {
+            continue;
+        };
+        if statements
+            .iter()
+            .any(|statement| methodreturn::is_written(statement, name))
+        {
+            continue;
+        }
+        names.insert(name.to_string());
+    }
+    names
 }
 
 /// Each local a return yields that the body assigns once a `new` of a named
@@ -1004,6 +1071,22 @@ class Tree
     fn keeps_a_returned_local_passed_on_or_assigned_again() {
         let source = "<?php\n$a = function () {\n    $package = new Package();\n    configure($package);\n\n    return $package;\n};\n$b = function ($other) {\n    $package = new Package();\n    if ($other) {\n        $package = $other;\n    }\n\n    return $package;\n};\n$c = function () use (&$package) {\n    $package = new Package();\n\n    return $package;\n};";
         check(source, source);
+    }
+
+    #[test]
+    fn types_arithmetic_over_untyped_parameters() {
+        check(
+            "<?php\n$a = function ($e) {\n    return $e['a']['b'] * -1;\n};\n$b = function ($reduction, $value) {\n    return $value + $reduction;\n};\n$c = function ($e) {\n    return $e % 2;\n};",
+            "<?php\n$a = function ($e): int|float {\n    return $e['a']['b'] * -1;\n};\n$b = function ($reduction, $value): float|int|array {\n    return $value + $reduction;\n};\n$c = function ($e): int {\n    return $e % 2;\n};",
+        );
+    }
+
+    #[test]
+    fn keeps_arithmetic_over_a_written_parameter_or_before_php_80() {
+        let written = "<?php\n$a = function ($e) {\n    $e = trim($e);\n    return $e * 2;\n};\n$b = function ($e) {\n    return $e * '2';\n};";
+        check(written, written);
+        let source = "<?php\n$a = function ($e) {\n    return $e * 2;\n};";
+        check_on(Some(Version::new(7, 4)), source, source);
     }
 
     #[test]
