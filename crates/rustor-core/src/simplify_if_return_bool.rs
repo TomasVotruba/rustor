@@ -6,7 +6,6 @@
 
 use php_parser::ast::{Arena, Node, Vec};
 use php_parser::token::{Token, TokenId};
-use php_parser::visitor::leading::leading_token_mut;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::{
@@ -114,7 +113,6 @@ fn fold_pair<'a>(arena: &'a Arena, statement: &mut Node<'a>, next: &mut Node<'a>
         Replacement::Cast => boolexpr::cast(arena, cond),
         Replacement::Negate => boolexpr::negate(arena, without_redundant_operand_brackets(arena, cond)),
     };
-    reprint_operand(arena, &mut value);
     set_leading_trivia(arena, &mut value, value_trivia);
     next_return.expr = Some(value);
     let merged = merged_trivia(arena, if_tkn, &[inner_return_tkn, next_return.return_tkn]);
@@ -210,107 +208,6 @@ fn without_redundant_operand_brackets<'a>(arena: &'a Arena, mut cond: Node<'a>) 
     cond
 }
 
-/// Respaces a binary operation put under a new `!` or `(bool)`: Rector prints such an operand afresh, one
-/// space around each operator, down through the binary operations nested in it.
-fn reprint_operand<'a>(arena: &'a Arena, value: &mut Node<'a>) {
-    let operand = match value {
-        Node::ExprBooleanNot(prefix) => &mut prefix.expr,
-        Node::ExprCastBool(prefix) => &mut prefix.expr,
-        _ => return,
-    };
-    let Some(mut operand) = operand.as_mut() else {
-        return;
-    };
-    if let Node::ExprBrackets(brackets) = operand {
-        let Some(inner) = brackets.expr.as_mut() else {
-            return;
-        };
-        operand = inner;
-    }
-    respace_binary(arena, operand);
-}
-
-macro_rules! binary_parts {
-    ($node:expr, [$($kind:ident),*]) => {
-        match $node {
-            $(Node::$kind(binary) => Some((&mut binary.left, &mut binary.op_tkn, &mut binary.right)),)*
-            _ => None,
-        }
-    };
-}
-
-/// The operands and operator of a binary operation.
-#[allow(clippy::type_complexity)]
-fn binary_parts<'t, 'a>(
-    node: &'t mut Node<'a>,
-) -> Option<(
-    &'t mut Option<Node<'a>>,
-    &'t mut Option<&'a Token<'a>>,
-    &'t mut Option<Node<'a>>,
-)> {
-    binary_parts!(
-        node,
-        [
-            ExprBinaryBitwiseAnd,
-            ExprBinaryBitwiseOr,
-            ExprBinaryBitwiseXor,
-            ExprBinaryBooleanAnd,
-            ExprBinaryBooleanOr,
-            ExprBinaryCoalesce,
-            ExprBinaryPipe,
-            ExprBinaryConcat,
-            ExprBinaryDiv,
-            ExprBinaryEqual,
-            ExprBinaryGreater,
-            ExprBinaryGreaterOrEqual,
-            ExprBinaryIdentical,
-            ExprBinaryLogicalAnd,
-            ExprBinaryLogicalOr,
-            ExprBinaryLogicalXor,
-            ExprBinaryMinus,
-            ExprBinaryMod,
-            ExprBinaryMul,
-            ExprBinaryNotEqual,
-            ExprBinaryNotIdentical,
-            ExprBinaryPlus,
-            ExprBinaryPow,
-            ExprBinaryShiftLeft,
-            ExprBinaryShiftRight,
-            ExprBinarySmaller,
-            ExprBinarySmallerOrEqual,
-            ExprBinarySpaceship
-        ]
-    )
-}
-
-fn respace_binary<'a>(arena: &'a Arena, node: &mut Node<'a>) {
-    let Some((left, operator, right)) = binary_parts(node) else {
-        return;
-    };
-    let Some(operator_token) = *operator else {
-        return;
-    };
-    let Some(right_node) = right.as_mut() else {
-        return;
-    };
-    let Some(right_leading) = leading_token_mut(right_node) else {
-        return;
-    };
-    if has_comment(Some(operator_token)) || has_comment(Some(*right_leading)) {
-        return;
-    }
-    *operator = Some(tokens::with_trivia(
-        arena,
-        operator_token,
-        tokens::whitespace(arena, " "),
-    ));
-    *right_leading = tokens::with_trivia(arena, right_leading, tokens::whitespace(arena, " "));
-    if let Some(left) = left.as_mut() {
-        respace_binary(arena, left);
-    }
-    respace_binary(arena, right_node);
-}
-
 fn has_comment(carrier: Option<&Token<'_>>) -> bool {
     !token_comments(carrier).is_empty()
 }
@@ -402,10 +299,18 @@ mod tests {
     }
 
     #[test]
-    fn prints_a_negated_condition_on_one_line() {
+    fn keeps_the_line_breaks_of_a_negated_condition() {
         check(
             "<?php\nfunction run($a, $b)\n{\n    if ($a->one() ||\n        $b->two()) {\n        return false;\n    }\n    return true;\n}",
-            "<?php\nfunction run($a, $b)\n{\n    return !($a->one() || $b->two());\n}",
+            "<?php\nfunction run($a, $b)\n{\n    return !($a->one() ||\n        $b->two());\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_the_line_breaks_of_a_negated_multiline_condition() {
+        check(
+            "<?php\nclass Filter\n{\n    public function allow(): bool\n    {\n        if ($this->query instanceof Query\n            && $this->query->container instanceof User\n            && !$this->query->container->is($this->query->user)) {\n            // Don't display from another user\n            return false;\n        }\n\n        return true;\n    }\n}",
+            "<?php\nclass Filter\n{\n    public function allow(): bool\n    {\n        // Don't display from another user\n        return !($this->query instanceof Query\n            && $this->query->container instanceof User\n            && !$this->query->container->is($this->query->user));\n    }\n}",
         );
     }
 
