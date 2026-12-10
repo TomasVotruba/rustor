@@ -183,7 +183,14 @@ impl RemoveRecasting {
             let mut kind = Kind::Unknown;
             for class_name in &class_names {
                 let Some(method) = signatures.declared_method(class_name, method_name) else {
-                    return;
+                    // a native class's method, as the stubs PHPStan reads declare it
+                    match nativefunction::method_return_type(class_name, method_name).and_then(native_type_kind) {
+                        Some(declared) if kind == Kind::Unknown || kind == declared => {
+                            kind = declared;
+                            continue;
+                        }
+                        _ => return,
+                    }
                 };
                 if method.by_reference_return {
                     return;
@@ -727,6 +734,16 @@ mod tests {
             );
             check_own_signatures(&source, &source);
         }
+    }
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_native_method_on_an_asserted_object() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\nclass XmlTest extends \\PHPUnit\\Framework\\TestCase\n{{\n    public function testBuild(): void\n    {{\n        $obj = Xml::build('<tag>value</tag>');\n        $this->assertInstanceOf(\\SimpleXMLElement::class, $obj);\n        $this->assertSame('tag', {cast}$obj->getName());\n    }}\n}}"
+            )
+        };
+        check_own_signatures(&source("(string) "), &source(""));
     }
 
     #[test]

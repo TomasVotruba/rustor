@@ -228,6 +228,10 @@ fn method_return_type_of(class_name: &str, method_name: &str) -> Option<&'static
             "getoffset" | "gettimestamp" => Some("int"),
             _ => None,
         },
+        "simplexmlelement" => match method_name {
+            "getname" => Some("string"),
+            _ => None,
+        },
         "splfileinfo" => match method_name {
             "getbasename" | "getextension" | "getfilename" | "getpath" | "getpathname" => Some("string"),
             "isdir" | "isexecutable" | "isfile" | "islink" | "isreadable" | "iswritable" => Some("bool"),
