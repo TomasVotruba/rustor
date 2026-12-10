@@ -82,6 +82,23 @@ pub fn constant_type(class_name: &str, constant_name: &str) -> Option<&'static s
     Some(constants::CONSTANTS[index].1)
 }
 
+/// Whether any known native class declares a method of the name taking the
+/// argument at position, or at any position when none, by reference.
+pub fn any_method_takes_by_reference(method_name: &str, position: Option<usize>) -> bool {
+    let method_key = method_name.to_lowercase();
+    classes::CLASSES.iter().any(|class| {
+        class
+            .methods
+            .binary_search_by(|(key, _)| (*key).cmp(method_key.as_str()))
+            .is_ok_and(|index| {
+                class.methods[index].1.params.iter().enumerate().any(|(index, param)| {
+                    param.by_reference
+                        && position.is_none_or(|position| index == position || (param.variadic && index < position))
+                })
+            })
+    })
+}
+
 fn class(name: &str) -> Option<&'static Class> {
     let index = classes::CLASSES.binary_search_by(|class| class.name.cmp(name)).ok()?;
     classes::CLASSES.get(index)
@@ -93,7 +110,7 @@ fn normalize(class_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{constant_type, exists, is_subclass_of, lookup_method};
+    use super::{any_method_takes_by_reference, constant_type, exists, is_subclass_of, lookup_method};
 
     #[test]
     fn types_constants() {
@@ -112,6 +129,14 @@ mod tests {
         assert!(lookup_method("RuntimeException", "getMessage").is_some());
         assert!(lookup_method("ArrayIterator", "count").is_some());
         assert!(lookup_method("Vendor\\Unknown", "run").is_none());
+    }
+
+    #[test]
+    fn finds_by_reference_parameters() {
+        assert!(any_method_takes_by_reference("bindParam", Some(1)));
+        assert!(any_method_takes_by_reference("BINDPARAM", None));
+        assert!(!any_method_takes_by_reference("bindParam", Some(0)));
+        assert!(!any_method_takes_by_reference("getMessage", None));
     }
 
     #[test]

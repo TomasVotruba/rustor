@@ -21,11 +21,20 @@ pub type ArrayMethods = HashMap<String, bool>;
 /// Approves an assigned call returning an array of untyped items.
 pub type ArrayCall<'f> = Option<&'f dyn Fn(&Node<'_>) -> bool>;
 
+/// Whether a method of a name may take the argument at a position, or a named
+/// argument when none, by reference.
+pub type MethodByReference<'f> = &'f dyn Fn(&str, Option<usize>) -> bool;
+
 /// Whether a variable of a function body is assigned an array literal, and
 /// whether it is written any other way. Passing the variable to a built-in
-/// that only reads it, like count(), is no write.
-pub fn writes_reading_by_value(body: &Node<'_>, name: &str) -> (bool, bool) {
-    let writes = collect_writes_with(std::slice::from_ref(body), None, None, true);
+/// that only reads it, like count(), or to a method, constructor included,
+/// that method_by_reference rules out taking it by reference, is no write.
+pub fn writes_reading_by_value(
+    body: &Node<'_>,
+    name: &str,
+    method_by_reference: MethodByReference<'_>,
+) -> (bool, bool) {
+    let writes = collect_writes_with(std::slice::from_ref(body), None, None, Some(method_by_reference));
     (writes.array_assigned.contains(name), writes.other_write.contains(name))
 }
 
@@ -119,7 +128,7 @@ fn collect_writes(
     array_methods: Option<&ArrayMethods>,
     array_call: ArrayCall<'_>,
 ) -> WriteFacts {
-    collect_writes_with(statements, array_methods, array_call, false)
+    collect_writes_with(statements, array_methods, array_call, None)
 }
 
 /// Built-ins that read an argument but never write it.
@@ -133,22 +142,48 @@ const BY_VALUE_FUNCTIONS: [&str; 7] = [
     "key_exists",
 ];
 
-/// [`collect_writes`], where reading_by_value makes passing a variable to a
-/// built-in that only reads it, like count(), no write.
+/// [`collect_writes`], where method_by_reference makes passing a variable to a
+/// built-in that only reads it, like count(), or to a method it rules out
+/// taking it by reference no write.
 fn collect_writes_with(
     statements: &[Node<'_>],
     array_methods: Option<&ArrayMethods>,
     array_call: ArrayCall<'_>,
-    reading_by_value: bool,
+    method_by_reference: Option<MethodByReference<'_>>,
 ) -> WriteFacts {
     let mut facts = WriteFacts::default();
     let mut read_arguments = HashSet::new();
     let mut visit = |node: &Node<'_>| match node {
-        Node::ExprFunctionCall(call) if reading_by_value => {
+        Node::ExprFunctionCall(call) if method_by_reference.is_some() => {
             if super::funccall::single_name_part(call.function.as_ref())
                 .is_some_and(|part| BY_VALUE_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str()))
             {
                 for argument in call.args.iter().flatten() {
+                    read_arguments.insert(std::ptr::from_ref(argument.attributes()) as usize);
+                }
+            }
+        }
+        Node::ExprMethodCall(_) | Node::ExprNullsafeMethodCall(_) | Node::ExprStaticCall(_) | Node::ExprNew(_) => {
+            let Some(method_by_reference) = method_by_reference else {
+                return;
+            };
+            let (method, arguments) = match node {
+                Node::ExprMethodCall(call) => (identifier_name(call.method.as_ref()), call.args.as_deref()),
+                Node::ExprNullsafeMethodCall(call) => (identifier_name(call.method.as_ref()), call.args.as_deref()),
+                Node::ExprStaticCall(call) => (identifier_name(call.call.as_ref()), call.args.as_deref()),
+                Node::ExprNew(new) => (Some("__construct"), new.args.as_deref()),
+                _ => return,
+            };
+            // a dynamic method name may reach any method
+            let Some(method) = method else {
+                return;
+            };
+            for (index, argument) in arguments.unwrap_or_default().iter().enumerate() {
+                let position = match argument {
+                    Node::Argument(argument) if argument.name.is_some() => None,
+                    _ => Some(index),
+                };
+                if !method_by_reference(method, position) {
                     read_arguments.insert(std::ptr::from_ref(argument.attributes()) as usize);
                 }
             }
@@ -741,7 +776,7 @@ fn collect_defined_reads(statements: Option<&[Node<'_>]>, reads: &mut HashSet<us
     if statements.iter().any(super::variablescope::has_hidden_access) {
         return;
     }
-    let writes = collect_writes_with(statements, None, None, true);
+    let writes = collect_writes_with(statements, None, None, Some(&|_, _| true));
     let mut defined = HashSet::new();
     let mut mentioned = HashSet::new();
     for statement in statements {

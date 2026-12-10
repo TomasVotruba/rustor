@@ -5,15 +5,29 @@
 //! closing foreach goes. The iterated expression must provably be an array.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtIf, StmtStmtList};
 use php_parser::token::{Token, TokenId};
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::{arrayvariable, funccall, nodeutil, nodewalk, sideeffect, tokens, variablescope};
+use rustor_base::rule::internal::{
+    arrayvariable, funccall, nativeclass, nativefunction, nodeutil, nodewalk, sideeffect, tokens, variablescope,
+};
 
 /// Removes a non-empty array check before a foreach over it.
-pub struct RemoveUnusedNonEmptyArrayBeforeForeach;
+pub struct RemoveUnusedNonEmptyArrayBeforeForeach {
+    collector: Arc<Collector>,
+}
+
+impl RemoveUnusedNonEmptyArrayBeforeForeach {
+    /// The collector tells which project methods take an argument by
+    /// reference, which may turn an array passed to them into something else.
+    pub fn with_collector(collector: Arc<Collector>) -> Self {
+        RemoveUnusedNonEmptyArrayBeforeForeach { collector }
+    }
+}
 
 impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
     fn name(&self) -> &'static str {
@@ -36,6 +50,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                                 statements: body.stmts.as_deref().unwrap_or_default(),
                                 class: Some(class),
                                 is_static: nodeutil::has_modifier(method, "static"),
+                                collector: &self.collector,
                             };
                             function.analyze(&mut unwraps, &mut early_returns);
                         }
@@ -47,6 +62,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                     statements: function.stmts.as_deref().unwrap_or_default(),
                     class: None,
                     is_static: false,
+                    collector: &self.collector,
                 }
                 .analyze(&mut unwraps, &mut early_returns),
                 Node::ExprClosure(closure) => Function {
@@ -55,6 +71,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                     statements: closure.stmts.as_deref().unwrap_or_default(),
                     class: None,
                     is_static: false,
+                    collector: &self.collector,
                 }
                 .analyze(&mut unwraps, &mut early_returns),
                 _ => {}
@@ -129,6 +146,7 @@ struct Function<'t, 'a> {
     statements: &'t [Node<'a>],
     class: Option<&'t StmtClass<'a>>,
     is_static: bool,
+    collector: &'t Collector,
 }
 
 impl<'t, 'a> Function<'t, 'a> {
@@ -138,13 +156,13 @@ impl<'t, 'a> Function<'t, 'a> {
         if variablescope::has_hidden_access(self.node) || has_goto(self.node) {
             return;
         }
-        let previous = previous_statements(self.node);
+        let before = statements_before(self.node);
         for statement in self.statements {
             inspect_own(statement, &mut |node| {
                 let Node::StmtIf(if_node) = node else {
                     return;
                 };
-                if self.is_guard(if_node, previous.get(&address(node)).copied()) {
+                if self.is_guard(if_node, before.get(&address(node)).copied().unwrap_or_default()) {
                     unwraps.insert(address(node));
                 }
             });
@@ -156,7 +174,7 @@ impl<'t, 'a> Function<'t, 'a> {
 
     /// Whether a bare if only wraps a foreach and checks nothing but that the
     /// iterated array is not empty.
-    fn is_guard(&self, if_node: &StmtIf<'_>, previous: Option<&Node<'_>>) -> bool {
+    fn is_guard(&self, if_node: &StmtIf<'_>, before: &[Node<'_>]) -> bool {
         let Some(body) = plain_body(if_node) else {
             return false;
         };
@@ -169,7 +187,12 @@ impl<'t, 'a> Function<'t, 'a> {
         if !checks_not_empty(condition, array) {
             return false;
         }
-        if !self.is_array(array) && !previous.is_some_and(|previous| assigns_array_literal(previous, array)) {
+        if !self.is_array(array)
+            && !before
+                .last()
+                .is_some_and(|previous| assigns_array_literal(previous, array))
+            && !self.last_assigned_array(array, before)
+        {
             return false;
         }
         // comments elsewhere than ahead of the if or inside the foreach would be lost
@@ -218,7 +241,9 @@ impl<'t, 'a> Function<'t, 'a> {
                 if name == "$this" || name == "$GLOBALS" || name.starts_with("$_") {
                     return false;
                 }
-                let (_, other_write) = arrayvariable::writes_reading_by_value(self.node, name);
+                let (_, other_write) = arrayvariable::writes_reading_by_value(self.node, name, &|method, position| {
+                    method_takes_by_reference(self.collector, method, position)
+                });
                 if other_write {
                     return false;
                 }
@@ -242,6 +267,56 @@ impl<'t, 'a> Function<'t, 'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the last statement before the if in its list that mentions a
+    /// local variable assigns it an array, by a literal or a native function
+    /// declaring an array return, with no reference to it anywhere in scope.
+    fn last_assigned_array(&self, expr: &Node<'_>, before: &[Node<'_>]) -> bool {
+        let Node::ExprVariable(variable) = expr else {
+            return false;
+        };
+        let Some(name) = nodeutil::identifier_name(variable.name.as_ref()) else {
+            return false;
+        };
+        if name == "$this" || name == "$GLOBALS" || name.starts_with("$_") || self.is_referenced(name) {
+            return false;
+        }
+        let Some(last) = before.iter().rev().find(|statement| mentions(statement, name)) else {
+            return false;
+        };
+        let Node::StmtExpression(expression) = last else {
+            return false;
+        };
+        let Some(Node::ExprAssign(assign)) = expression.expr.as_ref() else {
+            return false;
+        };
+        same(assign.var.as_ref(), Some(expr))
+            && assign.expr.as_ref().is_some_and(|value| {
+                matches!(value, Node::ExprArray(_)) || nativefunction::return_type(value) == Some("array")
+            })
+    }
+
+    /// Whether the variable is bound by reference somewhere in the scope, so a
+    /// call may write it behind its back.
+    fn is_referenced(&self, name: &str) -> bool {
+        let named = |node: Option<&Node<'_>>| matches!(node, Some(Node::ExprVariable(variable)) if nodeutil::identifier_name(variable.name.as_ref()) == Some(name));
+        let mut found = false;
+        nodewalk::inspect(self.node, &mut |node| {
+            found |= match node {
+                Node::ExprAssignReference(assign) => named(assign.var.as_ref()) || named(assign.expr.as_ref()),
+                Node::ExprArrayItem(item) => item.ampersand_tkn.is_some() && named(item.val.as_ref()),
+                Node::ExprClosureUse(closure_use) => {
+                    closure_use.ampersand_tkn.is_some() && named(closure_use.var.as_ref())
+                }
+                Node::StmtGlobal(global) => global.vars.iter().flatten().any(|var| named(Some(var))),
+                Node::StmtStaticVar(static_var) => named(static_var.var.as_ref()),
+                Node::Parameter(parameter) => parameter.ampersand_tkn.is_some() && named(parameter.var.as_ref()),
+                _ => false,
+            };
+            !found
+        });
+        found
     }
 
     fn parameter(&self, name: &str) -> Option<&'t php_parser::ast::Parameter<'a>> {
@@ -294,9 +369,33 @@ impl<'t, 'a> Function<'t, 'a> {
     }
 }
 
-/// Maps every statement under the node to the statement right before it in
-/// the same list.
-fn previous_statements<'t, 'a>(node: &'t Node<'a>) -> HashMap<usize, &'t Node<'a>> {
+/// Whether a project or native method of the name may take the argument at
+/// position, or a named one when none, by reference.
+fn method_takes_by_reference(collector: &Collector, method: &str, position: Option<usize>) -> bool {
+    collector.any_method_takes_by_reference(method, position)
+        || nativeclass::any_method_takes_by_reference(method, position)
+}
+
+/// Whether the statement names the variable, nested functions included, which
+/// may take it by reference.
+fn mentions(statement: &Node<'_>, name: &str) -> bool {
+    let mut found = false;
+    nodewalk::inspect(statement, &mut |node| {
+        found |= match node {
+            Node::ExprVariable(variable) => nodeutil::identifier_name(variable.name.as_ref()) == Some(name),
+            Node::ScalarEncapsedStringVar(variable) => {
+                nodeutil::identifier_name(variable.name.as_ref()).is_some_and(|own| name.strip_prefix('$') == Some(own))
+            }
+            _ => false,
+        };
+        !found
+    });
+    found
+}
+
+/// Maps every statement under the node to the statements before it in the
+/// same list.
+fn statements_before<'t, 'a>(node: &'t Node<'a>) -> HashMap<usize, &'t [Node<'a>]> {
     let mut previous = HashMap::new();
     nodewalk::inspect(node, &mut |node| {
         let statements = match node {
@@ -316,8 +415,9 @@ fn previous_statements<'t, 'a>(node: &'t Node<'a>) -> HashMap<usize, &'t Node<'a
             Node::ExprClosure(n) => n.stmts.as_deref(),
             _ => None,
         };
-        for pair in statements.unwrap_or_default().windows(2) {
-            previous.insert(address(&pair[1]), &pair[0]);
+        let statements = statements.unwrap_or_default();
+        for (index, statement) in statements.iter().enumerate() {
+            previous.insert(address(statement), &statements[..index]);
         }
         true
     });
@@ -519,11 +619,20 @@ fn has_comment(carrier: Option<&Token<'_>>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveUnusedNonEmptyArrayBeforeForeach;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&RemoveUnusedNonEmptyArrayBeforeForeach, source, expected);
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &RemoveUnusedNonEmptyArrayBeforeForeach::with_collector(Arc::new(collector)),
+            source,
+            expected,
+        );
     }
 
     #[test]
@@ -573,6 +682,81 @@ function run(array $items)
     }
 
     #[test]
+    fn unwraps_an_array_param_passed_to_a_method() {
+        check(
+            r#"<?php
+final class Repository
+{
+    public function createQueryBuilder(array $filters, array $sortBy = [])
+    {
+        if ([] === $filters && [] !== $sortBy) {
+            $this->enhancer->addFilters($filters, $sortBy);
+        }
+
+        if ([] !== $sortBy) {
+            foreach ($sortBy as $field => $order) {
+                if ('uuid' === $field) {
+                    $this->addOrderBy('uuid', $order);
+                } elseif ('created' === $field) {
+                    $this->addOrderBy('created', $order);
+                }
+            }
+        }
+    }
+}"#,
+            r#"<?php
+final class Repository
+{
+    public function createQueryBuilder(array $filters, array $sortBy = [])
+    {
+        if ([] === $filters && [] !== $sortBy) {
+            $this->enhancer->addFilters($filters, $sortBy);
+        }
+
+        foreach ($sortBy as $field => $order) {
+            if ('uuid' === $field) {
+                $this->addOrderBy('uuid', $order);
+            } elseif ('created' === $field) {
+                $this->addOrderBy('created', $order);
+            }
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_an_array_param_a_method_may_take_by_reference() {
+        let source = r#"<?php
+final class Enhancer
+{
+    public function fill($first, &$items)
+    {
+    }
+}
+
+function run(Enhancer $enhancer, array $items, array $other, array $bound)
+{
+    $enhancer->fill(1, $items);
+    if ([] !== $items) {
+        foreach ($items as $item) {
+        }
+    }
+    $enhancer->fill(items: $other);
+    if ([] !== $other) {
+        foreach ($other as $item) {
+        }
+    }
+    $statement->bindParam('id', $bound);
+    if ([] !== $bound) {
+        foreach ($bound as $item) {
+        }
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
     fn unwraps_a_local_array_and_keeps_both_comments() {
         check(
             r#"<?php
@@ -600,6 +784,123 @@ function run()
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn unwraps_a_local_last_assigned_a_native_array_function() {
+        check(
+            r#"<?php
+final class ListBuilder
+{
+    public function cleanup(string $path, string $locale): string
+    {
+        $replacers = $this->replacers['default'] ?? [];
+
+        $replacers = \array_merge(
+            $replacers,
+            $this->replacers[$locale] ?? []
+        );
+        $locale = \str_replace('-', '_', $locale);
+
+        if (\count($replacers) > 0) {
+            foreach ($replacers as $key => $value) {
+                $path = \str_replace($key, $value, $path);
+            }
+        }
+
+        return $path;
+    }
+
+    protected function assignGroupBy($queryBuilder)
+    {
+        $groupByFields = \array_merge($this->groupByFields, $this->sortFields);
+
+        if (!empty($groupByFields)) {
+            foreach ($groupByFields as $field) {
+                // aggregate fields must
+                // not be grouped by
+                if ($field instanceof FieldDescriptor) {
+                    $queryBuilder->addGroupBy($field->getSelect());
+                }
+            }
+        }
+    }
+}"#,
+            r#"<?php
+final class ListBuilder
+{
+    public function cleanup(string $path, string $locale): string
+    {
+        $replacers = $this->replacers['default'] ?? [];
+
+        $replacers = \array_merge(
+            $replacers,
+            $this->replacers[$locale] ?? []
+        );
+        $locale = \str_replace('-', '_', $locale);
+
+        foreach ($replacers as $key => $value) {
+            $path = \str_replace($key, $value, $path);
+        }
+
+        return $path;
+    }
+
+    protected function assignGroupBy($queryBuilder)
+    {
+        $groupByFields = \array_merge($this->groupByFields, $this->sortFields);
+
+        foreach ($groupByFields as $field) {
+            // aggregate fields must
+            // not be grouped by
+            if ($field instanceof FieldDescriptor) {
+                $queryBuilder->addGroupBy($field->getSelect());
+            }
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_local_whose_last_mention_is_no_array_assignment() {
+        let source = r#"<?php
+function run($values, &$byReference)
+{
+    $mentioned = array_merge($values, []);
+    normalize($mentioned);
+    if ($mentioned) {
+        foreach ($mentioned as $value) {
+        }
+    }
+    $loaded = load();
+    if (!empty($loaded)) {
+        foreach ($loaded as $value) {
+        }
+    }
+    $reset = function () use (&$captured) {
+        $captured = null;
+    };
+    $captured = array_values($values);
+    $reset();
+    if (!empty($captured)) {
+        foreach ($captured as $value) {
+        }
+    }
+    $byReference = array_values($values);
+    if (!empty($byReference)) {
+        foreach ($byReference as $value) {
+        }
+    }
+    if ($values) {
+        $nested = array_values($values);
+    }
+    if (!empty($nested)) {
+        foreach ($nested as $value) {
+        }
+    }
+}"#;
+        check(source, source);
     }
 
     #[test]

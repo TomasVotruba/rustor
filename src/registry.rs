@@ -358,7 +358,11 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_null_arg_on_null_default_param::RemoveNullArgOnNullDefaultParam::with_collector(signatures())),
         Box::new(remove_parent_call_without_parent::RemoveParentCallWithoutParent::new()),
         Box::new(remove_unused_constructor_param::RemoveUnusedConstructorParam),
-        Box::new(remove_unused_non_empty_array_before_foreach::RemoveUnusedNonEmptyArrayBeforeForeach),
+        Box::new(
+            remove_unused_non_empty_array_before_foreach::RemoveUnusedNonEmptyArrayBeforeForeach::with_collector(
+                signatures(),
+            ),
+        ),
         Box::new(remove_dead_condition_above_return::RemoveDeadConditionAboveReturn::new()),
         Box::new(remove_next_same_value_condition::RemoveNextSameValueCondition::new()),
         Box::new(remove_overridden_assign_before_if_else::RemoveOverriddenAssignBeforeIfElse::new()),
