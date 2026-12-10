@@ -233,6 +233,7 @@ create-stub-in-coalesce-arg Rector\PHPUnit\PHPUnit120\Rector\CallLike\CreateStub
 create-stub-over-create-mock-arg Rector\PHPUnit\PHPUnit120\Rector\CallLike\CreateStubOverCreateMockArgRector
 curly-offset-to-square-bracket Rector\Php74\Rector\ArrayDimFetch\CurlyToSquareBracketArrayStringRector
 data-provider-annotation-to-attribute Rector\PHPUnit\AnnotationsToAttributes\Rector\ClassMethod\DataProviderAnnotationToAttributeRector
+data-provider-annotation-to-codeception-attribute Rector\PHPUnit\AnnotationsToAttributes\Rector\ClassMethod\DataProviderAnnotationToCodeceptionAttributeRector
 data-provider-array-items-newlined Rector\PHPUnit\CodeQuality\Rector\ClassMethod\DataProviderArrayItemsNewLinedRector
 date-func-call-to-carbon Rector\Carbon\Rector\FuncCall\DateFuncCallToCarbonRector
 date-time-instance-to-carbon Rector\Carbon\Rector\New_\DateTimeInstanceToCarbonRector
@@ -382,6 +383,7 @@ downgrade-number-format-no-fourth-arg Rector\DowngradePhp80\Rector\FuncCall\Down
 downgrade-numeric-literal-separator Rector\DowngradePhp74\Rector\LNumber\DowngradeNumericLiteralSeparatorRector
 downgrade-object-type-declaration Rector\DowngradePhp72\Rector\FunctionLike\DowngradeObjectTypeDeclarationRector
 downgrade-octal-number Rector\DowngradePhp81\Rector\LNumber\DowngradeOctalNumberRector
+downgrade-partial-function-application Rector\DowngradePhp86\Rector\CallLike\DowngradePartialFunctionApplicationRector
 downgrade-php-token Rector\DowngradePhp80\Rector\StaticCall\DowngradePhpTokenRector
 downgrade-php72-json-const Rector\DowngradePhp72\Rector\ConstFetch\DowngradePhp72JsonConstRector
 downgrade-php73-json-const Rector\DowngradePhp73\Rector\ConstFetch\DowngradePhp73JsonConstRector
@@ -430,6 +432,7 @@ empty-base-path-to-root Rector\Symfony\Symfony82\Rector\StaticCall\EmptyBasePath
 empty-list Rector\Php70\Rector\List_\EmptyListRector
 empty-string-to-array-for-append Rector\Php71\Rector\Assign\AssignArrayToStringRector
 enable-validation-attributes Rector\Symfony\Configs\Rector\MethodCall\EnableValidationAttributesRector
+entity-document-create-mock-to-direct-new Rector\PHPUnit\CodeQuality\Rector\ClassMethod\EntityDocumentCreateMockToDirectNewRector
 ereg-to-preg Rector\Php70\Rector\FuncCall\EregToPregMatchRector
 error-names-property-to-constant Rector\Symfony\Symfony61\Rector\StaticPropertyFetch\ErrorNamesPropertyToConstantRector
 event-listener-to-event-subscriber Rector\Symfony\CodeQuality\Rector\Class_\EventListenerToEventSubscriberRector

@@ -38,6 +38,10 @@ target/release/rustor run --set phpunit-code-quality --set phpunit-narrow-assert
 
 # single rules
 target/release/rustor run --rule data-provider-annotation-to-attribute --dry-run tests
+
+# rules ported from a Rector rule, named as its class or in dashes
+target/release/rustor run --rule AddVoidReturnTypeWhereNoReturnRector --dry-run src
+target/release/rustor run --rule add-void-return-type-where-no-return --dry-run src
 ```
 
 Directories are walked for `*.php` files, `vendor` directories are skipped. The diff goes to stdout, the summary goes
@@ -47,6 +51,12 @@ Sets are exactly Rector's, with the same rules: those of rector-src (`dead-code`
 `php52` to `php86`, `php-version-based`...) and of its extensions (`phpunit-code-quality`, `symfony-code-quality`,
 `doctrine-code-quality`, `downgrade-php86` to `downgrade-php72`...), named by their config file. CI fails when they
 drift, see `scripts/compare_sets.py`. Repeat `--set` or `--rule` to combine them. There is no config file yet.
+
+`--rule` takes a rustor rule or a Rector rule, as its class, short or fully qualified, or as the class without
+"Rector" in dashes. A Rector rule runs all its rustor ports, e.g. `AddVoidReturnTypeWhereNoReturnRector` runs
+`add-private-method-void-return-type`, `add-protected-method-void-return-type` and
+`add-public-method-void-return-type`. `scripts/rector-classes.txt` maps Rector classes to rustor rules, and a test
+fails when a rule is in neither that file nor the short list of rules with no Rector counterpart.
 
 The PHP version comes from `require.php` in the project's `composer.json`, the nearest one above the first path: its
 lowest version, e.g. `8.2` for `>=8.2` or `7.4` for `^7.4 || ^8.0`. A rule that needs a newer PHP does nothing, so

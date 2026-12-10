@@ -295,6 +295,34 @@ fn rule_names(class_name: &str, known_rules: &[&'static str], ported: &HashMap<&
         .collect()
 }
 
+/// The rustor rules of a Rector rule named as its class, FQN or short, or as the class without "Rector" in dashes,
+/// e.g. `add-void-return-type-where-no-return`. Empty when rustor has no port of it.
+pub fn rector_rule_names(rector_rule: &str, known_rules: &[&'static str]) -> Vec<&'static str> {
+    let short = short_name(rector_rule);
+    let wanted = normalize(short.strip_suffix("Rector").unwrap_or(short));
+    if let Some(rule) = known_rules.iter().find(|rule| normalize(rule) == wanted) {
+        return vec![*rule];
+    }
+    let ported = ported_ids();
+    let Some(class_name) = ported
+        .keys()
+        .find(|class_name| normalize(class_name.strip_suffix("Rector").unwrap_or(class_name)) == wanted)
+    else {
+        return Vec::new();
+    };
+    rule_names(class_name, known_rules, &ported)
+}
+
+/// Whether scripts/rector-classes.txt lists the rustor rule as a port of a Rector rule, or a Rector class
+/// it lists is named as the rule.
+pub fn is_ported_from_rector(rule_name: &str) -> bool {
+    let ported = ported_ids();
+    ported.values().flatten().any(|rule| *rule == rule_name)
+        || ported.keys().any(|class_name| {
+            normalize(class_name.strip_suffix("Rector").unwrap_or(class_name)) == normalize(rule_name)
+        })
+}
+
 fn short_name(class_name: &str) -> &str {
     class_name.rsplit('\\').next().unwrap_or(class_name)
 }
