@@ -17,6 +17,7 @@ use super::funccall::is_constant;
 use super::nodeutil::{identifier_name, name_text, text};
 use super::nodewalk::inspect;
 use super::variablescope::has_hidden_access;
+use crate::classsignature::Collector;
 
 mod narrowing;
 
@@ -169,6 +170,8 @@ pub struct Resolver<'t, 'a, 'r> {
     variables: RefCell<HashMap<(usize, String), VariableTypes>>,
     /// The classes an `instanceof` check or an assertion narrows each variable read to, by node id
     narrowed: HashMap<usize, Vec<String>>,
+    /// The project-wide signatures answering the class a method call returns
+    signatures: Option<&'r Collector>,
 }
 
 impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
@@ -213,7 +216,15 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
             declarations,
             variables: RefCell::new(HashMap::new()),
             narrowed: narrowing::narrowings(root),
+            signatures: None,
         }
+    }
+
+    /// Also resolves a method call on a resolved object to the classes every method it may reach declares as
+    /// its return type. An override returns a subtype, so it holds for any subclass.
+    pub fn with_signatures(mut self, signatures: &'r Collector) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 
     /// Whether name is target, extends or implements it, or uses it as a trait, as
@@ -328,6 +339,22 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
                 let property = identifier_name(fetch.prop.as_ref())?;
                 let type_node = declared_property_type(scope.class_like, &format!("${property}"))?;
                 self.type_names(type_node, scope)
+            }
+            Node::ExprMethodCall(call) => {
+                let signatures = self.signatures?;
+                let method_name = identifier_name(call.method.as_ref())?;
+                let mut names: Vec<String> = Vec::new();
+                for class_name in self.object_types_seen(call.var.as_ref()?, scope, seen)? {
+                    let method = signatures.declared_method(&class_name, method_name)?;
+                    if method.by_reference_return {
+                        return None;
+                    }
+                    let (name, _) = nullable_class_of(&method.return_type.source)?;
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                (!names.is_empty()).then_some(names)
             }
             _ => None,
         }

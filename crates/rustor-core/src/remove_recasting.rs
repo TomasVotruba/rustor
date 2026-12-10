@@ -180,7 +180,7 @@ impl RemoveRecasting {
         let Some(signatures) = self.signatures.as_deref() else {
             return calls;
         };
-        let objects = objecttype::Resolver::new(root, None);
+        let objects = objecttype::Resolver::new(root, None).with_signatures(signatures);
         objecttype::walk(root, &mut |node, scope| {
             let (class_names, method, arguments) = match node {
                 Node::ExprMethodCall(call) => (
@@ -232,7 +232,7 @@ impl RemoveRecasting {
         let Some(signatures) = self.signatures.as_deref() else {
             return kinds;
         };
-        let objects = objecttype::Resolver::new(root, None);
+        let objects = objecttype::Resolver::new(root, None).with_signatures(signatures);
         let truthy_calls = truthy_repeated_calls(root);
         objecttype::walk(root, &mut |node, scope| {
             if let Node::ExprPropertyFetch(fetch) = node {
@@ -959,5 +959,20 @@ mod tests {
             "$result = new Result();\n    $count = (int) $result->maybeCount;",
             "$result = new Result();\n    $count = (int) $result->maybeCount;",
         );
+    }
+    #[test]
+    fn signatures_drops_a_cast_of_a_method_called_on_a_returned_object() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\nnamespace App;\n\ninterface Article\n{{\n    public function getUuid(): string;\n}}\n\ninterface ArticleRepository\n{{\n    public function getOneBy(array $filters): Article;\n}}\n\nfinal class CopyHandler\n{{\n    public function __construct(private ArticleRepository $articleRepository)\n    {{\n    }}\n\n    public function __invoke(array $filters): string\n    {{\n        $sourceArticle = $this->articleRepository->getOneBy($filters);\n        return {cast}$sourceArticle->getUuid();\n    }}\n}}"
+            )
+        };
+        check_own_signatures(&source("(string) "), &source(""));
+    }
+
+    #[test]
+    fn signatures_keeps_a_cast_of_a_method_called_on_a_scalar_return() {
+        let source = "<?php\nnamespace App;\n\ninterface ArticleRepository\n{\n    public function getOneBy(array $filters): ?string;\n}\n\nfinal class CopyHandler\n{\n    public function __construct(private ArticleRepository $articleRepository)\n    {\n    }\n\n    public function __invoke(array $filters): string\n    {\n        $source = $this->articleRepository->getOneBy($filters);\n        return (string) $source->getUuid();\n    }\n}";
+        check_own_signatures(source, source);
     }
 }
