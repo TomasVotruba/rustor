@@ -394,7 +394,12 @@ fn initialized_array_properties(class: &StmtClass<'_>) -> HashSet<String> {
                     continue;
                 }
                 let typed = is_array_type(member.r#type.as_ref());
-                if !typed && (member.r#type.is_some() || !is_array_doc_type(&doc_var_type(member))) {
+                // untyped non-private properties can be written from outside the class
+                if !typed
+                    && (member.r#type.is_some()
+                        || !propertyinit::has_modifier(member.modifiers.as_deref(), "private")
+                        || !is_array_doc_type(&doc_var_type(member)))
+                {
                     continue;
                 }
                 for property in member.props.iter().flatten() {
@@ -702,6 +707,22 @@ mod tests {
         check(
             "<?php\nclass Some {\n    /** @var array */\n    private $items = [];\n    public function run() {\n        return empty($this->items);\n    }\n}",
             "<?php\nclass Some {\n    /** @var array */\n    private $items = [];\n    public function run() {\n        return $this->items === [];\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_public_untyped_property_documented_as_an_array() {
+        check(
+            "<?php\nfinal class SomeForm\n{\n    /** @var string[] */\n    public $items = [];\n\n    public function isEmpty(): bool\n    {\n        return empty($this->items);\n    }\n}",
+            "<?php\nfinal class SomeForm\n{\n    /** @var string[] */\n    public $items = [];\n\n    public function isEmpty(): bool\n    {\n        return empty($this->items);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_protected_untyped_property_documented_as_an_array() {
+        check(
+            "<?php\nfinal class SomeForm\n{\n    /** @var string[] */\n    protected $items = [];\n\n    public function isEmpty(): bool\n    {\n        return empty($this->items);\n    }\n}",
+            "<?php\nfinal class SomeForm\n{\n    /** @var string[] */\n    protected $items = [];\n\n    public function isEmpty(): bool\n    {\n        return empty($this->items);\n    }\n}",
         );
     }
 
