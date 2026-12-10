@@ -39,8 +39,8 @@ use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
-    Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types, parameter_types,
-    render, untyped_parameters,
+    Members, Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types,
+    parameter_types, render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -524,7 +524,7 @@ fn resolved_type(
             }
         }
     }
-    let members: HashSet<String> = ordered.iter().cloned().collect();
+    let members: Members = ordered.iter().cloned().collect();
     // an inferred mixed is never declared, and Rector names the interface of an anonymous class
     if members.contains("mixed") || members.contains("object") {
         return None;
