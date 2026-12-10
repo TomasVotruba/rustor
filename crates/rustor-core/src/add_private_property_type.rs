@@ -198,12 +198,7 @@ impl Typer<'_> {
             return typings;
         }
         let statements = class.stmts.as_deref().unwrap_or_default();
-        if statements
-            .iter()
-            .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
-        {
-            return typings;
-        }
+        let class_fqn = attributes_resolved_name(&class.attributes);
         // a write to a computed name could store anything in any property
         if propertywrite::collect(class_node).computed {
             return typings;
@@ -226,6 +221,10 @@ impl Typer<'_> {
                 continue;
             };
             if is_doctrine_mapped_property(list) {
+                continue;
+            }
+            // a used trait declaring the same property must match it exactly
+            if class_fqn.is_some_and(|class_fqn| self.class_registry.trait_declares_property(class_fqn, name)) {
                 continue;
             }
             let is_static = has_modifier(list.modifiers.as_deref(), "static");
@@ -701,6 +700,8 @@ impl UsageCollector<'_> {
             classify_literal(value)
                 .map(str::to_string)
                 .or_else(|| is_null(value).then(|| "null".to_string()))
+                // a concatenation always gives a string
+                .or_else(|| matches!(value, Node::ExprBinaryConcat(_)).then(|| "string".to_string()))
                 .or_else(|| self.parameter_writes.get(&key).cloned())
                 .or_else(|| new_class_name(value))
                 .or_else(|| closure_or_call_type(value))
@@ -920,9 +921,9 @@ fn parameter_writes(class: &StmtClass<'_>, signatures: Option<&Collector>) -> Ha
     writes
 }
 
-/// Each by-value, non-variadic, non-promoted parameter with a plain scalar,
-/// array, iterable, object or class type mapped to that type, a class fully
-/// qualified, and a nullable `?type` when it accepts null.
+/// Each by-value, non-promoted parameter with a plain scalar, array, iterable,
+/// object or class type mapped to that type, a class fully qualified, and a
+/// nullable `?type` when it accepts null. A variadic one maps to `array`.
 fn typed_parameters<'a>(parameters: &[Node<'a>]) -> HashMap<&'a str, String> {
     let mut types = HashMap::new();
     for parameter in parameters {
@@ -930,7 +931,6 @@ fn typed_parameters<'a>(parameters: &[Node<'a>]) -> HashMap<&'a str, String> {
             continue;
         };
         if parameter.ampersand_tkn.is_some()
-            || parameter.variadic_tkn.is_some()
             || parameter
                 .modifiers
                 .as_ref()
@@ -941,6 +941,11 @@ fn typed_parameters<'a>(parameters: &[Node<'a>]) -> HashMap<&'a str, String> {
         let Some(name) = variable_name(parameter.var.as_ref()) else {
             continue;
         };
+        // a variadic parameter collects its arguments into an array, whatever their type
+        if parameter.variadic_tkn.is_some() {
+            types.insert(name, "array".to_string());
+            continue;
+        }
         let (mut nullable, type_node) = match &parameter.r#type {
             Some(Node::Nullable(wrapped)) => (true, wrapped.expr.as_ref()),
             type_node => (false, type_node.as_ref()),
@@ -2529,11 +2534,30 @@ final class User
     }
 
     #[test]
-    fn leaves_a_class_using_a_trait_untouched() {
+    fn types_a_property_of_a_class_using_a_trait() {
         check(
             &setter("use SomeTrait;\n\n    private $name = '';", "string $name"),
-            &setter("use SomeTrait;\n\n    private $name = '';", "string $name"),
+            &setter("use SomeTrait;\n\n    private string $name = '';", "string $name"),
         );
+    }
+
+    #[test]
+    fn leaves_a_property_a_used_trait_declares_untouched() {
+        let source = "<?php
+trait Named
+{
+    private $name = '';
+}
+
+final class Person
+{
+    use Named;
+
+    private $name = '';
+
+    private $count = 0;
+}";
+        check(source, &source.replace("private $count", "private int $count"));
     }
 
     #[test]
@@ -2550,6 +2574,99 @@ final class User
             &setter("private $name = 0;", "string $name"),
             &setter("private $name = 0;", "string $name"),
         );
+    }
+
+    #[test]
+    fn types_a_property_assigned_a_variadic_parameter_as_array() {
+        let source = "<?php
+namespace humhub\\helpers;
+
+use yii\\base\\StaticInstanceTrait;
+
+class ConfigHelper implements StaticInstanceInterface
+{
+    use StaticInstanceTrait;
+
+    private $humhub = [];
+    private $dynamic = [];
+
+    public function setHumhub(array ...$config): static
+    {
+        $this->humhub = $config;
+
+        return $this;
+    }
+
+    public function setDynamic(...$config): static
+    {
+        $this->dynamic = $config;
+
+        return $this;
+    }
+}";
+        check(
+            source,
+            &source
+                .replace("private $humhub", "private array $humhub")
+                .replace("private $dynamic", "private array $dynamic"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_property_assigned_a_rebound_variadic_parameter_untouched() {
+        let source = "<?php
+final class Config
+{
+    private $items = [];
+
+    public function set(string ...$items): void
+    {
+        $items = implode(',', $items);
+        $this->items = $items;
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn types_a_property_assigned_a_concatenation_as_string() {
+        let source = "<?php
+class ExportResult extends BaseObject
+{
+    /**
+     * @var string temporary files directory name
+     */
+    private $tempFileName;
+
+    public function getTempFileName()
+    {
+        if ($this->tempFileName === null) {
+            $basePath = Yii::getAlias('@runtime/export');
+            $this->tempFileName = $basePath . DIRECTORY_SEPARATOR . uniqid(time(), true);
+        }
+        return $this->tempFileName;
+    }
+}";
+        check(
+            source,
+            &source.replace("private $tempFileName;", "private ?string $tempFileName = null;"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_property_assigned_a_concatenation_and_an_int_union_typed_on_php_74() {
+        let source = "<?php
+final class Label
+{
+    private $text;
+
+    public function set(string $prefix, int $count): void
+    {
+        $this->text = $prefix . $count;
+        $this->text = $count;
+    }
+}";
+        assert_rule(&AddPrivatePropertyType::new(Some(Version::new(7, 4))), source, source);
     }
 
     #[test]
