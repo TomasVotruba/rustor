@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprStaticCall, IntoNode, Node, Vec};
+use php_parser::ast::{Arena, Argument, ExprArray, ExprMethodCall, ExprStaticCall, IntoNode, Node, Vec};
 use php_parser::token::TokenId;
 use php_parser::version::Version;
 
@@ -172,7 +172,7 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         let Node::ExprArray(array) = node else {
             return None;
         };
-        let (caller, method_name) = callable_parts(array.items.as_deref().unwrap_or_default())?;
+        let (caller, method_name) = callable_parts(array_items(array))?;
         if method_name == "__construct" {
             return None;
         }
@@ -255,7 +255,7 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             let Some(array_node @ Node::ExprArray(array)) = &argument.expr else {
                 continue;
             };
-            if array.items.as_ref().is_none_or(|items| items.len() != 2) {
+            if array_items(array).len() != 2 {
                 continue;
             }
             if params.is_none() {
@@ -563,6 +563,18 @@ fn static_this(root: &Node<'_>) -> HashSet<usize> {
         true
     });
     reads
+}
+
+/// The items of an array literal without the empty one a trailing comma leaves.
+fn array_items<'t, 'a>(array: &'t ExprArray<'a>) -> &'t [Node<'a>] {
+    let items = array.items.as_deref().unwrap_or_default();
+    if let Some((Node::ExprArrayItem(last), rest)) = items.split_last()
+        && last.val.is_none()
+        && last.key.is_none()
+    {
+        return rest;
+    }
+    items
 }
 
 /// Splits `[caller, 'method']` into its caller and method name.
@@ -911,6 +923,14 @@ mod tests {
         check(
             "<?php class MyClass { public static function staticRand() {} } class A { public function run($gate, $data) { $gate->define('foo', [MyClass::class, 'staticRand']); once([MyClass::class, 'staticRand']); $data->groupBy([$this, 'sortByRating']); } public function sortByRating() {} }",
             "<?php class MyClass { public static function staticRand() {} } class A { public function run($gate, $data) { $gate->define('foo', MyClass::staticRand(...)); once(MyClass::staticRand(...)); $data->groupBy($this->sortByRating(...)); } public function sortByRating() {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_multi_line_callable_with_a_trailing_comma() {
+        check(
+            "<?php class CacheTokenParser { public function parse() { $nodes['body'] = $this->parser->subparse([\n            $this,\n            'decideCacheEnd',\n        ], true); } public function decideCacheEnd(Token $token): bool {} }",
+            "<?php class CacheTokenParser { public function parse() { $nodes['body'] = $this->parser->subparse($this->decideCacheEnd(...), true); } public function decideCacheEnd(Token $token): bool {} }",
         );
     }
 
