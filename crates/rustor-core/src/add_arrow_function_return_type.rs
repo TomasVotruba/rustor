@@ -226,6 +226,7 @@ impl TypeResolver<'_> {
     pub(crate) fn resolve(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
         match expr {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
+            Node::ExprArrowFunction(_) | Node::ExprClosure(_) => return Some(HashSet::from(["\\Closure".to_string()])),
             Node::ExprTernary(node) => {
                 let if_true = node.if_true.as_ref()?;
                 let mut members = self.resolve(if_true)?;
@@ -1637,7 +1638,24 @@ class Item
             // leaves a by-reference arrow function
             ("fn &() => []", "fn &() => []"),
             // types nested arrow functions independently
-            ("fn () => fn () => []", "fn () => fn (): array => []"),
+            ("fn () => fn () => []", "fn (): \\Closure => fn (): array => []"),
+            (
+                "fn () => fn ($value) => $value",
+                "fn (): \\Closure => fn ($value) => $value",
+            ),
+            (
+                "fn (string $route) => fn (GroupUser $groupUser): array => [$route, $groupUser->user_id]",
+                "fn (string $route): \\Closure => fn (GroupUser $groupUser): array => [$route, $groupUser->user_id]",
+            ),
+            (
+                "static fn (?string $section = null) => static fn (Space $space): array => [$space->id, $section]",
+                "static fn (?string $section = null): \\Closure => static fn (Space $space): array => [$space->id, $section]",
+            ),
+            ("fn () => function () {}", "fn (): \\Closure => function () {}"),
+            (
+                "fn ($value) => $value ? fn () => 1 : null",
+                "fn ($value): ?\\Closure => $value ? fn (): int => 1 : null",
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(
