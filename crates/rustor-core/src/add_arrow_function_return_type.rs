@@ -18,8 +18,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
-    ExprArrayDimFetch, ExprArrowFunction, ExprConstFetch, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall,
-    Node,
+    ExprArrayDimFetch, ExprArrowFunction, ExprConstFetch, ExprFunctionCall, ExprMethodCall, ExprNew, ExprPropertyFetch,
+    ExprStaticCall, Node,
 };
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
@@ -236,7 +236,12 @@ impl TypeResolver<'_> {
             Node::ExprMethodCall(call) => return self.method_call_type(call),
             Node::ExprPropertyFetch(fetch) => return self.property_fetch_type(fetch),
             Node::ExprStaticCall(call) => return self.static_call_type(call),
-            Node::ExprFunctionCall(_) => return function_call_type(expr),
+            Node::ExprFunctionCall(call) => {
+                if self.replaces_in_string(call) {
+                    return Some(HashSet::from(["string".to_string()]));
+                }
+                return function_call_type(expr);
+            }
             _ => {}
         }
         Some(HashSet::from([expression_type(expr)?.to_string()]))
@@ -351,6 +356,29 @@ impl TypeResolver<'_> {
             return None;
         }
         declared_members(&method.return_type.source)
+    }
+
+    /// Whether a call is `str_replace()` or `str_ireplace()` on a string subject,
+    /// which PHPStan narrows from `array|string` to `string`.
+    fn replaces_in_string(&self, call: &ExprFunctionCall<'_>) -> bool {
+        let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
+            return false;
+        };
+        let name = text(part.value).to_ascii_lowercase();
+        if name != "str_replace" && name != "str_ireplace" {
+            return false;
+        }
+        let Some(Node::Argument(subject)) = call.args.as_deref().unwrap_or_default().get(2) else {
+            return false;
+        };
+        if subject.name.is_some() || subject.variadic_tkn.is_some() || subject.placeholder_tkn.is_some() {
+            return false;
+        }
+        subject
+            .expr
+            .as_ref()
+            .and_then(|expr| self.resolve(expr))
+            .is_some_and(|members| members.len() == 1 && members.contains("string"))
     }
 
     fn parameter_type(&self, expr: Option<&Node<'_>>) -> Option<&str> {
@@ -1034,8 +1062,24 @@ class Item
                 "fn ($value) => strpos($value, 'a')",
                 "fn ($value): int|false => strpos($value, 'a')",
             ),
+            (
+                "fn (int|string $value) => hash('xxh128', (string) $value)",
+                "fn (int|string $value): string => hash('xxh128', (string) $value)",
+            ),
             // narrowed by the argument
             ("fn ($value) => abs($value)", "fn ($value) => abs($value)"),
+            (
+                "fn (string $part) => str_replace('/', '%2f', urldecode($part))",
+                "fn (string $part): string => str_replace('/', '%2f', urldecode($part))",
+            ),
+            (
+                "fn ($part) => str_ireplace('/', '%2f', $part)",
+                "fn ($part) => str_ireplace('/', '%2f', $part)",
+            ),
+            (
+                "fn (array $parts) => str_replace('/', '%2f', $parts)",
+                "fn (array $parts) => str_replace('/', '%2f', $parts)",
+            ),
             // throw
             (
                 "fn () => throw new \\Exception()",
