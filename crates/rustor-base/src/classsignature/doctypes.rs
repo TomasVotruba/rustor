@@ -227,7 +227,7 @@ impl Collector {
     /// The method a `$this->name()` call inside the class reaches through a trait the class uses: the class declares
     /// no such method itself and exactly one of its traits, each declared once, does.
     pub fn trait_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
-        let current = self.classes.get(&normalize(class_fqn))?;
+        let current = self.class(&normalize(class_fqn))?;
         if current.ambiguous || current.is_interface || !current.uses_traits {
             return None;
         }
@@ -254,7 +254,7 @@ impl Collector {
         let mut seen = std::collections::HashSet::new();
         let mut name = normalize(class_fqn);
         while !name.is_empty() && seen.insert(name.clone()) {
-            let current = self.classes.get(&name)?;
+            let current = self.class(&name)?;
             if current.ambiguous || current.is_interface {
                 return None;
             }

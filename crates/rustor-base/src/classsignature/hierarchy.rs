@@ -7,13 +7,13 @@ use super::{Collector, Method, builtin_method, normalize};
 impl Collector {
     /// Whether the class uses a trait, none when it is unknown or declared twice.
     pub fn uses_traits(&self, class_fqn: &str) -> Option<bool> {
-        let declaration = self.classes.get(&normalize(class_fqn))?;
+        let declaration = self.class(&normalize(class_fqn))?;
         (!declaration.ambiguous).then_some(declaration.uses_traits)
     }
 
     /// The lowercased parent of the class, empty when it has none; none when it is unknown or declared twice.
     pub fn parent(&self, class_fqn: &str) -> Option<&str> {
-        let declaration = self.classes.get(&normalize(class_fqn))?;
+        let declaration = self.class(&normalize(class_fqn))?;
         (!declaration.ambiguous).then_some(declaration.parent.as_str())
     }
 
@@ -27,7 +27,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 return None;
             }
-            let declaration = self.classes.get(&name)?;
+            let declaration = self.class(&name)?;
             if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
                 return None;
             }
@@ -53,7 +53,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 return None;
             }
-            let declaration = self.classes.get(&name)?;
+            let declaration = self.class(&name)?;
             if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
                 return None;
             }

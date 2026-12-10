@@ -8,5 +8,6 @@ edition = "2024"
 testing = []
 
 [dependencies]
+elsa = "1.11"
 php_parser.workspace = true
 serde_json.workspace = true
