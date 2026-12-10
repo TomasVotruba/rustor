@@ -277,6 +277,9 @@ impl TypeResolver<'_> {
                 if self.replaces_in_string(call) {
                     return Some(Members::from(["string".to_string()]));
                 }
+                if let Some(members) = self.native_call_type(call) {
+                    return Some(members);
+                }
                 return function_call_type(expr);
             }
             _ => {}
@@ -443,6 +446,38 @@ impl TypeResolver<'_> {
         identifier_name(variable.name.as_ref()).is_some_and(|name| self.untyped_parameters.contains(name))
     }
 
+    /// Types the native calls whose PHP 8.0+ signature PHPStan reads, or
+    /// narrows by an argument: `array_sum()`, `simplexml_import_dom()`,
+    /// `str_replace()` on a mixed subject and `preg_replace()` on a string one.
+    fn native_call_type(&self, call: &ExprFunctionCall<'_>) -> Option<Members> {
+        if !self.static_allowed || is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
+            return None;
+        }
+        let part = funccall::single_name_part(call.function.as_ref())?;
+        let members = |types: &[&str]| {
+            let mut members = Members::default();
+            for type_name in types {
+                members.insert((*type_name).to_string());
+            }
+            Some(members)
+        };
+        match text(part.value).to_ascii_lowercase().as_str() {
+            "array_sum" => members(&["int", "float"]),
+            "simplexml_import_dom" => members(&["\\SimpleXMLElement", "null"]),
+            "str_replace" | "str_ireplace" if self.is_untyped_parameter(subject(call, 2)?) => {
+                members(&["array", "string"])
+            }
+            "preg_replace"
+                if self
+                    .resolve(subject(call, 2)?)
+                    .is_some_and(|subject| subject.len() == 1 && subject.contains("string")) =>
+            {
+                members(&["string", "null"])
+            }
+            _ => None,
+        }
+    }
+
     /// Whether a call is `str_replace()` or `str_ireplace()` on a string subject,
     /// which PHPStan narrows from `array|string` to `string`.
     fn replaces_in_string(&self, call: &ExprFunctionCall<'_>) -> bool {
@@ -453,15 +488,7 @@ impl TypeResolver<'_> {
         if name != "str_replace" && name != "str_ireplace" {
             return false;
         }
-        let Some(Node::Argument(subject)) = call.args.as_deref().unwrap_or_default().get(2) else {
-            return false;
-        };
-        if subject.name.is_some() || subject.variadic_tkn.is_some() || subject.placeholder_tkn.is_some() {
-            return false;
-        }
-        subject
-            .expr
-            .as_ref()
+        subject(call, 2)
             .and_then(|expr| self.resolve(expr))
             .is_some_and(|members| members.len() == 1 && members.contains("string"))
     }
@@ -650,6 +677,17 @@ fn declared_members(source: &str) -> Option<Members> {
     Some(members)
 }
 
+/// The expression a call passes at a position, unnamed and not unpacked.
+fn subject<'t, 'a>(call: &'t ExprFunctionCall<'a>, position: usize) -> Option<&'t Node<'a>> {
+    let Some(Node::Argument(argument)) = call.args.as_deref().unwrap_or_default().get(position) else {
+        return None;
+    };
+    if argument.name.is_some() || argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() {
+        return None;
+    }
+    argument.expr.as_ref()
+}
+
 /// A class type, `?` prefixed when nullable, as members.
 fn nullable_members(type_name: &str) -> Members {
     match type_name.strip_prefix('?') {
@@ -674,13 +712,41 @@ pub(crate) fn function_call_type(expr: &Node<'_>) -> Option<Members> {
     if text(part.value).eq_ignore_ascii_case("abs") {
         return None;
     }
-    // kept whole, the table holds the union in the order Rector prints it
+    // the table holds the union in the order Rector prints it
     if let Some(type_name) = nativefunction::union_return_type(expr) {
-        return Some(Members::from([type_name.to_string()]));
+        let mut members = Members::default();
+        for member in type_name.split('|') {
+            members.insert(member.to_string());
+        }
+        return Some(members);
     }
-    (text(part.value).eq_ignore_ascii_case("json_decode")
-        && !is_first_class_callable(call.args.as_deref().unwrap_or_default()))
-    .then(|| Members::from(["mixed".to_string()]))
+    if !text(part.value).eq_ignore_ascii_case("json_decode")
+        || is_first_class_callable(call.args.as_deref().unwrap_or_default())
+    {
+        return None;
+    }
+    // PHPStan types json_decode() of a constant string by the value it decodes to
+    if !matches!(subject(call, 0), Some(Node::ScalarString(_))) {
+        return Some(Members::from(["mixed".to_string()]));
+    }
+    decodes_to_object(call).then(|| Members::from(["\\stdClass".to_string()]))
+}
+
+/// Whether a `json_decode()` call has one argument, a constant string holding a
+/// JSON object, which decodes to a `stdClass`.
+fn decodes_to_object(call: &ExprFunctionCall<'_>) -> bool {
+    let [Node::Argument(argument)] = call.args.as_deref().unwrap_or_default() else {
+        return false;
+    };
+    if argument.name.is_some() || argument.variadic_tkn.is_some() {
+        return false;
+    }
+    argument
+        .expr
+        .as_ref()
+        .and_then(funccall::plain_string)
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .is_some_and(|value| value.is_object())
 }
 
 /// Each parameter, named with its `$`, declared with a plain or nullable scalar
@@ -1362,7 +1428,32 @@ class Item
             ),
             (
                 "fn ($part) => str_ireplace('/', '%2f', $part)",
-                "fn ($part) => str_ireplace('/', '%2f', $part)",
+                "fn ($part): array|string => str_ireplace('/', '%2f', $part)",
+            ),
+            (
+                "fn (int|string $field) => preg_replace('/(\\.\\d+)+$/', '', (string) $field)",
+                "fn (int|string $field): ?string => preg_replace('/(\\.\\d+)+$/', '', (string) $field)",
+            ),
+            (
+                "fn ($field) => preg_replace('/a/', '', $field)",
+                "fn ($field) => preg_replace('/a/', '', $field)",
+            ),
+            (
+                "fn (...$args) => array_sum($args)",
+                "fn (...$args): int|float => array_sum($args)",
+            ),
+            (
+                "fn (\\DOMNode $node) => simplexml_import_dom($node)",
+                "fn (\\DOMNode $node): ?\\SimpleXMLElement => simplexml_import_dom($node)",
+            ),
+            (
+                "fn () => json_decode('{\"mock\":true}')",
+                "fn (): \\stdClass => json_decode('{\"mock\":true}')",
+            ),
+            ("fn () => json_decode('[1]')", "fn () => json_decode('[1]')"),
+            (
+                "fn ($json) => json_decode($json)",
+                "fn ($json): mixed => json_decode($json)",
             ),
             (
                 "fn (array $parts) => str_replace('/', '%2f', $parts)",

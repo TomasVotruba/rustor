@@ -1221,10 +1221,14 @@ class Child extends Factory {}
     }
 
     #[test]
-    fn keeps_json_decode_and_a_union_before_php_80() {
+    fn types_json_decode_of_a_constant_object_and_keeps_a_union_before_php_80() {
         check(
             "<?php\n$mock = function () {\n    return json_decode('{\"mock\":true}');\n};",
-            "<?php\n$mock = function () {\n    return json_decode('{\"mock\":true}');\n};",
+            "<?php\n$mock = function (): \\stdClass {\n    return json_decode('{\"mock\":true}');\n};",
+        );
+        check(
+            "<?php\n$decode = function ($json) {\n    return json_decode($json);\n};",
+            "<?php\n$decode = function ($json) {\n    return json_decode($json);\n};",
         );
         check_on(
             Some(Version::new(7, 4)),
@@ -1246,6 +1250,19 @@ class Tree
     protected function replace(): string|array { return ''; }
 
 "#;
+
+    #[test]
+    fn types_native_calls_php_narrows_by_an_argument() {
+        check(
+            "<?php\n$clean = function ($val) {\n    return str_replace([\"\\r\", \"\\n\"], '', $val);\n};\n$sum = function (...$args) {\n    return array_sum($args);\n};\n$keys = array_map(function (int|string $field) {\n    return preg_replace('/(\\.\\d+)+$/', '', (string)$field);\n}, $fields);\n$import = function (\\DOMNode $node) {\n    return simplexml_import_dom($node);\n};",
+            "<?php\n$clean = function ($val): array|string {\n    return str_replace([\"\\r\", \"\\n\"], '', $val);\n};\n$sum = function (...$args): int|float {\n    return array_sum($args);\n};\n$keys = array_map(function (int|string $field): ?string {\n    return preg_replace('/(\\.\\d+)+$/', '', (string)$field);\n}, $fields);\n$import = function (\\DOMNode $node): ?\\SimpleXMLElement {\n    return simplexml_import_dom($node);\n};",
+        );
+        check_on(
+            Some(Version::new(7, 4)),
+            "<?php\n$sum = function (...$args) {\n    return array_sum($args);\n};",
+            "<?php\n$sum = function (...$args) {\n    return array_sum($args);\n};",
+        );
+    }
 
     fn tree(body: &str) -> String {
         format!("{TREE}    public function run($rows)\n    {{\n{body}\n    }}\n}}\n")
