@@ -1220,6 +1220,15 @@ class Item
                 "fn (Item $item) => $item->child()->name()",
                 "fn (Item $item): string => $item->child()->name()",
             ),
+            // version_compare() by its argument count
+            (
+                "static fn (Item $a, Item $b) => version_compare((string) $a->name(), (string) $b->name())",
+                "static fn (Item $a, Item $b): int => version_compare((string) $a->name(), (string) $b->name())",
+            ),
+            (
+                "fn (Item $a) => version_compare($a->name(), '1.0', '>=')",
+                "fn (Item $a): bool => version_compare($a->name(), '1.0', '>=')",
+            ),
             // nullable return
             (
                 "fn (Item $item) => $item->maybe()",

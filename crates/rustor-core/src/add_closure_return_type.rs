@@ -1079,10 +1079,10 @@ class Tree
     }
 
     #[test]
-    fn types_version_compare_with_an_operator_and_var_export_returning() {
+    fn types_version_compare_and_var_export_returning() {
         check(
             "<?php\n$a = function () use ($version) {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key) {\n    return var_export($key, true);\n};\n$c = function () use ($version) {\n    return version_compare($version, '8.0');\n};",
-            "<?php\n$a = function () use ($version): bool {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key): string {\n    return var_export($key, true);\n};\n$c = function () use ($version) {\n    return version_compare($version, '8.0');\n};",
+            "<?php\n$a = function () use ($version): bool {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key): string {\n    return var_export($key, true);\n};\n$c = function () use ($version): int {\n    return version_compare($version, '8.0');\n};",
         );
     }
 
