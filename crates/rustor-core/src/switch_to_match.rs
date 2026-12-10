@@ -325,7 +325,7 @@ fn convert<'t, 'a>(
 /// a case body that does not fit.
 fn resolve_arms<'a>(node: &StmtSwitch<'a>) -> Option<std::vec::Vec<ArmSpec<'a>>> {
     let cases = cases_of(node);
-    if !cases.iter().all(is_valid_case) {
+    if !cases.iter().all(is_valid_case) || cases.iter().any(|current| has_var_doc(current.stmts)) {
         return None;
     }
     let cases = move_default_case_to_last(cases);
@@ -611,6 +611,18 @@ fn body_comments<'a>(statements: &[Node<'a>]) -> std::vec::Vec<Token<'a>> {
         .filter(|trivia| trivia.id == TokenId::T_COMMENT || trivia.id == TokenId::T_DOC_COMMENT)
         .copied()
         .collect()
+}
+
+/// Whether a case statement carries an inline `@var` doc comment, which a match
+/// arm would move away from the variable it types.
+fn has_var_doc(statements: &[Node<'_>]) -> bool {
+    statements.iter().filter_map(leading_token).any(|leading| {
+        leading
+            .free_floating
+            .unwrap_or_default()
+            .iter()
+            .any(|trivia| trivia.id == TokenId::T_DOC_COMMENT && text(trivia.value).contains("@var"))
+    })
 }
 
 /// Swaps each planned switch of a statement list for its match statement,
@@ -2234,6 +2246,41 @@ function weight(string $status): int
         'draft' => 0,
         default => -1,
     };
+}"#,
+            ),
+            // skips a case with an inline @var, which the match would move away from its variable
+            (
+                r#"<?php
+class Entry
+{
+    public function setEagerLoadedElements(string $handle, array $elements, object $plan): void
+    {
+        switch ($handle) {
+            case 'author':
+            case 'authors':
+                /** @var User[] $elements */
+                $this->setAuthors($elements);
+                break;
+            default:
+                $this->traitSetEagerLoadedElements($handle, $elements, $plan);
+        }
+    }
+}"#,
+                r#"<?php
+class Entry
+{
+    public function setEagerLoadedElements(string $handle, array $elements, object $plan): void
+    {
+        switch ($handle) {
+            case 'author':
+            case 'authors':
+                /** @var User[] $elements */
+                $this->setAuthors($elements);
+                break;
+            default:
+                $this->traitSetEagerLoadedElements($handle, $elements, $plan);
+        }
+    }
 }"#,
             ),
             // keeps a comment in front of the switch
