@@ -248,8 +248,8 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         Some(class_name)
     }
 
-    /// The class the one value a local variable is assigned is documented as,
-    /// by a `@var` tag.
+    /// The class the one value a local variable is assigned is documented as:
+    /// by a `@var` tag, or by a `@template` static method given a `Foo::class`.
     fn documented_class(&self, caller: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
         let Node::ExprVariable(variable) = caller else {
             return None;
@@ -258,7 +258,44 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         let (Some(value), None) = self.resolver.sole_definition(name, scope)? else {
             return None;
         };
-        self.var_tags.get(&node_id(value)).cloned()
+        if let Some(class) = self.var_tags.get(&node_id(value)) {
+            return Some(class.clone());
+        }
+        self.template_class(value, scope)
+    }
+
+    /// The class a `Factory::create(Foo::class)` call returns, for a method
+    /// documenting `@return T` and the argument as `class-string<T>`.
+    fn template_class(&self, value: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
+        let Node::ExprStaticCall(call) = value else {
+            return None;
+        };
+        let classes = self.resolver.class_types(call.class.as_ref()?, scope)?;
+        let [class_name] = classes.as_slice() else {
+            return None;
+        };
+        let method = self.collector.method(
+            class_name.strip_prefix('\\').unwrap_or(class_name),
+            identifier_name(call.call.as_ref())?,
+        )?;
+        let Some(Node::Argument(argument)) = call.args.as_deref()?.get(method.class_string_param?) else {
+            return None;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return None;
+        }
+        let Some(Node::ExprClassConstFetch(fetch)) = &argument.expr else {
+            return None;
+        };
+        if !identifier_name(fetch.r#const.as_ref()).is_some_and(|constant| constant.eq_ignore_ascii_case("class")) {
+            return None;
+        }
+        let class = fetch.class.as_ref().filter(|class| is_named_class(class))?;
+        let classes = self.resolver.class_types(class, scope)?;
+        let [returned] = classes.as_slice() else {
+            return None;
+        };
+        Some(returned.strip_prefix('\\').unwrap_or(returned).to_string())
     }
 
     /// Skips the array callables passed to a parameter whose declared type
@@ -1046,6 +1083,21 @@ mod tests {
         check(
             "<?php class ExtensionTest { public function testSandbox(): void { $obj = new class() { public function getSecret(): string {} private function hidden() {} }; $argSets = [[[$obj, 'getSecret']], [[$obj, 'hidden']]]; } }",
             "<?php class ExtensionTest { public function testSandbox(): void { $obj = new class() { public function getSecret(): string {} private function hidden() {} }; $argSets = [[$obj->getSecret(...)], [[$obj, 'hidden']]]; } }",
+        );
+    }
+
+    #[test]
+    fn converts_an_object_a_template_factory_creates() {
+        check(
+            "<?php class Craft { /**\n * @template T\n * @param class-string<T>|array{class:class-string<T>}|callable():T $type\n * @return T\n */\n public static function createObject($type, array $params = []) {} } class EntryResolver { public function deleteEntry() {} } class Entry { public static function getMutations(): array { $resolver = Craft::createObject(EntryResolver::class); return ['resolve' => [$resolver, 'deleteEntry']]; } }",
+            "<?php class Craft { /**\n * @template T\n * @param class-string<T>|array{class:class-string<T>}|callable():T $type\n * @return T\n */\n public static function createObject($type, array $params = []) {} } class EntryResolver { public function deleteEntry() {} } class Entry { public static function getMutations(): array { $resolver = Craft::createObject(EntryResolver::class); return ['resolve' => $resolver->deleteEntry(...)]; } }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_object_of_a_factory_without_template_untouched() {
+        keeps(
+            "<?php class Craft { /**\n * @param class-string $type\n * @return object\n */\n public static function createObject($type) {} } class EntryResolver { public function deleteEntry() {} } class Entry { public static function getMutations(): array { $resolver = Craft::createObject(EntryResolver::class); return ['resolve' => [$resolver, 'deleteEntry']]; } }",
         );
     }
 
