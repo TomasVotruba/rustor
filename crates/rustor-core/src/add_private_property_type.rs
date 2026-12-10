@@ -198,12 +198,7 @@ impl Typer<'_> {
             return typings;
         }
         let statements = class.stmts.as_deref().unwrap_or_default();
-        if statements
-            .iter()
-            .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
-        {
-            return typings;
-        }
+        let class_fqn = attributes_resolved_name(&class.attributes);
         // a write to a computed name could store anything in any property
         if propertywrite::collect(class_node).computed {
             return typings;
@@ -226,6 +221,10 @@ impl Typer<'_> {
                 continue;
             };
             if is_doctrine_mapped_property(list) {
+                continue;
+            }
+            // a used trait declaring the same property must match it exactly
+            if class_fqn.is_some_and(|class_fqn| self.class_registry.trait_declares_property(class_fqn, name)) {
                 continue;
             }
             let is_static = has_modifier(list.modifiers.as_deref(), "static");
@@ -2529,11 +2528,30 @@ final class User
     }
 
     #[test]
-    fn leaves_a_class_using_a_trait_untouched() {
+    fn types_a_property_of_a_class_using_a_trait() {
         check(
             &setter("use SomeTrait;\n\n    private $name = '';", "string $name"),
-            &setter("use SomeTrait;\n\n    private $name = '';", "string $name"),
+            &setter("use SomeTrait;\n\n    private string $name = '';", "string $name"),
         );
+    }
+
+    #[test]
+    fn leaves_a_property_a_used_trait_declares_untouched() {
+        let source = "<?php
+trait Named
+{
+    private $name = '';
+}
+
+final class Person
+{
+    use Named;
+
+    private $name = '';
+
+    private $count = 0;
+}";
+        check(source, &source.replace("private $count", "private int $count"));
     }
 
     #[test]
