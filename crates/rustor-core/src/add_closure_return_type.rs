@@ -1,19 +1,20 @@
 //! Adds a return type to a closure whose every return yields a value of one
 //! type its syntax fixes: a literal, a cast, `+`, `-`, `*` or `%` over numbers
 //! or untyped parameters, a bool expression, a native function call by the
-//! return type PHPStan knows,
-//! a concatenation, `new` of a plainly named class, `new self`/`new parent`
-//! (and `new static` on PHP 8.0+) inside a class-like, a scalar typed parameter
-//! the body never writes, a `$this->name` read of a natively typed property in
-//! a closure bound to the class, an array variable, a call to a static method
-//! of a named class the project declares with a scalar, class or `self` return
-//! type, or on PHP 8.0+ a method of a known native class called on a local
-//! assigned a `new` of it. Inside a PHPUnit test case, a variable
-//! `assertInstanceOf(Foo::class, $value)` checks before every return is typed
-//! `Foo`. Otherwise the returns are typed as the arrow function rule types its
-//! expression - typed parameters, a local assigned a `new` once, method calls
-//! by their declared return types, `null` - joined in the order they appear, as Rector does; never `mixed`.
-//! Every path must return. Requires PHP 7.0+; the `object` type needs 7.2+.
+//! return type PHPStan knows, a returned closure, a concatenation, `new` of a
+//! plainly named class, `new self`/`new parent` (and `new static` on PHP 8.0+)
+//! inside a class-like, a scalar typed parameter the body never writes, a
+//! `$this->name` read of a natively typed property in a closure bound to the
+//! class, an array variable, a call to a static method of a named class the
+//! project declares with a scalar, class or `self` return type, or on PHP 8.0+
+//! a method of a known native class called on a local assigned a `new` of it.
+//! Inside a PHPUnit test case, a variable `assertInstanceOf(Foo::class,
+//! $value)` checks before every return is typed `Foo`. Otherwise the returns
+//! are typed as the arrow function rule types its expression - typed
+//! parameters, a local assigned a `new` once, method calls by their declared
+//! return types, `null` - joined in the order they appear, as Rector does;
+//! never `mixed`. Every path must return. Requires PHP 7.0+; the `object` type
+//! needs 7.2+.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -219,6 +220,7 @@ impl ReturnClassifier<'_, '_> {
             Node::ExprMethodCall(call) if self.native_methods => self.native_method_call_type(call),
             Node::ExprMethodCall(_) => None,
             Node::ExprFunctionCall(_) => self.function_call_type(expr),
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) => Some("\\Closure".to_string()),
             Node::ExprUnaryMinus(node) => self.number_type(node.expr.as_ref()?),
             Node::ExprUnaryPlus(node) => self.number_type(node.expr.as_ref()?),
             Node::ExprBrackets(node) => self.classify(node.expr.as_ref()?),
@@ -1105,6 +1107,14 @@ class Tree
         check(
             "<?php\n$a = function () use ($version) {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key) {\n    return var_export($key, true);\n};\n$c = function () use ($version) {\n    return version_compare($version, '8.0');\n};",
             "<?php\n$a = function () use ($version): bool {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key): string {\n    return var_export($key, true);\n};\n$c = function () use ($version) {\n    return version_compare($version, '8.0');\n};",
+        );
+    }
+
+    #[test]
+    fn types_a_returned_closure() {
+        check(
+            "<?php\n$conditions = function (string $field) {\n    return function ($query) use ($field) {\n        $query->where($field);\n    };\n};\n$short = function () {\n    return fn() => 1;\n};",
+            "<?php\n$conditions = function (string $field): \\Closure {\n    return function ($query) use ($field) {\n        $query->where($field);\n    };\n};\n$short = function (): \\Closure {\n    return fn() => 1;\n};",
         );
     }
 
