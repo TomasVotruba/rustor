@@ -216,6 +216,14 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             if matches!(caller, Node::ExprVariable(_)) && self.static_this.contains(&node_id(caller)) {
                 return None;
             }
+            // Rector reads a caller typed with null as no class
+            if self
+                .resolver
+                .nullable_object_type(caller, scope)
+                .is_some_and(|(_, nullable)| nullable)
+            {
+                return None;
+            }
             let Some(classes) = self.resolver.object_types(caller, scope) else {
                 return self.documented_class(caller, scope);
             };
@@ -808,6 +816,13 @@ mod tests {
             expected,
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn leaves_a_nullable_property_untouched() {
+        keeps(
+            "<?php class A { public function __construct(private ?B $b) {} public function run($items) { return array_map([$this->b, 'format'], $items); } } class B { public function format($item) {} }",
+        );
     }
 
     #[test]
