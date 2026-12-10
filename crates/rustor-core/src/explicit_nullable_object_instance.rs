@@ -1,7 +1,8 @@
 //! Makes an implicit check of a nullable object explicit with instanceof: `if ($item)`, `!$item`, `$item
 //! === null`, `empty($item)`, a loop condition or a `&&`/`||` operand. The object's class must be proven
-//! from a typed parameter, a single assignment, a typed `$this->property` or `self::$property`, or a
-//! `$this->method()` return type; the checks the rule rewrites mean the same once the value is that object or null.
+//! from a typed parameter, a single assignment, a typed `$this->property` or `self::$property`, or the return
+//! type of a method on `$this` or on an object of a known project class; the checks the rule rewrites mean the
+//! same once the value is that object or null.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -478,7 +479,7 @@ fn is_null(expr: &Node<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&ExplicitNullableObjectInstance::default(), source, expected);
@@ -538,6 +539,35 @@ mod tests {
             "<?php\nclass Some {\n    public function run() {\n        $item = $this->get();\n        if ($item === null) { return; }\n    }\n    public function get(): ?\\stdClass { return null; }\n}",
             "<?php\nclass Some {\n    public function run() {\n        $item = $this->get();\n        if (!$item instanceof \\stdClass) { return; }\n    }\n    public function get(): ?\\stdClass { return null; }\n}",
         );
+    }
+
+    /// Checks the source with a registry of both the table source and the source.
+    fn check_with_table(source: &str, expected: &str) {
+        let mut registry = Registry::new();
+        for collected in [TABLE, source] {
+            with_root(collected, |_, root| registry.collect(root));
+        }
+        assert_rule(
+            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry)),
+            source,
+            expected,
+        );
+    }
+
+    const TABLE: &str = "<?php\nnamespace App;\nuse App\\Action\\RowAction;\nclass BaseTable {\n    public function getAction(string $id): ?RowAction { return null; }\n    public function getName(): ?string { return null; }\n    public function getSelf(): ?static { return null; }\n}\nclass DataTable extends BaseTable {}";
+
+    #[test]
+    fn follows_an_assignment_of_a_project_class_method_return() {
+        check_with_table(
+            "<?php\nnamespace App;\nclass Controller {\n    public function run(DataTable $table) {\n        $rowAction = $table->getAction('x');\n        if ($rowAction === null || $rowAction->bulkUrl === null) {}\n    }\n}",
+            "<?php\nnamespace App;\nclass Controller {\n    public function run(DataTable $table) {\n        $rowAction = $table->getAction('x');\n        if (!$rowAction instanceof \\App\\Action\\RowAction || $rowAction->bulkUrl === null) {}\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_project_method_returning_no_single_class() {
+        let source = "<?php\nnamespace App;\nclass Controller {\n    public function run(DataTable $table, ?DataTable $maybe) {\n        $name = $table->getName();\n        if ($name === null) {}\n        $self = $table->getSelf();\n        if ($self === null) {}\n        $action = $maybe->getAction('x');\n        if ($action === null) {}\n    }\n}";
+        check_with_table(source, source);
     }
 
     #[test]
