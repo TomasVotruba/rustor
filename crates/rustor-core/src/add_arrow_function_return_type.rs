@@ -165,6 +165,7 @@ fn arrow_function_type(
         object_parameters: object_parameter_types(params, &|name| is_written(expr, name)),
         relative_allowed,
         static_allowed: php.php80,
+        php81: php.php81,
         shape_parameter: String::new(),
         shape: HashMap::new(),
         class: scope.class.clone(),
@@ -212,6 +213,8 @@ pub(crate) struct TypeResolver<'c> {
     pub(crate) object_parameters: HashMap<String, String>,
     pub(crate) relative_allowed: bool,
     pub(crate) static_allowed: bool,
+    /// PHP 8.1+, where native classes declare their properties' types.
+    pub(crate) php81: bool,
     /// Named with its `$`, receives an array of the shape; empty when none.
     pub(crate) shape_parameter: String,
     pub(crate) shape: HashMap<String, String>,
@@ -373,6 +376,13 @@ impl TypeResolver<'_> {
             ("\\backedenum", "value") => return Some(Members::from(["int".to_string(), "string".to_string()])),
             ("\\backedenum" | "\\unitenum", "name") => return Some(Members::from(["string".to_string()])),
             _ => {}
+        }
+        if let Some(type_name) = self
+            .php81
+            .then(|| nativefunction::property_type(&class, property_name))
+            .flatten()
+        {
+            return Some(Members::from([type_name.to_string()]));
         }
         let declared_type = self.collector?.property_type(&class, property_name, false)?;
         declared_members(&declared_type.source)
@@ -1754,6 +1764,11 @@ class Item
             (
                 "fn ($value) => $value ? new class extends Item {} : true",
                 "fn ($value): object|bool => $value ? new class extends Item {} : true",
+            ),
+            // a property a native class declares
+            (
+                "fn (\\ReflectionMethod $method) => $method->name",
+                "fn (\\ReflectionMethod $method): string => $method->name",
             ),
             // ternary branches in their order
             (

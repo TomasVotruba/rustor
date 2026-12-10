@@ -698,6 +698,7 @@ fn resolved_type(
         object_parameters,
         relative_allowed,
         static_allowed: php.php80,
+        php81: php.php81,
         shape_parameter: String::new(),
         shape: HashMap::new(),
         class: scope.class.clone(),
@@ -1272,6 +1273,16 @@ class Tree
                 "        $factory = function ($exception): \\App\\EntityInterface {\n            return new class implements EntityInterface\n            {\n            };\n        };",
             ),
         );
+    }
+
+    #[test]
+    fn types_a_property_a_native_class_declares_on_php_81() {
+        let source = "<?php\nuse ReflectionMethod;\n$classMethods = array_map(function (ReflectionMethod $method) {\n    return $method->name;\n}, $reflection->getMethods());";
+        check(
+            source,
+            "<?php\nuse ReflectionMethod;\n$classMethods = array_map(function (ReflectionMethod $method): string {\n    return $method->name;\n}, $reflection->getMethods());",
+        );
+        check_on(Some(Version::new(8, 0)), source, source);
     }
 
     #[test]

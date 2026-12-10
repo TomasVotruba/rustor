@@ -258,6 +258,45 @@ pub fn method_return_type(class_name: &str, method_name: &str) -> Option<&'stati
     )
 }
 
+/// The types native classes declare for their properties on PHP 8.1+, by
+/// lowercased fully qualified class name and property name. Subclasses keep
+/// the declared types.
+fn property_type_of(class_name: &str, property_name: &str) -> Option<&'static str> {
+    match (class_name, property_name) {
+        (
+            "reflectionclass"
+            | "reflectionobject"
+            | "reflectionenum"
+            | "reflectionfunctionabstract"
+            | "reflectionfunction"
+            | "reflectionmethod"
+            | "reflectionproperty"
+            | "reflectionclassconstant"
+            | "reflectionenumunitcase"
+            | "reflectionenumbackedcase"
+            | "reflectionparameter",
+            "name",
+        )
+        | (
+            "reflectionmethod"
+            | "reflectionproperty"
+            | "reflectionclassconstant"
+            | "reflectionenumunitcase"
+            | "reflectionenumbackedcase",
+            "class",
+        ) => Some("string"),
+        _ => None,
+    }
+}
+
+/// The type a native class declares for a property on PHP 8.1+.
+pub fn property_type(class_name: &str, property_name: &str) -> Option<&'static str> {
+    property_type_of(
+        &class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase(),
+        property_name,
+    )
+}
+
 /// The item class of the array a native class's method returns when it does
 /// not fail; it returns false or null on failure besides the array, as
 /// PHPStan's function map types `SimpleXMLElement::xpath()`.
