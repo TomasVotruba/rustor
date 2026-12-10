@@ -14,4 +14,4 @@ intrface = "intrface"
 
 [files]
 # generated tables of PHP native function and class names
-extend-exclude = ["src/rule/internal/nativefunction/signatures.rs", "src/rule/internal/nativeclass/*.rs"]
+extend-exclude = ["crates/rustor-base/src/rule/internal/nativefunction/*.rs", "crates/rustor-base/src/rule/internal/nativeclass/*.rs"]
