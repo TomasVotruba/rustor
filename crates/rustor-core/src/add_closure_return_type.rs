@@ -2203,6 +2203,14 @@ class Tree
         );
     }
 
+    #[test]
+    fn types_the_union_of_two_arrays() {
+        check(
+            "<?php\n$select = function (array $columns) {\n    return array_combine($columns, $columns) + [\n        'row_num' => 1,\n    ];\n};",
+            "<?php\n$select = function (array $columns): array {\n    return array_combine($columns, $columns) + [\n        'row_num' => 1,\n    ];\n};",
+        );
+    }
+
     fn tree(body: &str) -> String {
         format!("{TREE}    public function run($rows)\n    {{\n{body}\n    }}\n}}\n")
     }
