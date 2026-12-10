@@ -122,7 +122,11 @@ impl Rule for AddClosureReturnType {
             let relative_allowed = scopes.in_class_like.contains(&address);
             let classifier = ReturnClassifier {
                 parameter_types: methodreturn::scalar_parameter_types(closure.params.as_deref()),
-                untyped_parameters: untyped_parameters(closure.params.as_deref().unwrap_or_default(), statements),
+                untyped_parameters: untyped_parameters(closure.params.as_deref().unwrap_or_default(), &|name| {
+                    statements
+                        .iter()
+                        .any(|statement| methodreturn::is_written(statement, name))
+                }),
                 statements,
                 relative_allowed,
                 this_properties: scopes
@@ -537,34 +541,6 @@ fn resolved_type(
         names.push("null".to_string());
     }
     Some(names.join("|"))
-}
-
-/// The untyped parameters, named with their `$`, passed by value, not variadic
-/// and never written.
-fn untyped_parameters(params: &[Node<'_>], statements: &[Node<'_>]) -> HashSet<String> {
-    let mut names = HashSet::new();
-    for parameter in params {
-        let Node::Parameter(parameter) = parameter else {
-            continue;
-        };
-        if parameter.r#type.is_some() || parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
-            continue;
-        }
-        let Some(Node::ExprVariable(variable)) = &parameter.var else {
-            continue;
-        };
-        let Some(name) = identifier_name(variable.name.as_ref()) else {
-            continue;
-        };
-        if statements
-            .iter()
-            .any(|statement| methodreturn::is_written(statement, name))
-        {
-            continue;
-        }
-        names.insert(name.to_string());
-    }
-    names
 }
 
 /// Each local a return yields that the body assigns once a `new` of a named
