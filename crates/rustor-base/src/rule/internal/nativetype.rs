@@ -3,8 +3,8 @@
 //! return type, arithmetic over such operands, a concatenation, a `new`, a
 //! typed parameter (a class type counts as an object), or a local first
 //! assigned by a top-level statement that every write keeps at its type. A
-//! local reassigned to another type keeps the type of its last top-level
-//! assignment until the next write.
+//! local reassigned to another type keeps the type of its last assignment
+//! statement until the next write, in the body or in a block inside it.
 //!
 //! A variable counts only when nothing can retype it behind the parser's back:
 //! no by-reference passing, list or foreach target, unset, global/static,
@@ -102,8 +102,10 @@ pub struct Resolver<'t, 'a> {
     method_calls: HashMap<usize, Kind>,
     /// The `$this->name()` calls declaring `?T`
     nullable_method_calls: HashMap<usize, Kind>,
-    /// The kind of a read that follows a top-level assignment
+    /// The kind of a read that follows an assignment statement
     flow_kinds: HashMap<usize, Kind>,
+    /// The value of a read that follows an assignment statement
+    flow_values: HashMap<usize, &'t Node<'a>>,
 }
 
 #[derive(Default)]
@@ -255,6 +257,20 @@ impl<'t, 'a> Resolver<'t, 'a> {
         self.read_scope(expr)
             .and_then(|(scope, name)| scope.nullable.get(name).copied())
             .unwrap_or_default()
+    }
+
+    /// Like [`Resolver::value`], also reading a local whose last write before
+    /// this read is an assignment statement of the same statement list.
+    pub fn last_value(&self, mut expr: &Node<'_>) -> Option<&'t Node<'a>> {
+        while let Node::ExprBrackets(brackets) = expr {
+            expr = brackets.expr.as_ref()?;
+        }
+        if let Node::ExprVariable(variable) = expr
+            && let Some(&value) = self.flow_values.get(&address(&**variable))
+        {
+            return Some(value);
+        }
+        self.value(expr)
     }
 
     /// The value a local holds when the only write to it is its seed, a
@@ -667,6 +683,57 @@ mod tests {
         ];
         for (call, expected) in cases {
             let source = format!("<?php\nfunction run(string $text) {{\n    {call};\n    return $text;\n}}\n");
+            assert_eq!(returned_kind(&source, false), expected, "{call}");
+        }
+    }
+
+    #[test]
+    fn types_a_local_assigned_inside_a_block() {
+        let cases = [
+            (
+                "<?php\nfunction run($items) {\n    if ($items) {\n        $count = 1;\n        return $count;\n    }\n}\n",
+                Kind::Int,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    foreach ($items as $item) {\n        $length = strlen($item);\n        return $length;\n    }\n}\n",
+                Kind::Int,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    try {\n        $name = 'a';\n    } catch (Exception $e) {\n        $name = 'b';\n        return $name;\n    }\n}\n",
+                Kind::String,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    foreach ($items as $item) {\n        return $count;\n        $count = 1;\n    }\n}\n",
+                Kind::Unknown,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    if ($items) {\n        $count = 1;\n        if ($items) {\n            $count = 'a';\n        }\n        return $count;\n    }\n}\n",
+                Kind::Unknown,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    if ($items) {\n        $count = 1;\n        foo($count);\n        return $count;\n    }\n}\n",
+                Kind::Unknown,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    if ($items) {\n        $count = 1;\n        a:\n        return $count;\n    }\n    goto a;\n}\n",
+                Kind::Unknown,
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(returned_kind(source, false), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn pointer_function_argument_keeps_kind() {
+        let cases = [
+            ("end($items)", Kind::Array),
+            ("reset($items)", Kind::Array),
+            ("sort($items)", Kind::Unknown),
+        ];
+        for (call, expected) in cases {
+            let source =
+                format!("<?php\nfunction run() {{\n    $items = [1, 2];\n    {call};\n    return $items;\n}}\n");
             assert_eq!(returned_kind(&source, false), expected, "{call}");
         }
     }
