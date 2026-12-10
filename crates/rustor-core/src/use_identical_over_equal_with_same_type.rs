@@ -1,20 +1,49 @@
 //! Turns `==`/`!=` into `===`/`!==` when both operands provably share one
 //! scalar type: bool, int or float. Strings count only when one side is a
 //! non-numeric literal or a `::class`, since two numeric strings compare as
-//! numbers under `==`.
+//! numbers under `==`. A call to a native function is typed by its PHP 8.0+
+//! signature, also through a local it seeds. A variable read after an
+//! `is_string()` check that nothing in between may undo is a string. A class
+//! constant another file declares is typed by its literal value.
 
 use std::collections::HashSet;
 
-use php_parser::ast::{ExprBinaryIdentical, ExprBinaryNotIdentical, ExprClassConstFetch, IntoNode, Node};
+use php_parser::ast::{
+    ExprBinaryIdentical, ExprBinaryNotIdentical, ExprClassConstFetch, ExprFunctionCall, IntoNode, Node,
+};
 use php_parser::token::{Token, TokenId};
+use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
+
+use crate::add_type_to_const::ConstantLookup;
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::{nodewalk, phpstring, tokens};
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::variablescope::has_hidden_access;
+use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewalk, phpstring, tokens};
 
 /// Replaces a loose comparison of same-typed scalars with a strict one.
-pub struct UseIdenticalOverEqualWithSameType;
+#[derive(Default)]
+pub struct UseIdenticalOverEqualWithSameType {
+    php_version: Option<Version>,
+    project_constants: Option<ConstantLookup>,
+}
+
+impl UseIdenticalOverEqualWithSameType {
+    pub fn new(php_version: Option<Version>) -> Self {
+        UseIdenticalOverEqualWithSameType {
+            php_version,
+            project_constants: None,
+        }
+    }
+
+    /// Types a fetch of a class constant from the literal the project declares it with.
+    pub fn with_project_constants(mut self, lookup: ConstantLookup) -> Self {
+        self.project_constants = Some(lookup);
+        self
+    }
+}
 
 impl Rule for UseIdenticalOverEqualWithSameType {
     fn name(&self) -> &'static str {
@@ -22,7 +51,10 @@ impl Rule for UseIdenticalOverEqualWithSameType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let same_typed = same_typed_comparisons(root);
+        let native_functions = self
+            .php_version
+            .is_none_or(|version| !version.less(&Version::new(8, 0)));
+        let same_typed = same_typed_comparisons(root, native_functions, self.project_constants.as_ref());
         if same_typed.is_empty() {
             return false;
         }
@@ -68,8 +100,17 @@ impl Rule for UseIdenticalOverEqualWithSameType {
 }
 
 /// The loose comparisons, by address, whose operands share one scalar type.
-fn same_typed_comparisons(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = Resolver::new(root);
+fn same_typed_comparisons(
+    root: &Node<'_>,
+    native_functions: bool,
+    project_constants: Option<&ConstantLookup>,
+) -> HashSet<usize> {
+    let types = Types {
+        resolver: Resolver::new(root),
+        native_functions,
+        narrowed_strings: narrowed_strings(root),
+        project_constants,
+    };
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         let operands = match node {
@@ -78,7 +119,7 @@ fn same_typed_comparisons(root: &Node<'_>) -> HashSet<usize> {
             _ => return true,
         };
         if let (Some(left), Some(right)) = operands
-            && have_same_type(left, right, &resolver)
+            && have_same_type(left, right, &types)
         {
             found.insert(address(node));
         }
@@ -91,9 +132,9 @@ fn address(node: &Node<'_>) -> usize {
     std::ptr::from_ref(node.attributes()) as usize
 }
 
-fn have_same_type(left: &Node<'_>, right: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
-    let left_kind = kind(Some(left), resolver);
-    if left_kind != kind(Some(right), resolver) {
+fn have_same_type(left: &Node<'_>, right: &Node<'_>, types: &Types<'_, '_, '_>) -> bool {
+    let left_kind = types.kind(Some(left));
+    if left_kind != types.kind(Some(right)) {
         return false;
     }
     match left_kind {
@@ -103,28 +144,370 @@ fn have_same_type(left: &Node<'_>, right: &Node<'_>, resolver: &Resolver<'_, '_>
     }
 }
 
-/// Extends the native type resolver with a ternary whose branches agree and a
-/// `::class` fetch.
-fn kind(expr: Option<&Node<'_>>, resolver: &Resolver<'_, '_>) -> Kind {
-    let Some(expr) = expr else {
-        return Kind::Unknown;
-    };
-    match expr {
-        Node::ExprBrackets(brackets) => return kind(brackets.expr.as_ref(), resolver),
-        Node::ExprTernary(ternary) => {
-            if ternary.if_true.is_none() {
-                return Kind::Unknown;
+/// The native type resolver, extended for this rule.
+struct Types<'t, 'a, 'l> {
+    resolver: Resolver<'t, 'a>,
+    /// Whether native functions are typed by their PHP 8.0+ signatures
+    native_functions: bool,
+    /// The variable reads an `is_string()` check proves to be strings
+    narrowed_strings: HashSet<usize>,
+    project_constants: Option<&'l ConstantLookup>,
+}
+
+impl Types<'_, '_, '_> {
+    /// Extends the native type resolver with a ternary whose branches agree, a
+    /// `::class` fetch, a native function call and a local only its seed writes.
+    fn kind(&self, expr: Option<&Node<'_>>) -> Kind {
+        let Some(expr) = expr else {
+            return Kind::Unknown;
+        };
+        match expr {
+            Node::ExprBrackets(brackets) => return self.kind(brackets.expr.as_ref()),
+            Node::ExprTernary(ternary) => {
+                if ternary.if_true.is_none() {
+                    return Kind::Unknown;
+                }
+                let branch_kind = self.kind(ternary.if_true.as_ref());
+                if branch_kind != self.kind(ternary.if_false.as_ref()) {
+                    return Kind::Unknown;
+                }
+                return branch_kind;
             }
-            let branch_kind = kind(ternary.if_true.as_ref(), resolver);
-            if branch_kind != kind(ternary.if_false.as_ref(), resolver) {
-                return Kind::Unknown;
+            Node::ExprClassConstFetch(fetch) if is_class_name_fetch(fetch) => return Kind::String,
+            Node::ExprClassConstFetch(fetch) => {
+                if let Some(kind) = self.project_constant_kind(fetch) {
+                    return kind;
+                }
             }
-            return branch_kind;
+            Node::ExprVariable(_) if self.narrowed_strings.contains(&address(expr)) => return Kind::String,
+            Node::ExprFunctionCall(_) if self.native_functions => {
+                if let Some(kind) = nativefunction::return_type(expr).and_then(scalar_kind) {
+                    return kind;
+                }
+            }
+            _ => {}
         }
-        Node::ExprClassConstFetch(fetch) if is_class_name_fetch(fetch) => return Kind::String,
-        _ => {}
+        let kind = self.resolver.kind(expr);
+        if kind != Kind::Unknown {
+            return kind;
+        }
+        if matches!(expr, Node::ExprVariable(_))
+            && let Some(value) = self.resolver.value(expr)
+        {
+            return self.kind(Some(value));
+        }
+        Kind::Unknown
     }
-    resolver.kind(expr)
+}
+
+/// The variable reads, by address, an `is_string()` check proves to be
+/// strings: in the right side of `is_string($a) && ...`, and in the body of
+/// `if (is_string($a))`, followed through plain copies like `$b = $a;`. A read
+/// counts only when nothing between the check and it may write the variable.
+fn narrowed_strings(root: &Node<'_>) -> HashSet<usize> {
+    let mut found = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        let (params, body): (&[Node<'_>], &[Node<'_>]) = match node {
+            Node::StmtFunction(function) => (slice(&function.params), slice(&function.stmts)),
+            Node::StmtClassMethod(method) => match &method.stmt {
+                Some(Node::StmtStmtList(list)) => (slice(&method.params), slice(&list.stmts)),
+                _ => return true,
+            },
+            Node::ExprClosure(closure) => (slice(&closure.params), slice(&closure.stmts)),
+            _ => return true,
+        };
+        if body
+            .iter()
+            .any(|statement| has_hidden_access(statement) || has_goto(statement))
+        {
+            return true;
+        }
+        let aliased = aliased_variables(params, body);
+        let narrowing = Narrowing { aliased: &aliased };
+        for statement in body {
+            narrowing.visit(statement, &mut found);
+        }
+        true
+    });
+    found
+}
+
+struct Narrowing<'s> {
+    /// Variables a reference, global or static may change behind a call
+    aliased: &'s HashSet<String>,
+}
+
+impl Narrowing<'_> {
+    /// Narrows inside one node of a function body, skipping nested function-likes.
+    fn visit(&self, node: &Node<'_>, found: &mut HashSet<usize>) {
+        nodewalk::inspect(node, &mut |node| match node {
+            Node::StmtFunction(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => false,
+            Node::ExprBinaryBooleanAnd(and) => {
+                let (Some(left), Some(right)) = (&and.left, &and.right) else {
+                    return true;
+                };
+                let names: Vec<&str> = self
+                    .checked_strings(left)
+                    .into_iter()
+                    .filter(|name| !may_write(left, name) && !may_write(right, name))
+                    .collect();
+                mark_reads(right, &names, found);
+                true
+            }
+            Node::StmtIf(statement) => {
+                let (Some(cond), Some(body)) = (&statement.cond, &statement.stmt) else {
+                    return true;
+                };
+                let names: Vec<&str> = self
+                    .checked_strings(cond)
+                    .into_iter()
+                    .filter(|name| !may_write(cond, name))
+                    .collect();
+                if !names.is_empty() {
+                    let body = match body {
+                        Node::StmtStmtList(list) => slice(&list.stmts),
+                        single => std::slice::from_ref(single),
+                    };
+                    self.narrow_statements(body, names, found);
+                }
+                true
+            }
+            _ => true,
+        });
+    }
+
+    /// Follows the string variables through statements run in order.
+    fn narrow_statements<'a>(&self, statements: &[Node<'a>], mut known: Vec<&'a str>, found: &mut HashSet<usize>) {
+        for statement in statements {
+            if known.is_empty() {
+                return;
+            }
+            known.retain(|name| !may_write(statement, name));
+            mark_reads(statement, &known, found);
+            if let Some((target, source)) = variable_copy(statement)
+                && known.contains(&source)
+                && !self.aliased.contains(target)
+                && is_plain_local(target)
+            {
+                known.push(target);
+            }
+        }
+    }
+
+    /// The local variables the top-level conjuncts of a condition check with `is_string()`.
+    fn checked_strings<'a>(&self, cond: &Node<'a>) -> Vec<&'a str> {
+        let mut names = Vec::new();
+        let mut pending = vec![cond];
+        while let Some(expr) = pending.pop() {
+            match expr {
+                Node::ExprBrackets(brackets) => pending.extend(brackets.expr.as_ref()),
+                Node::ExprBinaryBooleanAnd(and) => {
+                    pending.extend(and.left.as_ref());
+                    pending.extend(and.right.as_ref());
+                }
+                Node::ExprFunctionCall(call) => {
+                    let Some(name) = is_string_argument(call) else {
+                        continue;
+                    };
+                    if is_plain_local(name) && !self.aliased.contains(name) {
+                        names.push(name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        names
+    }
+}
+
+/// The variable `is_string($name)` checks.
+fn is_string_argument<'a>(call: &ExprFunctionCall<'a>) -> Option<&'a str> {
+    let part = funccall::single_name_part(call.function.as_ref())?;
+    if !text(part.value).eq_ignore_ascii_case("is_string") {
+        return None;
+    }
+    let [Node::Argument(argument)] = slice(&call.args) else {
+        return None;
+    };
+    if argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() || argument.name.is_some() {
+        return None;
+    }
+    let Some(Node::ExprVariable(variable)) = &argument.expr else {
+        return None;
+    };
+    identifier_name(variable.name.as_ref())
+}
+
+/// The target and source of a statement `$target = $source;`.
+fn variable_copy<'a>(statement: &Node<'a>) -> Option<(&'a str, &'a str)> {
+    let Node::StmtExpression(statement) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(assign)) = &statement.expr else {
+        return None;
+    };
+    let (Some(Node::ExprVariable(target)), Some(Node::ExprVariable(source))) = (&assign.var, &assign.expr) else {
+        return None;
+    };
+    Some((
+        identifier_name(target.name.as_ref())?,
+        identifier_name(source.name.as_ref())?,
+    ))
+}
+
+/// Whether a name is a local nothing outside the function may change.
+fn is_plain_local(name: &str) -> bool {
+    name != "$this" && name != "$GLOBALS" && !name.starts_with("$_")
+}
+
+/// Whether a node may write the variable: any write [`methodreturn::is_written`]
+/// sees, or passing it to a call that may take it by reference; a native
+/// function taking every argument by value is safe.
+fn may_write(node: &Node<'_>, name: &str) -> bool {
+    if methodreturn::is_written(node, name) {
+        return true;
+    }
+    let mut by_value = HashSet::new();
+    let mut passed = false;
+    nodewalk::inspect(node, &mut |node| {
+        match node {
+            Node::ExprFunctionCall(call) => {
+                let native_by_value = funccall::single_name_part(call.function.as_ref())
+                    .and_then(|part| nativefunction::lookup(text(part.value)))
+                    .is_some_and(|function| !function.takes_by_reference);
+                if native_by_value {
+                    by_value.extend(slice(&call.args).iter().map(address));
+                }
+            }
+            Node::Argument(argument) => {
+                passed |= !by_value.contains(&address(node))
+                    && argument.expr.as_ref().is_some_and(|expr| roots_at(expr, name));
+            }
+            _ => {}
+        }
+        !passed
+    });
+    passed
+}
+
+/// Whether an expression is the variable or a dim or property fetch on it.
+fn roots_at(mut expr: &Node<'_>, name: &str) -> bool {
+    loop {
+        expr = match expr {
+            Node::ExprVariable(variable) => return identifier_name(variable.name.as_ref()) == Some(name),
+            Node::ExprArrayDimFetch(fetch) => match &fetch.var {
+                Some(var) => var,
+                None => return false,
+            },
+            Node::ExprPropertyFetch(fetch) => match &fetch.var {
+                Some(var) => var,
+                None => return false,
+            },
+            _ => return false,
+        };
+    }
+}
+
+/// Marks the reads of the named variables, outside nested function-likes.
+fn mark_reads(node: &Node<'_>, names: &[&str], found: &mut HashSet<usize>) {
+    if names.is_empty() {
+        return;
+    }
+    nodewalk::inspect(node, &mut |node| match node {
+        Node::StmtFunction(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => false,
+        Node::ExprVariable(variable) => {
+            if identifier_name(variable.name.as_ref()).is_some_and(|own| names.contains(&own)) {
+                found.insert(address(node));
+            }
+            true
+        }
+        _ => true,
+    });
+}
+
+/// The variables a function body binds by reference, declares global or
+/// static, or takes as a by-reference parameter.
+fn aliased_variables(params: &[Node<'_>], body: &[Node<'_>]) -> HashSet<String> {
+    let mut aliased = HashSet::new();
+    for parameter in params {
+        if let Node::Parameter(parameter) = parameter
+            && parameter.ampersand_tkn.is_some()
+            && let Some(Node::ExprVariable(variable)) = &parameter.var
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            aliased.insert(name.to_string());
+        }
+    }
+    for statement in body {
+        nodewalk::inspect(statement, &mut |node| {
+            let mut add = |target: Option<&Node<'_>>| {
+                if let Some(Node::ExprVariable(variable)) = target
+                    && let Some(name) = identifier_name(variable.name.as_ref())
+                {
+                    aliased.insert(name.to_string());
+                }
+            };
+            match node {
+                Node::ExprAssignReference(assign) => {
+                    add(assign.var.as_ref());
+                    add(assign.expr.as_ref());
+                }
+                Node::ExprArrayItem(item) if item.ampersand_tkn.is_some() => add(item.val.as_ref()),
+                Node::ExprClosureUse(closure_use) if closure_use.ampersand_tkn.is_some() => {
+                    add(closure_use.var.as_ref())
+                }
+                Node::StmtForeach(foreach) if foreach.ampersand_tkn.is_some() => add(foreach.var.as_ref()),
+                Node::StmtGlobal(global) => global.vars.iter().flatten().for_each(|variable| add(Some(variable))),
+                Node::StmtStaticVar(variable) => add(variable.var.as_ref()),
+                _ => {}
+            }
+            true
+        });
+    }
+    aliased
+}
+
+fn has_goto(statement: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(statement, &mut |node| {
+        found |= matches!(node, Node::StmtGoto(_) | Node::StmtLabel(_));
+        !found
+    });
+    found
+}
+
+fn slice<'t, 'a>(nodes: &'t Option<php_parser::ast::Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
+    nodes.as_deref().unwrap_or_default()
+}
+
+impl Types<'_, '_, '_> {
+    /// Types a fetch of a constant of a named class from the literal it holds.
+    fn project_constant_kind(&self, fetch: &ExprClassConstFetch<'_>) -> Option<Kind> {
+        let lookup = self.project_constants?;
+        let class = fetch.class.as_ref()?;
+        if !matches!(
+            class,
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+        ) {
+            return None;
+        }
+        let class_name = resolved_name(class)?;
+        let bare = class_name.strip_prefix('\\').unwrap_or(class_name);
+        if matches!(bare.to_lowercase().as_str(), "self" | "static" | "parent") {
+            return None;
+        }
+        let constant_name = identifier_name(fetch.r#const.as_ref())?;
+        scalar_kind(&lookup(class_name, constant_name)?)
+    }
+}
+
+fn scalar_kind(type_name: &str) -> Option<Kind> {
+    match type_name {
+        "int" => Some(Kind::Int),
+        "float" => Some(Kind::Float),
+        "string" => Some(Kind::String),
+        _ => None,
+    }
 }
 
 fn is_class_name_fetch(fetch: &ExprClassConstFetch<'_>) -> bool {
@@ -184,11 +567,15 @@ fn parses_as_hex_float(hex: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::UseIdenticalOverEqualWithSameType;
+    use crate::add_type_to_const::ConstantLookup;
+    use php_parser::version::Version;
     use rustor_base::testing::assert_rule;
 
     fn assert(source: &str, expected: &str) {
-        assert_rule(&UseIdenticalOverEqualWithSameType, source, expected);
+        assert_rule(&UseIdenticalOverEqualWithSameType::default(), source, expected);
     }
 
     #[test]
@@ -237,6 +624,116 @@ mod tests {
             "<?php\nabstract class Foo {\n    public function run() {\n        return 'SomeClass' == $this::class;\n    }\n}",
             "<?php\nabstract class Foo {\n    public function run() {\n        return 'SomeClass' === $this::class;\n    }\n}",
         );
+    }
+
+    #[test]
+    fn rewrites_native_function_calls() {
+        assert(
+            "<?php\nfunction run($user, $current, $default) {\n    if (strtolower((string) $user) == 'admin') {\n    }\n    return strcasecmp((string) $current, $default) == 0;\n}",
+            "<?php\nfunction run($user, $current, $default) {\n    if (strtolower((string) $user) === 'admin') {\n    }\n    return strcasecmp((string) $current, $default) === 0;\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_local_seeded_by_a_native_function_call() {
+        assert(
+            "<?php\nfunction run($object_guid) {\n    $hex_guid = bin2hex($object_guid);\n\n    if ($hex_guid == '') {\n        return '';\n    }\n}",
+            "<?php\nfunction run($object_guid) {\n    $hex_guid = bin2hex($object_guid);\n\n    if ($hex_guid === '') {\n        return '';\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_native_function_calls_before_php_8() {
+        let rule = UseIdenticalOverEqualWithSameType::new(Some(Version::new(7, 4)));
+        let source = "<?php\nfunction run($text) {\n    return substr($text, 5) == '';\n}";
+        assert_rule(&rule, source, source);
+    }
+
+    #[test]
+    fn keeps_a_local_written_after_its_native_function_seed() {
+        let source = "<?php\nfunction run($object_guid) {\n    $hex_guid = bin2hex($object_guid);\n    if (rand(0, 1)) {\n        $hex_guid = null;\n    }\n    return $hex_guid == '';\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn keeps_a_local_read_before_its_native_function_seed() {
+        let source = "<?php\nfunction run($object_guid) {\n    $empty = $hex_guid == '';\n    $hex_guid = bin2hex($object_guid);\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn keeps_a_namespaced_or_unknown_function_call() {
+        let source = "<?php\nfunction run($text) {\n    return \\Foo\\strtolower($text) == 'admin' || custom($text) == 'admin';\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn rewrites_a_variable_checked_by_is_string() {
+        assert(
+            "<?php\nfunction run(array $files) {\n    foreach ($files as $file) {\n        if (is_string($file) && $file != '') {\n        }\n    }\n}",
+            "<?php\nfunction run(array $files) {\n    foreach ($files as $file) {\n        if (is_string($file) && $file !== '') {\n        }\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_copy_of_a_variable_checked_by_is_string() {
+        assert(
+            "<?php\nfunction run($params) {\n    if (is_string($params)) {\n        $suffix = $params;\n        $params = [];\n        if ($suffix != '') {\n            $params['variant'] = $suffix;\n        }\n    }\n}",
+            "<?php\nfunction run($params) {\n    if (is_string($params)) {\n        $suffix = $params;\n        $params = [];\n        if ($suffix !== '') {\n            $params['variant'] = $suffix;\n        }\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_written_after_its_is_string_check() {
+        let source = "<?php\nfunction run($params) {\n    if (is_string($params)) {\n        $params = [];\n        if ($params != '') {\n        }\n    }\n    return is_string($params) && ($params = 1) && $params != '';\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn keeps_a_variable_passed_on_after_its_is_string_check() {
+        let source = "<?php\nfunction run($params) {\n    if (is_string($params)) {\n        fill($params);\n        if ($params != '') {\n        }\n    }\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn keeps_a_variable_bound_by_reference() {
+        let source = "<?php\nfunction run($params) {\n    $alias = &$params;\n    return is_string($params) && change() && $params != '';\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn keeps_a_negated_is_string_check_and_an_else_branch() {
+        let source = "<?php\nfunction run($params) {\n    if (!is_string($params) && $params != '') {\n    }\n    if (is_string($params)) {\n    } else {\n        return $params != '';\n    }\n    return is_string($params) || $params != '';\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn keeps_a_closure_variable_of_the_same_name() {
+        let source = "<?php\nfunction run($params) {\n    if (is_string($params)) {\n        $check = function ($params) {\n            return $params != '';\n        };\n    }\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn rewrites_an_int_method_against_an_int_constant_of_another_file() {
+        let lookup: ConstantLookup = Arc::new(|class_name, constant_name| {
+            (class_name == "App\\MailSummaryForm" && constant_name == "LIMIT_MODE_INCLUDE").then(|| "int".to_string())
+        });
+        let rule = UseIdenticalOverEqualWithSameType::default().with_project_constants(lookup);
+        assert_rule(
+            &rule,
+            "<?php\nnamespace App;\nclass ActiveQueryActivity {\n    public function run($user) {\n        return ($this->getLimitContentContainerMode(\n            $user,\n        ) == MailSummaryForm::LIMIT_MODE_INCLUDE) ? 'IN' : 'NOT IN';\n    }\n    private function getLimitContentContainerMode($user): int { return 1; }\n}",
+            "<?php\nnamespace App;\nclass ActiveQueryActivity {\n    public function run($user) {\n        return ($this->getLimitContentContainerMode(\n            $user,\n        ) === MailSummaryForm::LIMIT_MODE_INCLUDE) ? 'IN' : 'NOT IN';\n    }\n    private function getLimitContentContainerMode($user): int { return 1; }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_unknown_or_late_static_constant() {
+        let lookup: ConstantLookup = Arc::new(|_, _| Some("int".to_string()));
+        let rule = UseIdenticalOverEqualWithSameType::default().with_project_constants(lookup);
+        let source = "<?php\nfunction run(int $mode) {\n    return $mode == static::MODE || $mode == $class::MODE;\n}";
+        assert_rule(&rule, source, source);
+        let source = "<?php\nfunction run(int $mode) {\n    return $mode == Form::MODE;\n}";
+        assert(source, source);
     }
 
     #[test]

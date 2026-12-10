@@ -1184,7 +1184,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ),
         ),
         Box::new(add_scalar_array_return_tag_from_assigns::AddScalarArrayReturnTagFromAssigns),
-        Box::new(add_type_to_const::AddTypeToConst::new(data.php_version).with_project_constants(project_constants)),
+        Box::new(
+            add_type_to_const::AddTypeToConst::new(data.php_version)
+                .with_project_constants(Arc::clone(&project_constants)),
+        ),
         Box::new(add_union_return_type::AddUnionReturnType::with_registry(
             data.php_version,
             Some(registry()),
@@ -1730,7 +1733,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 Some(registry()),
             ),
         ),
-        Box::new(use_identical_over_equal_with_same_type::UseIdenticalOverEqualWithSameType),
+        Box::new(
+            use_identical_over_equal_with_same_type::UseIdenticalOverEqualWithSameType::new(data.php_version)
+                .with_project_constants(project_constants),
+        ),
         Box::new(data.php_version.map_or_else(
             utf8_decode_encode_to_mb_convert_encoding::Utf8DecodeEncodeToMbConvertEncoding::new,
             utf8_decode_encode_to_mb_convert_encoding::Utf8DecodeEncodeToMbConvertEncoding::with_version,
