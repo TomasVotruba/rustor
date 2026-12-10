@@ -1,7 +1,7 @@
 //! Makes an implicit check of a nullable object explicit with instanceof: `if ($item)`, `!$item`, `$item
 //! === null`, `empty($item)`, a loop condition or a `&&`/`||` operand. The object's class must be proven
-//! from a typed parameter, a single assignment, a typed `$this->property` or a `$this->method()` return
-//! type; the checks the rule rewrites mean the same once the value is that object or null.
+//! from a typed parameter, a single assignment, a typed `$this->property` or `self::$property`, or a
+//! `$this->method()` return type; the checks the rule rewrites mean the same once the value is that object or null.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -549,8 +549,22 @@ mod tests {
     }
 
     #[test]
+    fn rewrites_a_typed_static_property_of_self_or_static() {
+        check(
+            "<?php\nclass Some {\n    private static ?\\WeakMap $pending = null;\n    public function run() {\n        if (self::$pending === null || !isset(self::$pending[1])) {}\n        return static::$pending !== null ? 1 : 2;\n    }\n}",
+            "<?php\nclass Some {\n    private static ?\\WeakMap $pending = null;\n    public function run() {\n        if (!self::$pending instanceof \\WeakMap || !isset(self::$pending[1])) {}\n        return static::$pending instanceof \\WeakMap ? 1 : 2;\n    }\n}",
+        );
+    }
+
+    #[test]
     fn skips_an_assignment_also_destructured() {
         let source = "<?php\nclass Some {\n    public function run() {\n        $item = $this->get();\n        [$item] = [null];\n        if ($item === null) {}\n    }\n    public function get(): ?\\stdClass { return null; }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_static_property_of_another_class() {
+        let source = "<?php\nclass Some {\n    private static ?\\WeakMap $pending = null;\n    public function run() {\n        if (Other::$pending === null) {}\n    }\n}";
         check(source, source);
     }
 
