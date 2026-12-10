@@ -4,6 +4,8 @@
 //! return type PHPStan knows, a returned closure, a concatenation, `new` of a
 //! named class, printed fully qualified, `new self`/`new parent` (and `new static` on PHP 8.0+)
 //! inside a class-like, a scalar typed parameter the body never writes, a
+//! local variable by its last `=` or `.=` statement in a block enclosing the
+//! read, a ternary whose branches share a type, a
 //! `$this->name` read of a natively typed property in a closure bound to the
 //! class, an array variable, a call to a static method of a named class the
 //! project declares with a scalar, class or `self` return type, or on PHP 8.0+
@@ -35,7 +37,7 @@ use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
-use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
@@ -127,6 +129,8 @@ impl Rule for AddClosureReturnType {
                         .iter()
                         .any(|statement| methodreturn::is_written(statement, name))
                 }),
+                hidden_access: statements.iter().any(has_hidden_access) || statements.iter().any(contains_goto),
+                references: reference_names(closure),
                 statements,
                 relative_allowed,
                 this_properties: scopes
@@ -179,6 +183,11 @@ struct ReturnClassifier<'t, 'a> {
     parameter_types: HashMap<String, String>,
     /// Untyped parameters the body never writes, of PHPStan's native type mixed.
     untyped_parameters: HashSet<String>,
+    /// Whether the body may reach variables unseen, like `$$name` or
+    /// extract(), or jump with goto.
+    hidden_access: bool,
+    /// Parameters and uses bound by reference, named with their `$`.
+    references: HashSet<String>,
     statements: &'t [Node<'a>],
     relative_allowed: bool,
     this_properties: &'t PropertyTypes,
@@ -212,8 +221,17 @@ impl ReturnClassifier<'_, '_> {
         match expr {
             Node::ExprVariable(variable) => {
                 let name = identifier_name(variable.name.as_ref())?;
-                let type_name = self.parameter_types.get(name)?;
-                return (!self.is_written(name)).then(|| type_name.clone());
+                if let Some(type_name) = self.parameter_types.get(name)
+                    && !self.is_written(name)
+                {
+                    return Some(type_name.clone());
+                }
+                return self.local_type(name, expr.position()?);
+            }
+            // the short `?:` yields its condition, whose type is not known
+            Node::ExprTernary(node) => {
+                let if_true = self.classify(node.if_true.as_ref()?)?;
+                return (self.classify(node.if_false.as_ref()?)? == if_true).then_some(if_true);
             }
             _ => {}
         }
@@ -262,6 +280,78 @@ impl ReturnClassifier<'_, '_> {
             Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(|inner| self.is_mixed(inner)),
             _ => false,
         }
+    }
+
+    /// Types a local variable read at target from the last statement that
+    /// assigns it, `$name = value;` or `$name .= value;`, in a statement list
+    /// enclosing the read, so it runs on every path there. Every write after it
+    /// must give the same type, and nothing may bind the variable by reference,
+    /// pass it to a call that might take it so, or give it a `@var` tag.
+    fn local_type(&self, name: &str, target: Position) -> Option<String> {
+        if name == "$this" || self.hidden_access || self.references.contains(name) || self.passed_as_argument(name) {
+            return None;
+        }
+        // PHPStan reads a `@var` tag over the assignment instead
+        if self.statements.iter().any(|statement| {
+            let comments = comment_text(statement);
+            comments.contains("@var") && comments.contains(name)
+        }) {
+            return None;
+        }
+        let mut writes: Vec<(i32, Option<&Node<'_>>)> = Vec::new();
+        for statement in self.statements {
+            inspect(statement, &mut |node| {
+                match node {
+                    Node::ExprAssign(assign) if is_variable_named(assign.var.as_ref(), name) => {
+                        if let (Some(position), Some(value)) = (assign.position, assign.expr.as_ref()) {
+                            writes.push((position.start_pos, Some(value)));
+                        }
+                    }
+                    Node::ExprAssignConcat(assign) if is_variable_named(assign.var.as_ref(), name) => {
+                        if let Some(position) = assign.position {
+                            writes.push((position.start_pos, None));
+                        }
+                    }
+                    _ => {}
+                }
+                true
+            });
+        }
+        let write_count: usize = self
+            .statements
+            .iter()
+            .map(|statement| methodreturn::body_write_count(statement, name))
+            .sum();
+        if writes.len() != write_count {
+            return None;
+        }
+
+        // `.=` always yields a string
+        let type_of = |value: Option<&Node<'_>>| match value {
+            Some(value) => self.classify(value),
+            None => Some("string".to_string()),
+        };
+        let (start, value) = last_assignment(self.statements, name, target)?;
+        let type_name = type_of(value)?;
+        for (position, value) in writes {
+            if position > start && type_of(value)? != type_name {
+                return None;
+            }
+        }
+        Some(type_name)
+    }
+
+    fn passed_as_argument(&self, name: &str) -> bool {
+        let mut passed = false;
+        for statement in self.statements {
+            inspect(statement, &mut |node| {
+                if let Node::Argument(argument) = node {
+                    passed |= is_variable_named(argument.expr.as_ref(), name);
+                }
+                !passed
+            });
+        }
+        passed
     }
 
     fn is_written(&self, name: &str) -> bool {
@@ -420,6 +510,96 @@ impl ReturnClassifier<'_, '_> {
             _ => None,
         }
     }
+}
+
+/// The start and assigned value, none for `.=`, of the last assignment
+/// statement before target in a statement list enclosing it.
+fn last_assignment<'t, 'a>(body: &'t [Node<'a>], name: &str, target: Position) -> Option<(i32, Option<&'t Node<'a>>)> {
+    let mut found: Option<(i32, Option<&'t Node<'a>>)> = None;
+    let mut scan = |statements: &'t [Node<'a>]| {
+        let encloses = statements.iter().any(|statement| {
+            statement
+                .position()
+                .is_some_and(|position| position.start_pos <= target.start_pos && target.end_pos <= position.end_pos)
+        });
+        if !encloses {
+            return;
+        }
+        for statement in statements {
+            let Some(position) = statement.position() else {
+                continue;
+            };
+            if position.end_pos > target.start_pos {
+                break;
+            }
+            let Node::StmtExpression(expression) = statement else {
+                continue;
+            };
+            let assigned = match &expression.expr {
+                Some(Node::ExprAssign(assign)) if is_variable_named(assign.var.as_ref(), name) => {
+                    assign.expr.as_ref().map(Some)
+                }
+                Some(Node::ExprAssignConcat(assign)) if is_variable_named(assign.var.as_ref(), name) => Some(None),
+                _ => None,
+            };
+            if let Some(value) = assigned
+                && found.is_none_or(|(start, _)| start < position.start_pos)
+            {
+                found = Some((position.start_pos, value));
+            }
+        }
+    };
+    scan(body);
+    for statement in body {
+        inspect(statement, &mut |node| {
+            let statements = match node {
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                    return false;
+                }
+                Node::StmtStmtList(node) => node.stmts.as_deref(),
+                Node::StmtCase(node) => node.stmts.as_deref(),
+                Node::StmtDefault(node) => node.stmts.as_deref(),
+                Node::StmtCatch(node) => node.stmts.as_deref(),
+                Node::StmtFinally(node) => node.stmts.as_deref(),
+                Node::StmtTry(node) => node.stmts.as_deref(),
+                _ => return true,
+            };
+            scan(statements.unwrap_or_default());
+            true
+        });
+    }
+    found
+}
+
+/// The parameters and uses a closure binds by reference, named with their `$`.
+fn reference_names(closure: &ExprClosure<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for parameter in closure.params.iter().flatten() {
+        if let Node::Parameter(parameter) = parameter
+            && parameter.ampersand_tkn.is_some()
+            && let Some(name) = variable_name(parameter.var.as_ref())
+        {
+            names.insert(format!("${name}"));
+        }
+    }
+    for closure_use in closure.uses.iter().flatten() {
+        if let Node::ExprClosureUse(closure_use) = closure_use
+            && closure_use.ampersand_tkn.is_some()
+            && let Some(name) = variable_name(closure_use.var.as_ref())
+        {
+            names.insert(format!("${name}"));
+        }
+    }
+    names
+}
+
+fn contains_goto(statement: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(statement, &mut |node| {
+        found |= matches!(node, Node::StmtGoto(_));
+        !found
+    });
+    found
 }
 
 /// The `new` a local is assigned once, at the top level of the body and
@@ -1224,6 +1404,73 @@ class Tree
     }
 
     #[test]
+    fn types_a_local_variable_by_its_last_assignment() {
+        // craftcms/cms src/web/View.php
+        let body =
+            "$token = 'tok_' . StringHelper::randomString(10);\n    $tokens[$token] = $matches[0];\n    return $token;";
+        check(
+            &format!("<?php\n$callback = function (array $matches) use (&$tokens) {{\n    {body}\n}};"),
+            &format!("<?php\n$callback = function (array $matches) use (&$tokens): string {{\n    {body}\n}};"),
+        );
+        // craftcms/cms src/services/Entries.php
+        let body = "$section = new Section($result);\n    $remove($settings, $section->id);\n    return $section;";
+        check(
+            &format!("<?php\nuse craft\\models\\Section;\n$callback = function (array $result) {{\n    {body}\n}};"),
+            &format!(
+                "<?php\nuse craft\\models\\Section;\n$callback = function (array $result): \\craft\\models\\Section {{\n    {body}\n}};"
+            ),
+        );
+    }
+
+    #[test]
+    fn types_a_local_variable_appended_to_before_the_return() {
+        // craftcms/cms src/base/conditions/BaseCondition.php
+        let body = "$html = Html::beginTag('li');\n    if ($item) {\n        $html .= Html::tag('span', $item);\n    }\n    $html .= Html::endTag('li');\n    return $html;";
+        check(&closure("", body), &closure(": string", body));
+        let body = "$html = 'x' . Html::beginTag('div');\n    if ($item) {\n        $html .= Html::tag('span', $item);\n    }\n    return $html;";
+        check(&closure("", body), &closure(": string", body));
+    }
+
+    #[test]
+    fn types_a_local_variable_assigned_in_the_enclosing_block() {
+        // craftcms/cms src/services/ProjectConfig.php
+        let body = "foreach ($item as $i => $segment) {\n        $result = $segment <=> $i;\n        if ($result !== 0) {\n            return $result;\n        }\n    }\n    return 0;";
+        check(&closure("", body), &closure(": int", body));
+        // craftcms/cms src/controllers/ElementSelectorModalsController.php
+        let body = "$inValues = in_array($item, [1, 2]);\n    return $item ? $inValues : !$inValues;";
+        check(&closure("", body), &closure(": bool", body));
+    }
+
+    #[test]
+    fn leaves_a_local_variable_that_may_be_unassigned_or_changed_untouched() {
+        for body in [
+            // assigned on one path only
+            "if ($item) {\n        $html = 'a';\n    }\n    return $html;",
+            // assigned after the read
+            "foreach ($item as $value) {\n        if ($value) {\n            return $html;\n        }\n        $html = 'a';\n    }\n    return 'b';",
+            // a later write of another type
+            "$html = 'a';\n    while ($item) {\n        if ($item > 1) {\n            return $html;\n        }\n        $html = 1;\n    }\n    return 'b';",
+            // unknown value
+            "$html = Html::beginTag('li');\n    return $html;",
+            // passed to a call that may take it by reference
+            "$html = 'a';\n    change($html);\n    return $html;",
+            // bound by reference
+            "$html = 'a';\n    $other = &$html;\n    $other = 1;\n    return $html;",
+            "$html = 'a';\n    foreach ($item as $html) {\n    }\n    return $html;",
+            // rebound unseen
+            "$html = 'a';\n    extract($item);\n    return $html;",
+            "$html = 'a';\n    goto end;\n    end:\n    return $html;",
+            // craftcms/cms tests/unit/helpers/ComponentHelperTest.php: PHPStan reads the tag
+            "/** @var Item $html */\n    $html = 'a';\n    return $html;",
+        ] {
+            check(&closure("", body), &closure("", body));
+        }
+        let source =
+            "<?php\n$callback = function () use (&$html) {\n    $html = 'a';\n    run();\n    return $html;\n};";
+        check(source, source);
+    }
+
+    #[test]
     fn types_int_when_every_branch_returns_an_int() {
         check(
             &closure("", "if ($item) {\n        return 1;\n    }\n    return $item <=> 2;"),
@@ -1384,12 +1631,16 @@ $callback = function () {
         check(
             r#"<?php
 $callback = function (int $number) {
-    $number = 'one';
+    if ($number > 1) {
+        $number = 'one';
+    }
     return $number;
 };"#,
             r#"<?php
 $callback = function (int $number) {
-    $number = 'one';
+    if ($number > 1) {
+        $number = 'one';
+    }
     return $number;
 };"#,
         );
