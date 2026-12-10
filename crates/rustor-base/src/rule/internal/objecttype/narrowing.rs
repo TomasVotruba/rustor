@@ -2,7 +2,7 @@
 //! `assertInstanceOf()` proves, as PHPStan does: within the guarded `if` branch, or in the statements
 //! following an early exit or the assertion. A region that may write the local is left out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Node, is_reserved_type};
 use php_parser::visitor::nsresolver::resolved_name;
@@ -17,12 +17,15 @@ use crate::rule::internal::variablescope::has_hidden_access;
 /// The classes each narrowed variable read, by node id, is an instance of.
 pub(super) fn narrowings(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
     let mut narrowed = HashMap::new();
+    let aliased = aliased_names(root);
     inspect(root, &mut |node| {
         match node {
-            Node::StmtStmtList(list) => scan(list.stmts.as_deref().unwrap_or_default(), &mut narrowed),
-            Node::StmtFunction(function) => scan(function.stmts.as_deref().unwrap_or_default(), &mut narrowed),
-            Node::ExprClosure(closure) => scan(closure.stmts.as_deref().unwrap_or_default(), &mut narrowed),
-            Node::StmtCatch(catch) => scan(catch.stmts.as_deref().unwrap_or_default(), &mut narrowed),
+            Node::StmtStmtList(list) => scan(list.stmts.as_deref().unwrap_or_default(), &aliased, &mut narrowed),
+            Node::StmtFunction(function) => {
+                scan(function.stmts.as_deref().unwrap_or_default(), &aliased, &mut narrowed)
+            }
+            Node::ExprClosure(closure) => scan(closure.stmts.as_deref().unwrap_or_default(), &aliased, &mut narrowed),
+            Node::StmtCatch(catch) => scan(catch.stmts.as_deref().unwrap_or_default(), &aliased, &mut narrowed),
             _ => {}
         }
         true
@@ -31,7 +34,7 @@ pub(super) fn narrowings(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
 }
 
 /// Records the narrowings one statement list proves.
-fn scan(statements: &[Node<'_>], narrowed: &mut HashMap<usize, Vec<String>>) {
+fn scan(statements: &[Node<'_>], aliased: &HashSet<String>, narrowed: &mut HashMap<usize, Vec<String>>) {
     for (index, statement) in statements.iter().enumerate() {
         match statement {
             Node::StmtIf(if_statement) => {
@@ -39,8 +42,14 @@ fn scan(statements: &[Node<'_>], narrowed: &mut HashMap<usize, Vec<String>>) {
                     continue;
                 };
                 if let Some(body) = if_statement.stmt.as_ref() {
+                    let region = match body {
+                        Node::StmtStmtList(list) => list.stmts.as_deref().unwrap_or_default(),
+                        _ => std::slice::from_ref(body),
+                    };
                     for (name, class) in conjunct_checks(condition) {
-                        narrow(name, class, std::slice::from_ref(body), narrowed);
+                        if !aliased.contains(name) {
+                            narrow(name, class, region, narrowed);
+                        }
                     }
                 }
                 let exits = if_statement.stmt.as_ref().is_some_and(always_exits);
@@ -49,12 +58,15 @@ fn scan(statements: &[Node<'_>], narrowed: &mut HashMap<usize, Vec<String>>) {
                 if exits
                     && alone
                     && let Some((name, class)) = negated_check(condition)
+                    && !aliased.contains(name)
                 {
                     narrow(name, class, &statements[index + 1..], narrowed);
                 }
             }
             Node::StmtExpression(expression) => {
-                if let Some((name, class)) = expression.expr.as_ref().and_then(asserted_instance) {
+                if let Some((name, class)) = expression.expr.as_ref().and_then(asserted_instance)
+                    && !aliased.contains(name)
+                {
                     narrow(name, class, &statements[index + 1..], narrowed);
                 }
             }
@@ -63,26 +75,50 @@ fn scan(statements: &[Node<'_>], narrowed: &mut HashMap<usize, Vec<String>>) {
     }
 }
 
-/// Marks the reads of the variable within region as instances of class, unless region may write it.
+/// Marks the reads of the variable as instances of class in the leading statements of region that cannot
+/// write it; the first statement that may write it ends the narrowing. A variable the file binds by reference
+/// may change through an alias, so it is left out.
 fn narrow<'a>(name: &'a str, class: String, region: &[Node<'a>], narrowed: &mut HashMap<usize, Vec<String>>) {
-    if region.is_empty() || region.iter().any(has_hidden_access) {
-        return;
-    }
+    let mut reads = Vec::new();
     for statement in region {
         let mut values = Vec::new();
         let mut written = false;
         collect_assigned(statement, None, name, false, &mut values, &mut written);
-        if written || !values.is_empty() || passes_variable(statement, name) {
-            return;
+        if written || !values.is_empty() || passes_variable(statement, name) || has_hidden_access(statement) {
+            break;
         }
-    }
-    let mut reads = Vec::new();
-    for statement in region {
         collect_reads(statement, name, &mut reads);
     }
     for read in reads {
         narrowed.insert(read, vec![class.clone()]);
     }
+}
+
+/// The variables a file binds by reference anywhere: `=&`, a by-reference closure import, parameter or
+/// foreach value, `global` and `static`.
+fn aliased_names(root: &Node<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    inspect(root, &mut |node| {
+        let bound: Vec<Option<&Node<'_>>> = match node {
+            Node::ExprAssignReference(assign) => vec![assign.var.as_ref(), assign.expr.as_ref()],
+            Node::ExprClosureUse(used) if used.ampersand_tkn.is_some() => vec![used.var.as_ref()],
+            Node::Parameter(parameter) if parameter.ampersand_tkn.is_some() => vec![parameter.var.as_ref()],
+            Node::StmtForeach(foreach) if foreach.ampersand_tkn.is_some() => vec![foreach.var.as_ref()],
+            Node::StmtGlobal(_) | Node::StmtStatic(_) => vec![Some(node)],
+            _ => return true,
+        };
+        for bound in bound.into_iter().flatten() {
+            inspect(bound, &mut |child| {
+                let name = variable_name_of(Some(child));
+                if !name.is_empty() {
+                    names.insert(name.to_string());
+                }
+                true
+            });
+        }
+        true
+    });
+    names
 }
 
 /// The reads of a variable, skipping nested functions, closures, classes and arrow functions shadowing it.
@@ -399,30 +435,46 @@ class FooTest {
     }
 
     #[test]
-    fn leaves_a_region_that_may_write_the_variable() {
+    fn narrows_up_to_the_first_possible_write() {
         let source = r#"<?php
 function run($x, $other) {
     if ($x instanceof \Foo) {
         $x->run();
         $x = $other;
+        $x->run();
     }
     if ($x instanceof \Foo) {
         preg_match('/a/', 'a', $x);
+        $x->run();
     }
     if ($x instanceof \Foo) {
-        $closure = function () use (&$x) {};
+        extract([]);
+        $x->run();
     }
     if (!$x instanceof \Foo) {
         $x->run();
     }
     $x->run();
     if ($x instanceof \Foo) {
-        extract([]);
-        $x->run();
-    }
-    if ($x instanceof \Foo) {
         $closure = function () use ($x) { return $x; };
         $arrow = fn($x) => $x;
+    }
+}
+"#;
+        let foo = Some("Foo".to_string());
+        let mut expected = vec![None, None, foo];
+        expected.extend(vec![None; 15]);
+        assert_eq!(narrowed_reads(source), expected);
+    }
+
+    #[test]
+    fn leaves_a_variable_bound_by_reference() {
+        let source = r#"<?php
+function run($x) {
+    $alias = &$x;
+    if ($x instanceof \Foo) {
+        $alias = 1;
+        $x->run();
     }
 }
 "#;
