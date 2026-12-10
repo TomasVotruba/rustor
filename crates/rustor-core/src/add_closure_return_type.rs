@@ -1,33 +1,47 @@
 //! Adds a return type to a closure whose every return yields a value of one
-//! type its syntax fixes: a literal, a cast, `+`, `-` or `*` over numbers, a
-//! bool expression or native bool call, a concatenation, `new` of a plainly
-//! named class, `new self`/`new parent` (and `new static` on PHP 8.0+) inside a
-//! class-like, a scalar typed parameter the body never writes, a `$this->name`
-//! read of a natively typed property in a closure bound to the class, an array
-//! variable, a call to a static method of a named class the project declares
-//! with a scalar, class or `self` return type, or on PHP 8.0+ a method of a
-//! known native class called on a local assigned a `new` of it. Inside a
-//! PHPUnit test case, a variable `assertInstanceOf(Foo::class, $value)` checks
-//! before every return is typed `Foo`. Every path must return. Requires PHP
-//! 7.0+; the `object` type needs 7.2+.
+//! type its syntax fixes: a literal, a cast, `+`, `-`, `*` or `%` over numbers
+//! or untyped parameters, a bool expression, a native function call by the
+//! return type PHPStan knows, a returned closure, a concatenation, `new` of a
+//! plainly named class, `new self`/`new parent` (and `new static` on PHP 8.0+)
+//! inside a class-like, a scalar typed parameter the body never writes, a
+//! `$this->name` read of a natively typed property in a closure bound to the
+//! class, an array variable, a call to a static method of a named class the
+//! project declares with a scalar, class or `self` return type, or on PHP 8.0+
+//! a method of a known native class called on a local assigned a `new` of it.
+//! Inside a PHPUnit test case, a variable `assertInstanceOf(Foo::class,
+//! $value)` checks before every return is typed `Foo`. Otherwise the returns
+//! are typed as the arrow function rule types its expression - typed
+//! parameters, a local assigned a `new` once, method calls by their declared
+//! return types, `null` - joined in the order they appear, as Rector does;
+//! never `mixed`. Every path must return. Requires PHP 7.0+; the `object` type
+//! needs 7.2+.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{ExprClosure, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall, Node, StmtReturn};
+use php_parser::position::Position;
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
+
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::arraydoc::class_name;
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
+use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
+
+use crate::add_arrow_function_return_type::{
+    Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types, parameter_types,
+    render, untyped_parameters,
+};
 
 /// Types closures returning one syntax-fixed type.
 #[derive(Default)]
@@ -76,6 +90,13 @@ impl Rule for AddClosureReturnType {
         let object_allowed = self.allows(7, 2);
         let static_allowed = self.allows(8, 0);
         let scopes = closure_scopes(root);
+        let class_scopes = arrow_function_scopes(root);
+        let no_scope = Scope::default();
+        let php = Php {
+            php80: static_allowed,
+            php81: self.allows(8, 1),
+            php82: self.allows(8, 2),
+        };
         let no_properties = PropertyTypes::new();
         let mut changed = false;
 
@@ -98,10 +119,16 @@ impl Rule for AddClosureReturnType {
             if returns.is_empty() || !statements.last().is_some_and(methodreturn::always_returns) {
                 return true;
             }
+            let relative_allowed = scopes.in_class_like.contains(&address);
             let classifier = ReturnClassifier {
                 parameter_types: methodreturn::scalar_parameter_types(closure.params.as_deref()),
+                untyped_parameters: untyped_parameters(closure.params.as_deref().unwrap_or_default(), &|name| {
+                    statements
+                        .iter()
+                        .any(|statement| methodreturn::is_written(statement, name))
+                }),
                 statements,
-                relative_allowed: scopes.in_class_like.contains(&address),
+                relative_allowed,
                 this_properties: scopes
                     .this_properties
                     .get(&address)
@@ -119,6 +146,17 @@ impl Rule for AddClosureReturnType {
                         .contains(&address)
                         .then(|| asserted_instance_type(closure, &returns))
                         .flatten()
+                })
+                .or_else(|| {
+                    let scope = class_scopes.get(&address).unwrap_or(&no_scope);
+                    resolved_type(
+                        closure,
+                        &returns,
+                        scope,
+                        relative_allowed,
+                        php,
+                        self.collector.as_deref(),
+                    )
                 });
             let Some(type_name) = type_name else {
                 return true;
@@ -139,6 +177,8 @@ impl Rule for AddClosureReturnType {
 /// class.
 struct ReturnClassifier<'t, 'a> {
     parameter_types: HashMap<String, String>,
+    /// Untyped parameters the body never writes, of PHPStan's native type mixed.
+    untyped_parameters: HashSet<String>,
     statements: &'t [Node<'a>],
     relative_allowed: bool,
     this_properties: &'t PropertyTypes,
@@ -183,11 +223,42 @@ impl ReturnClassifier<'_, '_> {
             Node::ExprStaticCall(call) => self.static_call_type(call),
             Node::ExprMethodCall(call) if self.native_methods => self.native_method_call_type(call),
             Node::ExprMethodCall(_) => None,
+            Node::ExprFunctionCall(_) => self.function_call_type(expr),
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) => Some("\\Closure".to_string()),
+            Node::ExprUnaryMinus(node) => self.number_type(node.expr.as_ref()?),
+            Node::ExprUnaryPlus(node) => self.number_type(node.expr.as_ref()?),
             Node::ExprBrackets(node) => self.classify(node.expr.as_ref()?),
-            Node::ExprBinaryPlus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryPlus(node) => {
+                let (left, right) = (node.left.as_ref()?, node.right.as_ref()?);
+                if self.is_mixed(left) && self.is_mixed(right) {
+                    // two arrays add up to an array
+                    return self.static_allowed.then(|| "float|int|array".to_string());
+                }
+                self.arithmetic_type(left, right)
+            }
             Node::ExprBinaryMinus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
             Node::ExprBinaryMul(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryMod(node) => {
+                let is_operand = |operand: &Node<'_>| {
+                    self.is_mixed(operand) || matches!(self.classify(operand).as_deref(), Some("int" | "float"))
+                };
+                (is_operand(node.left.as_ref()?) && is_operand(node.right.as_ref()?)).then(|| "int".to_string())
+            }
             _ => None,
+        }
+    }
+
+    /// An untyped parameter, or a key fetch on one, typed mixed.
+    fn is_mixed(&self, expr: &Node<'_>) -> bool {
+        match expr {
+            Node::ExprVariable(variable) => {
+                identifier_name(variable.name.as_ref()).is_some_and(|name| self.untyped_parameters.contains(name))
+            }
+            Node::ExprArrayDimFetch(fetch) => {
+                fetch.dim.is_some() && fetch.var.as_ref().is_some_and(|var| self.is_mixed(var))
+            }
+            Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(|inner| self.is_mixed(inner)),
+            _ => false,
         }
     }
 
@@ -207,11 +278,50 @@ impl ReturnClassifier<'_, '_> {
         self.this_properties.get(name)?.clone()
     }
 
+    /// Types a call to a native function by the return type PHPStan knows for
+    /// it; a union needs PHP 8.0+.
+    fn function_call_type(&self, expr: &Node<'_>) -> Option<String> {
+        // PHPStan narrows these by their arguments
+        if funccall::named(expr, "version_compare", 3).is_some() {
+            return Some("bool".to_string());
+        }
+        if let Some(call) = funccall::named(expr, "var_export", 2)
+            && let Some(Node::Argument(argument)) = call.args.as_deref().unwrap_or_default().get(1)
+            && argument.expr.as_ref().is_some_and(boolexpr::is_true)
+        {
+            return Some("string".to_string());
+        }
+        let members = function_call_type(expr)?;
+        if members.len() != 1 {
+            return None;
+        }
+        let member = members.into_iter().next()?;
+        // PHPStan types json_decode() of a constant string by its value
+        if member == "mixed" || (member.contains('|') && !self.static_allowed) {
+            return None;
+        }
+        Some(member)
+    }
+
+    /// Types `-1` or `+1.5` as the number it negates or keeps.
+    fn number_type(&self, expr: &Node<'_>) -> Option<String> {
+        self.classify(expr)
+            .filter(|type_name| type_name == "int" || type_name == "float")
+    }
+
     /// Types `+`, `-` or `*` over two numbers: float when either side is one.
+    /// With a mixed side PHPStan types it `int|float`.
     fn arithmetic_type(&self, left: &Node<'_>, right: &Node<'_>) -> Option<String> {
         let left_type = self.classify(left);
         let right_type = self.classify(right);
         let is_number = |type_name: &Option<String>| matches!(type_name.as_deref(), Some("int" | "float"));
+        let (left_mixed, right_mixed) = (self.is_mixed(left), self.is_mixed(right));
+        if (left_mixed || right_mixed)
+            && (left_mixed || is_number(&left_type))
+            && (right_mixed || is_number(&right_type))
+        {
+            return self.static_allowed.then(|| "int|float".to_string());
+        }
         if !is_number(&left_type) || !is_number(&right_type) {
             return None;
         }
@@ -230,72 +340,10 @@ impl ReturnClassifier<'_, '_> {
         };
         let name = identifier_name(variable.name.as_ref())?;
         let method_name = identifier_name(call.method.as_ref())?;
-        let writes: usize = self
-            .statements
-            .iter()
-            .map(|statement| methodreturn::body_write_count(statement, name))
-            .sum();
-        if writes != 1 || self.parameter_types.contains_key(name) {
+        if self.parameter_types.contains_key(name) {
             return None;
         }
-
-        let mut created: Option<&ExprNew<'_>> = None;
-        let mut assignment: Option<usize> = None;
-        for statement in self.statements {
-            let Node::StmtExpression(expression) = statement else {
-                continue;
-            };
-            let Some(Node::ExprAssign(assign)) = &expression.expr else {
-                continue;
-            };
-            if !is_variable_named(assign.var.as_ref(), name) {
-                continue;
-            }
-            created = match &assign.expr {
-                Some(Node::ExprNew(new_expr)) => Some(new_expr),
-                _ => None,
-            };
-            assignment = Some(std::ptr::from_ref(&**assign) as usize);
-        }
-        let created = created?;
-        let (created_position, call_position) = (created.position?, call.position?);
-        if created_position.end_pos > call_position.start_pos {
-            return None;
-        }
-
-        // anything but a method call on the variable could rebind it by reference
-        let mut only_called = true;
-        let mentions = |node: &Node<'_>, only_called: &mut bool| {
-            inspect(node, &mut |inner| {
-                *only_called = *only_called && !is_variable_named(Some(inner), name);
-                *only_called
-            });
-        };
-        for statement in self.statements {
-            inspect(statement, &mut |node| {
-                match node {
-                    Node::ExprAssign(assign) if Some(std::ptr::from_ref(&**assign) as usize) == assignment => {
-                        if let Some(expr) = &assign.expr {
-                            mentions(expr, &mut only_called);
-                        }
-                        return false;
-                    }
-                    Node::ExprMethodCall(method_call) if is_variable_named(method_call.var.as_ref(), name) => {
-                        for argument in method_call.args.iter().flatten() {
-                            mentions(argument, &mut only_called);
-                        }
-                        return false;
-                    }
-                    Node::ExprVariable(_) => only_called = only_called && !is_variable_named(Some(node), name),
-                    _ => {}
-                }
-                only_called
-            });
-        }
-        if !only_called {
-            return None;
-        }
-
+        let created = single_new_local(self.statements, name, call.position?)?;
         let class = created.class.as_ref()?;
         if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
             return None;
@@ -360,6 +408,185 @@ impl ReturnClassifier<'_, '_> {
             _ => None,
         }
     }
+}
+
+/// The `new` a local is assigned once, at the top level of the body and
+/// before the position; elsewhere the body only calls methods on the local or
+/// returns it, as anything else could rebind it by reference.
+fn single_new_local<'t, 'a>(statements: &'t [Node<'a>], name: &str, before: Position) -> Option<&'t ExprNew<'a>> {
+    let writes: usize = statements
+        .iter()
+        .map(|statement| methodreturn::body_write_count(statement, name))
+        .sum();
+    if writes != 1 {
+        return None;
+    }
+
+    let mut created: Option<&ExprNew<'_>> = None;
+    let mut assignment: Option<usize> = None;
+    for statement in statements {
+        let Node::StmtExpression(expression) = statement else {
+            continue;
+        };
+        let Some(Node::ExprAssign(assign)) = &expression.expr else {
+            continue;
+        };
+        if !is_variable_named(assign.var.as_ref(), name) {
+            continue;
+        }
+        created = match &assign.expr {
+            Some(Node::ExprNew(new_expr)) => Some(new_expr),
+            _ => None,
+        };
+        assignment = Some(std::ptr::from_ref(&**assign) as usize);
+    }
+    let created = created?;
+    if created.position?.end_pos > before.start_pos {
+        return None;
+    }
+
+    let mut only_called = true;
+    let mentions = |node: &Node<'_>, only_called: &mut bool| {
+        inspect(node, &mut |inner| {
+            *only_called = *only_called && !is_variable_named(Some(inner), name);
+            *only_called
+        });
+    };
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            match node {
+                Node::ExprAssign(assign) if Some(std::ptr::from_ref(&**assign) as usize) == assignment => {
+                    if let Some(expr) = &assign.expr {
+                        mentions(expr, &mut only_called);
+                    }
+                    return false;
+                }
+                Node::ExprMethodCall(method_call) if is_variable_named(method_call.var.as_ref(), name) => {
+                    for argument in method_call.args.iter().flatten() {
+                        mentions(argument, &mut only_called);
+                    }
+                    return false;
+                }
+                Node::StmtReturn(return_node) if is_variable_named(return_node.expr.as_ref(), name) => return false,
+                Node::ExprVariable(_) => only_called = only_called && !is_variable_named(Some(node), name),
+                _ => {}
+            }
+            only_called
+        });
+    }
+    only_called.then_some(created)
+}
+
+/// Types the returns the way the arrow function rule types its expression:
+/// typed parameters, calls by the return types their methods declare, a
+/// ternary over typed branches or `null`, joined into one declaration.
+fn resolved_type(
+    closure: &ExprClosure<'_>,
+    returns: &[&StmtReturn<'_>],
+    scope: &Scope,
+    relative_allowed: bool,
+    php: Php,
+    collector: Option<&Collector>,
+) -> Option<String> {
+    let statements = closure.stmts.as_deref().unwrap_or_default();
+    let written = |name: &str| {
+        statements
+            .iter()
+            .any(|statement| methodreturn::is_written(statement, name))
+    };
+    let params = closure.params.as_deref().unwrap_or_default();
+    let mut object_parameters = object_parameter_types(params, &written);
+    for (name, class) in new_locals(closure, returns) {
+        object_parameters.entry(name).or_insert(class);
+    }
+    let resolver = TypeResolver {
+        parameter_types: parameter_types(params, &written),
+        untyped_parameters: untyped_parameters(params, &written),
+        object_parameters,
+        relative_allowed,
+        static_allowed: php.php80,
+        shape_parameter: String::new(),
+        shape: HashMap::new(),
+        class: scope.class.clone(),
+        this_class: (scope.this_bound && closure.static_tkn.is_none())
+            .then(|| scope.class.clone())
+            .flatten(),
+        collector,
+    };
+    // Rector joins the returned types in the order they appear, each sorted as PHPStan does
+    let mut ordered: Vec<String> = Vec::new();
+    for return_node in returns {
+        let mut members: Vec<String> = resolver.resolve(return_node.expr.as_ref()?)?.into_iter().collect();
+        members.sort_by(|a, b| phpstan_order(a).cmp(&phpstan_order(b)));
+        for member in members {
+            if !ordered.contains(&member) {
+                ordered.push(member);
+            }
+        }
+    }
+    let members: HashSet<String> = ordered.iter().cloned().collect();
+    // an inferred mixed is never declared, and Rector names the interface of an anonymous class
+    if members.contains("mixed") || members.contains("object") {
+        return None;
+    }
+    if !php.php80 && members.iter().any(|member| member.contains('|')) {
+        return None;
+    }
+    let rendered = render(&members, php)?;
+    if !rendered.contains('|') || members.len() == 1 {
+        return Some(rendered);
+    }
+    let mut names: Vec<String> = ordered.into_iter().filter(|member| member != "null").collect();
+    if members.contains("null") {
+        names.push("null".to_string());
+    }
+    Some(names.join("|"))
+}
+
+/// Each local a return yields that the body assigns once a `new` of a named
+/// class, to that class fully qualified. Parameters and `use` variables are
+/// left out.
+fn new_locals(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> HashMap<String, String> {
+    let statements = closure.stmts.as_deref().unwrap_or_default();
+    let mut bound = HashSet::new();
+    for node in closure.params.iter().flatten().chain(closure.uses.iter().flatten()) {
+        inspect(node, &mut |inner| {
+            if let Node::ExprVariable(variable) = inner
+                && let Some(name) = identifier_name(variable.name.as_ref())
+            {
+                bound.insert(name.to_string());
+            }
+            true
+        });
+    }
+    let mut locals = HashMap::new();
+    for return_node in returns {
+        let Some(Node::ExprVariable(variable)) = &return_node.expr else {
+            continue;
+        };
+        let Some(name) = identifier_name(variable.name.as_ref()) else {
+            continue;
+        };
+        if bound.contains(name) || name == "$this" {
+            continue;
+        }
+        let Some(position) = return_node.position else {
+            continue;
+        };
+        let Some(class) = single_new_local(statements, name, position)
+            .and_then(|created| created.class.as_ref())
+            .and_then(class_name)
+        else {
+            continue;
+        };
+        locals.insert(name.to_string(), class);
+    }
+    locals
+}
+
+/// PHPStan sorts the members of a union by name, case-sensitively, null last.
+fn phpstan_order(member: &str) -> (bool, &str) {
+    (member == "null", member.trim_start_matches('\\'))
 }
 
 /// Resolves `new \Foo\Bar()` to `\Foo\Bar`, which reads the same in a return
@@ -730,6 +957,144 @@ class Child extends Factory {}
     }
 
     #[test]
+    fn types_a_native_function_call_by_its_return_type() {
+        check(
+            "<?php\n$row = array_map(function ($cell) {\n    return preg_quote($cell, '/');\n}, $cells);\n$keys = array_map(function ($key) {\n    return explode(';', (string) $key);\n}, $keys);",
+            "<?php\n$row = array_map(function ($cell): string {\n    return preg_quote($cell, '/');\n}, $cells);\n$keys = array_map(function ($key): array {\n    return explode(';', (string) $key);\n}, $keys);",
+        );
+    }
+
+    #[test]
+    fn types_arithmetic_over_native_int_calls() {
+        check(
+            "<?php\nusort($paths, function (string $a, string $b) {\n    return strlen($a) - strlen($b);\n});\n$negate = function () {\n    return -1;\n};",
+            "<?php\nusort($paths, function (string $a, string $b): int {\n    return strlen($a) - strlen($b);\n});\n$negate = function (): int {\n    return -1;\n};",
+        );
+    }
+
+    #[test]
+    fn keeps_json_decode_and_a_union_before_php_80() {
+        check(
+            "<?php\n$mock = function () {\n    return json_decode('{\"mock\":true}');\n};",
+            "<?php\n$mock = function () {\n    return json_decode('{\"mock\":true}');\n};",
+        );
+        check_on(
+            Some(Version::new(7, 4)),
+            "<?php\n$read = function ($file) {\n    return file_get_contents($file);\n};",
+            "<?php\n$read = function ($file) {\n    return file_get_contents($file);\n};",
+        );
+    }
+
+    const TREE: &str = r#"<?php
+namespace App;
+
+interface EntityInterface {}
+
+class Tree
+{
+    protected function groupResult(array $row): EntityInterface|array { return $row; }
+    protected function saveLinks(): bool { return true; }
+    protected function event(): mixed { return null; }
+
+"#;
+
+    fn tree(body: &str) -> String {
+        format!("{TREE}    public function run($rows)\n    {{\n{body}\n    }}\n}}\n")
+    }
+
+    #[test]
+    fn types_a_class_typed_parameter_and_a_method_call_on_this() {
+        check(
+            &tree(
+                "        $a = function (EntityInterface $entity) {\n            return $entity;\n        };\n        $b = function () {\n            return $this->saveLinks();\n        };",
+            ),
+            &tree(
+                "        $a = function (EntityInterface $entity): \\App\\EntityInterface {\n            return $entity;\n        };\n        $b = function (): bool {\n            return $this->saveLinks();\n        };",
+            ),
+        );
+    }
+
+    #[test]
+    fn prints_a_declared_union_the_way_phpstan_sorts_it() {
+        check(
+            &tree(
+                "        return array_map(function ($row) {\n            return $this->groupResult($row);\n        }, $rows);",
+            ),
+            &tree(
+                "        return array_map(function ($row): \\App\\EntityInterface|array {\n            return $this->groupResult($row);\n        }, $rows);",
+            ),
+        );
+    }
+
+    #[test]
+    fn keeps_mixed_and_an_anonymous_class() {
+        let source = tree(
+            "        $a = function () {\n            return $this->event();\n        };\n        $b = function () {\n            return new class {};\n        };",
+        );
+        check(&source, &source);
+    }
+
+    #[test]
+    fn types_null_on_php_82() {
+        check_on(
+            Some(Version::new(8, 2)),
+            "<?php\n$none = function () {\n    return null;\n};",
+            "<?php\n$none = function (): null {\n    return null;\n};",
+        );
+        check_on(
+            Some(Version::new(8, 1)),
+            "<?php\n$none = function () {\n    return null;\n};",
+            "<?php\n$none = function () {\n    return null;\n};",
+        );
+    }
+
+    #[test]
+    fn types_a_returned_local_assigned_a_new_once() {
+        check(
+            "<?php\nnamespace App;\n\nI18n::setTranslator('default', function () use ($messages) {\n    $package = new Package('default');\n    $package->setMessages($messages);\n\n    return $package;\n});",
+            "<?php\nnamespace App;\n\nI18n::setTranslator('default', function () use ($messages): \\App\\Package {\n    $package = new Package('default');\n    $package->setMessages($messages);\n\n    return $package;\n});",
+        );
+    }
+
+    #[test]
+    fn keeps_a_returned_local_passed_on_or_assigned_again() {
+        let source = "<?php\n$a = function () {\n    $package = new Package();\n    configure($package);\n\n    return $package;\n};\n$b = function ($other) {\n    $package = new Package();\n    if ($other) {\n        $package = $other;\n    }\n\n    return $package;\n};\n$c = function () use (&$package) {\n    $package = new Package();\n\n    return $package;\n};";
+        check(source, source);
+    }
+
+    #[test]
+    fn types_arithmetic_over_untyped_parameters() {
+        check(
+            "<?php\n$a = function ($e) {\n    return $e['a']['b'] * -1;\n};\n$b = function ($reduction, $value) {\n    return $value + $reduction;\n};\n$c = function ($e) {\n    return $e % 2;\n};",
+            "<?php\n$a = function ($e): int|float {\n    return $e['a']['b'] * -1;\n};\n$b = function ($reduction, $value): float|int|array {\n    return $value + $reduction;\n};\n$c = function ($e): int {\n    return $e % 2;\n};",
+        );
+    }
+
+    #[test]
+    fn keeps_arithmetic_over_a_written_parameter_or_before_php_80() {
+        let written = "<?php\n$a = function ($e) {\n    $e = trim($e);\n    return $e * 2;\n};\n$b = function ($e) {\n    return $e * '2';\n};";
+        check(written, written);
+        let source = "<?php\n$a = function ($e) {\n    return $e * 2;\n};";
+        check_on(Some(Version::new(7, 4)), source, source);
+    }
+
+    #[test]
+    fn types_version_compare_with_an_operator_and_var_export_returning() {
+        check(
+            "<?php\n$a = function () use ($version) {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key) {\n    return var_export($key, true);\n};\n$c = function () use ($version) {\n    return version_compare($version, '8.0');\n};",
+            "<?php\n$a = function () use ($version): bool {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key): string {\n    return var_export($key, true);\n};\n$c = function () use ($version) {\n    return version_compare($version, '8.0');\n};",
+        );
+    }
+
+    #[test]
+    fn types_a_returned_closure() {
+        check(
+            "<?php\n$conditions = function (string $field) {\n    return function ($query) use ($field) {\n        $query->where($field);\n    };\n};\n$short = function () {\n    return fn() => 1;\n};",
+            "<?php\n$conditions = function (string $field): \\Closure {\n    return function ($query) use ($field) {\n        $query->where($field);\n    };\n};\n$short = function (): \\Closure {\n    return fn() => 1;\n};",
+        );
+    }
+
+    #[test]
     fn types_bool_from_a_native_bool_call() {
         check(
             &closure("", "return is_string($item);"),
@@ -797,8 +1162,16 @@ class Child extends Factory {}
     }
 
     #[test]
-    fn leaves_mixed_types_untouched() {
+    fn types_a_union_of_returned_literals_in_their_order() {
         check(
+            &closure("", "if ($item) {\n        return 1;\n    }\n    return 'one';"),
+            &closure(
+                ": int|string",
+                "if ($item) {\n        return 1;\n    }\n    return 'one';",
+            ),
+        );
+        check_on(
+            Some(Version::new(7, 4)),
             &closure("", "if ($item) {\n        return 1;\n    }\n    return 'one';"),
             &closure("", "if ($item) {\n        return 1;\n    }\n    return 'one';"),
         );
@@ -926,14 +1299,14 @@ $callback = function (int $number) {
     }
 
     #[test]
-    fn leaves_a_nullable_parameter_untouched() {
+    fn types_a_nullable_parameter() {
         check(
             r#"<?php
 $callback = function (?int $number) {
     return $number;
 };"#,
             r#"<?php
-$callback = function (?int $number) {
+$callback = function (?int $number): ?int {
     return $number;
 };"#,
         );

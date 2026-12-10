@@ -18,8 +18,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
-    ExprArrayDimFetch, ExprArrowFunction, ExprConstFetch, ExprFunctionCall, ExprMethodCall, ExprNew, ExprPropertyFetch,
-    ExprStaticCall, Node,
+    ExprArrayDimFetch, ExprArrowFunction, ExprClosure, ExprConstFetch, ExprFunctionCall, ExprMethodCall, ExprNew,
+    ExprPropertyFetch, ExprStaticCall, Node,
 };
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
@@ -75,18 +75,18 @@ impl AddArrowFunctionReturnType {
 
 /// The PHP versions the declarations need.
 #[derive(Clone, Copy)]
-struct Php {
-    php80: bool,
-    php81: bool,
-    php82: bool,
+pub(crate) struct Php {
+    pub(crate) php80: bool,
+    pub(crate) php81: bool,
+    pub(crate) php82: bool,
 }
 
 /// Where an arrow function sits: the named class or enum it is declared in, and
 /// whether `$this` is bound to an instance of it.
 #[derive(Default, Clone)]
-struct Scope {
-    class: Option<String>,
-    this_bound: bool,
+pub(crate) struct Scope {
+    pub(crate) class: Option<String>,
+    pub(crate) this_bound: bool,
 }
 
 impl Rule for AddArrowFunctionReturnType {
@@ -160,9 +160,9 @@ fn arrow_function_type(
     let expr = arrow_function.expr.as_ref()?;
     let params = arrow_function.params.as_deref().unwrap_or_default();
     let mut resolver = TypeResolver {
-        parameter_types: parameter_types(params, expr),
-        untyped_parameters: untyped_parameters(params, expr),
-        object_parameters: object_parameter_types(params, expr),
+        parameter_types: parameter_types(params, &|name| is_written(expr, name)),
+        untyped_parameters: untyped_parameters(params, &|name| is_written(expr, name)),
+        object_parameters: object_parameter_types(params, &|name| is_written(expr, name)),
         relative_allowed,
         static_allowed: php.php80,
         shape_parameter: String::new(),
@@ -203,27 +203,27 @@ fn arrow_function_type(
 
 /// Resolves an expression to the set of types it may evaluate to, "null" among
 /// them when it may be null.
-struct TypeResolver<'c> {
-    parameter_types: HashMap<String, String>,
+pub(crate) struct TypeResolver<'c> {
+    pub(crate) parameter_types: HashMap<String, String>,
     /// Untyped by-value parameters, named with their `$`, never written.
-    untyped_parameters: HashSet<String>,
+    pub(crate) untyped_parameters: HashSet<String>,
     /// Parameters declared with a class type, to that class fully qualified,
     /// prefixed with `?` when nullable.
-    object_parameters: HashMap<String, String>,
-    relative_allowed: bool,
-    static_allowed: bool,
+    pub(crate) object_parameters: HashMap<String, String>,
+    pub(crate) relative_allowed: bool,
+    pub(crate) static_allowed: bool,
     /// Named with its `$`, receives an array of the shape; empty when none.
-    shape_parameter: String,
-    shape: HashMap<String, String>,
+    pub(crate) shape_parameter: String,
+    pub(crate) shape: HashMap<String, String>,
     /// The named class or enum the arrow function is declared in.
-    class: Option<String>,
+    pub(crate) class: Option<String>,
     /// The class `$this` is an instance of, when bound.
-    this_class: Option<String>,
-    collector: Option<&'c Collector>,
+    pub(crate) this_class: Option<String>,
+    pub(crate) collector: Option<&'c Collector>,
 }
 
 impl TypeResolver<'_> {
-    fn resolve(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
+    pub(crate) fn resolve(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
         match expr {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
             Node::ExprTernary(node) => {
@@ -525,7 +525,7 @@ impl TypeResolver<'_> {
 /// class-relative keyword is only rendered on its own, and `object` beside a
 /// class name is a redundant union PHP rejects. `mixed` (8.0+), `never` (8.1+),
 /// and `null`, `false` or `true` (8.2+) stand only on their own.
-fn render(members: &HashSet<String>, php: Php) -> Option<String> {
+pub(crate) fn render(members: &HashSet<String>, php: Php) -> Option<String> {
     if members.contains("mixed") || members.contains("never") || members.contains("void") {
         let [member] = members.iter().collect::<Vec<_>>()[..] else {
             return None;
@@ -617,7 +617,7 @@ fn nullable_members(type_name: &str) -> HashSet<String> {
 }
 
 /// Types a call to a native function by the return type PHPStan knows for it.
-fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
+pub(crate) fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
     if boolexpr::is_bool(expr) {
         return Some(HashSet::from(["bool".to_string()]));
     }
@@ -657,7 +657,7 @@ fn union_sort_key(type_name: &str) -> String {
 /// Each parameter, named with its `$`, declared with a plain or nullable scalar
 /// or array type, lowercased. By-reference, variadic, implicitly nullable and
 /// written parameters are left out.
-fn parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<String, String> {
+pub(crate) fn parameter_types(params: &[Node<'_>], written: &dyn Fn(&str) -> bool) -> HashMap<String, String> {
     let mut types = HashMap::new();
     for parameter in params {
         let Node::Parameter(parameter) = parameter else {
@@ -688,7 +688,7 @@ fn parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<String, Stri
         let Some(name) = identifier_name(variable.name.as_ref()) else {
             continue;
         };
-        if is_written(body, name) {
+        if written(name) {
             continue;
         }
         types.insert(name.to_string(), type_name);
@@ -698,7 +698,7 @@ fn parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<String, Stri
 
 /// Each untyped by-value, not variadic parameter, named with its `$`, the body
 /// never writes.
-fn untyped_parameters(params: &[Node<'_>], body: &Node<'_>) -> HashSet<String> {
+pub(crate) fn untyped_parameters(params: &[Node<'_>], written: &dyn Fn(&str) -> bool) -> HashSet<String> {
     let mut names = HashSet::new();
     for parameter in params {
         let Node::Parameter(parameter) = parameter else {
@@ -711,7 +711,7 @@ fn untyped_parameters(params: &[Node<'_>], body: &Node<'_>) -> HashSet<String> {
             continue;
         };
         if let Some(name) = identifier_name(variable.name.as_ref())
-            && !is_written(body, name)
+            && !written(name)
         {
             names.insert(name.to_string());
         }
@@ -722,7 +722,7 @@ fn untyped_parameters(params: &[Node<'_>], body: &Node<'_>) -> HashSet<String> {
 /// Each parameter, named with its `$`, declared with a plain or nullable class
 /// type, to that class fully qualified, `?` prefixed when nullable. By-reference,
 /// variadic, implicitly nullable and written parameters are left out.
-fn object_parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<String, String> {
+pub(crate) fn object_parameter_types(params: &[Node<'_>], written: &dyn Fn(&str) -> bool) -> HashMap<String, String> {
     let mut types = HashMap::new();
     for parameter in params {
         let Node::Parameter(parameter) = parameter else {
@@ -751,7 +751,7 @@ fn object_parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<Strin
         let Some(name) = identifier_name(variable.name.as_ref()) else {
             continue;
         };
-        if is_written(body, name) {
+        if written(name) {
             continue;
         }
         types.insert(name.to_string(), type_name);
@@ -759,10 +759,10 @@ fn object_parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<Strin
     types
 }
 
-/// The scope of each arrow function, by address, declared in a named class or
+/// The scope of each arrow function and closure, by address, declared in a named class or
 /// enum: the class, and whether `$this` is bound - inside a non-static method
 /// and no static closure or arrow function on the way.
-fn arrow_function_scopes(root: &Node<'_>) -> HashMap<usize, Scope> {
+pub(crate) fn arrow_function_scopes(root: &Node<'_>) -> HashMap<usize, Scope> {
     let mut scopes = HashMap::new();
     inspect(root, &mut |node| {
         let (attributes, statements) = match node {
@@ -794,7 +794,18 @@ fn collect_scopes(node: &Node<'_>, class: &str, this_bound: bool, scopes: &mut H
         | Node::StmtEnum(_)
         | Node::StmtInterface(_)
         | Node::StmtFunction(_) => false,
-        Node::ExprClosure(closure) if closure.static_tkn.is_some() && this_bound => {
+        Node::ExprClosure(closure) => {
+            let bound = this_bound && closure.static_tkn.is_none();
+            scopes.insert(
+                std::ptr::from_ref::<ExprClosure<'_>>(closure) as usize,
+                Scope {
+                    class: Some(class.to_string()),
+                    this_bound: bound,
+                },
+            );
+            if bound == this_bound {
+                return true;
+            }
             if let Some(statements) = closure.stmts.as_deref() {
                 for statement in statements {
                     collect_scopes(statement, class, false, scopes);
@@ -886,8 +897,8 @@ fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
         let mut variables = Captured::default();
         let mut assigned_at = HashMap::new();
         for (index, statement) in statements.iter().enumerate() {
-            let scalars = parameter_types(params, statement);
-            let objects = object_parameter_types(params, statement);
+            let scalars = parameter_types(params, &|name| is_written(statement, name));
+            let objects = object_parameter_types(params, &|name| is_written(statement, name));
             if index == 0 {
                 variables.scalars = scalars;
                 variables.objects = objects;
