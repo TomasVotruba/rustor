@@ -2,7 +2,7 @@
 
 use php_parser::ast::Node;
 
-use super::callarg::is_first_class_callable;
+use super::callarg::{is_first_class_callable, string_value};
 use super::funccall::single_name_part;
 use super::nodeutil::text;
 
@@ -152,12 +152,41 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
     };
     // a namespaced name is some other function
     let part = single_name_part(call.function.as_ref())?;
-    let type_name = return_type_of(&text(part.value).to_ascii_lowercase())?;
+    let name = text(part.value).to_ascii_lowercase();
+    if name == "version_compare" {
+        return version_compare_type(call.args.as_deref().unwrap_or_default());
+    }
+    let type_name = return_type_of(&name)?;
     // `strlen(...)` is a first-class callable, yielding a Closure rather than a call result
     if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
         return None;
     }
     Some(type_name)
+}
+
+/// Types `version_compare()` as PHPStan does: `int` with two arguments, `bool`
+/// with a third one naming a valid operator.
+fn version_compare_type(args: &[Node<'_>]) -> Option<&'static str> {
+    let positional = args.iter().all(|argument| {
+        matches!(argument, Node::Argument(argument)
+            if argument.name.is_none() && argument.variadic_tkn.is_none() && argument.placeholder_tkn.is_none())
+    });
+    if !positional {
+        return None;
+    }
+    match args {
+        [_, _] => Some("int"),
+        [_, _, Node::Argument(operator)] => {
+            let operator = string_value(operator.expr.as_ref()?)?;
+            [
+                "<", "lt", "<=", "le", ">", "gt", ">=", "ge", "==", "eq", "!=", "<>", "ne",
+            ]
+            .iter()
+            .any(|valid| valid.as_bytes() == operator.as_slice())
+            .then_some("bool")
+        }
+        _ => None,
+    }
 }
 
 /// The union a known native function's PHP 8.0+ signature declares, members
@@ -326,6 +355,12 @@ mod tests {
             ("sprintf('%s', $a)", Some("string")),
             ("array_map($f, $a)", Some("array")),
             ("strlen(...)", None),
+            ("version_compare($a, $b)", Some("int")),
+            ("version_compare($a, $b, '>=')", Some("bool")),
+            ("version_compare($a, $b, $operator)", None),
+            ("version_compare($a, $b, 'after')", None),
+            ("version_compare(...$versions)", None),
+            ("version_compare(...)", None),
             ("Foo\\strlen($a)", None),
             ("in_array($a, $b)", None),
             ("strpos($a, $b)", None),

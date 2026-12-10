@@ -226,6 +226,7 @@ impl TypeResolver<'_> {
     pub(crate) fn resolve(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
         match expr {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
+            Node::ExprArrowFunction(_) | Node::ExprClosure(_) => return Some(HashSet::from(["\\Closure".to_string()])),
             Node::ExprTernary(node) => {
                 let if_true = node.if_true.as_ref()?;
                 let mut members = self.resolve(if_true)?;
@@ -1219,6 +1220,15 @@ class Item
                 "fn (Item $item) => $item->child()->name()",
                 "fn (Item $item): string => $item->child()->name()",
             ),
+            // version_compare() by its argument count
+            (
+                "static fn (Item $a, Item $b) => version_compare((string) $a->name(), (string) $b->name())",
+                "static fn (Item $a, Item $b): int => version_compare((string) $a->name(), (string) $b->name())",
+            ),
+            (
+                "fn (Item $a) => version_compare($a->name(), '1.0', '>=')",
+                "fn (Item $a): bool => version_compare($a->name(), '1.0', '>=')",
+            ),
             // nullable return
             (
                 "fn (Item $item) => $item->maybe()",
@@ -1637,7 +1647,24 @@ class Item
             // leaves a by-reference arrow function
             ("fn &() => []", "fn &() => []"),
             // types nested arrow functions independently
-            ("fn () => fn () => []", "fn () => fn (): array => []"),
+            ("fn () => fn () => []", "fn (): \\Closure => fn (): array => []"),
+            (
+                "fn () => fn ($value) => $value",
+                "fn (): \\Closure => fn ($value) => $value",
+            ),
+            (
+                "fn (string $route) => fn (GroupUser $groupUser): array => [$route, $groupUser->user_id]",
+                "fn (string $route): \\Closure => fn (GroupUser $groupUser): array => [$route, $groupUser->user_id]",
+            ),
+            (
+                "static fn (?string $section = null) => static fn (Space $space): array => [$space->id, $section]",
+                "static fn (?string $section = null): \\Closure => static fn (Space $space): array => [$space->id, $section]",
+            ),
+            ("fn () => function () {}", "fn (): \\Closure => function () {}"),
+            (
+                "fn ($value) => $value ? fn () => 1 : null",
+                "fn ($value): ?\\Closure => $value ? fn (): int => 1 : null",
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(
