@@ -975,6 +975,7 @@ class Tree
     protected function groupResult(array $row): EntityInterface|array { return $row; }
     protected function saveLinks(): bool { return true; }
     protected function event(): mixed { return null; }
+    protected function replace(): string|array { return ''; }
 
 "#;
 
@@ -1071,6 +1072,26 @@ class Tree
         check(
             "<?php\n$conditions = function (string $field) {\n    return function ($query) use ($field) {\n        $query->where($field);\n    };\n};\n$short = function () {\n    return fn() => 1;\n};",
             "<?php\n$conditions = function (string $field): \\Closure {\n    return function ($query) use ($field) {\n        $query->where($field);\n    };\n};\n$short = function (): \\Closure {\n    return fn() => 1;\n};",
+        );
+    }
+
+    #[test]
+    fn joins_returned_types_in_the_order_they_appear() {
+        check(
+            "<?php\n$callback = function () {\n    if (rand(0, 1)) {\n        return true;\n    }\n    return rand(0, 1) ? [] : 0;\n};\n$reversed = function ($item) {\n    if ($item) {\n        return 'one';\n    }\n    return 1;\n};",
+            "<?php\n$callback = function (): bool|array|int {\n    if (rand(0, 1)) {\n        return true;\n    }\n    return rand(0, 1) ? [] : 0;\n};\n$reversed = function ($item): string|int {\n    if ($item) {\n        return 'one';\n    }\n    return 1;\n};",
+        );
+    }
+
+    #[test]
+    fn keeps_a_declared_union_in_its_order_with_null_last() {
+        check(
+            &tree(
+                "        $a = function () {\n            return $this->replace();\n        };\n        $b = function ($input) {\n            if ($input) {\n                return null;\n            }\n            if ($input === 'xml') {\n                return new \\SimpleXMLElement($input);\n            }\n            return new \\DOMDocument();\n        };",
+            ),
+            &tree(
+                "        $a = function (): string|array {\n            return $this->replace();\n        };\n        $b = function ($input): \\SimpleXMLElement|\\DOMDocument|null {\n            if ($input) {\n                return null;\n            }\n            if ($input === 'xml') {\n                return new \\SimpleXMLElement($input);\n            }\n            return new \\DOMDocument();\n        };",
+            ),
         );
     }
 
