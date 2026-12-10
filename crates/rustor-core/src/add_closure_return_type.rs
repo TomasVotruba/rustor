@@ -530,6 +530,19 @@ fn resolved_type(
     for return_node in returns {
         members.extend(return_members(return_node.expr.as_ref()?, &resolver)?);
     }
+    // `true` beside other types and `false` beside `bool` fold into `bool`, as
+    // does a `false` only null joins before PHP 8.2
+    let false_alone = members.iter().all(|member| member == "false" || member == "null");
+    let has_bool = members.iter().any(|member| member == "bool" || member == "true") || (false_alone && !php.php82);
+    let mut folded = Members::default();
+    for member in members.iter() {
+        folded.insert(match member.as_str() {
+            "true" => "bool".to_string(),
+            "false" if has_bool => "bool".to_string(),
+            _ => member.clone(),
+        });
+    }
+    let members = folded;
     // an inferred mixed is never declared, and Rector names the interface of an anonymous class
     if members.contains("mixed") || members.contains("object") {
         return None;
@@ -540,9 +553,26 @@ fn resolved_type(
     render(&members, php)
 }
 
-/// The types a returned expression may evaluate to; `new` of a named class is
-/// printed fully qualified, as Rector does.
+/// The types a returned expression may evaluate to: a ternary yields its
+/// branches in order, a `false` literal stays `false`, and `new` of a named
+/// class is printed fully qualified, as Rector does.
 fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Members> {
+    match expr {
+        Node::ExprBrackets(node) => return return_members(node.expr.as_ref()?, resolver),
+        // Rector keeps a returned `false` beside other types
+        Node::ExprConstFetch(_) if boolexpr::is_false(expr) || boolexpr::is_true(expr) => {
+            return Some(Members::from([
+                if boolexpr::is_false(expr) { "false" } else { "true" }.to_string()
+            ]));
+        }
+        // the branches in their order; the short `?:` yields its unknown condition
+        Node::ExprTernary(node) => {
+            let mut members = return_members(node.if_true.as_ref()?, resolver)?;
+            members.extend(return_members(node.if_false.as_ref()?, resolver)?);
+            return Some(members);
+        }
+        _ => {}
+    }
     if let Node::ExprNew(node) = expr
         && let Some(class) = node.class.as_ref().and_then(class_name)
     {
@@ -1162,6 +1192,35 @@ class Tree
                 "<?php\nnamespace App;\nuse craft\\oauth\\ScopeGroup;\n$callback = function ($item): ?\\craft\\oauth\\ScopeGroup {{\n    {body}\n}};"
             ),
         );
+    }
+
+    #[test]
+    fn joins_false_and_a_string_in_order_of_appearance() {
+        // craftcms/cms src/base/Element.php
+        let body = "if (!$item) {\n        return false;\n    }\n    return $item . 'label';";
+        check(&closure("", body), &closure(": false|string", body));
+        // craftcms/cms src/elements/Asset.php
+        let body = "return $item ? 'chip' . $item : false;";
+        check(&closure("", body), &closure(": string|false", body));
+    }
+
+    #[test]
+    fn folds_false_beside_null_into_bool_before_php_82() {
+        let body = "return $item ? false : null;";
+        check_on(Some(Version::new(8, 1)), &closure("", body), &closure(": ?bool", body));
+        check_on(
+            Some(Version::new(8, 2)),
+            &closure("", body),
+            &closure(": false|null", body),
+        );
+    }
+
+    #[test]
+    fn folds_true_and_false_beside_bool_into_bool() {
+        let body = "if ($item) {\n        return true;\n    }\n    return 'one';";
+        check(&closure("", body), &closure(": bool|string", body));
+        let body = "if ($item) {\n        return is_string($item);\n    }\n    return $item ? false : 'one';";
+        check(&closure("", body), &closure(": bool|string", body));
     }
 
     #[test]
