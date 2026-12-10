@@ -199,6 +199,22 @@ impl Remover {
             if !only_mention && (reads_variable(&statements[index + 1..], name) || !is_plain_local(function, name)) {
                 continue;
             }
+            if let Node::ExprAssign(inner) = value {
+                // a chained assignment keeps its inner write, unless that only stores a pure value in a variable
+                // named nowhere else
+                let unused_inner = variable_name(inner.var.as_ref()).is_some_and(|inner_name| {
+                    !is_native_variable(inner_name) && variablescope::count_variable(function, inner_name) == 1
+                });
+                let comment = nodewalk::comment_text(statement);
+                if unused_inner && sideeffect::pure(inner.expr.as_ref()) {
+                    if comment.is_empty() {
+                        dropped.insert(index);
+                    }
+                } else if !comment.contains(name) {
+                    replaced.push(index);
+                }
+                continue;
+            }
             let keeps_value = is_value_call(value)
                 || !self.has_no_discard
                     && (!self.has_destructor || ends_body(statements, index))
@@ -1316,6 +1332,81 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     {
         return new $className();
     }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_the_inner_property_write_of_a_chained_assignment() {
+        check(
+            r#"<?php
+class SomeClass
+{
+    public function run($o)
+    {
+        $u = $o->x()->language = 'de';
+        echo 'done';
+    }
+}"#,
+            r#"<?php
+class SomeClass
+{
+    public function run($o)
+    {
+        $o->x()->language = 'de';
+        echo 'done';
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_the_inner_variable_write_of_a_chained_assignment_read_later() {
+        check(
+            r#"<?php
+function run()
+{
+    $a = $b = 1;
+    echo $b;
+}"#,
+            r#"<?php
+function run()
+{
+    $b = 1;
+    echo $b;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_the_inner_variable_write_of_a_chained_call() {
+        check(
+            r#"<?php
+function run()
+{
+    $a = $b = foo();
+}"#,
+            r#"<?php
+function run()
+{
+    $b = foo();
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_chained_assignment_of_a_pure_value_to_unused_variables() {
+        check(
+            r#"<?php
+function run()
+{
+    $a = $b = 1;
+    echo 'done';
+}"#,
+            r#"<?php
+function run()
+{
+    echo 'done';
 }"#,
         );
     }
