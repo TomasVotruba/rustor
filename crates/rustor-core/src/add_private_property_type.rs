@@ -700,6 +700,8 @@ impl UsageCollector<'_> {
             classify_literal(value)
                 .map(str::to_string)
                 .or_else(|| is_null(value).then(|| "null".to_string()))
+                // a concatenation always gives a string
+                .or_else(|| matches!(value, Node::ExprBinaryConcat(_)).then(|| "string".to_string()))
                 .or_else(|| self.parameter_writes.get(&key).cloned())
                 .or_else(|| new_class_name(value))
                 .or_else(|| closure_or_call_type(value))
@@ -2624,6 +2626,47 @@ final class Config
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn types_a_property_assigned_a_concatenation_as_string() {
+        let source = "<?php
+class ExportResult extends BaseObject
+{
+    /**
+     * @var string temporary files directory name
+     */
+    private $tempFileName;
+
+    public function getTempFileName()
+    {
+        if ($this->tempFileName === null) {
+            $basePath = Yii::getAlias('@runtime/export');
+            $this->tempFileName = $basePath . DIRECTORY_SEPARATOR . uniqid(time(), true);
+        }
+        return $this->tempFileName;
+    }
+}";
+        check(
+            source,
+            &source.replace("private $tempFileName;", "private ?string $tempFileName = null;"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_property_assigned_a_concatenation_and_an_int_union_typed_on_php_74() {
+        let source = "<?php
+final class Label
+{
+    private $text;
+
+    public function set(string $prefix, int $count): void
+    {
+        $this->text = $prefix . $count;
+        $this->text = $count;
+    }
+}";
+        assert_rule(&AddPrivatePropertyType::new(Some(Version::new(7, 4))), source, source);
     }
 
     #[test]
