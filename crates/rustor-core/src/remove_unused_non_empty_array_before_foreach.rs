@@ -5,15 +5,29 @@
 //! closing foreach goes. The iterated expression must provably be an array.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtIf, StmtStmtList};
 use php_parser::token::{Token, TokenId};
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::{arrayvariable, funccall, nodeutil, nodewalk, sideeffect, tokens, variablescope};
+use rustor_base::rule::internal::{
+    arrayvariable, funccall, nativeclass, nodeutil, nodewalk, sideeffect, tokens, variablescope,
+};
 
 /// Removes a non-empty array check before a foreach over it.
-pub struct RemoveUnusedNonEmptyArrayBeforeForeach;
+pub struct RemoveUnusedNonEmptyArrayBeforeForeach {
+    collector: Arc<Collector>,
+}
+
+impl RemoveUnusedNonEmptyArrayBeforeForeach {
+    /// The collector tells which project methods take an argument by
+    /// reference, which may turn an array passed to them into something else.
+    pub fn with_collector(collector: Arc<Collector>) -> Self {
+        RemoveUnusedNonEmptyArrayBeforeForeach { collector }
+    }
+}
 
 impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
     fn name(&self) -> &'static str {
@@ -36,6 +50,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                                 statements: body.stmts.as_deref().unwrap_or_default(),
                                 class: Some(class),
                                 is_static: nodeutil::has_modifier(method, "static"),
+                                collector: &self.collector,
                             };
                             function.analyze(&mut unwraps, &mut early_returns);
                         }
@@ -47,6 +62,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                     statements: function.stmts.as_deref().unwrap_or_default(),
                     class: None,
                     is_static: false,
+                    collector: &self.collector,
                 }
                 .analyze(&mut unwraps, &mut early_returns),
                 Node::ExprClosure(closure) => Function {
@@ -55,6 +71,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                     statements: closure.stmts.as_deref().unwrap_or_default(),
                     class: None,
                     is_static: false,
+                    collector: &self.collector,
                 }
                 .analyze(&mut unwraps, &mut early_returns),
                 _ => {}
@@ -129,6 +146,7 @@ struct Function<'t, 'a> {
     statements: &'t [Node<'a>],
     class: Option<&'t StmtClass<'a>>,
     is_static: bool,
+    collector: &'t Collector,
 }
 
 impl<'t, 'a> Function<'t, 'a> {
@@ -218,7 +236,9 @@ impl<'t, 'a> Function<'t, 'a> {
                 if name == "$this" || name == "$GLOBALS" || name.starts_with("$_") {
                     return false;
                 }
-                let (_, other_write) = arrayvariable::writes_reading_by_value(self.node, name);
+                let (_, other_write) = arrayvariable::writes_reading_by_value(self.node, name, &|method, position| {
+                    method_takes_by_reference(self.collector, method, position)
+                });
                 if other_write {
                     return false;
                 }
@@ -292,6 +312,13 @@ impl<'t, 'a> Function<'t, 'a> {
         });
         first.is_some_and(|first| top_level.contains(&first))
     }
+}
+
+/// Whether a project or native method of the name may take the argument at
+/// position, or a named one when none, by reference.
+fn method_takes_by_reference(collector: &Collector, method: &str, position: Option<usize>) -> bool {
+    collector.any_method_takes_by_reference(method, position)
+        || nativeclass::any_method_takes_by_reference(method, position)
 }
 
 /// Maps every statement under the node to the statement right before it in
@@ -519,11 +546,20 @@ fn has_comment(carrier: Option<&Token<'_>>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveUnusedNonEmptyArrayBeforeForeach;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&RemoveUnusedNonEmptyArrayBeforeForeach, source, expected);
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &RemoveUnusedNonEmptyArrayBeforeForeach::with_collector(Arc::new(collector)),
+            source,
+            expected,
+        );
     }
 
     #[test]
@@ -570,6 +606,81 @@ function run(array $items)
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn unwraps_an_array_param_passed_to_a_method() {
+        check(
+            r#"<?php
+final class Repository
+{
+    public function createQueryBuilder(array $filters, array $sortBy = [])
+    {
+        if ([] === $filters && [] !== $sortBy) {
+            $this->enhancer->addFilters($filters, $sortBy);
+        }
+
+        if ([] !== $sortBy) {
+            foreach ($sortBy as $field => $order) {
+                if ('uuid' === $field) {
+                    $this->addOrderBy('uuid', $order);
+                } elseif ('created' === $field) {
+                    $this->addOrderBy('created', $order);
+                }
+            }
+        }
+    }
+}"#,
+            r#"<?php
+final class Repository
+{
+    public function createQueryBuilder(array $filters, array $sortBy = [])
+    {
+        if ([] === $filters && [] !== $sortBy) {
+            $this->enhancer->addFilters($filters, $sortBy);
+        }
+
+        foreach ($sortBy as $field => $order) {
+            if ('uuid' === $field) {
+                $this->addOrderBy('uuid', $order);
+            } elseif ('created' === $field) {
+                $this->addOrderBy('created', $order);
+            }
+        }
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_an_array_param_a_method_may_take_by_reference() {
+        let source = r#"<?php
+final class Enhancer
+{
+    public function fill($first, &$items)
+    {
+    }
+}
+
+function run(Enhancer $enhancer, array $items, array $other, array $bound)
+{
+    $enhancer->fill(1, $items);
+    if ([] !== $items) {
+        foreach ($items as $item) {
+        }
+    }
+    $enhancer->fill(items: $other);
+    if ([] !== $other) {
+        foreach ($other as $item) {
+        }
+    }
+    $statement->bindParam('id', $bound);
+    if ([] !== $bound) {
+        foreach ($bound as $item) {
+        }
+    }
+}"#;
+        check(source, source);
     }
 
     #[test]

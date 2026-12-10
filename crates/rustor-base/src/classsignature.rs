@@ -439,6 +439,22 @@ impl Collector {
         self.parent_method(class_fqn, method_name)
     }
 
+    /// Whether any collected class, interface or trait declares a method of
+    /// the name taking the argument at position, or at any position when
+    /// none, by reference.
+    pub fn any_method_takes_by_reference(&self, method_name: &str, position: Option<usize>) -> bool {
+        let key = method_name.to_lowercase();
+        let takes = |methods: &HashMap<String, Method>| {
+            methods.get(&key).is_some_and(|method| {
+                method.params.iter().enumerate().any(|(index, param)| {
+                    param.by_reference
+                        && position.is_none_or(|position| index == position || (param.variadic && index < position))
+                })
+            })
+        };
+        self.classes.values().any(|class| takes(&class.methods)) || self.trait_methods.values().flatten().any(takes)
+    }
+
     /// Whether the class is declared once and its docblock maps it as a
     /// Doctrine entity or document.
     pub fn is_entity_document(&self, class_fqn: &str) -> bool {
