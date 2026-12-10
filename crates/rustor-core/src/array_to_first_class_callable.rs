@@ -25,6 +25,7 @@ use rustor_base::rule::internal::nodeutil::{has_modifier, identifier, identifier
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia, token_text};
 use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::{docblock, docclass};
 
 /// Replaces `[$this, 'name']` with `$this->name(...)`.
 #[derive(Default)]
@@ -103,6 +104,7 @@ fn plans(root: &Node<'_>, collector: &Collector) -> HashMap<usize, Plan> {
         resolver: Resolver::new(root, None),
         skipped: skipped_arrays(root),
         static_this: static_this(root),
+        var_tags: var_tag_classes(root),
         plans: HashMap::new(),
     };
     mark_returns_rejecting_closure(root, &mut converter.skipped);
@@ -160,6 +162,8 @@ struct Converter<'t, 'a, 'c> {
     skipped: HashSet<usize>,
     /// The `$this` reads in a static method or closure, which have no object
     static_this: HashSet<usize>,
+    /// The values assigned under a `@var` tag naming one class, with that class
+    var_tags: HashMap<usize, String>,
     plans: HashMap<usize, Plan>,
 }
 
@@ -206,7 +210,9 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             if matches!(caller, Node::ExprVariable(_)) && self.static_this.contains(&node_id(caller)) {
                 return None;
             }
-            let classes = self.resolver.object_types(caller, scope)?;
+            let Some(classes) = self.resolver.object_types(caller, scope) else {
+                return self.documented_class(caller, scope);
+            };
             let [class] = classes.as_slice() else {
                 return None;
             };
@@ -234,6 +240,19 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             return None;
         }
         Some(class_name)
+    }
+
+    /// The class the one value a local variable is assigned is documented as,
+    /// by a `@var` tag.
+    fn documented_class(&self, caller: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
+        let Node::ExprVariable(variable) = caller else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref())?;
+        let (Some(value), None) = self.resolver.sole_definition(name, scope)? else {
+            return None;
+        };
+        self.var_tags.get(&node_id(value)).cloned()
     }
 
     /// Skips the array callables passed to a parameter whose declared type
@@ -540,6 +559,33 @@ fn is_as_collection_cast(class: Option<&Node<'_>>, name: Option<&str>) -> bool {
         .next()
         .is_some_and(|short| short.eq_ignore_ascii_case("AsCollection"))
         && name.is_some_and(|name| name.eq_ignore_ascii_case("of") || name.eq_ignore_ascii_case("using"))
+}
+
+/// The values of `$name = value;` statements under a `/** @var Class $name */`
+/// tag naming one class, with that class resolved.
+fn var_tag_classes(root: &Node<'_>) -> HashMap<usize, String> {
+    let imports = docclass::collect(root);
+    let mut classes = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtExpression(statement) = node
+            && let Some(Node::ExprAssign(assign)) = &statement.expr
+            && let Some(Node::ExprVariable(variable)) = &assign.var
+            && let Some(name) = identifier_name(variable.name.as_ref())
+            && let Some(value) = &assign.expr
+            && let Some((_, comment)) = docblock::doc_comment(leading_token(node))
+            && docblock::count_tags(comment, "@var") == 1
+            && let Some(tag) = comment
+                .split('\n')
+                .filter_map(docblock::parse_tag_line)
+                .find(|tag| tag.name == "@var")
+            && (tag.variable.is_empty() || tag.variable == name)
+            && let Some(class) = imports.resolve(&tag.r#type)
+        {
+            classes.insert(node_id(value), class);
+        }
+        true
+    });
+    classes
 }
 
 /// The `$this` reads inside a static method, closure or arrow function.
@@ -946,6 +992,21 @@ mod tests {
     fn leaves_an_object_destructured_into_untouched() {
         keeps(
             "<?php class R { public function saveTag() {} } class A { public function run($list) { $resolver = new R(); [$resolver] = $list; return [$resolver, 'saveTag']; } }",
+        );
+    }
+
+    #[test]
+    fn converts_an_object_typed_by_a_var_tag() {
+        check(
+            "<?php class AssetResolver { public function saveAsset() {} } class Asset { public static function createSaveMutation(): array { /** @var AssetResolver $resolver */\n        $resolver = Craft::createObject(AssetResolver::class); return ['resolve' => [$resolver, 'saveAsset']]; } }",
+            "<?php class AssetResolver { public function saveAsset() {} } class Asset { public static function createSaveMutation(): array { /** @var AssetResolver $resolver */\n        $resolver = Craft::createObject(AssetResolver::class); return ['resolve' => $resolver->saveAsset(...)]; } }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_object_typed_by_a_var_tag_of_another_variable_untouched() {
+        keeps(
+            "<?php class AssetResolver { public function saveAsset() {} } class Asset { public static function create(): array { /** @var AssetResolver $other */\n        $resolver = Craft::createObject(AssetResolver::class); return ['resolve' => [$resolver, 'saveAsset']]; } }",
         );
     }
 
