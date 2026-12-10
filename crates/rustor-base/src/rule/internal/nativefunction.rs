@@ -60,6 +60,7 @@ fn return_type_of(name: &str) -> Option<&'static str> {
         | "get_debug_type"
         | "gettype"
         | "gmdate"
+        | "hash"
         | "html_entity_decode"
         | "htmlentities"
         | "htmlspecialchars"

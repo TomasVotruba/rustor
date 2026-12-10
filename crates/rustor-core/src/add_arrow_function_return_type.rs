@@ -18,8 +18,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
-    ExprArrayDimFetch, ExprArrowFunction, ExprConstFetch, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall,
-    Node,
+    ExprArrayDimFetch, ExprArrowFunction, ExprConstFetch, ExprFunctionCall, ExprMethodCall, ExprNew, ExprPropertyFetch,
+    ExprStaticCall, Node,
 };
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
@@ -31,10 +31,13 @@ use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::methodreturn::{expression_type, is_written, type_identifier, type_text};
+use rustor_base::rule::internal::methodreturn::{
+    expression_type, is_written, type_identifier, type_text, write_count_in,
+};
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// The shape value types a key fetch is typed with.
 const SHAPE_SCALARS: [&str; 4] = ["int", "float", "string", "bool"];
@@ -103,6 +106,7 @@ impl Rule for AddArrowFunctionReturnType {
         let in_class_like = class_like_arrow_functions(root);
         let scopes = arrow_function_scopes(root);
         let shapes = callback_shapes(root);
+        let captured = captured_variables(root);
         let no_scope = Scope::default();
 
         let mut types = HashMap::new();
@@ -115,6 +119,7 @@ impl Rule for AddArrowFunctionReturnType {
                     php,
                     shapes.get(&address),
                     scopes.get(&address).unwrap_or(&no_scope),
+                    captured.get(&address),
                     self.collector.as_deref(),
                 ) {
                     types.insert(address, type_name);
@@ -146,6 +151,7 @@ fn arrow_function_type(
     php: Php,
     shape: Option<&HashMap<String, String>>,
     scope: &Scope,
+    captured: Option<&Captured>,
     collector: Option<&Collector>,
 ) -> Option<String> {
     if arrow_function.return_type.is_some() || arrow_function.ampersand_tkn.is_some() {
@@ -155,6 +161,7 @@ fn arrow_function_type(
     let params = arrow_function.params.as_deref().unwrap_or_default();
     let mut resolver = TypeResolver {
         parameter_types: parameter_types(params, expr),
+        untyped_parameters: untyped_parameters(params, expr),
         object_parameters: object_parameter_types(params, expr),
         relative_allowed,
         static_allowed: php.php80,
@@ -166,6 +173,26 @@ fn arrow_function_type(
             .flatten(),
         collector,
     };
+    if let Some(captured) = captured {
+        let own = |name: &String| {
+            !is_written(expr, name)
+                && !params.iter().any(|parameter| {
+                    matches!(parameter, Node::Parameter(parameter)
+                        if matches!(&parameter.var, Some(Node::ExprVariable(variable))
+                            if identifier_name(variable.name.as_ref()) == Some(name.as_str())))
+                })
+        };
+        for (name, type_name) in &captured.scalars {
+            if own(name) {
+                resolver.parameter_types.insert(name.clone(), type_name.clone());
+            }
+        }
+        for (name, type_name) in &captured.objects {
+            if own(name) {
+                resolver.object_parameters.insert(name.clone(), type_name.clone());
+            }
+        }
+    }
     if let Some(shape) = shape {
         resolver.shape_parameter = first_untyped_parameter(arrow_function);
         resolver.shape = shape.clone();
@@ -178,6 +205,8 @@ fn arrow_function_type(
 /// them when it may be null.
 struct TypeResolver<'c> {
     parameter_types: HashMap<String, String>,
+    /// Untyped by-value parameters, named with their `$`, never written.
+    untyped_parameters: HashSet<String>,
     /// Parameters declared with a class type, to that class fully qualified,
     /// prefixed with `?` when nullable.
     object_parameters: HashMap<String, String>,
@@ -236,7 +265,19 @@ impl TypeResolver<'_> {
             Node::ExprMethodCall(call) => return self.method_call_type(call),
             Node::ExprPropertyFetch(fetch) => return self.property_fetch_type(fetch),
             Node::ExprStaticCall(call) => return self.static_call_type(call),
-            Node::ExprFunctionCall(_) => return function_call_type(expr),
+            // an assignment evaluates to the assigned value
+            Node::ExprAssign(node) => return self.resolve(node.expr.as_ref()?),
+            Node::ExprUnaryMinus(node) => return self.numeric(node.expr.as_ref()?),
+            Node::ExprUnaryPlus(node) => return self.numeric(node.expr.as_ref()?),
+            Node::ExprBinaryMul(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
+            Node::ExprBinaryMinus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
+            Node::ExprBinaryPlus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, false),
+            Node::ExprFunctionCall(call) => {
+                if self.replaces_in_string(call) {
+                    return Some(HashSet::from(["string".to_string()]));
+                }
+                return function_call_type(expr);
+            }
             _ => {}
         }
         Some(HashSet::from([expression_type(expr)?.to_string()]))
@@ -295,6 +336,12 @@ impl TypeResolver<'_> {
     fn property_fetch_type(&self, fetch: &ExprPropertyFetch<'_>) -> Option<HashSet<String>> {
         let property_name = identifier_name(fetch.prop.as_ref())?;
         let class = self.object_class(fetch.var.as_ref()?)?;
+        // the properties native enum interfaces declare
+        match (class.to_lowercase().as_str(), property_name) {
+            ("\\backedenum", "value") => return Some(HashSet::from(["int".to_string(), "string".to_string()])),
+            ("\\backedenum" | "\\unitenum", "name") => return Some(HashSet::from(["string".to_string()])),
+            _ => {}
+        }
         let declared_type = self.collector?.property_type(&class, property_name, false)?;
         declared_members(&declared_type.source)
     }
@@ -351,6 +398,71 @@ impl TypeResolver<'_> {
             return None;
         }
         declared_members(&method.return_type.source)
+    }
+
+    /// The members of an expression typed `int`, `float` or both.
+    fn numeric(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
+        let members = self.resolve(expr)?;
+        members
+            .iter()
+            .all(|member| member == "int" || member == "float")
+            .then_some(members)
+    }
+
+    /// Types `+`, `-` and `*` over numbers: `int` over two integers, `float`
+    /// when a side is a float, else `int|float`. An untyped parameter, which
+    /// PHPStan reads as mixed, beside a number gives `int|float` too, except
+    /// with `+`, which also adds arrays.
+    fn arithmetic(&self, left: &Node<'_>, right: &Node<'_>, mixed_allowed: bool) -> Option<HashSet<String>> {
+        let (left, right) = match (self.numeric(left), self.numeric(right)) {
+            (Some(left), Some(right)) => (left, right),
+            (Some(_), None) if mixed_allowed && self.is_untyped_parameter(right) => {
+                return Some(HashSet::from(["int".to_string(), "float".to_string()]));
+            }
+            (None, Some(_)) if mixed_allowed && self.is_untyped_parameter(left) => {
+                return Some(HashSet::from(["int".to_string(), "float".to_string()]));
+            }
+            _ => return None,
+        };
+        let only = |members: &HashSet<String>, type_name: &str| members.len() == 1 && members.contains(type_name);
+        let members = if only(&left, "int") && only(&right, "int") {
+            HashSet::from(["int".to_string()])
+        } else if only(&left, "float") || only(&right, "float") {
+            HashSet::from(["float".to_string()])
+        } else {
+            HashSet::from(["int".to_string(), "float".to_string()])
+        };
+        Some(members)
+    }
+
+    fn is_untyped_parameter(&self, expr: &Node<'_>) -> bool {
+        let Node::ExprVariable(variable) = expr else {
+            return false;
+        };
+        identifier_name(variable.name.as_ref()).is_some_and(|name| self.untyped_parameters.contains(name))
+    }
+
+    /// Whether a call is `str_replace()` or `str_ireplace()` on a string subject,
+    /// which PHPStan narrows from `array|string` to `string`.
+    fn replaces_in_string(&self, call: &ExprFunctionCall<'_>) -> bool {
+        let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
+            return false;
+        };
+        let name = text(part.value).to_ascii_lowercase();
+        if name != "str_replace" && name != "str_ireplace" {
+            return false;
+        }
+        let Some(Node::Argument(subject)) = call.args.as_deref().unwrap_or_default().get(2) else {
+            return false;
+        };
+        if subject.name.is_some() || subject.variadic_tkn.is_some() || subject.placeholder_tkn.is_some() {
+            return false;
+        }
+        subject
+            .expr
+            .as_ref()
+            .and_then(|expr| self.resolve(expr))
+            .is_some_and(|members| members.len() == 1 && members.contains("string"))
     }
 
     fn parameter_type(&self, expr: Option<&Node<'_>>) -> Option<&str> {
@@ -530,10 +642,14 @@ fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
 }
 
 /// Orders union members by name, as Rector prints them, except that `object`
-/// leads.
+/// leads and `float` follows `int`.
 fn union_sort_key(type_name: &str) -> String {
     if type_name == "object" {
         return String::new();
+    }
+    // PHPStan prints `int|float`
+    if type_name == "float" {
+        return "int~".to_string();
     }
     type_name.strip_prefix('\\').unwrap_or(type_name).to_lowercase()
 }
@@ -578,6 +694,29 @@ fn parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<String, Stri
         types.insert(name.to_string(), type_name);
     }
     types
+}
+
+/// Each untyped by-value, not variadic parameter, named with its `$`, the body
+/// never writes.
+fn untyped_parameters(params: &[Node<'_>], body: &Node<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for parameter in params {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if parameter.r#type.is_some() || parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+            continue;
+        }
+        let Some(Node::ExprVariable(variable)) = &parameter.var else {
+            continue;
+        };
+        if let Some(name) = identifier_name(variable.name.as_ref())
+            && !is_written(body, name)
+        {
+            names.insert(name.to_string());
+        }
+    }
+    names
 }
 
 /// Each parameter, named with its `$`, declared with a plain or nullable class
@@ -713,6 +852,110 @@ fn is_null(node: &ExprConstFetch<'_>) -> bool {
         return false;
     };
     matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("null"))
+}
+
+/// The variables an arrow function captures from the function, method or
+/// closure it is declared in, by name with its `$`: parameters of a plain or
+/// nullable scalar, array or class type the body never writes, and locals
+/// assigned `new` of a named class once, in an earlier statement of the body.
+#[derive(Default)]
+struct Captured {
+    scalars: HashMap<String, String>,
+    objects: HashMap<String, String>,
+}
+
+/// The variables each arrow function, by address, declared directly in a
+/// function, method or closure body captures; nested arrow functions are left
+/// out.
+fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
+    let mut captured = HashMap::new();
+    inspect(root, &mut |node| {
+        let (params, statements) = match node {
+            Node::StmtFunction(function) => (function.params.as_deref(), function.stmts.as_deref()),
+            Node::StmtClassMethod(method) => match &method.stmt {
+                Some(Node::StmtStmtList(body)) => (method.params.as_deref(), body.stmts.as_deref()),
+                _ => return true,
+            },
+            Node::ExprClosure(closure) => (closure.params.as_deref(), closure.stmts.as_deref()),
+            _ => return true,
+        };
+        let (params, statements) = (params.unwrap_or_default(), statements.unwrap_or_default());
+        if statements.iter().any(has_hidden_access) {
+            return true;
+        }
+        let mut variables = Captured::default();
+        let mut assigned_at = HashMap::new();
+        for (index, statement) in statements.iter().enumerate() {
+            let scalars = parameter_types(params, statement);
+            let objects = object_parameter_types(params, statement);
+            if index == 0 {
+                variables.scalars = scalars;
+                variables.objects = objects;
+            } else {
+                variables.scalars.retain(|name, _| scalars.contains_key(name));
+                variables.objects.retain(|name, _| objects.contains_key(name));
+            }
+            if let Some((name, class)) = new_assignment(statement)
+                && !params.iter().any(|parameter| {
+                    matches!(parameter, Node::Parameter(parameter)
+                    if matches!(&parameter.var, Some(Node::ExprVariable(variable))
+                        if identifier_name(variable.name.as_ref()) == Some(name)))
+                })
+                && statements
+                    .iter()
+                    .map(|statement| write_count_in(statement, name))
+                    .sum::<usize>()
+                    == 1
+            {
+                assigned_at.insert(name.to_string(), (index, class));
+            }
+        }
+        for (index, statement) in statements.iter().enumerate() {
+            inspect(statement, &mut |child| match child {
+                Node::StmtFunction(_) | Node::ExprClosure(_) | Node::StmtClass(_) => false,
+                Node::ExprArrowFunction(arrow_function) => {
+                    let mut own = Captured {
+                        scalars: variables.scalars.clone(),
+                        objects: variables.objects.clone(),
+                    };
+                    for (name, (assigned, class)) in &assigned_at {
+                        if *assigned < index {
+                            own.objects.insert(name.clone(), class.clone());
+                        }
+                    }
+                    captured.insert(
+                        std::ptr::from_ref::<ExprArrowFunction<'_>>(arrow_function) as usize,
+                        own,
+                    );
+                    false
+                }
+                _ => true,
+            });
+        }
+        true
+    });
+    captured
+}
+
+/// The variable and the class, fully qualified, of a `$name = new Foo(...);`
+/// statement.
+fn new_assignment<'a>(statement: &Node<'a>) -> Option<(&'a str, String)> {
+    let Node::StmtExpression(statement) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(assign)) = &statement.expr else {
+        return None;
+    };
+    let Some(Node::ExprVariable(variable)) = &assign.var else {
+        return None;
+    };
+    let Some(Node::ExprNew(new)) = &assign.expr else {
+        return None;
+    };
+    Some((
+        identifier_name(variable.name.as_ref())?,
+        class_name(new.class.as_ref()?)?,
+    ))
 }
 
 /// The arrow functions, by address, declared inside a class, trait or enum
@@ -975,6 +1218,19 @@ class Item
                 "fn (Item $item) => $item->with()",
                 "fn (Item $item): \\App\\Item => $item->with()",
             ),
+            // native enum interface property
+            (
+                "fn (\\BackedEnum $case) => $case->value",
+                "fn (\\BackedEnum $case): int|string => $case->value",
+            ),
+            (
+                "fn (\\UnitEnum $case) => $case->name",
+                "fn (\\UnitEnum $case): string => $case->name",
+            ),
+            (
+                "fn (\\UnitEnum $case) => $case->value",
+                "fn (\\UnitEnum $case) => $case->value",
+            ),
             // typed property
             (
                 "fn (Item $item) => $item->parent",
@@ -1034,8 +1290,24 @@ class Item
                 "fn ($value) => strpos($value, 'a')",
                 "fn ($value): int|false => strpos($value, 'a')",
             ),
+            (
+                "fn (int|string $value) => hash('xxh128', (string) $value)",
+                "fn (int|string $value): string => hash('xxh128', (string) $value)",
+            ),
             // narrowed by the argument
             ("fn ($value) => abs($value)", "fn ($value) => abs($value)"),
+            (
+                "fn (string $part) => str_replace('/', '%2f', urldecode($part))",
+                "fn (string $part): string => str_replace('/', '%2f', urldecode($part))",
+            ),
+            (
+                "fn ($part) => str_ireplace('/', '%2f', $part)",
+                "fn ($part) => str_ireplace('/', '%2f', $part)",
+            ),
+            (
+                "fn (array $parts) => str_replace('/', '%2f', $parts)",
+                "fn (array $parts) => str_replace('/', '%2f', $parts)",
+            ),
             // throw
             (
                 "fn () => throw new \\Exception()",
@@ -1047,6 +1319,60 @@ class Item
                 Some(Version::new(8, 2)),
                 &format!("$callback = {body}"),
                 &format!("$callback = {expected}"),
+            );
+        }
+    }
+
+    #[test]
+    fn types_captured_variables() {
+        let source = |body: &str| {
+            format!(
+                "<?php\nnamespace App;\nclass Report\n{{\n    public function run(bool $set, ?Item $item, int $count, array $data): void\n    {{\n{body}\n    }}\n}}"
+            )
+        };
+        let cases = [
+            // a parameter of the method
+            ("$f = fn() => $set;", "$f = fn(): bool => $set;"),
+            ("$f = fn() => $item;", "$f = fn(): ?\\App\\Item => $item;"),
+            // a local assigned a new object in an earlier statement
+            (
+                "$cte = new Item();\n$f = fn($query) => $cte;",
+                "$cte = new Item();\n$f = fn($query): \\App\\Item => $cte;",
+            ),
+            // assigned in the same statement
+            (
+                "$f = [$cte = new Item(), fn() => $cte];",
+                "$f = [$cte = new Item(), fn() => $cte];",
+            ),
+            // assigned later
+            (
+                "$f = fn() => $cte;\n$cte = new Item();",
+                "$f = fn() => $cte;\n$cte = new Item();",
+            ),
+            // assigned twice
+            (
+                "$cte = new Item();\n$f = fn() => $cte;\n$cte = new Item();",
+                "$cte = new Item();\n$f = fn() => $cte;\n$cte = new Item();",
+            ),
+            // a written parameter
+            ("$count++;\n$f = fn() => $count;", "$count++;\n$f = fn() => $count;"),
+            // shadowed by the arrow function's parameter
+            ("$f = fn($set) => $set;", "$f = fn($set) => $set;"),
+            // in a closure, which captures only what it uses
+            (
+                "$f = function () { return fn() => $set; };",
+                "$f = function () { return fn() => $set; };",
+            ),
+            // a variable-variable may write any local
+            ("$$name = 1;\n$f = fn() => $set;", "$$name = 1;\n$f = fn() => $set;"),
+        ];
+        for (body, expected) in cases {
+            let mut collector = Collector::new();
+            with_root(&source(body), |_, root| collector.collect(root));
+            assert_rule(
+                &AddArrowFunctionReturnType::with_collector(Some(Version::new(8, 2)), Some(Arc::new(collector))),
+                &source(body),
+                &source(expected),
             );
         }
     }
@@ -1127,6 +1453,29 @@ class Item
             ("fn () => 0x1F", "fn (): int => 0x1F"),
             // float literal
             ("fn () => 1.5", "fn (): float => 1.5"),
+            // assignment
+            (
+                "fn (string &$x) => $x = \"`{$x}`\"",
+                "fn (string &$x): string => $x = \"`{$x}`\"",
+            ),
+            ("fn ($x) => $x = $x", "fn ($x) => $x = $x"),
+            // negative number
+            ("fn ($request) => -1", "fn ($request): int => -1"),
+            ("fn () => -1.5", "fn (): float => -1.5"),
+            ("fn ($value) => -$value", "fn ($value) => -$value"),
+            // arithmetic
+            ("fn (int $n) => $n * 2", "fn (int $n): int => $n * 2"),
+            ("fn (int $n) => $n - 1.5", "fn (int $n): float => $n - 1.5"),
+            (
+                "fn (int $n, float $m) => $n + $m",
+                "fn (int $n, float $m): float => $n + $m",
+            ),
+            ("fn ($v) => $v * 2", "fn ($v): int|float => $v * 2"),
+            ("fn ($v) => $v - 1", "fn ($v): int|float => $v - 1"),
+            ("fn ($v) => $v + 1", "fn ($v) => $v + 1"),
+            ("fn ($v, $w) => $v * $w", "fn ($v, $w) => $v * $w"),
+            ("fn (string $v) => $v * 2", "fn (string $v) => $v * 2"),
+            ("fn (int $n) => $n / 2", "fn (int $n) => $n / 2"),
             // boolean constant
             ("fn () => TRUE", "fn (): bool => TRUE"),
             // comparison
@@ -1249,7 +1598,10 @@ class Item
                 "fn ($value) => $value ? new class {} : new Item()",
             ),
             // leaves a written parameter
-            ("fn (int $value) => $value = 'one'", "fn (int $value) => $value = 'one'"),
+            (
+                "fn (int $value) => $value++ ? 0 : $value",
+                "fn (int $value) => $value++ ? 0 : $value",
+            ),
             // leaves a by-reference parameter
             ("fn (int &$value) => $value", "fn (int &$value) => $value"),
             // leaves a variadic parameter
