@@ -3,6 +3,7 @@
 //! when a class extends one.
 
 mod classes;
+mod constants;
 mod names;
 
 /// A native method signature.
@@ -71,6 +72,16 @@ pub fn exists(class_name: &str) -> bool {
     names::NAMES.binary_search(&normalize(class_name).as_str()).is_ok()
 }
 
+/// The scalar type, `bool`, `int`, `float` or `string`, of a constant a native class declares; the class
+/// matched case-insensitively, the constant by its exact name.
+pub fn constant_type(class_name: &str, constant_name: &str) -> Option<&'static str> {
+    let key = format!("{}::{constant_name}", normalize(class_name));
+    let index = constants::CONSTANTS
+        .binary_search_by(|(known, _)| known.cmp(&key.as_str()))
+        .ok()?;
+    Some(constants::CONSTANTS[index].1)
+}
+
 fn class(name: &str) -> Option<&'static Class> {
     let index = classes::CLASSES.binary_search_by(|class| class.name.cmp(name)).ok()?;
     classes::CLASSES.get(index)
@@ -82,7 +93,16 @@ fn normalize(class_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{exists, is_subclass_of, lookup_method};
+    use super::{constant_type, exists, is_subclass_of, lookup_method};
+
+    #[test]
+    fn types_constants() {
+        assert_eq!(constant_type("\\Memcached", "HAVE_JSON"), Some("bool"));
+        assert_eq!(constant_type("PDO", "PARAM_INT"), Some("int"));
+        assert_eq!(constant_type("pdo", "param_int"), None);
+        assert_eq!(constant_type("IntlChar", "NO_NUMERIC_VALUE"), Some("float"));
+        assert_eq!(constant_type("Vendor\\Unknown", "FOO"), None);
+    }
 
     #[test]
     fn looks_up_methods() {

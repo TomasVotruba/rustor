@@ -518,6 +518,15 @@ mod tests {
     }
 
     #[test]
+    fn removes_a_cast_of_a_native_class_constant_of_the_type() {
+        // MemcachedEngineTest of cakephp
+        check(
+            "<?php\nnamespace App;\nuse Memcached;\nfunction run()\n{\n    return [(bool) Memcached::HAVE_JSON, (string) Memcached::HAVE_JSON, (int) \\PDO::PARAM_INT];\n}",
+            "<?php\nnamespace App;\nuse Memcached;\nfunction run()\n{\n    return [Memcached::HAVE_JSON, (string) Memcached::HAVE_JSON, \\PDO::PARAM_INT];\n}",
+        );
+    }
+
+    #[test]
     fn keeps_a_cast_to_another_type() {
         check(
             "<?php\nfunction run(int $count)\n{\n    return (float) $count;\n}",
