@@ -302,6 +302,22 @@ mod tests {
     }
 
     #[test]
+    fn knows_functions_declared_only_in_phpstan_stubs() {
+        let preg_replace = parameters("preg_replace").expect("known function");
+        assert_eq!(preg_replace.len(), 5);
+        assert!(preg_replace[4].by_reference);
+        assert!(!preg_replace[2].by_reference);
+        assert_eq!(
+            lookup("preg_filter"),
+            Some(Function {
+                takes_by_reference: true,
+                takes_variadic_callable: false
+            })
+        );
+        assert!(lookup("unlink").is_some());
+    }
+
+    #[test]
     fn maps_native_calls() {
         for (expression, expected) in [
             ("strlen($a)", Some("int")),

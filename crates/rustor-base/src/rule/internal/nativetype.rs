@@ -615,6 +615,10 @@ mod tests {
             ("str_replace('a', 'b', 'c', $text)", Kind::Unknown),
             ("str_replace(subject: $text, search: 'a', replace: 'b')", Kind::Unknown),
             ("preg_match('/a/', 'b', $text)", Kind::Unknown),
+            // declared only in PHPStan's stubs, e.g. in Text::insert() of cakephp
+            ("preg_replace('/a/', 'b', $text)", Kind::String),
+            ("preg_filter('/a/', 'b', $text)", Kind::String),
+            ("preg_replace('/a/', 'b', 'c', -1, $text)", Kind::Unknown),
             ("unknown_function($text)", Kind::Unknown),
         ];
         for (call, expected) in cases {
