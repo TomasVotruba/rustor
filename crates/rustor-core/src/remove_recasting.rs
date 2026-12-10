@@ -73,7 +73,7 @@ impl RemoveRecasting {
             typed_properties: true,
             full_types: false,
         };
-        let resolver = Resolver::with_options(root, &by_value_call, options);
+        let resolver = Resolver::with_options(root, &by_value_call, options).with_narrowing(root);
         // Rector asks PHPStan for the type of a native function call with the docblocks read, not just the native type
         let full_types = knows_native_functions.then(|| {
             let options = Options {
@@ -974,5 +974,51 @@ mod tests {
     fn signatures_keeps_a_cast_of_a_method_called_on_a_scalar_return() {
         let source = "<?php\nnamespace App;\n\ninterface ArticleRepository\n{\n    public function getOneBy(array $filters): ?string;\n}\n\nfinal class CopyHandler\n{\n    public function __construct(private ArticleRepository $articleRepository)\n    {\n    }\n\n    public function __invoke(array $filters): string\n    {\n        $source = $this->articleRepository->getOneBy($filters);\n        return (string) $source->getUuid();\n    }\n}";
         check_own_signatures(source, source);
+    }
+    #[test]
+    fn removes_a_cast_of_a_local_narrowed_to_string_by_an_elseif_chain() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\nfunction run(array $array): array\n{{\n    $parameters = [];\n    foreach ($array as $key => $value) {{\n        if (\\is_null($value)) {{\n            $parameters[$key] = 'null';\n        }} elseif (\\is_bool($value)) {{\n            $parameters[$key] = $value ? 'true' : 'false';\n        }} elseif (\\is_numeric($value)) {{\n            $parameters[$key] = $value;\n        }} elseif (\\is_scalar($value)) {{\n            $value = {cast}$value;\n            $parameters[$key] = $value;\n        }}\n    }}\n    return $parameters;\n}}"
+            )
+        };
+        check(&source("(string) "), &source(""));
+    }
+
+    #[test]
+    fn removes_a_cast_of_a_local_narrowed_by_an_early_exit() {
+        check(
+            "<?php\nfunction run($value)\n{\n    if (!is_string($value) || null === $value) {\n        return '';\n    }\n    return (string) $value;\n}",
+            "<?php\nfunction run($value)\n{\n    if (!is_string($value) || null === $value) {\n        return '';\n    }\n    return $value;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_cast_of_a_local_narrowed_to_several_types() {
+        for source in [
+            "<?php\nfunction run($value)\n{\n    if (is_null($value)) {\n    } elseif (is_numeric($value)) {\n    } elseif (is_scalar($value)) {\n        return (string) $value;\n    }\n}",
+            "<?php\nfunction run($value)\n{\n    if (null !== $value) {\n        return (string) $value;\n    }\n}",
+            "<?php\nfunction run($value)\n{\n    if (is_int($value)) {\n        echo 1;\n    }\n    return (int) $value;\n}",
+        ] {
+            check(source, source);
+        }
+    }
+
+    #[test]
+    fn keeps_a_cast_of_a_narrowed_local_written_since() {
+        for write in [
+            "$value = load();",
+            "modify($value);",
+            "$this->modify($value);",
+            "$value .= 'a';",
+            "foreach ([1] as $value) {\n        }",
+        ] {
+            let source = format!(
+                "<?php\nfunction run($value)\n{{\n    if (is_int($value)) {{\n        {write}\n        return (int) $value;\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+        let aliased = "<?php\nfunction run($value)\n{\n    $alias = &$value;\n    if (is_int($value)) {\n        $alias = 'a';\n        return (int) $value;\n    }\n}";
+        check(aliased, aliased);
     }
 }
