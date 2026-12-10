@@ -239,6 +239,8 @@ impl TypeResolver<'_> {
             Node::ExprMethodCall(call) => return self.method_call_type(call),
             Node::ExprPropertyFetch(fetch) => return self.property_fetch_type(fetch),
             Node::ExprStaticCall(call) => return self.static_call_type(call),
+            // an assignment evaluates to the assigned value
+            Node::ExprAssign(node) => return self.resolve(node.expr.as_ref()?),
             Node::ExprUnaryMinus(node) => return self.numeric(node.expr.as_ref()?),
             Node::ExprUnaryPlus(node) => return self.numeric(node.expr.as_ref()?),
             Node::ExprBinaryMul(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
@@ -1248,6 +1250,12 @@ class Item
             ("fn () => 0x1F", "fn (): int => 0x1F"),
             // float literal
             ("fn () => 1.5", "fn (): float => 1.5"),
+            // assignment
+            (
+                "fn (string &$x) => $x = \"`{$x}`\"",
+                "fn (string &$x): string => $x = \"`{$x}`\"",
+            ),
+            ("fn ($x) => $x = $x", "fn ($x) => $x = $x"),
             // negative number
             ("fn ($request) => -1", "fn ($request): int => -1"),
             ("fn () => -1.5", "fn (): float => -1.5"),
@@ -1387,7 +1395,10 @@ class Item
                 "fn ($value) => $value ? new class {} : new Item()",
             ),
             // leaves a written parameter
-            ("fn (int $value) => $value = 'one'", "fn (int $value) => $value = 'one'"),
+            (
+                "fn (int $value) => $value++ ? 0 : $value",
+                "fn (int $value) => $value++ ? 0 : $value",
+            ),
             // leaves a by-reference parameter
             ("fn (int &$value) => $value", "fn (int &$value) => $value"),
             // leaves a variadic parameter
