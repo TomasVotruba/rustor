@@ -1,6 +1,6 @@
 //! Adds a return type to a closure whose every return yields a value of one
 //! type its syntax fixes: a literal, a cast, `+`, `-` or `*` over numbers, a
-//! bool expression or native bool call, a concatenation, `new` of a plainly
+//! bool expression, a native function call by the return type PHPStan knows, a concatenation, `new` of a plainly
 //! named class, `new self`/`new parent` (and `new static` on PHP 8.0+) inside a
 //! class-like, a scalar typed parameter the body never writes, a `$this->name`
 //! read of a natively typed property in a closure bound to the class, an array
@@ -20,6 +20,8 @@ use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
+
+use crate::add_arrow_function_return_type::function_call_type;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
@@ -183,6 +185,9 @@ impl ReturnClassifier<'_, '_> {
             Node::ExprStaticCall(call) => self.static_call_type(call),
             Node::ExprMethodCall(call) if self.native_methods => self.native_method_call_type(call),
             Node::ExprMethodCall(_) => None,
+            Node::ExprFunctionCall(_) => self.function_call_type(expr),
+            Node::ExprUnaryMinus(node) => self.number_type(node.expr.as_ref()?),
+            Node::ExprUnaryPlus(node) => self.number_type(node.expr.as_ref()?),
             Node::ExprBrackets(node) => self.classify(node.expr.as_ref()?),
             Node::ExprBinaryPlus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
             Node::ExprBinaryMinus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
@@ -205,6 +210,27 @@ impl ReturnClassifier<'_, '_> {
         }
         let name = identifier_name(fetch.prop.as_ref())?;
         self.this_properties.get(name)?.clone()
+    }
+
+    /// Types a call to a native function by the return type PHPStan knows for
+    /// it; a union needs PHP 8.0+.
+    fn function_call_type(&self, expr: &Node<'_>) -> Option<String> {
+        let members = function_call_type(expr)?;
+        if members.len() != 1 {
+            return None;
+        }
+        let member = members.into_iter().next()?;
+        // PHPStan types json_decode() of a constant string by its value
+        if member == "mixed" || (member.contains('|') && !self.static_allowed) {
+            return None;
+        }
+        Some(member)
+    }
+
+    /// Types `-1` or `+1.5` as the number it negates or keeps.
+    fn number_type(&self, expr: &Node<'_>) -> Option<String> {
+        self.classify(expr)
+            .filter(|type_name| type_name == "int" || type_name == "float")
     }
 
     /// Types `+`, `-` or `*` over two numbers: float when either side is one.
@@ -726,6 +752,35 @@ class Child extends Factory {}
                 "{FACTORY}{}",
                 "$a = function () { return Child::create(); };\n$b = function () { return Factory::instance(); };"
             ),
+        );
+    }
+
+    #[test]
+    fn types_a_native_function_call_by_its_return_type() {
+        check(
+            "<?php\n$row = array_map(function ($cell) {\n    return preg_quote($cell, '/');\n}, $cells);\n$keys = array_map(function ($key) {\n    return explode(';', (string) $key);\n}, $keys);",
+            "<?php\n$row = array_map(function ($cell): string {\n    return preg_quote($cell, '/');\n}, $cells);\n$keys = array_map(function ($key): array {\n    return explode(';', (string) $key);\n}, $keys);",
+        );
+    }
+
+    #[test]
+    fn types_arithmetic_over_native_int_calls() {
+        check(
+            "<?php\nusort($paths, function (string $a, string $b) {\n    return strlen($a) - strlen($b);\n});\n$negate = function () {\n    return -1;\n};",
+            "<?php\nusort($paths, function (string $a, string $b): int {\n    return strlen($a) - strlen($b);\n});\n$negate = function (): int {\n    return -1;\n};",
+        );
+    }
+
+    #[test]
+    fn keeps_json_decode_and_a_union_before_php_80() {
+        check(
+            "<?php\n$mock = function () {\n    return json_decode('{\"mock\":true}');\n};",
+            "<?php\n$mock = function () {\n    return json_decode('{\"mock\":true}');\n};",
+        );
+        check_on(
+            Some(Version::new(7, 4)),
+            "<?php\n$read = function ($file) {\n    return file_get_contents($file);\n};",
+            "<?php\n$read = function ($file) {\n    return file_get_contents($file);\n};",
         );
     }
 

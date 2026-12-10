@@ -617,7 +617,7 @@ fn nullable_members(type_name: &str) -> HashSet<String> {
 }
 
 /// Types a call to a native function by the return type PHPStan knows for it.
-fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
+pub(crate) fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
     if boolexpr::is_bool(expr) {
         return Some(HashSet::from(["bool".to_string()]));
     }
