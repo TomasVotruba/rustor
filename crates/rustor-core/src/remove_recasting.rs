@@ -74,6 +74,7 @@ impl RemoveRecasting {
                 && (!knows_native_functions || native_kind(operand) != kind)
                 && member_kind != kind
                 && (kind != Kind::String || !is_throwing_json_encode(operand))
+                && (kind != Kind::String || !is_string_replace(operand, &resolver))
             {
                 return true;
             }
@@ -352,6 +353,37 @@ fn is_throwing_json_encode(operand: &Node<'_>) -> bool {
     flags.is_some_and(contains_json_throw_on_error)
 }
 
+/// Whether the node is a `str_replace()` or `str_ireplace()` call on a string subject, so it returns a string -
+/// like PHPStan's ReplaceFunctionsDynamicReturnTypeExtension.
+fn is_string_replace(operand: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
+    let Node::ExprFunctionCall(call) = operand else {
+        return false;
+    };
+    if !single_name_part(call.function.as_ref()).is_some_and(|part| {
+        let name = text(part.value);
+        name.eq_ignore_ascii_case("str_replace") || name.eq_ignore_ascii_case("str_ireplace")
+    }) {
+        return false;
+    }
+    let arguments: Vec<_> = call.args.iter().flatten().collect();
+    if arguments.len() < 3 {
+        return false;
+    }
+    let mut subject = None;
+    for (position, argument) in arguments.iter().enumerate() {
+        let Node::Argument(argument) = argument else {
+            return false;
+        };
+        if argument.variadic_tkn.is_some() || argument.name.is_some() {
+            return false;
+        }
+        if position == 2 {
+            subject = argument.expr.as_ref();
+        }
+    }
+    subject.is_some_and(|subject| resolver.kind(subject) == Kind::String)
+}
+
 /// Whether the flags are `JSON_THROW_ON_ERROR`, or a bitwise or of flags including it.
 fn contains_json_throw_on_error(flags: &Node<'_>) -> bool {
     match flags {
@@ -445,6 +477,20 @@ mod tests {
             "<?php\nfunction run($data, int $flags)\n{\n    $a = (string) json_encode($data);\n    $b = (string) json_encode($data, JSON_PRETTY_PRINT);\n    $c = (string) json_encode($data, $flags);\n    $d = (string) json_encode($data, JSON_PRETTY_PRINT & JSON_THROW_ON_ERROR);\n    $e = (string) json_encode($data, 0, JSON_THROW_ON_ERROR);\n}",
             "<?php\nfunction run($data, int $flags)\n{\n    $a = (string) json_encode($data);\n    $b = (string) json_encode($data, JSON_PRETTY_PRINT);\n    $c = (string) json_encode($data, $flags);\n    $d = (string) json_encode($data, JSON_PRETTY_PRINT & JSON_THROW_ON_ERROR);\n    $e = (string) json_encode($data, 0, JSON_THROW_ON_ERROR);\n}",
         );
+    }
+
+    #[test]
+    fn removes_a_cast_of_str_replace_on_a_string_subject() {
+        check(
+            "<?php\nfunction insert(string $str, string $tmpHash, $tmpValue)\n{\n    $str = (string)str_replace($tmpHash, $tmpValue, $str);\n    return (string)STR_IREPLACE('a', 'b', $str);\n}",
+            "<?php\nfunction insert(string $str, string $tmpHash, $tmpValue)\n{\n    $str = str_replace($tmpHash, $tmpValue, $str);\n    return STR_IREPLACE('a', 'b', $str);\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_cast_of_str_replace_on_a_subject_maybe_an_array() {
+        let source = "<?php\nfunction insert($str, array $items, string $text)\n{\n    $a = (string)str_replace('a', 'b', $str);\n    $b = (string)str_replace('a', 'b', $items);\n    $c = (string)str_replace('a', 'b', subject: $text);\n    $d = (string)str_replace(...['a', 'b', $text]);\n    $e = (string)Some\\str_replace('a', 'b', $text);\n}";
+        check(source, source);
     }
 
     #[test]
