@@ -464,6 +464,13 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
                 let type_node = declared_property_type(scope.class_like, &format!("${property}"))?;
                 self.nullable_type_name(type_node, false, scope)
             }
+            Node::ExprStaticPropertyFetch(fetch) => {
+                if !is_self_or_static(fetch.class.as_ref()?) {
+                    return None;
+                }
+                let type_node = declared_property_type(scope.class_like, variable_name_of(fetch.prop.as_ref()))?;
+                self.nullable_type_name(type_node, false, scope)
+            }
             Node::ExprMethodCall(call) => {
                 if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
                     return None;
@@ -681,6 +688,15 @@ fn find_parameter<'t, 'a>(parameters: &'t [Node<'a>], name: &str) -> Option<&'t 
 
 /// Finds the type a class-like declares a property with, as a property statement
 /// or a promoted constructor parameter.
+/// Whether the class of a static access is `self` or `static`; the parser reads `static` as an identifier.
+fn is_self_or_static(class: &Node<'_>) -> bool {
+    match class {
+        Node::Identifier(identifier) => text(identifier.value).eq_ignore_ascii_case("static"),
+        Node::Name(_) => name_text(class).eq_ignore_ascii_case("self"),
+        _ => false,
+    }
+}
+
 fn declared_property_type<'t, 'a>(class_like: Option<&'t Node<'a>>, variable_name: &str) -> Option<&'t Node<'a>> {
     for statement in class_like_statements(class_like) {
         match statement {
