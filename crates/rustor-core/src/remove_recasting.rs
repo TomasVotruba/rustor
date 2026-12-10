@@ -1009,7 +1009,6 @@ mod tests {
         for write in [
             "$value = load();",
             "modify($value);",
-            "$this->modify($value);",
             "$value .= 'a';",
             "foreach ([1] as $value) {\n        }",
         ] {
@@ -1020,5 +1019,30 @@ mod tests {
         }
         let aliased = "<?php\nfunction run($value)\n{\n    $alias = &$value;\n    if (is_int($value)) {\n        $alias = 'a';\n        return (int) $value;\n    }\n}";
         check(aliased, aliased);
+    }
+    #[test]
+    fn removes_a_cast_of_locals_narrowed_by_webmozart_assertions() {
+        let source = |cast: &str, end: &str| {
+            format!(
+                "<?php\nnamespace App;\n\nuse Webmozart\\Assert\\Assert;\n\nfunction run(array $filters, $queryBuilder)\n{{\n    $limit = $filters['limit'] ?? null;\n    if (null !== $limit) {{\n        Assert::integer($limit);\n        $queryBuilder->setMaxResults($limit);\n    }}\n\n    $page = $filters['page'] ?? null;\n    if (null !== $page) {{\n        Assert::integer($page);\n        Assert::notNull($limit);\n        $offset = {cast}($limit * ($page - 1)){end};\n    }}\n}}"
+            )
+        };
+        check(&source("(int) ", ""), &source("", "").replace("($limit * ($page - 1))", "$limit * ($page - 1)"));
+    }
+
+    #[test]
+    fn keeps_a_cast_of_a_local_asserted_otherwise() {
+        for assertion in [
+            "Assert::nullOrInteger($limit);",
+            "Assert::integer($other);",
+            "\\Other\\Assert::integer($limit);",
+        ] {
+            let source = format!(
+                "<?php\nnamespace App;\n\nuse Webmozart\\Assert\\Assert;\n\nfunction run($limit, $other)\n{{\n    {assertion}\n    return (int) $limit;\n}}"
+            );
+            check(&source, &source);
+        }
+        let without_not_null = "<?php\nnamespace App;\n\nuse Webmozart\\Assert\\Assert;\n\nfunction run($limit)\n{\n    if (null !== $limit) {\n        Assert::integer($limit);\n    }\n    return (int) $limit;\n}";
+        check(without_not_null, without_not_null);
     }
 }

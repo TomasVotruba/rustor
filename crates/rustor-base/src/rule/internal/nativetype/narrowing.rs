@@ -1,16 +1,18 @@
 //! Narrows a local to the native type its checks prove, as PHPStan does: an `is_*()` call or a `null`
 //! comparison in an `if`/`elseif` condition, for the branch it guards, the branches after it, and the code
-//! after the `if` where the branches that do not exit meet. A loop, `switch` or `try` forgets every local
+//! after the `if` where the branches that do not exit meet; a webmozart `Assert::*()` call, for the code after
+//! it. A loop, `switch` or `try` forgets every local
 //! it writes; any other write forgets the local, a plain assignment of `null` makes it null.
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{ExprVariable, Node};
+use php_parser::ast::{ExprStaticCall, ExprVariable, Node};
+use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use super::{BY_VALUE_FUNCTIONS, Kind, address, is_function_call, slice, variable_name};
 use crate::rule::internal::funccall::{is_constant, single_name_part};
-use crate::rule::internal::nodeutil::text;
+use crate::rule::internal::nodeutil::{identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::variablescope::has_hidden_access;
 
@@ -137,6 +139,14 @@ impl Flow<'_> {
             | Node::StmtInterface(_)
             | Node::StmtTrait(_)
             | Node::StmtEnum(_) => Some(state),
+            Node::StmtExpression(expression)
+                if let Some(Node::ExprStaticCall(call)) = &expression.expr
+                    && let Some((name, mask)) = assertion(call) =>
+            {
+                self.reads(statement, &state, &HashSet::new());
+                self.restrict(name, mask, &mut state);
+                Some(state)
+            }
             _ => {
                 if let Node::StmtExpression(expression) = statement
                     && let Some(Node::ExprAssign(assign)) = &expression.expr
@@ -266,6 +276,43 @@ fn type_check(function: &str) -> Option<(Mask, Mask)> {
     Some((checked, checked))
 }
 
+/// The local a webmozart `Assert::*()` call checks, with the types it proves, as phpstan-webmozart-assert reads
+/// them.
+fn assertion<'a>(call: &ExprStaticCall<'a>) -> Option<(&'a str, Mask)> {
+    if !is_assert_class(call) {
+        return None;
+    }
+    let mask = match identifier_name(call.call.as_ref())?.to_ascii_lowercase().as_str() {
+        "integer" | "positiveinteger" | "natural" => INT,
+        "string" | "stringnotempty" => STRING,
+        "float" => FLOAT,
+        "boolean" => BOOL,
+        "isarray" => ARRAY,
+        "scalar" => SCALAR,
+        "numeric" => INT | FLOAT | STRING,
+        "null" => NULL,
+        "notnull" => !NULL,
+        _ => return None,
+    };
+    let arguments = slice(&call.args);
+    let first = arguments.first().map(std::slice::from_ref).unwrap_or_default();
+    let positional = arguments
+        .iter()
+        .all(|argument| matches!(argument, Node::Argument(argument) if argument.name.is_none() && argument.variadic_tkn.is_none()));
+    if !positional {
+        return None;
+    }
+    Some((sole_variable_argument(first)?, mask))
+}
+
+/// Whether a static call is on webmozart's `Assert`.
+fn is_assert_class(call: &ExprStaticCall<'_>) -> bool {
+    call.class.as_ref().and_then(resolved_name).is_some_and(|name| {
+        name.trim_start_matches('\\')
+            .eq_ignore_ascii_case("Webmozart\\Assert\\Assert")
+    })
+}
+
 /// The kind of a mask holding a single scalar or array type, never null.
 fn single_kind(mask: Mask) -> Option<Kind> {
     match mask {
@@ -370,7 +417,7 @@ fn nested_blocks<'t, 'a>(statement: &'t Node<'a>) -> Vec<&'t [Node<'a>]> {
 }
 
 /// The locals a node may write: assigned, incremented, unset, a foreach or catch target, an array whose
-/// element is written, one bound by reference, or passed to a call that may take it by reference. A nested
+/// element is written, one bound by reference, or passed to a function that may take it by reference. A nested
 /// function writes none but what a closure imports by reference.
 fn written_names(node: &Node<'_>) -> HashSet<String> {
     let mut names = HashSet::new();
@@ -402,13 +449,11 @@ fn collect_written(node: &Node<'_>, parent: Option<&Node<'_>>, names: &mut HashS
                 names.insert(variable_name(variable).to_string());
             }
         }
+        // native functions often take a variable by reference, a method rarely does: PHPStan reads both
+        // from their signatures, the vendor ones rustor does not see
         Node::ExprFunctionCall(call) if !is_function_call(call, BY_VALUE_FUNCTIONS) => {
             passed_variables(slice(&call.args), names)
         }
-        Node::ExprMethodCall(call) => passed_variables(slice(&call.args), names),
-        Node::ExprNullsafeMethodCall(call) => passed_variables(slice(&call.args), names),
-        Node::ExprStaticCall(call) => passed_variables(slice(&call.args), names),
-        Node::ExprNew(new) => passed_variables(slice(&new.args), names),
         _ => {}
     }
     for_each_child(node, &mut |child| collect_written(child, Some(node), names));
