@@ -155,6 +155,7 @@ fn arrow_function_type(
     let params = arrow_function.params.as_deref().unwrap_or_default();
     let mut resolver = TypeResolver {
         parameter_types: parameter_types(params, expr),
+        untyped_parameters: untyped_parameters(params, expr),
         object_parameters: object_parameter_types(params, expr),
         relative_allowed,
         static_allowed: php.php80,
@@ -178,6 +179,8 @@ fn arrow_function_type(
 /// them when it may be null.
 struct TypeResolver<'c> {
     parameter_types: HashMap<String, String>,
+    /// Untyped by-value parameters, named with their `$`, never written.
+    untyped_parameters: HashSet<String>,
     /// Parameters declared with a class type, to that class fully qualified,
     /// prefixed with `?` when nullable.
     object_parameters: HashMap<String, String>,
@@ -236,6 +239,11 @@ impl TypeResolver<'_> {
             Node::ExprMethodCall(call) => return self.method_call_type(call),
             Node::ExprPropertyFetch(fetch) => return self.property_fetch_type(fetch),
             Node::ExprStaticCall(call) => return self.static_call_type(call),
+            Node::ExprUnaryMinus(node) => return self.numeric(node.expr.as_ref()?),
+            Node::ExprUnaryPlus(node) => return self.numeric(node.expr.as_ref()?),
+            Node::ExprBinaryMul(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
+            Node::ExprBinaryMinus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
+            Node::ExprBinaryPlus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, false),
             Node::ExprFunctionCall(call) => {
                 if self.replaces_in_string(call) {
                     return Some(HashSet::from(["string".to_string()]));
@@ -356,6 +364,48 @@ impl TypeResolver<'_> {
             return None;
         }
         declared_members(&method.return_type.source)
+    }
+
+    /// The members of an expression typed `int`, `float` or both.
+    fn numeric(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
+        let members = self.resolve(expr)?;
+        members
+            .iter()
+            .all(|member| member == "int" || member == "float")
+            .then_some(members)
+    }
+
+    /// Types `+`, `-` and `*` over numbers: `int` over two integers, `float`
+    /// when a side is a float, else `int|float`. An untyped parameter, which
+    /// PHPStan reads as mixed, beside a number gives `int|float` too, except
+    /// with `+`, which also adds arrays.
+    fn arithmetic(&self, left: &Node<'_>, right: &Node<'_>, mixed_allowed: bool) -> Option<HashSet<String>> {
+        let (left, right) = match (self.numeric(left), self.numeric(right)) {
+            (Some(left), Some(right)) => (left, right),
+            (Some(_), None) if mixed_allowed && self.is_untyped_parameter(right) => {
+                return Some(HashSet::from(["int".to_string(), "float".to_string()]));
+            }
+            (None, Some(_)) if mixed_allowed && self.is_untyped_parameter(left) => {
+                return Some(HashSet::from(["int".to_string(), "float".to_string()]));
+            }
+            _ => return None,
+        };
+        let only = |members: &HashSet<String>, type_name: &str| members.len() == 1 && members.contains(type_name);
+        let members = if only(&left, "int") && only(&right, "int") {
+            HashSet::from(["int".to_string()])
+        } else if only(&left, "float") || only(&right, "float") {
+            HashSet::from(["float".to_string()])
+        } else {
+            HashSet::from(["int".to_string(), "float".to_string()])
+        };
+        Some(members)
+    }
+
+    fn is_untyped_parameter(&self, expr: &Node<'_>) -> bool {
+        let Node::ExprVariable(variable) = expr else {
+            return false;
+        };
+        identifier_name(variable.name.as_ref()).is_some_and(|name| self.untyped_parameters.contains(name))
     }
 
     /// Whether a call is `str_replace()` or `str_ireplace()` on a string subject,
@@ -558,10 +608,14 @@ fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
 }
 
 /// Orders union members by name, as Rector prints them, except that `object`
-/// leads.
+/// leads and `float` follows `int`.
 fn union_sort_key(type_name: &str) -> String {
     if type_name == "object" {
         return String::new();
+    }
+    // PHPStan prints `int|float`
+    if type_name == "float" {
+        return "int~".to_string();
     }
     type_name.strip_prefix('\\').unwrap_or(type_name).to_lowercase()
 }
@@ -606,6 +660,29 @@ fn parameter_types(params: &[Node<'_>], body: &Node<'_>) -> HashMap<String, Stri
         types.insert(name.to_string(), type_name);
     }
     types
+}
+
+/// Each untyped by-value, not variadic parameter, named with its `$`, the body
+/// never writes.
+fn untyped_parameters(params: &[Node<'_>], body: &Node<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for parameter in params {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if parameter.r#type.is_some() || parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+            continue;
+        }
+        let Some(Node::ExprVariable(variable)) = &parameter.var else {
+            continue;
+        };
+        if let Some(name) = identifier_name(variable.name.as_ref())
+            && !is_written(body, name)
+        {
+            names.insert(name.to_string());
+        }
+    }
+    names
 }
 
 /// Each parameter, named with its `$`, declared with a plain or nullable class
@@ -1171,6 +1248,23 @@ class Item
             ("fn () => 0x1F", "fn (): int => 0x1F"),
             // float literal
             ("fn () => 1.5", "fn (): float => 1.5"),
+            // negative number
+            ("fn ($request) => -1", "fn ($request): int => -1"),
+            ("fn () => -1.5", "fn (): float => -1.5"),
+            ("fn ($value) => -$value", "fn ($value) => -$value"),
+            // arithmetic
+            ("fn (int $n) => $n * 2", "fn (int $n): int => $n * 2"),
+            ("fn (int $n) => $n - 1.5", "fn (int $n): float => $n - 1.5"),
+            (
+                "fn (int $n, float $m) => $n + $m",
+                "fn (int $n, float $m): float => $n + $m",
+            ),
+            ("fn ($v) => $v * 2", "fn ($v): int|float => $v * 2"),
+            ("fn ($v) => $v - 1", "fn ($v): int|float => $v - 1"),
+            ("fn ($v) => $v + 1", "fn ($v) => $v + 1"),
+            ("fn ($v, $w) => $v * $w", "fn ($v, $w) => $v * $w"),
+            ("fn (string $v) => $v * 2", "fn (string $v) => $v * 2"),
+            ("fn (int $n) => $n / 2", "fn (int $n) => $n / 2"),
             // boolean constant
             ("fn () => TRUE", "fn (): bool => TRUE"),
             // comparison
