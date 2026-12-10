@@ -656,6 +656,27 @@ mod tests {
         assert_rule(&rule, source, expected);
     }
 
+    const FOREIGN_KEY: &str =
+        "class ForeignKey\n{\n    public function getReferencedColumns(): array\n    {\n        return [];\n    }\n}";
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_method_on_a_variable_narrowed_by_instanceof() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\n{FOREIGN_KEY}\n\nfunction run(array $constraints, string $name)\n{{\n    $constraint = $constraints[$name] ?? null;\n    if ($constraint instanceof ForeignKey) {{\n        return array_merge({cast}$constraint->getReferencedColumns(), []);\n    }}\n    return [];\n}}"
+            )
+        };
+        check_own_signatures(&source("(array) "), &source(""));
+    }
+
+    #[test]
+    fn signatures_keeps_a_cast_of_a_method_on_a_variable_reassigned_after_instanceof() {
+        let source = format!(
+            "<?php\n{FOREIGN_KEY}\n\nfunction run($constraint, $other)\n{{\n    if ($constraint instanceof ForeignKey) {{\n        $constraint = $other;\n        return (array) $constraint->getReferencedColumns();\n    }}\n    return (array) $constraint->getReferencedColumns();\n}}"
+        );
+        check_own_signatures(&source, &source);
+    }
+
     #[test]
     fn signatures_drops_a_cast_of_a_parameter_passed_to_a_by_value_method() {
         check_own_signatures(
