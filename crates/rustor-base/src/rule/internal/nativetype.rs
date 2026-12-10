@@ -608,6 +608,22 @@ mod tests {
     }
 
     #[test]
+    fn native_function_by_value_argument_keeps_kind() {
+        let cases = [
+            ("str_replace('a', 'b', $text)", Kind::String),
+            ("STR_REPLACE('a', 'b', $text, $count)", Kind::String),
+            ("str_replace('a', 'b', 'c', $text)", Kind::Unknown),
+            ("str_replace(subject: $text, search: 'a', replace: 'b')", Kind::Unknown),
+            ("preg_match('/a/', 'b', $text)", Kind::Unknown),
+            ("unknown_function($text)", Kind::Unknown),
+        ];
+        for (call, expected) in cases {
+            let source = format!("<?php\nfunction run(string $text) {{\n    {call};\n    return $text;\n}}\n");
+            assert_eq!(returned_kind(&source, false), expected, "{call}");
+        }
+    }
+
+    #[test]
     fn resolves_kinds_of_returned_expressions() {
         let cases = [
             ("<?php\nfunction run(int $a) {\n    return $a;\n}\n", Kind::Int),

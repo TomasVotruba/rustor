@@ -2,14 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{ExprAssign, Node};
+use php_parser::ast::{ExprAssign, ExprFunctionCall, Node};
 
 use super::{
     BY_VALUE_FUNCTIONS, Kind, Resolver, Scope, address, arithmetic, division, is_function_call,
     nullable_parameter_kind, parameter_kind, root_variable, slice, variable_name,
 };
+use crate::rule::internal::nodeutil::text;
 use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::variablescope::has_hidden_access;
+use crate::rule::internal::{funccall, nativefunction};
 
 /// How a write affects a variable's kind.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -162,6 +164,8 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     Node::ExprFunctionCall(call) => {
                         if is_function_call(call, BY_VALUE_FUNCTIONS) {
                             mark_arguments(slice(&call.args), &mut safe_arguments);
+                        } else {
+                            mark_by_value_native_arguments(call, &mut safe_arguments);
                         }
                     }
                     Node::ExprMethodCall(call) => {
@@ -364,6 +368,33 @@ impl<'t, 'a> Resolver<'t, 'a> {
             WriteKind::Dim => kind == Kind::Array,
             WriteKind::Concat => kind == Kind::String,
             WriteKind::Invalidate => false,
+        }
+    }
+}
+
+/// Marks the leading positional arguments of a native function call bound to a by-value parameter.
+fn mark_by_value_native_arguments(call: &ExprFunctionCall<'_>, safe_arguments: &mut HashSet<usize>) {
+    let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
+        return;
+    };
+    let Some(parameters) = nativefunction::parameters(text(part.value)) else {
+        return;
+    };
+    for (position, argument) in slice(&call.args).iter().enumerate() {
+        let Node::Argument(argument) = argument else {
+            return;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return;
+        }
+        let parameter = parameters
+            .get(position)
+            .or_else(|| parameters.last().filter(|parameter| parameter.variadic));
+        match parameter {
+            Some(parameter) if !parameter.by_reference => {
+                safe_arguments.insert(address(&**argument));
+            }
+            _ => return,
         }
     }
 }
