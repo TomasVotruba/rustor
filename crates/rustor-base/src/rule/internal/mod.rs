@@ -77,6 +77,7 @@ pub mod strictdeclare;
 pub mod stringparam;
 pub mod symfony;
 pub mod tokens;
+pub mod truthycall;
 pub mod variablescope;
 pub mod visibility;
 pub mod zerovariable;
