@@ -197,7 +197,7 @@ fn arrow_function_type(
         resolver.shape_parameter = first_untyped_parameter(arrow_function);
         resolver.shape = shape.clone();
     }
-    let members = resolver.resolve(expr)?;
+    let members = resolver.resolve_returned(expr)?;
     render(&members, php)
 }
 
@@ -223,6 +223,23 @@ pub(crate) struct TypeResolver<'c> {
 }
 
 impl TypeResolver<'_> {
+    /// Types a returned expression: an anonymous class extending or implementing
+    /// one type is that type, as Rector reads `new class` directly returned;
+    /// nested deeper it is `object`.
+    pub(crate) fn resolve_returned(&self, expr: &Node<'_>) -> Option<Members> {
+        if let Node::ExprNew(node) = expr
+            && let Some(Node::StmtClass(class)) = &node.class
+        {
+            let parents: Vec<_> = class.extends.iter().chain(class.implements.iter().flatten()).collect();
+            return match parents[..] {
+                [] => Some(Members::from(["object".to_string()])),
+                [parent] => Some(Members::from([class_name(parent)?])),
+                _ => None,
+            };
+        }
+        self.resolve(expr)
+    }
+
     pub(crate) fn resolve(&self, expr: &Node<'_>) -> Option<Members> {
         match expr {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
@@ -1721,6 +1738,23 @@ class Item
             ),
             // anonymous class
             ("fn () => new class {}", "fn (): object => new class {}"),
+            // an anonymous class of one parent is that parent, of more `object`
+            (
+                "fn () => new class implements \\Countable { public function count(): int { return 0; } }",
+                "fn (): \\Countable => new class implements \\Countable { public function count(): int { return 0; } }",
+            ),
+            (
+                "fn () => new class extends Item {}",
+                "fn (): \\Item => new class extends Item {}",
+            ),
+            (
+                "fn () => new class extends Item implements \\Countable { public function count(): int { return 0; } }",
+                "fn () => new class extends Item implements \\Countable { public function count(): int { return 0; } }",
+            ),
+            (
+                "fn ($value) => $value ? new class extends Item {} : true",
+                "fn ($value): object|bool => $value ? new class extends Item {} : true",
+            ),
             // ternary branches in their order
             (
                 "fn ($value) => $value ? new class {} : true",

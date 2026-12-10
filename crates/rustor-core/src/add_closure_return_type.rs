@@ -709,7 +709,7 @@ fn resolved_type(
     // PHPStan joins the returned types in the order they appear, as Rector prints them
     let mut members = Members::default();
     for return_node in returns {
-        members.extend(return_members(return_node.expr.as_ref()?, &resolver)?);
+        members.extend(returned_members(return_node.expr.as_ref()?, &resolver)?);
     }
     // `true` beside other types and `false` beside `bool` fold into `bool`, as
     // does a `false` only null joins before PHP 8.2
@@ -738,6 +738,17 @@ fn resolved_type(
 /// branches in order, its `$name instanceof Foo` condition narrowing the
 /// variable, a `false` literal stays `false`, and `new` of a named class is
 /// printed fully qualified, as Rector does.
+/// Types a returned expression; an anonymous class returned directly is typed
+/// by its one parent, as Rector reads it.
+fn returned_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Members> {
+    if let Node::ExprNew(node) = expr
+        && matches!(node.class, Some(Node::StmtClass(_)))
+    {
+        return resolver.resolve_returned(expr);
+    }
+    return_members(expr, resolver)
+}
+
 fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Members> {
     match expr {
         Node::ExprBrackets(node) => return return_members(node.expr.as_ref()?, resolver),
@@ -1250,6 +1261,18 @@ class Tree
     protected function replace(): string|array { return ''; }
 
 "#;
+
+    #[test]
+    fn types_an_anonymous_class_of_one_parent_by_it() {
+        check(
+            &tree(
+                "        $factory = function ($exception) {\n            return new class implements EntityInterface\n            {\n            };\n        };",
+            ),
+            &tree(
+                "        $factory = function ($exception): \\App\\EntityInterface {\n            return new class implements EntityInterface\n            {\n            };\n        };",
+            ),
+        );
+    }
 
     #[test]
     fn types_native_calls_php_narrows_by_an_argument() {
