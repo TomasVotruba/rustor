@@ -370,8 +370,8 @@ fn is_reserved_type_name(name: &str) -> bool {
     )
 }
 
-/// Whether a documented type spells the native type's union members, or those
-/// plus a `null` the native type rules out.
+/// Whether a documented type spells the native type's union members, up to a
+/// `null` only one of them has.
 fn restates_native_type(documented_type: &str, native_type: &str) -> bool {
     if documented_type.is_empty() {
         return false;
@@ -384,14 +384,14 @@ fn restates_native_type(documented_type: &str, native_type: &str) -> bool {
     if documented == native {
         return true;
     }
-    if native.iter().any(|member| member == "null" || member == "mixed") {
+    if native.iter().any(|member| member == "mixed") {
         return false;
     }
-    documented
-        .into_iter()
-        .filter(|member| member != "null")
-        .collect::<Vec<_>>()
-        == native
+    without_null(documented) == without_null(native)
+}
+
+fn without_null(members: Vec<String>) -> Vec<String> {
+    members.into_iter().filter(|member| member != "null").collect()
 }
 
 /// Like [`restates_native_type`], with class names resolved through the file's
@@ -565,6 +565,39 @@ class SomeClass
 class SomeClass
 {
     private Foo $foo;
+}",
+        );
+    }
+
+    #[test]
+    fn removes_a_var_tag_leaving_out_the_null_of_a_nullable_native_type() {
+        assert_case(
+            "<?php
+use Psr\\Log\\LoggerInterface;
+
+trait LoggerAwareTrait
+{
+    /**
+     * This property will hold the logger instance injected by the ServiceManager.
+     *
+     * @var LoggerInterface
+     */
+    protected ?LoggerInterface $logger = null;
+
+    /** @var bool */
+    protected null|bool $savedSearch = null;
+}",
+            "<?php
+use Psr\\Log\\LoggerInterface;
+
+trait LoggerAwareTrait
+{
+    /**
+     * This property will hold the logger instance injected by the ServiceManager.
+     */
+    protected ?LoggerInterface $logger = null;
+
+    protected null|bool $savedSearch = null;
 }",
         );
     }
