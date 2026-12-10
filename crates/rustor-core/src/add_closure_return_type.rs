@@ -42,8 +42,8 @@ use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
-    Members, Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types,
-    parameter_types, render, untyped_parameters,
+    Captured, Members, Php, Scope, TypeResolver, arrow_function_scopes, captured_variables, function_call_type,
+    object_parameter_types, parameter_types, render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -94,6 +94,7 @@ impl Rule for AddClosureReturnType {
         let static_allowed = self.allows(8, 0);
         let scopes = closure_scopes(root);
         let class_scopes = arrow_function_scopes(root);
+        let captured = captured_variables(root);
         let no_scope = Scope::default();
         let php = Php {
             php80: static_allowed,
@@ -158,6 +159,7 @@ impl Rule for AddClosureReturnType {
                         closure,
                         &returns,
                         scope,
+                        captured.get(&address),
                         relative_allowed,
                         php,
                         self.collector.as_deref(),
@@ -677,6 +679,7 @@ fn resolved_type(
     closure: &ExprClosure<'_>,
     returns: &[&StmtReturn<'_>],
     scope: &Scope,
+    captured: Option<&Captured>,
     relative_allowed: bool,
     php: Php,
     collector: Option<&Collector>,
@@ -692,8 +695,26 @@ fn resolved_type(
     for (name, class) in new_locals(closure, returns) {
         object_parameters.entry(name).or_insert(class);
     }
+    let mut scalar_parameters = parameter_types(params, &written);
+    // a variable `use` binds by value keeps the type it had where the closure is declared
+    if let Some(captured) = captured {
+        for (name, type_name) in &captured.scalars {
+            if !written(name) {
+                scalar_parameters
+                    .entry(name.clone())
+                    .or_insert_with(|| type_name.clone());
+            }
+        }
+        for (name, type_name) in &captured.objects {
+            if !written(name) {
+                object_parameters
+                    .entry(name.clone())
+                    .or_insert_with(|| type_name.clone());
+            }
+        }
+    }
     let resolver = TypeResolver {
-        parameter_types: parameter_types(params, &written),
+        parameter_types: scalar_parameters,
         untyped_parameters: untyped_parameters(params, &written),
         object_parameters,
         relative_allowed,
@@ -725,8 +746,8 @@ fn resolved_type(
         });
     }
     let members = folded;
-    // an inferred mixed is never declared, and Rector names the interface of an anonymous class
-    if members.contains("mixed") || members.contains("object") {
+    // an inferred mixed is never declared, nor the object of a cast, which PHPStan reads as stdClass
+    if members.contains("mixed") || (members.contains("object") && returns.iter().any(|node| casts_object(node))) {
         return None;
     }
     if !php.php80 && members.iter().any(|member| member.contains('|')) {
@@ -735,10 +756,6 @@ fn resolved_type(
     render(&members, php)
 }
 
-/// The types a returned expression may evaluate to: a ternary yields its
-/// branches in order, its `$name instanceof Foo` condition narrowing the
-/// variable, a `false` literal stays `false`, and `new` of a named class is
-/// printed fully qualified, as Rector does.
 /// Types a returned expression; an anonymous class returned directly is typed
 /// by its one parent, as Rector reads it.
 fn returned_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Members> {
@@ -750,6 +767,10 @@ fn returned_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Memb
     return_members(expr, resolver)
 }
 
+/// The types a returned expression may evaluate to: a ternary yields its
+/// branches in order, its `$name instanceof Foo` condition narrowing the
+/// variable, a `false` literal stays `false`, and `new` of a named class is
+/// printed fully qualified, as Rector does.
 fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Members> {
     match expr {
         Node::ExprBrackets(node) => return return_members(node.expr.as_ref()?, resolver),
@@ -814,7 +835,20 @@ fn narrowed<'c>(resolver: &TypeResolver<'c>, name: String, class: String) -> Typ
         class: resolver.class.clone(),
         this_class: resolver.this_class.clone(),
         collector: resolver.collector,
+        php81: resolver.php81,
     }
+}
+
+/// Whether a return yields an `(object)` cast, directly or in a ternary branch.
+fn casts_object(return_node: &StmtReturn<'_>) -> bool {
+    let mut found = false;
+    if let Some(expr) = &return_node.expr {
+        inspect(expr, &mut |node| {
+            found = found || matches!(node, Node::ExprCastObject(_));
+            !found && !matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_))
+        });
+    }
+    found
 }
 
 /// Each local a return yields that the body assigns once a `new` of a named
@@ -1335,9 +1369,31 @@ class Tree
     }
 
     #[test]
-    fn keeps_mixed_and_an_anonymous_class() {
+    fn keeps_mixed_and_types_an_anonymous_class_object() {
+        let source = tree("        $a = function () {\n            return $this->event();\n        };");
+        check(&source, &source);
+        check(
+            &tree("        $b = function () {\n            return new class {};\n        };"),
+            &tree("        $b = function (): object {\n            return new class {};\n        };"),
+        );
+    }
+
+    #[test]
+    fn types_a_variable_use_binds_by_the_value_it_was_assigned() {
+        check(
+            &tree(
+                "        $customUuid = 'custom-uuid-12345678';\n        $write = function () use ($customUuid) {\n            return $customUuid;\n        };\n        $instance = new Tree();\n        $config = function ($alias) use ($instance) {\n            return $instance;\n        };\n        $loader = new class {\n            public function __invoke(): void {}\n        };\n        $custom = function ($domain, $locale) use ($loader) {\n            return new $loader($domain, $locale);\n        };",
+            ),
+            &tree(
+                "        $customUuid = 'custom-uuid-12345678';\n        $write = function () use ($customUuid): string {\n            return $customUuid;\n        };\n        $instance = new Tree();\n        $config = function ($alias) use ($instance): \\App\\Tree {\n            return $instance;\n        };\n        $loader = new class {\n            public function __invoke(): void {}\n        };\n        $custom = function ($domain, $locale) use ($loader): object {\n            return new $loader($domain, $locale);\n        };",
+            ),
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_use_binds_by_reference_or_written_after() {
         let source = tree(
-            "        $a = function () {\n            return $this->event();\n        };\n        $b = function () {\n            return new class {};\n        };",
+            "        $count = 0;\n        $action = function () use (&$count) {\n            return $count;\n        };\n        $instance = new Tree();\n        $config = function () use ($instance) {\n            return $instance;\n        };\n        $instance = null;\n        $name = 'a';\n        $read = function () use ($name): int {\n            $name = 1;\n\n            return $name;\n        };",
         );
         check(&source, &source);
     }

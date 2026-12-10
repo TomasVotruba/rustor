@@ -331,7 +331,7 @@ impl TypeResolver<'_> {
                 }
                 self.object_parameters
                     .get(name)
-                    .filter(|type_name| !type_name.starts_with('?'))
+                    .filter(|type_name| type_name.starts_with('\\'))
                     .cloned()
             }
             Node::ExprNew(node) => class_name(node.class.as_ref()?),
@@ -546,6 +546,11 @@ impl TypeResolver<'_> {
         match node.class.as_ref()? {
             Node::StmtClass(_) => Some("object".to_string()),
             class @ Node::NameFullyQualified(_) => type_text(class),
+            // `new $object` of a variable holding an anonymous class
+            Node::ExprVariable(variable) => {
+                let name = identifier_name(variable.name.as_ref())?;
+                (self.object_parameters.get(name)? == "object").then(|| "object".to_string())
+            }
             // `new static` parses as an identifier
             Node::Identifier(class) => {
                 (self.relative_allowed && self.static_allowed && text(class.value).eq_ignore_ascii_case("static"))
@@ -1002,16 +1007,16 @@ fn is_null(node: &ExprConstFetch<'_>) -> bool {
 /// closure it is declared in, by name with its `$`: parameters of a plain or
 /// nullable scalar, array or class type the body never writes, and locals
 /// assigned `new` of a named class once, in an earlier statement of the body.
-#[derive(Default)]
-struct Captured {
-    scalars: HashMap<String, String>,
-    objects: HashMap<String, String>,
+#[derive(Default, Clone)]
+pub(crate) struct Captured {
+    pub(crate) scalars: HashMap<String, String>,
+    pub(crate) objects: HashMap<String, String>,
 }
 
-/// The variables each arrow function, by address, declared directly in a
-/// function, method or closure body captures; nested arrow functions are left
-/// out.
-fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
+/// The variables each arrow function and closure, by address, declared directly
+/// in a function, method or closure body captures; nested ones are left out. A
+/// closure captures only the variables it binds by value with `use`.
+pub(crate) fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
     let mut captured = HashMap::new();
     inspect(root, &mut |node| {
         let (params, statements) = match node {
@@ -1039,7 +1044,7 @@ fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
                 variables.scalars.retain(|name, _| scalars.contains_key(name));
                 variables.objects.retain(|name, _| objects.contains_key(name));
             }
-            if let Some((name, class)) = new_assignment(statement)
+            if let Some((name, class)) = assigned_value(statement)
                 && !params.iter().any(|parameter| {
                     matches!(parameter, Node::Parameter(parameter)
                     if matches!(&parameter.var, Some(Node::ExprVariable(variable))
@@ -1055,21 +1060,32 @@ fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
             }
         }
         for (index, statement) in statements.iter().enumerate() {
-            inspect(statement, &mut |child| match child {
-                Node::StmtFunction(_) | Node::ExprClosure(_) | Node::StmtClass(_) => false,
-                Node::ExprArrowFunction(arrow_function) => {
-                    let mut own = Captured {
-                        scalars: variables.scalars.clone(),
-                        objects: variables.objects.clone(),
-                    };
-                    for (name, (assigned, class)) in &assigned_at {
-                        if *assigned < index {
-                            own.objects.insert(name.clone(), class.clone());
-                        }
+            let own = || {
+                let mut own = variables.clone();
+                for (name, (assigned, value)) in &assigned_at {
+                    if *assigned < index {
+                        match value {
+                            Assigned::Object(class) => own.objects.insert(name.clone(), class.clone()),
+                            Assigned::Scalar(type_name) => own.scalars.insert(name.clone(), type_name.clone()),
+                        };
                     }
+                }
+                own
+            };
+            inspect(statement, &mut |child| match child {
+                Node::StmtFunction(_) | Node::StmtClass(_) => false,
+                Node::ExprClosure(closure) => {
+                    let used = by_value_uses(closure);
+                    let mut own = own();
+                    own.scalars.retain(|name, _| used.contains(name.as_str()));
+                    own.objects.retain(|name, _| used.contains(name.as_str()));
+                    captured.insert(std::ptr::from_ref::<ExprClosure<'_>>(closure) as usize, own);
+                    false
+                }
+                Node::ExprArrowFunction(arrow_function) => {
                     captured.insert(
                         std::ptr::from_ref::<ExprArrowFunction<'_>>(arrow_function) as usize,
-                        own,
+                        own(),
                     );
                     false
                 }
@@ -1081,9 +1097,16 @@ fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
     captured
 }
 
-/// The variable and the class, fully qualified, of a `$name = new Foo(...);`
-/// statement.
-fn new_assignment<'a>(statement: &Node<'a>) -> Option<(&'a str, String)> {
+/// The value a captured local holds: an object of a class, fully qualified, or
+/// `object` for an anonymous class, or a scalar or array.
+enum Assigned {
+    Object(String),
+    Scalar(String),
+}
+
+/// The variable and the value of a `$name = new Foo(...);` statement, of an
+/// anonymous class, or of a string, number or array literal.
+fn assigned_value<'a>(statement: &Node<'a>) -> Option<(&'a str, Assigned)> {
     let Node::StmtExpression(statement) = statement else {
         return None;
     };
@@ -1093,13 +1116,33 @@ fn new_assignment<'a>(statement: &Node<'a>) -> Option<(&'a str, String)> {
     let Some(Node::ExprVariable(variable)) = &assign.var else {
         return None;
     };
-    let Some(Node::ExprNew(new)) = &assign.expr else {
-        return None;
+    let value = match assign.expr.as_ref()? {
+        Node::ExprNew(new) => match new.class.as_ref()? {
+            // PHPStan reads a variable holding an anonymous class as an object
+            Node::StmtClass(_) => Assigned::Object("object".to_string()),
+            class => Assigned::Object(class_name(class)?),
+        },
+        literal @ (Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprArray(_)) => {
+            Assigned::Scalar(expression_type(literal)?.to_string())
+        }
+        _ => return None,
     };
-    Some((
-        identifier_name(variable.name.as_ref())?,
-        class_name(new.class.as_ref()?)?,
-    ))
+    Some((identifier_name(variable.name.as_ref())?, value))
+}
+
+/// The variables, named with their `$`, a closure binds by value with `use`.
+fn by_value_uses<'c>(closure: &'c ExprClosure<'_>) -> HashSet<&'c str> {
+    let mut names = HashSet::new();
+    for node in closure.uses.iter().flatten() {
+        if let Node::ExprClosureUse(used) = node
+            && used.ampersand_tkn.is_none()
+            && let Some(Node::ExprVariable(variable)) = &used.var
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            names.insert(name);
+        }
+    }
+    names
 }
 
 /// The arrow functions, by address, declared inside a class, trait or enum
@@ -1535,6 +1578,15 @@ class Item
             (
                 "$cte = new Item();\n$f = fn($query) => $cte;",
                 "$cte = new Item();\n$f = fn($query): \\App\\Item => $cte;",
+            ),
+            // a local assigned a literal, or an anonymous class PHPStan reads as an object
+            (
+                "$uuid = 'custom-uuid';\n$f = fn() => $uuid;",
+                "$uuid = 'custom-uuid';\n$f = fn(): string => $uuid;",
+            ),
+            (
+                "$loader = new class {};\n$f = fn($domain) => new $loader($domain);",
+                "$loader = new class {};\n$f = fn($domain): object => new $loader($domain);",
             ),
             // assigned in the same statement
             (
