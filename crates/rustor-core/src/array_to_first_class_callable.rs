@@ -935,6 +935,21 @@ mod tests {
     }
 
     #[test]
+    fn converts_an_object_also_read_as_an_array_item() {
+        check(
+            "<?php class R { public function saveTag() {} } class A { public function run() { $resolver = new R(); $inputs = [$resolver, [$resolver]]; return ['resolve' => [$resolver, 'saveTag']]; } }",
+            "<?php class R { public function saveTag() {} } class A { public function run() { $resolver = new R(); $inputs = [$resolver, [$resolver]]; return ['resolve' => $resolver->saveTag(...)]; } }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_object_destructured_into_untouched() {
+        keeps(
+            "<?php class R { public function saveTag() {} } class A { public function run($list) { $resolver = new R(); [$resolver] = $list; return [$resolver, 'saveTag']; } }",
+        );
+    }
+
+    #[test]
     fn skips_old_version() {
         let source = "<?php class A { public function run($items) { return array_map([$this, 'format'], $items); } private function format($item) {} }";
         let mut collector = Collector::new();
