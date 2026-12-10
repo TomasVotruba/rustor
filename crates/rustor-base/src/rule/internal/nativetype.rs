@@ -18,6 +18,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use super::boolexpr;
 use super::funccall;
 use super::nativeclass;
+use super::nativefunction;
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
 
@@ -41,6 +42,15 @@ impl Kind {
     pub fn is_number(self) -> bool {
         self == Kind::Int || self == Kind::Float
     }
+}
+
+/// What a resolver reads beyond the syntax, for the rules that mirror the
+/// native types PHPStan gives Rector.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// Types the call of a local every write assigns a native function name,
+    /// by the PHP 8.0+ return types of those functions.
+    pub native_functions: bool,
 }
 
 /// Native functions, lowercased, that always return int.
@@ -96,6 +106,7 @@ const BY_VALUE_FUNCTIONS: &[&str] = &[
 /// identity, so the tree must not change while the resolver is in use.
 #[derive(Default)]
 pub struct Resolver<'t, 'a> {
+    options: Options,
     scopes: Vec<Scope<'t, 'a>>,
     /// The scope index of each variable inside an analysed body
     variable_scopes: HashMap<usize, usize>,
@@ -118,23 +129,34 @@ struct Scope<'t, 'a> {
     nullable: HashMap<String, Kind>,
     /// The seed value of each local written only by its seed
     values: HashMap<String, &'t Node<'a>>,
+    /// The lowercased native function names of each local every write
+    /// assigns a plain function name
+    callees: HashMap<String, std::vec::Vec<String>>,
 }
 
 impl<'t, 'a> Resolver<'t, 'a> {
     /// Analyses every function, method, closure and arrow function of the tree.
     pub fn new(root: &'t Node<'a>) -> Self {
-        Self::build(root, None)
+        Self::build(root, None, Options::default())
     }
 
     /// Like [`Resolver::new`], reading a variable passed to a method or static
     /// call that by_value_call approves as not written by that call. The call
     /// node is handed over as it sits in the tree.
     pub fn with_by_value_calls(root: &'t Node<'a>, by_value_call: &dyn Fn(&Node<'a>) -> bool) -> Self {
-        Self::build(root, Some(by_value_call))
+        Self::build(root, Some(by_value_call), Options::default())
     }
 
-    fn build(root: &'t Node<'a>, by_value_call: Option<&dyn Fn(&Node<'a>) -> bool>) -> Self {
-        let mut resolver = Resolver::default();
+    /// Like [`Resolver::with_by_value_calls`], reading what the options allow.
+    pub fn with_options(root: &'t Node<'a>, by_value_call: &dyn Fn(&Node<'a>) -> bool, options: Options) -> Self {
+        Self::build(root, Some(by_value_call), options)
+    }
+
+    fn build(root: &'t Node<'a>, by_value_call: Option<&dyn Fn(&Node<'a>) -> bool>, options: Options) -> Self {
+        let mut resolver = Resolver {
+            options,
+            ..Resolver::default()
+        };
         inspect(root, &mut |node| {
             match node {
                 Node::StmtClass(class) => resolver.analyse_class(class),
@@ -241,6 +263,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     return kind;
                 }
             }
+            Node::ExprFunctionCall(call) if self.options.native_functions => {
+                let kind = self.callee_kind(call);
+                if kind != Kind::Unknown {
+                    return kind;
+                }
+            }
             _ => {}
         }
         if boolexpr::is_bool(expr) {
@@ -278,6 +306,37 @@ impl<'t, 'a> Resolver<'t, 'a> {
     pub fn value(&self, expr: &Node<'_>) -> Option<&'t Node<'a>> {
         self.read_scope(expr)
             .and_then(|(scope, name)| scope.values.get(name).copied())
+    }
+
+    /// The kind a call of a local returns when every write assigns it the name
+    /// of a native function returning that kind.
+    fn callee_kind(&self, call: &ExprFunctionCall<'_>) -> Kind {
+        let arguments = slice(&call.args);
+        let closure = arguments.iter().any(|argument| {
+            matches!(argument, Node::Argument(argument)
+                if argument.placeholder_tkn.is_some() || (argument.variadic_tkn.is_some() && argument.expr.is_none()))
+        });
+        let Some(function @ Node::ExprVariable(_)) = call.function.as_ref() else {
+            return Kind::Unknown;
+        };
+        if closure {
+            return Kind::Unknown;
+        }
+        let Some(names) = self
+            .read_scope(function)
+            .and_then(|(scope, name)| scope.callees.get(name))
+        else {
+            return Kind::Unknown;
+        };
+        let mut kinds = names
+            .iter()
+            .map(|name| nativefunction::named_return_type(name).map_or(Kind::Unknown, named_kind));
+        let first = kinds.next().unwrap_or_default();
+        if kinds.all(|kind| kind == first) {
+            first
+        } else {
+            Kind::Unknown
+        }
     }
 
     fn kind_of(&self, expr: Option<&Node<'_>>) -> Kind {
@@ -336,6 +395,17 @@ fn parses_as_int(literal: &str) -> bool {
     !digits.is_empty()
         && digits.bytes().all(|byte| byte.is_ascii_alphanumeric())
         && i64::from_str_radix(digits, radix).is_ok()
+}
+
+/// The kind a native return type names, or unknown.
+fn named_kind(type_name: &str) -> Kind {
+    match type_name {
+        "int" => Kind::Int,
+        "float" => Kind::Float,
+        "string" => Kind::String,
+        "array" => Kind::Array,
+        _ => Kind::Unknown,
+    }
 }
 
 fn number_only(kind: Kind) -> Kind {

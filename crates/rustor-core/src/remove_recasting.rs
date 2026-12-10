@@ -16,7 +16,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, Options, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::objecttype::{self, Scope};
@@ -57,14 +57,19 @@ impl RemoveRecasting {
         // a variable passed to a PHPUnit assert or to a method taking every argument by value keeps its type
         let by_value_asserts = by_value_assert_calls(root);
         let by_value_calls = self.by_value_member_calls(root);
-        let resolver = Resolver::with_by_value_calls(root, &|call| {
-            by_value_asserts.contains(call) || by_value_calls.contains(&address(call))
-        });
-        let member_kinds = self.member_kinds(root);
         // php 8.0 made native functions throw on bad input instead of returning null or false
         let knows_native_functions = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
+        let options = Options {
+            native_functions: knows_native_functions,
+        };
+        let resolver = Resolver::with_options(
+            root,
+            &|call| by_value_asserts.contains(call) || by_value_calls.contains(&address(call)),
+            options,
+        );
+        let member_kinds = self.member_kinds(root);
         let mut found = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
             let Some((_, Some(operand), kind)) = cast(node) else {
@@ -518,6 +523,25 @@ mod tests {
     fn keeps_a_cast_of_str_replace_on_a_subject_maybe_an_array() {
         let source = "<?php\nfunction insert($str, array $items, string $text)\n{\n    $a = (string)str_replace('a', 'b', $str);\n    $b = (string)str_replace('a', 'b', $items);\n    $c = (string)str_replace('a', 'b', subject: $text);\n    $d = (string)str_replace(...['a', 'b', $text]);\n    $e = (string)Some\\str_replace('a', 'b', $text);\n}";
         check(source, source);
+    }
+
+    #[test]
+    fn removes_a_cast_of_a_call_through_a_local_holding_native_function_names() {
+        check(
+            "<?php\nfunction substring(string $text, int $start, int $length, array $options): string\n{\n    if (empty($options['trimWidth'])) {\n        $substr = 'mb_substr';\n    } else {\n        $substr = 'mb_strimwidth';\n    }\n\n    return (string)$substr($text, $start, $length);\n}",
+            "<?php\nfunction substring(string $text, int $start, int $length, array $options): string\n{\n    if (empty($options['trimWidth'])) {\n        $substr = 'mb_substr';\n    } else {\n        $substr = 'mb_strimwidth';\n    }\n\n    return $substr($text, $start, $length);\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_cast_of_a_call_through_a_local_maybe_holding_another_callable() {
+        let source = "<?php\nfunction run(string $text, array $options, $param)\n{\n    $a = $options['trimWidth'] ? 'mb_substr' : 'substr';\n    $b = 'mb_substr';\n    $b = $options['callback'];\n    $c = 'strpos';\n    $d = 'my_substr';\n    $e = 'mb_substr';\n    foo($e);\n    $param = 'mb_substr';\n    $f = 'substr';\n    return [(string)$a($text, 1), (string)$b($text, 1), (int)$c($text, 'a'), (string)$d($text, 1), (string)$e($text, 1), (string)$param($text, 1), (array)$f(...)];\n}";
+        check(source, source);
+        assert_rule(
+            &RemoveRecasting::with_version(Version::new(7, 4)),
+            "<?php\nfunction run(string $text)\n{\n    $substr = 'mb_substr';\n    return (string)$substr($text, 1);\n}",
+            "<?php\nfunction run(string $text)\n{\n    $substr = 'mb_substr';\n    return (string)$substr($text, 1);\n}",
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{ExprAssign, ExprFunctionCall, ExprVariable, Node};
+use php_parser::ast::{ExprAssign, ExprFunctionCall, ExprVariable, Node, ScalarString};
 
 use super::{
     BY_VALUE_FUNCTIONS, Kind, Resolver, Scope, address, arithmetic, division, is_function_call,
@@ -11,7 +11,7 @@ use super::{
 use crate::rule::internal::nodeutil::text;
 use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::variablescope::has_hidden_access;
-use crate::rule::internal::{funccall, nativefunction};
+use crate::rule::internal::{funccall, nativefunction, phpstring};
 
 /// Native functions, lowercased, that take an array by reference only to move
 /// its internal pointer, so passing a variable to one keeps its kind and value.
@@ -200,6 +200,9 @@ impl<'t, 'a> Resolver<'t, 'a> {
         if opaque {
             self.scopes[index].kinds.clear();
             return;
+        }
+        if self.options.native_functions {
+            self.scopes[index].callees = callees(&writes, &parameter_names);
         }
 
         // a local holds its seed value only once the seed statement has run
@@ -405,6 +408,41 @@ impl<'t, 'a> Resolver<'t, 'a> {
             WriteKind::Invalidate => false,
         }
     }
+}
+
+/// The lowercased function names each local holds, when every write to it
+/// assigns a plain function name literal; parameters left out.
+fn callees(writes: &[Write<'_, '_>], parameter_names: &HashSet<&str>) -> HashMap<String, std::vec::Vec<String>> {
+    let mut callees: HashMap<String, std::vec::Vec<String>> = HashMap::new();
+    let mut rejected: HashSet<&str> = HashSet::new();
+    for write in writes {
+        let literal = match (write.kind, write.value) {
+            (WriteKind::Assign, Some(Node::ScalarString(string))) => function_name_literal(string),
+            _ => None,
+        };
+        match literal {
+            Some(name) if !parameter_names.contains(write.name.as_str()) => {
+                callees.entry(write.name.clone()).or_default().push(name)
+            }
+            _ => {
+                rejected.insert(write.name.as_str());
+            }
+        }
+    }
+    callees.retain(|name, _| !rejected.contains(name.as_str()));
+    callees
+}
+
+/// The lowercased function name a string literal holds, when it is a plain identifier.
+fn function_name_literal(string: &ScalarString<'_>) -> Option<String> {
+    let (value, _) = phpstring::decode(string.value.unwrap_or_default())?;
+    let name = std::str::from_utf8(&value).ok()?;
+    let mut bytes = name.bytes();
+    let plain = bytes
+        .next()
+        .is_some_and(|first| first == b'_' || first.is_ascii_alphabetic())
+        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
+    plain.then(|| name.to_ascii_lowercase())
 }
 
 /// Marks the leading positional arguments of a native function call bound to a by-value parameter.
