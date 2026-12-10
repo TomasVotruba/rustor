@@ -4,23 +4,28 @@
 //! its bare name, and a method of the enclosing class called as `self::name()`,
 //! `$this->name()` or `static::name()`, like Rector reads its declaration. Given
 //! the project's class signatures, it also trims a static call, a `new` and a
-//! method call on a typed object whose method no subclass can redeclare. The
-//! named variant drops instead each `name: null` argument whose parameter
+//! method call on an object whose type names one class, as PHPStan resolves it
+//! through properties, return types, `@var` tags and foreach values. The named
+//! variant drops instead each `name: null` argument whose parameter
 //! defaults to null.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{Node, Root, StmtClass};
 use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::walk::for_each_child;
 
-use rustor_base::classsignature::{Collector, LiteralKind};
+use rustor_base::classsignature::{Collector, LiteralKind, Method};
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::docblock;
+use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
-use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_text};
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, leading_token, token_text};
+use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::paramremove::{has_comment_after, remove_items};
+use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// Functions that tell a passed null from a defaulted one.
 const ARGUMENT_READERS: &[&str] = &[
@@ -243,11 +248,14 @@ fn has_comment_after_argument(call: &Node<'_>, arguments: &[Node<'_>], index: us
     has_comment_after(arguments, separators.as_deref(), close, index)
 }
 
-/// Trims `$object->method(...)` when the object's native type names one class
-/// whose method no subclass can redeclare: the class is final, or it declares
-/// the method final or private.
+/// Trims `$object->method(...)` when the object's type names one class, as
+/// PHPStan reads it, declaring the method.
 fn process_typed_method_calls(collector: &Collector, root: &Node<'_>, trim: &mut Trim<'_>) {
-    let resolver = objecttype::Resolver::new(root, None);
+    let receivers = Receivers {
+        resolver: objecttype::Resolver::new(root, None),
+        collector,
+        imports: docclass::collect(root),
+    };
     objecttype::walk(root, &mut |node, scope| {
         let Node::ExprMethodCall(call) = node else {
             return;
@@ -258,23 +266,344 @@ fn process_typed_method_calls(collector: &Collector, root: &Node<'_>, trim: &mut
         if is_this(call.var.as_ref()) {
             return;
         }
-        let Some(types) = call.var.as_ref().and_then(|var| resolver.object_types(var, scope)) else {
+        let Some(types) = call
+            .var
+            .as_ref()
+            .and_then(|var| receivers.types(var, scope, &mut HashSet::new()))
+        else {
             return;
         };
         let [class_name] = types.as_slice() else {
             return;
         };
-        let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
-        let Some(method) = collector.method(class_name, name) else {
-            return;
-        };
-        if !collector.is_final_class(class_name) && !method.is_final && method.visibility != "private" {
-            return;
-        }
-        if let Some(target) = method_callee(collector, class_name, name) {
+        if let Some(target) = collector.reachable_method(class_name, name).and_then(callee_of) {
             trim(node, &target);
         }
     });
+}
+
+/// Resolves the object classes an expression holds, null and scalars aside, as
+/// PHPStan's getObjectClassNames() does: through typed and `@var` properties,
+/// method return types and local variables.
+struct Receivers<'t, 'a, 'c> {
+    resolver: objecttype::Resolver<'t, 'a, 'c>,
+    collector: &'c Collector,
+    imports: Imports,
+}
+
+impl<'t, 'a> Receivers<'t, 'a, '_> {
+    fn types(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> Option<Vec<String>> {
+        match expr {
+            Node::ExprBrackets(brackets) => self.types(brackets.expr.as_ref()?, scope, seen),
+            Node::ExprAssign(assign) => self.types(assign.expr.as_ref()?, scope, seen),
+            Node::ExprNew(_) => self.resolver.object_types(expr, scope),
+            Node::ExprVariable(variable) => {
+                if let Some(types) = self.resolver.object_types(expr, scope) {
+                    return Some(types);
+                }
+                let name = identifier_name(variable.name.as_ref())?;
+                if name == "$this" || !seen.insert(name.to_string()) {
+                    return None;
+                }
+                self.variable_types(name, scope, seen)
+            }
+            Node::ExprPropertyFetch(fetch) => {
+                if let Some(types) = self.resolver.object_types(expr, scope) {
+                    return Some(types);
+                }
+                let property = identifier_name(fetch.prop.as_ref())?;
+                let class_name = if is_this(fetch.var.as_ref()) {
+                    scope.class_name.clone()
+                } else {
+                    let [class_name] = self.types(fetch.var.as_ref()?, scope, seen)?.try_into().ok()?;
+                    class_name
+                };
+                if let Some(declared) = self.collector.property_type(&class_name, property, false)
+                    && !(declared.text.is_empty() && declared.comparable)
+                {
+                    return native_classes(&declared.text, declared.comparable, &class_name);
+                }
+                doc_classes(self.collector.property_doc_type(&class_name, property)?, &class_name)
+            }
+            Node::ExprMethodCall(call) => {
+                let method_name = identifier_name(call.method.as_ref())?;
+                let [class_name] = self.types(call.var.as_ref()?, scope, seen)?.try_into().ok()?;
+                let method = self.collector.reachable_method(&class_name, method_name)?;
+                let declared = &method.return_type;
+                if declared.text.is_empty() && declared.comparable {
+                    return doc_classes(&method.doc_return_type, &class_name);
+                }
+                native_classes(&declared.text, declared.comparable, &class_name)
+            }
+            _ => None,
+        }
+    }
+
+    /// The classes of a local variable that is only ever assigned plainly, each
+    /// value read as its inline `@var` tag names or else resolved itself.
+    fn variable_types(&self, name: &str, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> Option<Vec<String>> {
+        let (statements, parameters): (&[Node<'_>], &[Node<'_>]) = match scope.function? {
+            Node::StmtClassMethod(method) => match method.stmt.as_ref()? {
+                Node::StmtStmtList(body) => (body.stmts.as_deref()?, method.params.as_deref().unwrap_or_default()),
+                _ => return None,
+            },
+            Node::StmtFunction(function) => (
+                function.stmts.as_deref()?,
+                function.params.as_deref().unwrap_or_default(),
+            ),
+            _ => return None,
+        };
+        let is_parameter = parameters.iter().any(|parameter| {
+            matches!(parameter, Node::Parameter(parameter)
+                if matches!(&parameter.var, Some(Node::ExprVariable(variable))
+                    if identifier_name(variable.name.as_ref()) == Some(name)))
+        });
+        if is_parameter || statements.iter().any(has_hidden_access) {
+            return None;
+        }
+        let (values, written) = objecttype::assigned_values_in(statements, name);
+        if written {
+            return self.foreach_value_types(statements, name, scope, seen);
+        }
+        if values.is_empty() {
+            return None;
+        }
+        let tagged = self.var_tags(statements, name);
+        let mut types: Vec<String> = Vec::new();
+        for value in values {
+            let value_types = match tagged.get(&address(value)) {
+                Some(tag) => doc_classes(tag, &scope.class_name)?,
+                None if is_null(value) => continue,
+                None => self.types(value, scope, seen)?,
+            };
+            for value_type in value_types {
+                if !types.iter().any(|known| known.eq_ignore_ascii_case(&value_type)) {
+                    types.push(value_type);
+                }
+            }
+        }
+        (!types.is_empty()).then_some(types)
+    }
+
+    /// The item class of a variable written only as the value of foreach loops,
+    /// each over a method call returning `Item[]`.
+    fn foreach_value_types(
+        &self,
+        statements: &[Node<'_>],
+        name: &str,
+        scope: &Scope<'t, 'a>,
+        seen: &mut HashSet<String>,
+    ) -> Option<Vec<String>> {
+        if !statements
+            .iter()
+            .all(|statement| writes_only_as_foreach_value(statement, name))
+        {
+            return None;
+        }
+        let mut types: Vec<String> = Vec::new();
+        for statement in statements {
+            let mut iterated = Vec::new();
+            inspect(statement, &mut |node| {
+                if let Node::StmtForeach(foreach) = node
+                    && is_variable(foreach.var.as_ref(), name)
+                {
+                    iterated.push(foreach.expr.as_ref());
+                }
+                !is_own_scope(node)
+            });
+            for expr in iterated {
+                let item = self.item_type(expr?, scope, seen)?;
+                if !types.iter().any(|known| known.eq_ignore_ascii_case(&item)) {
+                    types.push(item);
+                }
+            }
+        }
+        (!types.is_empty()).then_some(types)
+    }
+
+    /// The item class of a method call documented to return `Item[]`.
+    fn item_type(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> Option<String> {
+        let Node::ExprMethodCall(call) = expr else {
+            return None;
+        };
+        let method_name = identifier_name(call.method.as_ref())?;
+        let [class_name] = self.types(call.var.as_ref()?, scope, seen)?.try_into().ok()?;
+        let method = self.collector.reachable_method(&class_name, method_name)?;
+        let native = method.return_type.text.trim_start_matches('?');
+        if !(method.return_type.comparable && matches!(native, "" | "array" | "iterable"))
+            || method.doc_return_item_type.is_empty()
+        {
+            return None;
+        }
+        Some(method.doc_return_item_type.clone())
+    }
+
+    /// By the address of the assigned value, the resolved `@var` type of the
+    /// statements `/** @var Type $name */ $name = value;`.
+    fn var_tags(&self, statements: &[Node<'_>], name: &str) -> HashMap<usize, String> {
+        let mut tags = HashMap::new();
+        for statement in statements {
+            inspect(statement, &mut |node| {
+                if let Node::StmtExpression(expression) = node
+                    && let Some(Node::ExprAssign(assign)) = &expression.expr
+                    && let Some(Node::ExprVariable(variable)) = &assign.var
+                    && identifier_name(variable.name.as_ref()) == Some(name)
+                    && let Some(value) = &assign.expr
+                    && let Some(tag) = var_tag(node, name, &self.imports)
+                {
+                    tags.insert(address(value), tag);
+                }
+                !is_own_scope(node)
+            });
+        }
+        tags
+    }
+}
+
+/// Whether the node writes the variable only as the plain value of a foreach.
+fn writes_only_as_foreach_value(node: &Node<'_>, name: &str) -> bool {
+    let mut loops = false;
+    inspect(node, &mut |inner| {
+        loops |= matches!(inner, Node::StmtForeach(foreach) if is_variable(foreach.var.as_ref(), name));
+        !loops && !is_own_scope(inner)
+    });
+    if !loops {
+        return !objecttype::assigned_values(node, name).1;
+    }
+    if let Node::StmtForeach(foreach) = node
+        && is_variable(foreach.var.as_ref(), name)
+    {
+        return foreach.ampersand_tkn.is_none()
+            && !is_variable(foreach.key.as_ref(), name)
+            && [&foreach.expr, &foreach.key, &foreach.stmt]
+                .into_iter()
+                .flatten()
+                .all(|child| writes_only_as_foreach_value(child, name));
+    }
+    let mut only = true;
+    for_each_child(node, &mut |child| {
+        only &= !is_own_scope(child) && !is_variable(Some(child), name) && writes_only_as_foreach_value(child, name);
+    });
+    only
+}
+
+fn is_variable(node: Option<&Node<'_>>, name: &str) -> bool {
+    matches!(node, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some(name))
+}
+
+/// Whether the node opens a scope of its own variables, or may reach them by reference.
+fn is_own_scope(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::StmtFunction(_)
+            | Node::StmtClass(_)
+            | Node::StmtTrait(_)
+            | Node::StmtInterface(_)
+            | Node::StmtEnum(_)
+            | Node::ExprClosure(_)
+            | Node::ExprArrowFunction(_)
+    )
+}
+
+/// The type of the single `@var` tag of a statement's docblock, for the
+/// variable or naming none, its class names fully qualified.
+fn var_tag(statement: &Node<'_>, name: &str, imports: &Imports) -> Option<String> {
+    let (_, comment) = docblock::doc_comment(leading_token(statement))?;
+    if docblock::count_tags(comment, "@var") != 1 {
+        return None;
+    }
+    let tag = comment
+        .split('\n')
+        .filter_map(docblock::parse_tag_line)
+        .find(|tag| tag.name == "@var")?;
+    let variable = tag.variable_name();
+    if !variable.is_empty() && variable != name {
+        return None;
+    }
+    let mut members = Vec::new();
+    for member in tag.r#type.split('|') {
+        let lowered = member.to_lowercase();
+        if member.contains(['<', '[', '{', '(', '&']) {
+            return None;
+        }
+        if is_non_object_type(&lowered) || matches!(lowered.as_str(), "self" | "static") {
+            members.push(lowered);
+            continue;
+        }
+        members.push(imports.resolve(member.strip_prefix('?').unwrap_or(member))?);
+    }
+    Some(members.join("|"))
+}
+
+/// The classes of a native type as the collector renders it, lowercased; a
+/// type naming self, static or parent reads as the receiver.
+fn native_classes(text: &str, comparable: bool, receiver: &str) -> Option<Vec<String>> {
+    if text.contains(['&', '(']) {
+        return None;
+    }
+    let mut names = Vec::new();
+    for member in text.split('|') {
+        let member = member.strip_prefix('?').unwrap_or(member);
+        if member.is_empty() && !comparable || member == "static" {
+            names.push(receiver.to_string());
+            continue;
+        }
+        if member.is_empty() || is_opaque_type(member) {
+            return None;
+        }
+        if is_non_object_type(member) {
+            continue;
+        }
+        names.push(member.strip_prefix('\\').unwrap_or(member).to_string());
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+/// The classes of a resolved docblock type; `self` and `static` read as the
+/// receiver.
+fn doc_classes(doc_type: &str, receiver: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for member in doc_type.split('|') {
+        let lowered = member.to_lowercase();
+        if matches!(lowered.as_str(), "self" | "static" | "$this") {
+            names.push(receiver.to_string());
+            continue;
+        }
+        if member.is_empty() || is_opaque_type(&lowered) {
+            return None;
+        }
+        if is_non_object_type(&lowered) {
+            continue;
+        }
+        names.push(member.to_string());
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+/// Types that hold no object, so a union names the classes of its other members.
+fn is_non_object_type(name: &str) -> bool {
+    matches!(
+        name,
+        "null"
+            | "false"
+            | "true"
+            | "bool"
+            | "boolean"
+            | "int"
+            | "integer"
+            | "float"
+            | "double"
+            | "string"
+            | "array"
+            | "void"
+            | "never"
+            | "resource"
+    )
+}
+
+/// Types that may hold an object of any class.
+fn is_opaque_type(name: &str) -> bool {
+    matches!(name, "mixed" | "object" | "iterable" | "callable" | "parent")
 }
 
 /// Trims `Name::method(...)` and `new Name(...)`, whose callee the class name
@@ -320,7 +649,16 @@ fn named_callee(collector: &Collector, class: Option<&Node<'_>>, method_name: &s
 /// The parameters of a class's method, keeping only names and null defaults.
 fn method_callee(collector: &Collector, class_name: &str, method_name: &str) -> Option<Callee> {
     let method = collector.method(class_name, method_name)?;
-    if method.reads_arguments || method.is_abstract {
+    if method.is_abstract {
+        return None;
+    }
+    callee_of(method)
+}
+
+/// The parameters of a method, keeping only names and null defaults; none when
+/// its body reads its arguments.
+fn callee_of(method: &Method) -> Option<Callee> {
+    if method.reads_arguments {
         return None;
     }
     let params = method
@@ -504,7 +842,8 @@ fn trim_null_arguments(call: &Node<'_>, arguments: &[Node<'_>], target: &Callee)
         }
         drop.push(index);
     }
-    (!drop.is_empty() && !target.reads_arguments).then_some(drop)
+    let variadic = target.params.iter().any(|param| param.variadic);
+    (!drop.is_empty() && !target.reads_arguments && !variadic).then_some(drop)
 }
 
 /// The indexes of each `name: null` argument whose parameter defaults to
@@ -958,7 +1297,7 @@ class Open
 }",
         );
         let source = "<?php\nuse Source\\External;\nuse Source\\Open;\nfunction run(External $external, Open $open) {\n    new External('John', null);\n    External::make(null, 1, null);\n    $external->call(null);\n    $open->call(null);\n}";
-        let expected = "<?php\nuse Source\\External;\nuse Source\\Open;\nfunction run(External $external, Open $open) {\n    new External('John');\n    External::make(null, 1);\n    $external->call();\n    $open->call(null);\n}";
+        let expected = "<?php\nuse Source\\External;\nuse Source\\Open;\nfunction run(External $external, Open $open) {\n    new External('John');\n    External::make(null, 1);\n    $external->call();\n    $open->call();\n}";
         assert_rule(
             &RemoveNullArgOnNullDefaultParam::with_collector(collector),
             source,
@@ -1023,5 +1362,179 @@ new Route(
             source,
             expected,
         );
+    }
+
+    /// Checks the source against a collector of the declarations and the source itself, as a project run does.
+    fn check_with_collector(declarations: &str, source: &str, expected: &str) {
+        let mut collector = Collector::new();
+        with_root(declarations, |_, root| collector.collect(root));
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &RemoveNullArgOnNullDefaultParam::with_collector(Arc::new(collector)),
+            source,
+            expected,
+        );
+    }
+
+    const ACCOUNTS: &str = "<?php
+namespace App;
+interface AccountInterface
+{
+    public function setParent(?self $parent = null): static;
+    public function setMainContact(?Contact $mainContact = null): static;
+}
+class AccountContact
+{
+    public function getAccount(): AccountInterface {}
+    public function setPosition(?Position $position = null): static {}
+}
+abstract class AbstractManager
+{
+    use RelationTrait;
+
+    /**
+     * @return AccountContact|false
+     */
+    public function getMainAccountContact($contact) {}
+}
+class Localization
+{
+    /**
+     * @return Localization[]
+     */
+    public function getChildren() {}
+    public function toArray($depth = null) {}
+    public function merge(?string $first = null, ...$rest) {}
+}";
+
+    #[test]
+    fn drops_null_arguments_to_a_method_of_an_interface_typed_parameter() {
+        check_with_collector(
+            ACCOUNTS,
+            "<?php
+namespace App;
+function run($data, AccountInterface $account) {
+    $account->setParent(null);
+}",
+            "<?php
+namespace App;
+function run($data, AccountInterface $account) {
+    $account->setParent();
+}",
+        );
+    }
+
+    #[test]
+    fn drops_null_arguments_through_method_return_types() {
+        check_with_collector(
+            ACCOUNTS,
+            "<?php
+namespace App;
+class ContactManager extends AbstractManager
+{
+    public function save($contact, $account)
+    {
+        $mainAccountContact = $this->getMainAccountContact($contact);
+        if ($mainAccountContact) {
+            $mainAccountContact->getAccount()->setMainContact(null);
+        }
+        $created = new AccountContact();
+        $created->setPosition(null);
+    }
+}",
+            "<?php
+namespace App;
+class ContactManager extends AbstractManager
+{
+    public function save($contact, $account)
+    {
+        $mainAccountContact = $this->getMainAccountContact($contact);
+        if ($mainAccountContact) {
+            $mainAccountContact->getAccount()->setMainContact();
+        }
+        $created = new AccountContact();
+        $created->setPosition();
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn drops_null_arguments_on_doc_typed_properties_and_variables() {
+        check_with_collector(
+            ACCOUNTS,
+            "<?php
+namespace App;
+class Api
+{
+    /**
+     * @var AccountContact
+     */
+    protected $entity;
+
+    public function run($media)
+    {
+        $this->entity->setPosition(null);
+        /** @var AccountInterface $account */
+        $account = $media->getEntity();
+        $account->setMainContact(null);
+    }
+}",
+            "<?php
+namespace App;
+class Api
+{
+    /**
+     * @var AccountContact
+     */
+    protected $entity;
+
+    public function run($media)
+    {
+        $this->entity->setPosition();
+        /** @var AccountInterface $account */
+        $account = $media->getEntity();
+        $account->setMainContact();
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn drops_null_arguments_on_a_foreach_value_of_a_documented_array() {
+        check_with_collector(
+            ACCOUNTS,
+            "<?php
+namespace App;
+function run(Localization $localization) {
+    foreach ($localization->getChildren() as $child) {
+        $child->toArray(null);
+    }
+}",
+            "<?php
+namespace App;
+function run(Localization $localization) {
+    foreach ($localization->getChildren() as $child) {
+        $child->toArray();
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_null_arguments_on_unsure_receivers() {
+        let source = "<?php
+namespace App;
+function run(Localization $localization, AccountContact|Localization $either, $flag) {
+    $localization->merge(null);
+    $either->toArray(null);
+    $written = new AccountContact();
+    $written = $flag;
+    $written->setPosition(null);
+    foreach ($localization->getChildren() as &$child) {
+        $child->toArray(null);
+    }
+}";
+        check_with_collector(ACCOUNTS, source, source);
     }
 }

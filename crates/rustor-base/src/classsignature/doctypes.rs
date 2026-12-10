@@ -15,10 +15,27 @@ const DOC_KEYWORDS: &[&str] = &[
     "string", "void", "false", "true", "self", "static", "never", "resource",
 ];
 
-/// The `@return` type of a method's docblock, empty when absent or unreadable.
-pub(super) fn method_doc_return_type(node: &StmtClassMethod<'_>, imports: &Imports) -> String {
+/// Records the `@return` type of a method's docblock, and the item class of a `@return Item[]`.
+pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>, imports: &Imports) {
     let carrier = first_carrier(node.attr_groups.as_deref(), node.modifiers.as_deref()).or(node.function_tkn);
-    tag_doc_type(last_doc_comment(carrier), "@return", imports)
+    let Some(type_text) = tag_type_text(last_doc_comment(carrier), "@return") else {
+        return;
+    };
+    method.doc_return_type = resolve_doc_type(type_text, imports).unwrap_or_default();
+    method.doc_return_item_type = item_doc_type(type_text, imports).unwrap_or_default();
+}
+
+/// The class of the items of `Item[]`, alone or with null.
+fn item_doc_type(type_text: &str, imports: &Imports) -> Option<String> {
+    let mut items = type_text
+        .split('|')
+        .filter(|member| !member.eq_ignore_ascii_case("null"));
+    let item = items.next()?.strip_suffix("[]")?;
+    if items.next().is_some() || DOC_KEYWORDS.contains(&item.to_lowercase().as_str()) {
+        return None;
+    }
+    let resolved = resolve_doc_type(item, imports)?;
+    (!resolved.contains('|')).then_some(resolved)
 }
 
 /// Records the `@var` type of each property of the list declared without a native type.
@@ -77,18 +94,23 @@ fn last_doc_comment<'a>(carrier: Option<&Token<'a>>) -> &'a str {
 /// The type of the first tag of the name, as [`resolve_doc_type`] renders it, or "" when the tag is absent or its
 /// type unreadable.
 fn tag_doc_type(doc: &str, tag: &str, imports: &Imports) -> String {
+    tag_type_text(doc, tag)
+        .and_then(|type_text| resolve_doc_type(type_text, imports))
+        .unwrap_or_default()
+}
+
+/// The type of the first tag of the name as written, none when the tag is absent.
+fn tag_type_text<'d>(doc: &'d str, tag: &str) -> Option<&'d str> {
     let mut rest = doc;
     loop {
-        let Some(index) = rest.find(tag) else {
-            return String::new();
-        };
+        let index = rest.find(tag)?;
         rest = &rest[index + tag.len()..];
         if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
             // a longer tag such as `@return-type`
             continue;
         }
         let (type_text, _) = cut_doc_type(rest.trim_start_matches([' ', '\t']));
-        return resolve_doc_type(type_text, imports).unwrap_or_default();
+        return Some(type_text);
     }
 }
 
@@ -170,7 +192,7 @@ impl Collector {
             if let Node::StmtClassMethod(member) = statement
                 && let Some(mut declared) = method(member)
             {
-                declared.doc_return_type = method_doc_return_type(member, imports);
+                record_doc_return(&mut declared, member, imports);
                 methods.insert(declared.name.to_lowercase(), declared);
             }
         }

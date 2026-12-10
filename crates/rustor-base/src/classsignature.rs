@@ -17,7 +17,7 @@ use crate::rule::internal::nodewalk::inspect;
 mod doctypes;
 mod hierarchy;
 
-use doctypes::{method_doc_return_type, record_property_doc_types};
+use doctypes::{record_doc_return, record_property_doc_types};
 
 /// Which kind of constant value a literal holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -114,6 +114,8 @@ pub struct Method {
     /// The `@return` type, union members fully qualified and generics dropped;
     /// empty when absent or unreadable.
     pub doc_return_type: String,
+    /// The item class of a `@return Item[]`, fully qualified; empty otherwise.
+    pub doc_return_item_type: String,
     /// By parameter position, the (class, constant) pair of each default
     /// fetching a constant of a named class, as in `Formatter::NAME`.
     pub default_constants: HashMap<usize, (String, String)>,
@@ -736,7 +738,7 @@ impl Collector {
                 Node::StmtClassMethod(member) => {
                     if let Some(mut method) = method(member) {
                         method.no_named_arguments |= class_no_named_arguments;
-                        method.doc_return_type = method_doc_return_type(member, imports);
+                        record_doc_return(&mut method, member, imports);
                         declared.methods.insert(method.name.to_lowercase(), method);
                     }
                     if identifier_name(member.name.as_ref())
@@ -764,7 +766,7 @@ impl Collector {
             if let Node::StmtClassMethod(member) = statement
                 && let Some(mut method) = method(member)
             {
-                method.doc_return_type = method_doc_return_type(member, imports);
+                record_doc_return(&mut method, member, imports);
                 declared.methods.insert(method.name.to_lowercase(), method);
             }
         }
