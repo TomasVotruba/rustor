@@ -22,6 +22,7 @@ use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, s
 use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::phpunit::by_value_assert_calls;
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::truthycall::truthy_repeated_calls;
 
 /// Removes casts to the type the operand already has.
 #[derive(Default)]
@@ -151,13 +152,15 @@ impl RemoveRecasting {
 
     /// Types, by address, each method call whose object is proven to be of classes that all declare the method
     /// with the same scalar or array return type, and each property fetch likewise. An override declares that
-    /// type too, so it holds for any subclass.
+    /// type too, so it holds for any subclass. A repeat of a call an `if` condition proved truthy drops the null
+    /// and false of its type.
     fn member_kinds(&self, root: &Node<'_>) -> HashMap<usize, Kind> {
         let mut kinds = HashMap::new();
         let Some(signatures) = self.signatures.as_deref() else {
             return kinds;
         };
         let objects = objecttype::Resolver::new(root, None);
+        let truthy_calls = truthy_repeated_calls(root);
         objecttype::walk(root, &mut |node, scope| {
             if let Node::ExprPropertyFetch(fetch) = node {
                 if let Some(kind) = property_kind(signatures, &objects, fetch, scope) {
@@ -180,12 +183,25 @@ impl RemoveRecasting {
             let mut kind = Kind::Unknown;
             for class_name in &class_names {
                 let Some(method) = signatures.declared_method(class_name, method_name) else {
-                    return;
+                    // a native class's method, as the stubs PHPStan reads declare it
+                    match nativefunction::method_return_type(class_name, method_name).and_then(native_type_kind) {
+                        Some(declared) if kind == Kind::Unknown || kind == declared => {
+                            kind = declared;
+                            continue;
+                        }
+                        _ => return,
+                    }
                 };
                 if method.by_reference_return {
                     return;
                 }
-                let Some(declared) = native_type_kind(&method.return_type.source.to_lowercase()) else {
+                let return_type = method.return_type.source.to_lowercase();
+                let declared = if truthy_calls.contains(&address(node)) {
+                    truthy_type_kind(&return_type)
+                } else {
+                    native_type_kind(&return_type)
+                };
+                let Some(declared) = declared else {
                     return;
                 };
                 if kind != Kind::Unknown && kind != declared {
@@ -314,6 +330,17 @@ fn native_type_kind(type_name: &str) -> Option<Kind> {
         "array" => Some(Kind::Array),
         _ => None,
     }
+}
+
+/// The kind a value of a declared type has once proven truthy: the type without null and false.
+fn truthy_type_kind(type_name: &str) -> Option<Kind> {
+    let mut kinds = type_name
+        .strip_prefix('?')
+        .unwrap_or(type_name)
+        .split('|')
+        .filter(|member| *member != "null" && *member != "false");
+    let kind = native_type_kind(kinds.next()?)?;
+    kinds.next().is_none().then_some(kind)
 }
 
 /// The kind a native function call returns, or unknown.
@@ -654,6 +681,69 @@ mod tests {
         with_root(source, |_, root| signatures.collect(root));
         let rule = RemoveRecasting::with_collector(Some(Version::new(8, 0)), Arc::new(signatures));
         assert_rule(&rule, source, expected);
+    }
+
+    const FOREIGN_KEY: &str =
+        "class ForeignKey\n{\n    public function getReferencedColumns(): array\n    {\n        return [];\n    }\n}";
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_method_on_a_variable_narrowed_by_instanceof() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\n{FOREIGN_KEY}\n\nfunction run(array $constraints, string $name)\n{{\n    $constraint = $constraints[$name] ?? null;\n    if ($constraint instanceof ForeignKey) {{\n        return array_merge({cast}$constraint->getReferencedColumns(), []);\n    }}\n    return [];\n}}"
+            )
+        };
+        check_own_signatures(&source("(array) "), &source(""));
+    }
+
+    #[test]
+    fn signatures_keeps_a_cast_of_a_method_on_a_variable_reassigned_after_instanceof() {
+        let source = format!(
+            "<?php\n{FOREIGN_KEY}\n\nfunction run($constraint, $other)\n{{\n    if ($constraint instanceof ForeignKey) {{\n        $constraint = $other;\n        return (array) $constraint->getReferencedColumns();\n    }}\n    return (array) $constraint->getReferencedColumns();\n}}"
+        );
+        check_own_signatures(&source, &source);
+    }
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_method_on_a_variable_narrowed_by_an_assertion() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\n{FOREIGN_KEY}\n\nclass ForeignKeyTest extends \\PHPUnit\\Framework\\TestCase\n{{\n    public function testBuild(): void\n    {{\n        $key = make();\n        $this->assertInstanceOf(ForeignKey::class, $key);\n        $this->assertSame([], {cast}$key->getReferencedColumns());\n        $other = make();\n        assert($other instanceof ForeignKey);\n        $this->assertSame([], {cast}$other->getReferencedColumns());\n    }}\n}}"
+            )
+        };
+        check_own_signatures(&source("(array) "), &source(""));
+    }
+
+    const REQUEST: &str = "class ServerRequest\n{\n    private bool $trustProxy = false;\n\n    public function getEnv(string $key): ?string\n    {\n        return null;\n    }\n\n    public function scheme(): string\n    {\n        if ($this->trustProxy && $this->getEnv('HTTP_X_FORWARDED_PROTO')) {\n            return CAST$this->getEnv('HTTP_X_FORWARDED_PROTO');\n        }\n        return 'http';\n    }\n\n    public function clientIp(): string\n    {\n        if ($this->trustProxy && $this->getEnv('HTTP_X_FORWARDED_FOR')) {\n            $addresses = array_map('trim', explode(',', CAST$this->getEnv('HTTP_X_FORWARDED_FOR')));\n            return $addresses[0];\n        }\n        return '';\n    }\n}";
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_nullable_method_call_a_condition_proved_truthy() {
+        let source = |cast: &str| format!("<?php\n{}", REQUEST.replace("CAST", cast));
+        check_own_signatures(&source("(string) "), &source(""));
+    }
+
+    #[test]
+    fn signatures_keeps_a_cast_of_a_truthy_call_repeated_after_a_side_effect() {
+        for body in [
+            "$this->reset();\n            return (string) $this->getEnv('X');",
+            "return $this->reset() . (string) $this->getEnv('X');",
+            "return (string) $this->getEnv('Y');",
+        ] {
+            let source = format!(
+                "<?php\nclass ServerRequest\n{{\n    public function getEnv(string $key): ?string\n    {{\n        return null;\n    }}\n\n    public function reset(): string\n    {{\n        return '';\n    }}\n\n    public function scheme(): string\n    {{\n        if ($this->getEnv('X')) {{\n            {body}\n        }}\n        return '';\n    }}\n}}"
+            );
+            check_own_signatures(&source, &source);
+        }
+    }
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_native_method_on_an_asserted_object() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\nclass XmlTest extends \\PHPUnit\\Framework\\TestCase\n{{\n    public function testBuild(): void\n    {{\n        $obj = Xml::build('<tag>value</tag>');\n        $this->assertInstanceOf(\\SimpleXMLElement::class, $obj);\n        $this->assertSame('tag', {cast}$obj->getName());\n    }}\n}}"
+            )
+        };
+        check_own_signatures(&source("(string) "), &source(""));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Proves which classes an expression's object is an instance of, without type
 //! inference: `$this`, `self`/`static`/`parent`, a resolved class name, `new Foo()`,
 //! a typed `$this->property`, and a local variable whose only definition is a typed
-//! parameter or a single assignment of one of those.
+//! parameter or a single assignment of one of those, narrowed by an `instanceof` check or an assertion.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -17,6 +17,8 @@ use super::funccall::is_constant;
 use super::nodeutil::{identifier_name, name_text, text};
 use super::nodewalk::inspect;
 use super::variablescope::has_hidden_access;
+
+mod narrowing;
 
 /// Where a node sits.
 #[derive(Clone, Default)]
@@ -163,6 +165,8 @@ pub struct Resolver<'t, 'a, 'r> {
     registry: Option<SubtypeCheck<'r>>,
     declarations: HashMap<String, Declaration>,
     variables: RefCell<HashMap<(usize, String), VariableTypes>>,
+    /// The classes an `instanceof` check or an assertion narrows each variable read to, by node id
+    narrowed: HashMap<usize, Vec<String>>,
 }
 
 impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
@@ -205,6 +209,7 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
             }),
             declarations,
             variables: RefCell::new(HashMap::new()),
+            narrowed: narrowing::narrowings(root),
         }
     }
 
@@ -307,6 +312,9 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
                         return None;
                     }
                     return Some(vec![scope.class_name.clone()]);
+                }
+                if let Some(narrowed) = self.narrowed.get(&node_id(expr)) {
+                    return Some(narrowed.clone());
                 }
                 self.variable_types(name, scope, seen)
             }
