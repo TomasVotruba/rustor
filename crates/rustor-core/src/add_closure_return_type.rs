@@ -10,8 +10,8 @@
 //! assigned a `new` of it. Inside a PHPUnit test case, a variable
 //! `assertInstanceOf(Foo::class, $value)` checks before every return is typed
 //! `Foo`. Otherwise the returns are typed as the arrow function rule types its
-//! expression - typed parameters, method calls by their declared return types,
-//! `null` - joined in the order they appear, as Rector does; never `mixed`.
+//! expression - typed parameters, a local assigned a `new` once, method calls
+//! by their declared return types, `null` - joined in the order they appear, as Rector does; never `mixed`.
 //! Every path must return. Requires PHP 7.0+; the `object` type needs 7.2+.
 
 use std::collections::{HashMap, HashSet};
@@ -19,16 +19,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{ExprClosure, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall, Node, StmtReturn};
+use php_parser::position::Position;
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
 
-use crate::add_arrow_function_return_type::{
-    Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types, parameter_types,
-    render, untyped_parameters,
-};
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::arraydoc::class_name;
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::methodreturn;
@@ -36,6 +34,11 @@ use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
+
+use crate::add_arrow_function_return_type::{
+    Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types, parameter_types,
+    render, untyped_parameters,
+};
 
 /// Types closures returning one syntax-fixed type.
 #[derive(Default)]
@@ -281,72 +284,10 @@ impl ReturnClassifier<'_, '_> {
         };
         let name = identifier_name(variable.name.as_ref())?;
         let method_name = identifier_name(call.method.as_ref())?;
-        let writes: usize = self
-            .statements
-            .iter()
-            .map(|statement| methodreturn::body_write_count(statement, name))
-            .sum();
-        if writes != 1 || self.parameter_types.contains_key(name) {
+        if self.parameter_types.contains_key(name) {
             return None;
         }
-
-        let mut created: Option<&ExprNew<'_>> = None;
-        let mut assignment: Option<usize> = None;
-        for statement in self.statements {
-            let Node::StmtExpression(expression) = statement else {
-                continue;
-            };
-            let Some(Node::ExprAssign(assign)) = &expression.expr else {
-                continue;
-            };
-            if !is_variable_named(assign.var.as_ref(), name) {
-                continue;
-            }
-            created = match &assign.expr {
-                Some(Node::ExprNew(new_expr)) => Some(new_expr),
-                _ => None,
-            };
-            assignment = Some(std::ptr::from_ref(&**assign) as usize);
-        }
-        let created = created?;
-        let (created_position, call_position) = (created.position?, call.position?);
-        if created_position.end_pos > call_position.start_pos {
-            return None;
-        }
-
-        // anything but a method call on the variable could rebind it by reference
-        let mut only_called = true;
-        let mentions = |node: &Node<'_>, only_called: &mut bool| {
-            inspect(node, &mut |inner| {
-                *only_called = *only_called && !is_variable_named(Some(inner), name);
-                *only_called
-            });
-        };
-        for statement in self.statements {
-            inspect(statement, &mut |node| {
-                match node {
-                    Node::ExprAssign(assign) if Some(std::ptr::from_ref(&**assign) as usize) == assignment => {
-                        if let Some(expr) = &assign.expr {
-                            mentions(expr, &mut only_called);
-                        }
-                        return false;
-                    }
-                    Node::ExprMethodCall(method_call) if is_variable_named(method_call.var.as_ref(), name) => {
-                        for argument in method_call.args.iter().flatten() {
-                            mentions(argument, &mut only_called);
-                        }
-                        return false;
-                    }
-                    Node::ExprVariable(_) => only_called = only_called && !is_variable_named(Some(node), name),
-                    _ => {}
-                }
-                only_called
-            });
-        }
-        if !only_called {
-            return None;
-        }
-
+        let created = single_new_local(self.statements, name, call.position?)?;
         let class = created.class.as_ref()?;
         if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
             return None;
@@ -413,6 +354,73 @@ impl ReturnClassifier<'_, '_> {
     }
 }
 
+/// The `new` a local is assigned once, at the top level of the body and
+/// before the position; elsewhere the body only calls methods on the local or
+/// returns it, as anything else could rebind it by reference.
+fn single_new_local<'t, 'a>(statements: &'t [Node<'a>], name: &str, before: Position) -> Option<&'t ExprNew<'a>> {
+    let writes: usize = statements
+        .iter()
+        .map(|statement| methodreturn::body_write_count(statement, name))
+        .sum();
+    if writes != 1 {
+        return None;
+    }
+
+    let mut created: Option<&ExprNew<'_>> = None;
+    let mut assignment: Option<usize> = None;
+    for statement in statements {
+        let Node::StmtExpression(expression) = statement else {
+            continue;
+        };
+        let Some(Node::ExprAssign(assign)) = &expression.expr else {
+            continue;
+        };
+        if !is_variable_named(assign.var.as_ref(), name) {
+            continue;
+        }
+        created = match &assign.expr {
+            Some(Node::ExprNew(new_expr)) => Some(new_expr),
+            _ => None,
+        };
+        assignment = Some(std::ptr::from_ref(&**assign) as usize);
+    }
+    let created = created?;
+    if created.position?.end_pos > before.start_pos {
+        return None;
+    }
+
+    let mut only_called = true;
+    let mentions = |node: &Node<'_>, only_called: &mut bool| {
+        inspect(node, &mut |inner| {
+            *only_called = *only_called && !is_variable_named(Some(inner), name);
+            *only_called
+        });
+    };
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            match node {
+                Node::ExprAssign(assign) if Some(std::ptr::from_ref(&**assign) as usize) == assignment => {
+                    if let Some(expr) = &assign.expr {
+                        mentions(expr, &mut only_called);
+                    }
+                    return false;
+                }
+                Node::ExprMethodCall(method_call) if is_variable_named(method_call.var.as_ref(), name) => {
+                    for argument in method_call.args.iter().flatten() {
+                        mentions(argument, &mut only_called);
+                    }
+                    return false;
+                }
+                Node::StmtReturn(return_node) if is_variable_named(return_node.expr.as_ref(), name) => return false,
+                Node::ExprVariable(_) => only_called = only_called && !is_variable_named(Some(node), name),
+                _ => {}
+            }
+            only_called
+        });
+    }
+    only_called.then_some(created)
+}
+
 /// Types the returns the way the arrow function rule types its expression:
 /// typed parameters, calls by the return types their methods declare, a
 /// ternary over typed branches or `null`, joined into one declaration.
@@ -431,10 +439,14 @@ fn resolved_type(
             .any(|statement| methodreturn::is_written(statement, name))
     };
     let params = closure.params.as_deref().unwrap_or_default();
+    let mut object_parameters = object_parameter_types(params, &written);
+    for (name, class) in new_locals(closure, returns) {
+        object_parameters.entry(name).or_insert(class);
+    }
     let resolver = TypeResolver {
         parameter_types: parameter_types(params, &written),
         untyped_parameters: untyped_parameters(params, &written),
-        object_parameters: object_parameter_types(params, &written),
+        object_parameters,
         relative_allowed,
         static_allowed: php.php80,
         shape_parameter: String::new(),
@@ -473,6 +485,47 @@ fn resolved_type(
         names.push("null".to_string());
     }
     Some(names.join("|"))
+}
+
+/// Each local a return yields that the body assigns once a `new` of a named
+/// class, to that class fully qualified. Parameters and `use` variables are
+/// left out.
+fn new_locals(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> HashMap<String, String> {
+    let statements = closure.stmts.as_deref().unwrap_or_default();
+    let mut bound = HashSet::new();
+    for node in closure.params.iter().flatten().chain(closure.uses.iter().flatten()) {
+        inspect(node, &mut |inner| {
+            if let Node::ExprVariable(variable) = inner
+                && let Some(name) = identifier_name(variable.name.as_ref())
+            {
+                bound.insert(name.to_string());
+            }
+            true
+        });
+    }
+    let mut locals = HashMap::new();
+    for return_node in returns {
+        let Some(Node::ExprVariable(variable)) = &return_node.expr else {
+            continue;
+        };
+        let Some(name) = identifier_name(variable.name.as_ref()) else {
+            continue;
+        };
+        if bound.contains(name) || name == "$this" {
+            continue;
+        }
+        let Some(position) = return_node.position else {
+            continue;
+        };
+        let Some(class) = single_new_local(statements, name, position)
+            .and_then(|created| created.class.as_ref())
+            .and_then(class_name)
+        else {
+            continue;
+        };
+        locals.insert(name.to_string(), class);
+    }
+    locals
 }
 
 /// PHPStan sorts the members of a union by name, case-sensitively, null last.
@@ -937,6 +990,20 @@ class Tree
             "<?php\n$none = function () {\n    return null;\n};",
             "<?php\n$none = function () {\n    return null;\n};",
         );
+    }
+
+    #[test]
+    fn types_a_returned_local_assigned_a_new_once() {
+        check(
+            "<?php\nnamespace App;\n\nI18n::setTranslator('default', function () use ($messages) {\n    $package = new Package('default');\n    $package->setMessages($messages);\n\n    return $package;\n});",
+            "<?php\nnamespace App;\n\nI18n::setTranslator('default', function () use ($messages): \\App\\Package {\n    $package = new Package('default');\n    $package->setMessages($messages);\n\n    return $package;\n});",
+        );
+    }
+
+    #[test]
+    fn keeps_a_returned_local_passed_on_or_assigned_again() {
+        let source = "<?php\n$a = function () {\n    $package = new Package();\n    configure($package);\n\n    return $package;\n};\n$b = function ($other) {\n    $package = new Package();\n    if ($other) {\n        $package = $other;\n    }\n\n    return $package;\n};\n$c = function () use (&$package) {\n    $package = new Package();\n\n    return $package;\n};";
+        check(source, source);
     }
 
     #[test]
