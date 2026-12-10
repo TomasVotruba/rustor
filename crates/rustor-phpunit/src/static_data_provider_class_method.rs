@@ -15,6 +15,9 @@ use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text}
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{DataProviderCollector, data_provider_names, extends_test_case};
 
+/// Codeception's unit test base class, lowercased as the collector keeps it.
+const CODECEPTION_UNIT: &str = "codeception\\test\\unit";
+
 /// Rewrites `public function provideData()`, named by a test of the class or of a parent class below TestCase, to
 /// `public static function provideData()`.
 #[derive(Default)]
@@ -95,14 +98,14 @@ fn static_providers(root: &Node<'_>, collector: &DataProviderCollector) -> HashS
     providers
 }
 
-/// Whether the class extends PHPUnit's TestCase: its parent, or a parent the collector knows, is a `*TestCase`.
+/// Whether the class extends PHPUnit's TestCase: its parent, or a parent the collector knows, is a `*TestCase` or
+/// Codeception's `Unit`, which extends TestCase.
 fn is_test_class(class: &StmtClass<'_>, class_name: Option<&str>, collector: &DataProviderCollector) -> bool {
     extends_test_case(class)
         || class_name.is_some_and(|class_name| {
-            collector
-                .ancestors(class_name)
-                .iter()
-                .any(|ancestor| ancestor.rsplit('\\').next().unwrap_or_default().ends_with("testcase"))
+            collector.ancestors(class_name).iter().any(|ancestor| {
+                ancestor == CODECEPTION_UNIT || ancestor.rsplit('\\').next().unwrap_or_default().ends_with("testcase")
+            })
         })
 }
 
@@ -607,5 +610,77 @@ final class NotATest
 }
 ";
         check(source, source);
+    }
+
+    #[test]
+    fn codeception_unit() {
+        check(
+            r"<?php
+
+namespace crafttests\unit\helpers;
+
+use Codeception\Test\Unit;
+
+class ImageTransformsTest extends Unit
+{
+    /**
+     * @dataProvider createTransformsFromStringProvider
+     */
+    public function testCreateTransformsFromString(): void
+    {
+    }
+
+    public function createTransformsFromStringProvider(): array
+    {
+        return [];
+    }
+
+    /**
+     * @dataProvider normalizeTransformProvider
+     */
+    public function testNormalizeTransform(): void
+    {
+    }
+
+    public function normalizeTransformProvider(): array
+    {
+        return [$this->make()];
+    }
+}
+",
+            r"<?php
+
+namespace crafttests\unit\helpers;
+
+use Codeception\Test\Unit;
+
+class ImageTransformsTest extends Unit
+{
+    /**
+     * @dataProvider createTransformsFromStringProvider
+     */
+    public function testCreateTransformsFromString(): void
+    {
+    }
+
+    public static function createTransformsFromStringProvider(): array
+    {
+        return [];
+    }
+
+    /**
+     * @dataProvider normalizeTransformProvider
+     */
+    public function testNormalizeTransform(): void
+    {
+    }
+
+    public function normalizeTransformProvider(): array
+    {
+        return [$this->make()];
+    }
+}
+",
+        );
     }
 }
