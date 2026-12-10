@@ -226,7 +226,7 @@ impl TypeResolver<'_> {
     pub(crate) fn resolve(&self, expr: &Node<'_>) -> Option<Members> {
         match expr {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
-            Node::ExprArrowFunction(_) | Node::ExprClosure(_) => return Some(HashSet::from(["\\Closure".to_string()])),
+            Node::ExprArrowFunction(_) | Node::ExprClosure(_) => return Some(Members::from(["\\Closure".to_string()])),
             Node::ExprTernary(node) => {
                 let if_true = node.if_true.as_ref()?;
                 let mut members = self.resolve(if_true)?;
