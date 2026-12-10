@@ -310,6 +310,12 @@ impl TypeResolver<'_> {
     fn property_fetch_type(&self, fetch: &ExprPropertyFetch<'_>) -> Option<HashSet<String>> {
         let property_name = identifier_name(fetch.prop.as_ref())?;
         let class = self.object_class(fetch.var.as_ref()?)?;
+        // the properties native enum interfaces declare
+        match (class.to_lowercase().as_str(), property_name) {
+            ("\\backedenum", "value") => return Some(HashSet::from(["int".to_string(), "string".to_string()])),
+            ("\\backedenum" | "\\unitenum", "name") => return Some(HashSet::from(["string".to_string()])),
+            _ => {}
+        }
         let declared_type = self.collector?.property_type(&class, property_name, false)?;
         declared_members(&declared_type.source)
     }
@@ -1081,6 +1087,19 @@ class Item
             (
                 "fn (Item $item) => $item->with()",
                 "fn (Item $item): \\App\\Item => $item->with()",
+            ),
+            // native enum interface property
+            (
+                "fn (\\BackedEnum $case) => $case->value",
+                "fn (\\BackedEnum $case): int|string => $case->value",
+            ),
+            (
+                "fn (\\UnitEnum $case) => $case->name",
+                "fn (\\UnitEnum $case): string => $case->name",
+            ),
+            (
+                "fn (\\UnitEnum $case) => $case->value",
+                "fn (\\UnitEnum $case) => $case->value",
             ),
             // typed property
             (
