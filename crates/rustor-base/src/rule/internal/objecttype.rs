@@ -491,8 +491,11 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
                     return None;
                 }
                 let property = identifier_name(fetch.prop.as_ref())?;
-                let type_node = declared_property_type(scope.class_like, &format!("${property}"))?;
-                self.nullable_type_name(type_node, false, scope)
+                match declared_property_type(scope.class_like, &format!("${property}")) {
+                    Some(type_node) => self.nullable_type_name(type_node, false, scope),
+                    // declared in a parent class, possibly in another file
+                    None => nullable_class_of(self.class_registry?.property_type(&scope.class_name, property)?),
+                }
             }
             Node::ExprStaticPropertyFetch(fetch) => {
                 if !is_self_or_static(fetch.class.as_ref()?) {

@@ -55,6 +55,9 @@ struct ClassData {
     properties: HashSet<String>,
     /// Property name -> "public"/"protected"/"private".
     property_visibility: HashMap<String, &'static str>,
+    /// Property name -> native type with class names fully qualified, see [`classsignature::Type::source`];
+    /// untyped properties left out.
+    property_types: HashMap<String, String>,
     /// Set when the name was declared more than once.
     ambiguous: bool,
 }
@@ -153,6 +156,7 @@ impl Registry {
             traits: trait_fqns(stmts),
             properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
             property_visibility: declared_properties(stmts).into_iter().collect(),
+            property_types: property_types(stmts),
             doc_returns: doc_returns(stmts),
             ..ClassData::default()
         };
@@ -350,6 +354,28 @@ impl Registry {
                 return Some(method);
             }
             current.clone_from(&data.parent);
+        }
+        None
+    }
+
+    /// The native type, as [`classsignature::Type::source`] renders it, of the property (without $) the class
+    /// declares or inherits from the nearest collected ancestor. None when untyped, private to an ancestor,
+    /// drawn in by a trait, or a class in the chain is unknown or ambiguous.
+    pub fn property_type(&self, class_fqn: &str, property_name: &str) -> Option<&str> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut current = class_fqn;
+        while !current.is_empty() && seen.insert(key(current)) {
+            let data = self.unambiguous(current)?;
+            if self.trait_declares_property(current, property_name) {
+                return None;
+            }
+            if data.properties.contains(property_name) {
+                if current != class_fqn && data.property_visibility.get(property_name) == Some(&"private") {
+                    return None;
+                }
+                return data.property_types.get(property_name).map(String::as_str);
+            }
+            current = &data.parent;
         }
         None
     }
@@ -719,6 +745,47 @@ fn declared_properties(stmts: &[Node<'_>]) -> Vec<(String, &'static str)> {
     properties
 }
 
+/// Property name (without $) -> native type source of the typed properties declared, promotion included.
+fn property_types(stmts: &[Node<'_>]) -> HashMap<String, String> {
+    let mut types = HashMap::new();
+    let mut add = |var: Option<&Node<'_>>, type_node: Option<&Node<'_>>| {
+        let source = classsignature::type_of(type_node).source;
+        if let Some(name) = property_variable_name(var)
+            && !source.is_empty()
+        {
+            types.insert(name, source);
+        }
+    };
+    for stmt in stmts {
+        match stmt {
+            Node::StmtPropertyList(list) => {
+                for property in list.props.iter().flatten() {
+                    if let Node::StmtProperty(property) = property {
+                        add(property.var.as_ref(), list.r#type.as_ref());
+                    }
+                }
+            }
+            Node::StmtClassMethod(method)
+                if identifier_name(method.name.as_ref())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("__construct")) =>
+            {
+                for parameter in method.params.iter().flatten() {
+                    if let Node::Parameter(promoted) = parameter
+                        && promoted
+                            .modifiers
+                            .as_ref()
+                            .is_some_and(|modifiers| !modifiers.is_empty())
+                    {
+                        add(promoted.var.as_ref(), promoted.r#type.as_ref());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    types
+}
+
 /// Visibility a modifier list declares, "public" when none is present.
 fn modifiers_visibility(modifiers: Option<&[Node<'_>]>) -> &'static str {
     for modifier in modifiers.unwrap_or_default() {
@@ -843,6 +910,18 @@ mod tests {
         let mut registry = Registry::new();
         collect_into(&mut registry, source, false);
         registry
+    }
+
+    #[test]
+    fn property_type_reads_the_nearest_declaration() {
+        let registry = registry(
+            "<?php\nnamespace App;\nclass Base {\n    protected ?\\stdClass $item = null;\n    private ?\\stdClass $hidden = null;\n    public function __construct(public readonly int|null $count = null) {}\n}\nclass Child extends Base {\n    private ?Child $own = null;\n}",
+        );
+        assert_eq!(registry.property_type("App\\Child", "item"), Some("?\\stdClass"));
+        assert_eq!(registry.property_type("App\\Child", "own"), Some("?\\App\\Child"));
+        assert_eq!(registry.property_type("App\\Child", "count"), Some("int|null"));
+        assert_eq!(registry.property_type("App\\Child", "hidden"), None);
+        assert_eq!(registry.property_type("App\\Child", "missing"), None);
     }
 
     #[test]
