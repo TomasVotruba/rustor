@@ -541,6 +541,20 @@ mod tests {
     }
 
     #[test]
+    fn follows_an_assignment_read_as_an_array_value() {
+        check(
+            "<?php\nclass Some {\n    public function run() {\n        $item = $this->get();\n        $html = $item === null ? '' : W::w(['item' => $item, [$item]]);\n    }\n    public function get(): ?\\stdClass { return null; }\n}",
+            "<?php\nclass Some {\n    public function run() {\n        $item = $this->get();\n        $html = !$item instanceof \\stdClass ? '' : W::w(['item' => $item, [$item]]);\n    }\n    public function get(): ?\\stdClass { return null; }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_an_assignment_also_destructured() {
+        let source = "<?php\nclass Some {\n    public function run() {\n        $item = $this->get();\n        [$item] = [null];\n        if ($item === null) {}\n    }\n    public function get(): ?\\stdClass { return null; }\n}";
+        check(source, source);
+    }
+
+    #[test]
     fn rewrites_a_coalesce_assign_of_two_nullable_objects_of_one_class() {
         check(
             "<?php\nfunction run(?\\stdClass $item, ?\\stdClass $fallback) {\n    if (! ($item ??= $fallback)) {}\n}",

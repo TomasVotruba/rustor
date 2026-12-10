@@ -136,6 +136,62 @@ final class SomeClass
     }
 
     #[test]
+    fn sets_a_key_on_a_collection_also_read_as_an_array_value() {
+        check(
+            r#"<?php
+use Doctrine\Common\Collections\Collection;
+final class SomeClass
+{
+    public function setItems()
+    {
+        $items = $this->getItems();
+        $items[5] = 10;
+        return ['items' => $items];
+    }
+
+    private function getItems(): Collection
+    {
+    }
+}"#,
+            r#"<?php
+use Doctrine\Common\Collections\Collection;
+final class SomeClass
+{
+    public function setItems()
+    {
+        $items = $this->getItems();
+        $items->set(5, 10);
+        return ['items' => $items];
+    }
+
+    private function getItems(): Collection
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_collection_also_destructured() {
+        let source = r#"<?php
+use Doctrine\Common\Collections\Collection;
+final class SomeClass
+{
+    public function setItems()
+    {
+        $items = $this->getItems();
+        [$items] = [[]];
+        $items[5] = 10;
+    }
+
+    private function getItems(): Collection
+    {
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
     fn sets_a_key_on_a_property_documented_as_a_collection() {
         check(
             r#"<?php

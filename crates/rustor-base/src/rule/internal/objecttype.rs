@@ -845,6 +845,14 @@ fn collect_assigned<'t, 'a>(
         {
             return;
         }
+        Node::ExprAssign(assign) if destructures(assign.var.as_ref(), name) => {
+            *written = true;
+            return;
+        }
+        Node::StmtForeach(foreach) if destructures(foreach.var.as_ref(), name) => {
+            *written = true;
+            return;
+        }
         Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some(name) => match parent {
             Some(Node::ExprAssign(assign)) if holds(&assign.var, node) => values.extend(assign.expr.as_ref()),
             Some(Node::ExprAssignCoalesce(assign)) if with_coalesce && holds(&assign.var, node) => {
@@ -859,7 +867,23 @@ fn collect_assigned<'t, 'a>(
     });
 }
 
-/// Whether parent may write the variable node it holds.
+/// Whether the `[...]` or `list()` destructuring target binds the variable, nested patterns included.
+pub(crate) fn destructures(target: Option<&Node<'_>>, name: &str) -> bool {
+    let items = match target {
+        Some(Node::ExprArray(array)) => array.items.as_deref(),
+        Some(Node::ExprList(list)) => list.items.as_deref(),
+        _ => return false,
+    };
+    items.unwrap_or_default().iter().any(|item| match item {
+        Node::ExprArrayItem(item) => {
+            variable_name_of(item.val.as_ref()) == name || destructures(item.val.as_ref(), name)
+        }
+        _ => false,
+    })
+}
+
+/// Whether parent may write the variable node it holds; an array item only by reference, destructuring is
+/// caught at its assignment.
 fn writes(node: &Node<'_>, parent: Option<&Node<'_>>) -> bool {
     let Some(parent) = parent else {
         return false;
@@ -870,13 +894,13 @@ fn writes(node: &Node<'_>, parent: Option<&Node<'_>>) -> bool {
         | Node::ExprPreDec(_)
         | Node::ExprPostInc(_)
         | Node::ExprPostDec(_)
-        | Node::ExprArrayItem(_)
         | Node::ExprList(_)
         | Node::StmtUnset(_)
         | Node::StmtGlobal(_)
         | Node::StmtStaticVar(_)
         | Node::Parameter(_)
         | Node::ExprClosureUse(_) => true,
+        Node::ExprArrayItem(item) => item.ampersand_tkn.is_some(),
         Node::ExprAssignBitwiseAnd(typed) => holds(&typed.var, node),
         Node::ExprAssignBitwiseOr(typed) => holds(&typed.var, node),
         Node::ExprAssignBitwiseXor(typed) => holds(&typed.var, node),
@@ -1196,6 +1220,27 @@ class Child extends Base { use Helper; }
             assert_eq!(values.len(), 2);
             assert!(!written);
             assert!(Body::Statements(body).assigned_values("$b").1);
+        });
+    }
+
+    #[test]
+    fn array_item_writes_only_by_reference_or_destructuring() {
+        let code = "<?php function f() { $a = 1; $x = ['k' => $a, [$a]]; [$b, [, $c]] = g(); \
+            list('k' => $d) = g(); foreach (g() as [$e]) {} $y = [&$h]; }";
+        with_root(code, |_, root| {
+            let Node::Root(file) = &*root else { panic!("root") };
+            let Some(Node::StmtFunction(function)) = file.stmts.iter().flatten().next() else {
+                panic!("function")
+            };
+            let Some(body) = function.stmts.as_deref() else {
+                panic!("body")
+            };
+            let (values, written) = Body::Statements(body).assigned_values("$a");
+            assert_eq!(values.len(), 1);
+            assert!(!written);
+            for name in ["$b", "$c", "$d", "$e", "$h"] {
+                assert!(Body::Statements(body).assigned_values(name).1, "{name}");
+            }
         });
     }
 }
