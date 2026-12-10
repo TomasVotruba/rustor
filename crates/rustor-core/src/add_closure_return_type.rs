@@ -39,8 +39,8 @@ use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
-    Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types, parameter_types,
-    render, untyped_parameters,
+    Members, Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types,
+    parameter_types, render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -295,7 +295,7 @@ impl ReturnClassifier<'_, '_> {
         if members.len() != 1 {
             return None;
         }
-        let member = members.into_iter().next()?;
+        let member = members.iter().next()?.clone();
         // PHPStan types json_decode() of a constant string by its value
         if member == "mixed" || (member.contains('|') && !self.static_allowed) {
             return None;
@@ -513,18 +513,11 @@ fn resolved_type(
             .flatten(),
         collector,
     };
-    // Rector joins the returned types in the order they appear, each sorted as PHPStan does
-    let mut ordered: Vec<String> = Vec::new();
+    // PHPStan joins the returned types in the order they appear, as Rector prints them
+    let mut members = Members::default();
     for return_node in returns {
-        let mut members: Vec<String> = resolver.resolve(return_node.expr.as_ref()?)?.into_iter().collect();
-        members.sort_by(|a, b| phpstan_order(a).cmp(&phpstan_order(b)));
-        for member in members {
-            if !ordered.contains(&member) {
-                ordered.push(member);
-            }
-        }
+        members.extend(resolver.resolve(return_node.expr.as_ref()?)?);
     }
-    let members: HashSet<String> = ordered.iter().cloned().collect();
     // an inferred mixed is never declared, and Rector names the interface of an anonymous class
     if members.contains("mixed") || members.contains("object") {
         return None;
@@ -532,15 +525,7 @@ fn resolved_type(
     if !php.php80 && members.iter().any(|member| member.contains('|')) {
         return None;
     }
-    let rendered = render(&members, php)?;
-    if !rendered.contains('|') || members.len() == 1 {
-        return Some(rendered);
-    }
-    let mut names: Vec<String> = ordered.into_iter().filter(|member| member != "null").collect();
-    if members.contains("null") {
-        names.push("null".to_string());
-    }
-    Some(names.join("|"))
+    render(&members, php)
 }
 
 /// Each local a return yields that the body assigns once a `new` of a named
@@ -582,11 +567,6 @@ fn new_locals(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> HashMap
         locals.insert(name.to_string(), class);
     }
     locals
-}
-
-/// PHPStan sorts the members of a union by name, case-sensitively, null last.
-fn phpstan_order(member: &str) -> (bool, &str) {
-    (member == "null", member.trim_start_matches('\\'))
 }
 
 /// Resolves `new \Foo\Bar()` to `\Foo\Bar`, which reads the same in a return
@@ -995,6 +975,7 @@ class Tree
     protected function groupResult(array $row): EntityInterface|array { return $row; }
     protected function saveLinks(): bool { return true; }
     protected function event(): mixed { return null; }
+    protected function replace(): string|array { return ''; }
 
 "#;
 
@@ -1015,7 +996,7 @@ class Tree
     }
 
     #[test]
-    fn prints_a_declared_union_the_way_phpstan_sorts_it() {
+    fn prints_a_declared_union_in_its_order() {
         check(
             &tree(
                 "        return array_map(function ($row) {\n            return $this->groupResult($row);\n        }, $rows);",
@@ -1091,6 +1072,26 @@ class Tree
         check(
             "<?php\n$conditions = function (string $field) {\n    return function ($query) use ($field) {\n        $query->where($field);\n    };\n};\n$short = function () {\n    return fn() => 1;\n};",
             "<?php\n$conditions = function (string $field): \\Closure {\n    return function ($query) use ($field) {\n        $query->where($field);\n    };\n};\n$short = function (): \\Closure {\n    return fn() => 1;\n};",
+        );
+    }
+
+    #[test]
+    fn joins_returned_types_in_the_order_they_appear() {
+        check(
+            "<?php\n$callback = function () {\n    if (rand(0, 1)) {\n        return true;\n    }\n    return rand(0, 1) ? [] : 0;\n};\n$reversed = function ($item) {\n    if ($item) {\n        return 'one';\n    }\n    return 1;\n};",
+            "<?php\n$callback = function (): bool|array|int {\n    if (rand(0, 1)) {\n        return true;\n    }\n    return rand(0, 1) ? [] : 0;\n};\n$reversed = function ($item): string|int {\n    if ($item) {\n        return 'one';\n    }\n    return 1;\n};",
+        );
+    }
+
+    #[test]
+    fn keeps_a_declared_union_in_its_order_with_null_last() {
+        check(
+            &tree(
+                "        $a = function () {\n            return $this->replace();\n        };\n        $b = function ($input) {\n            if ($input) {\n                return null;\n            }\n            if ($input === 'xml') {\n                return new \\SimpleXMLElement($input);\n            }\n            return new \\DOMDocument();\n        };",
+            ),
+            &tree(
+                "        $a = function (): string|array {\n            return $this->replace();\n        };\n        $b = function ($input): \\SimpleXMLElement|\\DOMDocument|null {\n            if ($input) {\n                return null;\n            }\n            if ($input === 'xml') {\n                return new \\SimpleXMLElement($input);\n            }\n            return new \\DOMDocument();\n        };",
+            ),
         );
     }
 
