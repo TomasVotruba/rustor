@@ -20,6 +20,7 @@ use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::objecttype::{self, Scope};
+use rustor_base::rule::internal::phpunit::by_value_assert_calls;
 use rustor_base::rule::internal::precedence;
 
 /// Removes casts to the type the operand already has.
@@ -52,7 +53,9 @@ impl RemoveRecasting {
 
     /// The casts, by address, whose operand provably has the cast's type.
     fn redundant_casts(&self, root: &Node<'_>) -> HashSet<usize> {
-        let resolver = Resolver::new(root);
+        // a variable passed to a PHPUnit assert keeps its type, as the assert takes it by value
+        let by_value_calls = by_value_assert_calls(root);
+        let resolver = Resolver::with_by_value_calls(root, &|call| by_value_calls.contains(call));
         let member_kinds = self.member_kinds(root);
         // php 8.0 made native functions throw on bad input instead of returning null or false
         let knows_native_functions = self
@@ -428,6 +431,20 @@ mod tests {
             "<?php\nfunction run($count, ?int $other, int $third = null)\n{\n    return [(int) $count, (int) $other, (int) $third];\n}",
             "<?php\nfunction run($count, ?int $other, int $third = null)\n{\n    return [(int) $count, (int) $other, (int) $third];\n}",
         );
+    }
+
+    #[test]
+    fn removes_a_cast_of_a_parameter_passed_to_a_phpunit_assert() {
+        check(
+            "<?php\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function testRedirectByCode(int $code): void\n    {\n        $response = $this->controller->redirect('http://cakephp.org', (int)$code);\n        $this->assertSame($code, $response->getStatusCode());\n    }\n}",
+            "<?php\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function testRedirectByCode(int $code): void\n    {\n        $response = $this->controller->redirect('http://cakephp.org', $code);\n        $this->assertSame($code, $response->getStatusCode());\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_cast_of_a_parameter_passed_to_an_own_assert_helper() {
+        let source = "<?php\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(int $code): void\n    {\n        $value = (int)$code;\n        $this->assertCode($code);\n    }\n\n    private function assertCode(&$code): void\n    {\n    }\n}";
+        check(source, source);
     }
 
     #[test]
