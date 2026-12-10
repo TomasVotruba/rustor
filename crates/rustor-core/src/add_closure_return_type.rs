@@ -14,7 +14,8 @@
 //! $value)` checks before every return is typed `Foo`. Otherwise the returns
 //! are typed as the arrow function rule types its expression - typed
 //! parameters, a local assigned a `new` once, method calls by their declared
-//! return types, `null` - joined in the order they appear, as Rector does;
+//! return types, `null`, a property of a variable a ternary narrows with
+//! instanceof - joined in the order they appear, as Rector does;
 //! never `mixed`. Every path must return. Requires PHP 7.0+; the `object` type
 //! needs 7.2+.
 
@@ -734,8 +735,9 @@ fn resolved_type(
 }
 
 /// The types a returned expression may evaluate to: a ternary yields its
-/// branches in order, a `false` literal stays `false`, and `new` of a named
-/// class is printed fully qualified, as Rector does.
+/// branches in order, its `$name instanceof Foo` condition narrowing the
+/// variable, a `false` literal stays `false`, and `new` of a named class is
+/// printed fully qualified, as Rector does.
 fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Members> {
     match expr {
         Node::ExprBrackets(node) => return return_members(node.expr.as_ref()?, resolver),
@@ -747,7 +749,11 @@ fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Member
         }
         // the branches in their order; the short `?:` yields its unknown condition
         Node::ExprTernary(node) => {
-            let mut members = return_members(node.if_true.as_ref()?, resolver)?;
+            let if_true = node.if_true.as_ref()?;
+            let mut members = match node.cond.as_ref().and_then(|cond| instanceof_narrowing(cond, if_true)) {
+                Some((name, class)) => return_members(if_true, &narrowed(resolver, name, class))?,
+                None => return_members(if_true, resolver)?,
+            };
             members.extend(return_members(node.if_false.as_ref()?, resolver)?);
             return Some(members);
         }
@@ -759,6 +765,44 @@ fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Member
         return Some(Members::from([class]));
     }
     resolver.resolve(expr)
+}
+
+/// The variable and class of a `$name instanceof Foo` condition, when the
+/// branch it guards never writes the variable.
+fn instanceof_narrowing(condition: &Node<'_>, branch: &Node<'_>) -> Option<(String, String)> {
+    let Node::ExprInstanceOf(instance_of) = condition else {
+        return None;
+    };
+    let Some(Node::ExprVariable(variable)) = &instance_of.expr else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    if name == "$this" || methodreturn::is_written(branch, name) {
+        return None;
+    }
+    Some((name.to_string(), class_name(instance_of.class.as_ref()?)?))
+}
+
+/// A copy of the resolver that knows the variable is an instance of the class.
+fn narrowed<'c>(resolver: &TypeResolver<'c>, name: String, class: String) -> TypeResolver<'c> {
+    let mut object_parameters = resolver.object_parameters.clone();
+    object_parameters.insert(name.clone(), class);
+    let mut parameter_types = resolver.parameter_types.clone();
+    parameter_types.remove(&name);
+    let mut untyped_parameters = resolver.untyped_parameters.clone();
+    untyped_parameters.remove(&name);
+    TypeResolver {
+        parameter_types,
+        untyped_parameters,
+        object_parameters,
+        relative_allowed: resolver.relative_allowed,
+        static_allowed: resolver.static_allowed,
+        shape_parameter: resolver.shape_parameter.clone(),
+        shape: resolver.shape.clone(),
+        class: resolver.class.clone(),
+        this_class: resolver.this_class.clone(),
+        collector: resolver.collector,
+    }
 }
 
 /// Each local a return yields that the body assigns once a `new` of a named
@@ -1468,6 +1512,26 @@ class Tree
         let source =
             "<?php\n$callback = function () use (&$html) {\n    $html = 'a';\n    run();\n    return $html;\n};";
         check(source, source);
+    }
+
+    #[test]
+    fn types_a_property_of_a_variable_narrowed_by_instanceof() {
+        // craftcms/cms src/elements/db/AssetQuery.php
+        let volume = "<?php\nnamespace craft\\models;\n\nclass Volume\n{\n    public ?int $id = null;\n}\n";
+        let body = "if (is_string($item)) {\n        $item = find($item);\n    }\n    return $item instanceof Volume ? $item->id : null;";
+        check(
+            &format!("{volume}$callback = function ($item) {{\n    {body}\n}};"),
+            &format!("{volume}$callback = function ($item): ?int {{\n    {body}\n}};"),
+        );
+        // not narrowed outside the ternary, nor when the branch rebinds the variable
+        for body in [
+            "return $item->id;",
+            "return $item instanceof Volume ? ($item = $item->id) : null;",
+            "return !$item instanceof Volume ? $item->id : null;",
+        ] {
+            let source = format!("{volume}$callback = function ($item) {{\n    {body}\n}};");
+            check(&source, &source);
+        }
     }
 
     #[test]
