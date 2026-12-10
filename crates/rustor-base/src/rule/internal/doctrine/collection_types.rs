@@ -17,7 +17,7 @@ use crate::rule::internal::funccall::is_constant;
 use crate::rule::internal::localcallee::is_this;
 use crate::rule::internal::nodeutil::{identifier_name, name_text};
 use crate::rule::internal::nodewalk::{inspect, leading_token};
-use crate::rule::internal::objecttype::{Resolver, Scope};
+use crate::rule::internal::objecttype::{self, Resolver, Scope};
 use crate::rule::internal::propertyinit::{assigned_on_every_path, has_hooks, is_mapped};
 use crate::rule::internal::variablescope::has_hidden_access;
 
@@ -502,6 +502,14 @@ fn visit_variable<'t, 'a>(
             }
             return;
         }
+        Node::ExprAssign(assign) if objecttype::destructures(assign.var.as_ref(), name) => {
+            *written = true;
+            return;
+        }
+        Node::StmtForeach(foreach) if objecttype::destructures(foreach.var.as_ref(), name) => {
+            *written = true;
+            return;
+        }
         Node::ExprVariable(_) => {
             if !is_named(node, name) {
                 return;
@@ -536,7 +544,6 @@ fn rebinds(node: &Node<'_>, parent: Option<&Node<'_>>) -> bool {
             | Node::ExprPreDec(_)
             | Node::ExprPostInc(_)
             | Node::ExprPostDec(_)
-            | Node::ExprArrayItem(_)
             | Node::ExprList(_)
             | Node::StmtUnset(_)
             | Node::StmtGlobal(_)
@@ -558,6 +565,7 @@ fn rebinds(node: &Node<'_>, parent: Option<&Node<'_>>) -> bool {
         ) => true,
         Some(Node::StmtForeach(foreach)) => holds(&foreach.key) || holds(&foreach.var),
         Some(Node::StmtCatch(catch)) => holds(&catch.var),
+        Some(Node::ExprArrayItem(item)) => item.ampersand_tkn.is_some(),
         Some(Node::Argument(argument)) => argument.ampersand_tkn.is_some(),
         _ => false,
     }
