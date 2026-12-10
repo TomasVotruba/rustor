@@ -1,15 +1,18 @@
 //! Adds a return type to a closure whose every return yields a value of one
 //! type its syntax fixes: a literal, a cast, `+`, `-` or `*` over numbers, a
-//! bool expression, a native function call by the return type PHPStan knows, a concatenation, `new` of a plainly
-//! named class, `new self`/`new parent` (and `new static` on PHP 8.0+) inside a
-//! class-like, a scalar typed parameter the body never writes, a `$this->name`
-//! read of a natively typed property in a closure bound to the class, an array
-//! variable, a call to a static method of a named class the project declares
-//! with a scalar, class or `self` return type, or on PHP 8.0+ a method of a
-//! known native class called on a local assigned a `new` of it. Inside a
-//! PHPUnit test case, a variable `assertInstanceOf(Foo::class, $value)` checks
-//! before every return is typed `Foo`. Every path must return. Requires PHP
-//! 7.0+; the `object` type needs 7.2+.
+//! bool expression, a native function call by the return type PHPStan knows,
+//! a concatenation, `new` of a plainly named class, `new self`/`new parent`
+//! (and `new static` on PHP 8.0+) inside a class-like, a scalar typed parameter
+//! the body never writes, a `$this->name` read of a natively typed property in
+//! a closure bound to the class, an array variable, a call to a static method
+//! of a named class the project declares with a scalar, class or `self` return
+//! type, or on PHP 8.0+ a method of a known native class called on a local
+//! assigned a `new` of it. Inside a PHPUnit test case, a variable
+//! `assertInstanceOf(Foo::class, $value)` checks before every return is typed
+//! `Foo`. Otherwise the returns are typed as the arrow function rule types its
+//! expression - typed parameters, method calls by their declared return types,
+//! `null` - joined in the order they appear, as Rector does; never `mixed`.
+//! Every path must return. Requires PHP 7.0+; the `object` type needs 7.2+.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -21,7 +24,10 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
 
-use crate::add_arrow_function_return_type::function_call_type;
+use crate::add_arrow_function_return_type::{
+    Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types, parameter_types,
+    render, untyped_parameters,
+};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
@@ -78,6 +84,13 @@ impl Rule for AddClosureReturnType {
         let object_allowed = self.allows(7, 2);
         let static_allowed = self.allows(8, 0);
         let scopes = closure_scopes(root);
+        let class_scopes = arrow_function_scopes(root);
+        let no_scope = Scope::default();
+        let php = Php {
+            php80: static_allowed,
+            php81: self.allows(8, 1),
+            php82: self.allows(8, 2),
+        };
         let no_properties = PropertyTypes::new();
         let mut changed = false;
 
@@ -100,10 +113,11 @@ impl Rule for AddClosureReturnType {
             if returns.is_empty() || !statements.last().is_some_and(methodreturn::always_returns) {
                 return true;
             }
+            let relative_allowed = scopes.in_class_like.contains(&address);
             let classifier = ReturnClassifier {
                 parameter_types: methodreturn::scalar_parameter_types(closure.params.as_deref()),
                 statements,
-                relative_allowed: scopes.in_class_like.contains(&address),
+                relative_allowed,
                 this_properties: scopes
                     .this_properties
                     .get(&address)
@@ -121,6 +135,17 @@ impl Rule for AddClosureReturnType {
                         .contains(&address)
                         .then(|| asserted_instance_type(closure, &returns))
                         .flatten()
+                })
+                .or_else(|| {
+                    let scope = class_scopes.get(&address).unwrap_or(&no_scope);
+                    resolved_type(
+                        closure,
+                        &returns,
+                        scope,
+                        relative_allowed,
+                        php,
+                        self.collector.as_deref(),
+                    )
                 });
             let Some(type_name) = type_name else {
                 return true;
@@ -386,6 +411,73 @@ impl ReturnClassifier<'_, '_> {
             _ => None,
         }
     }
+}
+
+/// Types the returns the way the arrow function rule types its expression:
+/// typed parameters, calls by the return types their methods declare, a
+/// ternary over typed branches or `null`, joined into one declaration.
+fn resolved_type(
+    closure: &ExprClosure<'_>,
+    returns: &[&StmtReturn<'_>],
+    scope: &Scope,
+    relative_allowed: bool,
+    php: Php,
+    collector: Option<&Collector>,
+) -> Option<String> {
+    let statements = closure.stmts.as_deref().unwrap_or_default();
+    let written = |name: &str| {
+        statements
+            .iter()
+            .any(|statement| methodreturn::is_written(statement, name))
+    };
+    let params = closure.params.as_deref().unwrap_or_default();
+    let resolver = TypeResolver {
+        parameter_types: parameter_types(params, &written),
+        untyped_parameters: untyped_parameters(params, &written),
+        object_parameters: object_parameter_types(params, &written),
+        relative_allowed,
+        static_allowed: php.php80,
+        shape_parameter: String::new(),
+        shape: HashMap::new(),
+        class: scope.class.clone(),
+        this_class: (scope.this_bound && closure.static_tkn.is_none())
+            .then(|| scope.class.clone())
+            .flatten(),
+        collector,
+    };
+    // Rector joins the returned types in the order they appear, each sorted as PHPStan does
+    let mut ordered: Vec<String> = Vec::new();
+    for return_node in returns {
+        let mut members: Vec<String> = resolver.resolve(return_node.expr.as_ref()?)?.into_iter().collect();
+        members.sort_by(|a, b| phpstan_order(a).cmp(&phpstan_order(b)));
+        for member in members {
+            if !ordered.contains(&member) {
+                ordered.push(member);
+            }
+        }
+    }
+    let members: HashSet<String> = ordered.iter().cloned().collect();
+    // an inferred mixed is never declared, and Rector names the interface of an anonymous class
+    if members.contains("mixed") || members.contains("object") {
+        return None;
+    }
+    if !php.php80 && members.iter().any(|member| member.contains('|')) {
+        return None;
+    }
+    let rendered = render(&members, php)?;
+    if !rendered.contains('|') || members.len() == 1 {
+        return Some(rendered);
+    }
+    let mut names: Vec<String> = ordered.into_iter().filter(|member| member != "null").collect();
+    if members.contains("null") {
+        names.push("null".to_string());
+    }
+    Some(names.join("|"))
+}
+
+/// PHPStan sorts the members of a union by name, case-sensitively, null last.
+fn phpstan_order(member: &str) -> (bool, &str) {
+    (member == "null", member.trim_start_matches('\\'))
 }
 
 /// Resolves `new \Foo\Bar()` to `\Foo\Bar`, which reads the same in a return
@@ -784,6 +876,69 @@ class Child extends Factory {}
         );
     }
 
+    const TREE: &str = r#"<?php
+namespace App;
+
+interface EntityInterface {}
+
+class Tree
+{
+    protected function groupResult(array $row): EntityInterface|array { return $row; }
+    protected function saveLinks(): bool { return true; }
+    protected function event(): mixed { return null; }
+
+"#;
+
+    fn tree(body: &str) -> String {
+        format!("{TREE}    public function run($rows)\n    {{\n{body}\n    }}\n}}\n")
+    }
+
+    #[test]
+    fn types_a_class_typed_parameter_and_a_method_call_on_this() {
+        check(
+            &tree(
+                "        $a = function (EntityInterface $entity) {\n            return $entity;\n        };\n        $b = function () {\n            return $this->saveLinks();\n        };",
+            ),
+            &tree(
+                "        $a = function (EntityInterface $entity): \\App\\EntityInterface {\n            return $entity;\n        };\n        $b = function (): bool {\n            return $this->saveLinks();\n        };",
+            ),
+        );
+    }
+
+    #[test]
+    fn prints_a_declared_union_the_way_phpstan_sorts_it() {
+        check(
+            &tree(
+                "        return array_map(function ($row) {\n            return $this->groupResult($row);\n        }, $rows);",
+            ),
+            &tree(
+                "        return array_map(function ($row): \\App\\EntityInterface|array {\n            return $this->groupResult($row);\n        }, $rows);",
+            ),
+        );
+    }
+
+    #[test]
+    fn keeps_mixed_and_an_anonymous_class() {
+        let source = tree(
+            "        $a = function () {\n            return $this->event();\n        };\n        $b = function () {\n            return new class {};\n        };",
+        );
+        check(&source, &source);
+    }
+
+    #[test]
+    fn types_null_on_php_82() {
+        check_on(
+            Some(Version::new(8, 2)),
+            "<?php\n$none = function () {\n    return null;\n};",
+            "<?php\n$none = function (): null {\n    return null;\n};",
+        );
+        check_on(
+            Some(Version::new(8, 1)),
+            "<?php\n$none = function () {\n    return null;\n};",
+            "<?php\n$none = function () {\n    return null;\n};",
+        );
+    }
+
     #[test]
     fn types_bool_from_a_native_bool_call() {
         check(
@@ -852,8 +1007,16 @@ class Child extends Factory {}
     }
 
     #[test]
-    fn leaves_mixed_types_untouched() {
+    fn types_a_union_of_returned_literals_in_their_order() {
         check(
+            &closure("", "if ($item) {\n        return 1;\n    }\n    return 'one';"),
+            &closure(
+                ": int|string",
+                "if ($item) {\n        return 1;\n    }\n    return 'one';",
+            ),
+        );
+        check_on(
+            Some(Version::new(7, 4)),
             &closure("", "if ($item) {\n        return 1;\n    }\n    return 'one';"),
             &closure("", "if ($item) {\n        return 1;\n    }\n    return 'one';"),
         );
@@ -981,14 +1144,14 @@ $callback = function (int $number) {
     }
 
     #[test]
-    fn leaves_a_nullable_parameter_untouched() {
+    fn types_a_nullable_parameter() {
         check(
             r#"<?php
 $callback = function (?int $number) {
     return $number;
 };"#,
             r#"<?php
-$callback = function (?int $number) {
+$callback = function (?int $number): ?int {
     return $number;
 };"#,
         );
