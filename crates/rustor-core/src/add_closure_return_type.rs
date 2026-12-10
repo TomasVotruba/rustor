@@ -39,8 +39,8 @@ use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
-    Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types, parameter_types,
-    render, untyped_parameters,
+    Members, Php, Scope, TypeResolver, arrow_function_scopes, function_call_type, object_parameter_types,
+    parameter_types, render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -295,7 +295,7 @@ impl ReturnClassifier<'_, '_> {
         if members.len() != 1 {
             return None;
         }
-        let member = members.into_iter().next()?;
+        let member = members.iter().next()?.clone();
         // PHPStan types json_decode() of a constant string by its value
         if member == "mixed" || (member.contains('|') && !self.static_allowed) {
             return None;
@@ -513,18 +513,11 @@ fn resolved_type(
             .flatten(),
         collector,
     };
-    // Rector joins the returned types in the order they appear, each sorted as PHPStan does
-    let mut ordered: Vec<String> = Vec::new();
+    // PHPStan joins the returned types in the order they appear, as Rector prints them
+    let mut members = Members::default();
     for return_node in returns {
-        let mut members: Vec<String> = resolver.resolve(return_node.expr.as_ref()?)?.into_iter().collect();
-        members.sort_by(|a, b| phpstan_order(a).cmp(&phpstan_order(b)));
-        for member in members {
-            if !ordered.contains(&member) {
-                ordered.push(member);
-            }
-        }
+        members.extend(resolver.resolve(return_node.expr.as_ref()?)?);
     }
-    let members: HashSet<String> = ordered.iter().cloned().collect();
     // an inferred mixed is never declared, and Rector names the interface of an anonymous class
     if members.contains("mixed") || members.contains("object") {
         return None;
@@ -532,15 +525,7 @@ fn resolved_type(
     if !php.php80 && members.iter().any(|member| member.contains('|')) {
         return None;
     }
-    let rendered = render(&members, php)?;
-    if !rendered.contains('|') || members.len() == 1 {
-        return Some(rendered);
-    }
-    let mut names: Vec<String> = ordered.into_iter().filter(|member| member != "null").collect();
-    if members.contains("null") {
-        names.push("null".to_string());
-    }
-    Some(names.join("|"))
+    render(&members, php)
 }
 
 /// Each local a return yields that the body assigns once a `new` of a named
@@ -582,11 +567,6 @@ fn new_locals(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> HashMap
         locals.insert(name.to_string(), class);
     }
     locals
-}
-
-/// PHPStan sorts the members of a union by name, case-sensitively, null last.
-fn phpstan_order(member: &str) -> (bool, &str) {
-    (member == "null", member.trim_start_matches('\\'))
 }
 
 /// Resolves `new \Foo\Bar()` to `\Foo\Bar`, which reads the same in a return
@@ -1015,7 +995,7 @@ class Tree
     }
 
     #[test]
-    fn prints_a_declared_union_the_way_phpstan_sorts_it() {
+    fn prints_a_declared_union_in_its_order() {
         check(
             &tree(
                 "        return array_map(function ($row) {\n            return $this->groupResult($row);\n        }, $rows);",
