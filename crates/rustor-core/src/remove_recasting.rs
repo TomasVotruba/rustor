@@ -53,9 +53,12 @@ impl RemoveRecasting {
 
     /// The casts, by address, whose operand provably has the cast's type.
     fn redundant_casts(&self, root: &Node<'_>) -> HashSet<usize> {
-        // a variable passed to a PHPUnit assert keeps its type, as the assert takes it by value
-        let by_value_calls = by_value_assert_calls(root);
-        let resolver = Resolver::with_by_value_calls(root, &|call| by_value_calls.contains(call));
+        // a variable passed to a PHPUnit assert or to a method taking every argument by value keeps its type
+        let by_value_asserts = by_value_assert_calls(root);
+        let by_value_calls = self.by_value_member_calls(root);
+        let resolver = Resolver::with_by_value_calls(root, &|call| {
+            by_value_asserts.contains(call) || by_value_calls.contains(&address(call))
+        });
         let member_kinds = self.member_kinds(root);
         // php 8.0 made native functions throw on bad input instead of returning null or false
         let knows_native_functions = self
@@ -92,6 +95,57 @@ impl RemoveRecasting {
             true
         });
         found
+    }
+
+    /// The method and static calls, by address, whose object or class is proven and every method they may reach
+    /// takes the passed arguments by value. An override must take the same parameters by reference, so it holds
+    /// for any subclass; an argument past the declared parameters could bind an extra one of an override.
+    fn by_value_member_calls(&self, root: &Node<'_>) -> HashSet<usize> {
+        let mut calls = HashSet::new();
+        let Some(signatures) = self.signatures.as_deref() else {
+            return calls;
+        };
+        let objects = objecttype::Resolver::new(root, None);
+        objecttype::walk(root, &mut |node, scope| {
+            let (class_names, method, arguments) = match node {
+                Node::ExprMethodCall(call) => (
+                    call.var.as_ref().and_then(|object| objects.object_types(object, scope)),
+                    call.method.as_ref(),
+                    &call.args,
+                ),
+                Node::ExprStaticCall(call) => (
+                    call.class.as_ref().and_then(|class| objects.class_types(class, scope)),
+                    call.call.as_ref(),
+                    &call.args,
+                ),
+                _ => return,
+            };
+            let (Some(class_names), Some(method_name)) = (class_names, identifier_name(method)) else {
+                return;
+            };
+            let arguments: Vec<_> = arguments.iter().flatten().collect();
+            let positional = arguments.iter().all(|argument| {
+                matches!(argument, Node::Argument(argument) if argument.name.is_none() && argument.variadic_tkn.is_none())
+            });
+            if class_names.is_empty() || !positional {
+                return;
+            }
+            let by_value = class_names.iter().all(|class_name| {
+                signatures
+                    .declared_method(class_name, method_name)
+                    .is_some_and(|method| {
+                        arguments.len() <= method.params.len()
+                            && method
+                                .params
+                                .iter()
+                                .all(|parameter| !parameter.by_reference && !parameter.variadic)
+                    })
+            });
+            if by_value {
+                calls.insert(address(node));
+            }
+        });
+        calls
     }
 
     /// Types, by address, each method call whose object is proven to be of classes that all declare the method
@@ -538,6 +592,41 @@ mod tests {
             "$result = new Result();\n    $count = (int) $result->count;",
             "$result = new Result();\n    $count = $result->count;",
         );
+    }
+
+    fn check_own_signatures(source: &str, expected: &str) {
+        let mut signatures = Collector::new();
+        with_root(source, |_, root| signatures.collect(root));
+        let rule = RemoveRecasting::with_collector(Some(Version::new(8, 0)), Arc::new(signatures));
+        assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_parameter_passed_to_a_by_value_method() {
+        check_own_signatures(
+            "<?php\nclass Text\n{\n    public static function insert(int $count): int\n    {\n        static::clean($count);\n        $this->clean($count);\n        return (int) $count;\n    }\n\n    public static function clean(int $count): void\n    {\n    }\n}",
+            "<?php\nclass Text\n{\n    public static function insert(int $count): int\n    {\n        static::clean($count);\n        $this->clean($count);\n        return $count;\n    }\n\n    public static function clean(int $count): void\n    {\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn signatures_keeps_a_cast_of_a_parameter_passed_to_a_by_reference_method() {
+        for call in [
+            "static::clean($count);",
+            "static::clean(1, $count);",
+            "static::other($count);",
+        ] {
+            let source = format!(
+                "<?php\nclass Text\n{{\n    public static function insert(int $count): int\n    {{\n        {call}\n        return (int) $count;\n    }}\n\n    public static function clean(&$count): void\n    {{\n    }}\n}}"
+            );
+            check_own_signatures(&source, &source);
+        }
+    }
+
+    #[test]
+    fn signatures_keeps_a_cast_of_a_parameter_passed_past_the_declared_parameters() {
+        let source = "<?php\nclass Text\n{\n    public function insert(int $count): int\n    {\n        $this->clean(1, $count);\n        return (int) $count;\n    }\n\n    public function clean(int $count): void\n    {\n    }\n}";
+        check_own_signatures(source, source);
     }
 
     #[test]
