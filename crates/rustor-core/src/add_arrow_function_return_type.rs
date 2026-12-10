@@ -31,10 +31,13 @@ use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::methodreturn::{expression_type, is_written, type_identifier, type_text};
+use rustor_base::rule::internal::methodreturn::{
+    expression_type, is_written, type_identifier, type_text, write_count_in,
+};
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// The shape value types a key fetch is typed with.
 const SHAPE_SCALARS: [&str; 4] = ["int", "float", "string", "bool"];
@@ -103,6 +106,7 @@ impl Rule for AddArrowFunctionReturnType {
         let in_class_like = class_like_arrow_functions(root);
         let scopes = arrow_function_scopes(root);
         let shapes = callback_shapes(root);
+        let captured = captured_variables(root);
         let no_scope = Scope::default();
 
         let mut types = HashMap::new();
@@ -115,6 +119,7 @@ impl Rule for AddArrowFunctionReturnType {
                     php,
                     shapes.get(&address),
                     scopes.get(&address).unwrap_or(&no_scope),
+                    captured.get(&address),
                     self.collector.as_deref(),
                 ) {
                     types.insert(address, type_name);
@@ -146,6 +151,7 @@ fn arrow_function_type(
     php: Php,
     shape: Option<&HashMap<String, String>>,
     scope: &Scope,
+    captured: Option<&Captured>,
     collector: Option<&Collector>,
 ) -> Option<String> {
     if arrow_function.return_type.is_some() || arrow_function.ampersand_tkn.is_some() {
@@ -167,6 +173,26 @@ fn arrow_function_type(
             .flatten(),
         collector,
     };
+    if let Some(captured) = captured {
+        let own = |name: &String| {
+            !is_written(expr, name)
+                && !params.iter().any(|parameter| {
+                    matches!(parameter, Node::Parameter(parameter)
+                        if matches!(&parameter.var, Some(Node::ExprVariable(variable))
+                            if identifier_name(variable.name.as_ref()) == Some(name.as_str())))
+                })
+        };
+        for (name, type_name) in &captured.scalars {
+            if own(name) {
+                resolver.parameter_types.insert(name.clone(), type_name.clone());
+            }
+        }
+        for (name, type_name) in &captured.objects {
+            if own(name) {
+                resolver.object_parameters.insert(name.clone(), type_name.clone());
+            }
+        }
+    }
     if let Some(shape) = shape {
         resolver.shape_parameter = first_untyped_parameter(arrow_function);
         resolver.shape = shape.clone();
@@ -828,6 +854,110 @@ fn is_null(node: &ExprConstFetch<'_>) -> bool {
     matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("null"))
 }
 
+/// The variables an arrow function captures from the function, method or
+/// closure it is declared in, by name with its `$`: parameters of a plain or
+/// nullable scalar, array or class type the body never writes, and locals
+/// assigned `new` of a named class once, in an earlier statement of the body.
+#[derive(Default)]
+struct Captured {
+    scalars: HashMap<String, String>,
+    objects: HashMap<String, String>,
+}
+
+/// The variables each arrow function, by address, declared directly in a
+/// function, method or closure body captures; nested arrow functions are left
+/// out.
+fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
+    let mut captured = HashMap::new();
+    inspect(root, &mut |node| {
+        let (params, statements) = match node {
+            Node::StmtFunction(function) => (function.params.as_deref(), function.stmts.as_deref()),
+            Node::StmtClassMethod(method) => match &method.stmt {
+                Some(Node::StmtStmtList(body)) => (method.params.as_deref(), body.stmts.as_deref()),
+                _ => return true,
+            },
+            Node::ExprClosure(closure) => (closure.params.as_deref(), closure.stmts.as_deref()),
+            _ => return true,
+        };
+        let (params, statements) = (params.unwrap_or_default(), statements.unwrap_or_default());
+        if statements.iter().any(has_hidden_access) {
+            return true;
+        }
+        let mut variables = Captured::default();
+        let mut assigned_at = HashMap::new();
+        for (index, statement) in statements.iter().enumerate() {
+            let scalars = parameter_types(params, statement);
+            let objects = object_parameter_types(params, statement);
+            if index == 0 {
+                variables.scalars = scalars;
+                variables.objects = objects;
+            } else {
+                variables.scalars.retain(|name, _| scalars.contains_key(name));
+                variables.objects.retain(|name, _| objects.contains_key(name));
+            }
+            if let Some((name, class)) = new_assignment(statement)
+                && !params.iter().any(|parameter| {
+                    matches!(parameter, Node::Parameter(parameter)
+                    if matches!(&parameter.var, Some(Node::ExprVariable(variable))
+                        if identifier_name(variable.name.as_ref()) == Some(name)))
+                })
+                && statements
+                    .iter()
+                    .map(|statement| write_count_in(statement, name))
+                    .sum::<usize>()
+                    == 1
+            {
+                assigned_at.insert(name.to_string(), (index, class));
+            }
+        }
+        for (index, statement) in statements.iter().enumerate() {
+            inspect(statement, &mut |child| match child {
+                Node::StmtFunction(_) | Node::ExprClosure(_) | Node::StmtClass(_) => false,
+                Node::ExprArrowFunction(arrow_function) => {
+                    let mut own = Captured {
+                        scalars: variables.scalars.clone(),
+                        objects: variables.objects.clone(),
+                    };
+                    for (name, (assigned, class)) in &assigned_at {
+                        if *assigned < index {
+                            own.objects.insert(name.clone(), class.clone());
+                        }
+                    }
+                    captured.insert(
+                        std::ptr::from_ref::<ExprArrowFunction<'_>>(arrow_function) as usize,
+                        own,
+                    );
+                    false
+                }
+                _ => true,
+            });
+        }
+        true
+    });
+    captured
+}
+
+/// The variable and the class, fully qualified, of a `$name = new Foo(...);`
+/// statement.
+fn new_assignment<'a>(statement: &Node<'a>) -> Option<(&'a str, String)> {
+    let Node::StmtExpression(statement) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(assign)) = &statement.expr else {
+        return None;
+    };
+    let Some(Node::ExprVariable(variable)) = &assign.var else {
+        return None;
+    };
+    let Some(Node::ExprNew(new)) = &assign.expr else {
+        return None;
+    };
+    Some((
+        identifier_name(variable.name.as_ref())?,
+        class_name(new.class.as_ref()?)?,
+    ))
+}
+
 /// The arrow functions, by address, declared inside a class, trait or enum
 /// body, where `self`, `parent` and `static` name a class.
 fn class_like_arrow_functions(root: &Node<'_>) -> HashSet<usize> {
@@ -1189,6 +1319,60 @@ class Item
                 Some(Version::new(8, 2)),
                 &format!("$callback = {body}"),
                 &format!("$callback = {expected}"),
+            );
+        }
+    }
+
+    #[test]
+    fn types_captured_variables() {
+        let source = |body: &str| {
+            format!(
+                "<?php\nnamespace App;\nclass Report\n{{\n    public function run(bool $set, ?Item $item, int $count, array $data): void\n    {{\n{body}\n    }}\n}}"
+            )
+        };
+        let cases = [
+            // a parameter of the method
+            ("$f = fn() => $set;", "$f = fn(): bool => $set;"),
+            ("$f = fn() => $item;", "$f = fn(): ?\\App\\Item => $item;"),
+            // a local assigned a new object in an earlier statement
+            (
+                "$cte = new Item();\n$f = fn($query) => $cte;",
+                "$cte = new Item();\n$f = fn($query): \\App\\Item => $cte;",
+            ),
+            // assigned in the same statement
+            (
+                "$f = [$cte = new Item(), fn() => $cte];",
+                "$f = [$cte = new Item(), fn() => $cte];",
+            ),
+            // assigned later
+            (
+                "$f = fn() => $cte;\n$cte = new Item();",
+                "$f = fn() => $cte;\n$cte = new Item();",
+            ),
+            // assigned twice
+            (
+                "$cte = new Item();\n$f = fn() => $cte;\n$cte = new Item();",
+                "$cte = new Item();\n$f = fn() => $cte;\n$cte = new Item();",
+            ),
+            // a written parameter
+            ("$count++;\n$f = fn() => $count;", "$count++;\n$f = fn() => $count;"),
+            // shadowed by the arrow function's parameter
+            ("$f = fn($set) => $set;", "$f = fn($set) => $set;"),
+            // in a closure, which captures only what it uses
+            (
+                "$f = function () { return fn() => $set; };",
+                "$f = function () { return fn() => $set; };",
+            ),
+            // a variable-variable may write any local
+            ("$$name = 1;\n$f = fn() => $set;", "$$name = 1;\n$f = fn() => $set;"),
+        ];
+        for (body, expected) in cases {
+            let mut collector = Collector::new();
+            with_root(&source(body), |_, root| collector.collect(root));
+            assert_rule(
+                &AddArrowFunctionReturnType::with_collector(Some(Version::new(8, 2)), Some(Arc::new(collector))),
+                &source(body),
+                &source(expected),
             );
         }
     }
