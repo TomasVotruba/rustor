@@ -17,7 +17,7 @@ use php_parser::ast::{Arena, Argument, ExprArray, ExprMethodCall, ExprStaticCall
 use php_parser::token::TokenId;
 use php_parser::version::Version;
 
-use rustor_base::classsignature::{Collector, Parameter};
+use rustor_base::classsignature::{self, Collector, Method, Parameter};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::localcallee::is_this;
@@ -105,6 +105,7 @@ fn plans(root: &Node<'_>, collector: &Collector) -> HashMap<usize, Plan> {
         skipped: skipped_arrays(root),
         static_this: static_this(root),
         var_tags: var_tag_classes(root),
+        anonymous_classes: anonymous_class_methods(root),
         plans: HashMap::new(),
     };
     mark_returns_rejecting_closure(root, &mut converter.skipped);
@@ -164,6 +165,8 @@ struct Converter<'t, 'a, 'c> {
     static_this: HashSet<usize>,
     /// The values assigned under a `@var` tag naming one class, with that class
     var_tags: HashMap<usize, String>,
+    /// The methods each anonymous class declares, by its lowercased name
+    anonymous_classes: HashMap<String, HashMap<String, Method>>,
     plans: HashMap<usize, Plan>,
 }
 
@@ -181,7 +184,10 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             return None;
         }
         let class_name = self.caller_class(caller, scope)?;
-        let method = self.collector.method(&class_name, &method_name)?;
+        let method = match self.anonymous_classes.get(&class_name.to_lowercase()) {
+            Some(methods) => methods.get(&method_name.to_lowercase())?,
+            None => self.collector.method(&class_name, &method_name)?,
+        };
 
         match caller {
             Node::ExprClassConstFetch(fetch) => {
@@ -582,6 +588,31 @@ fn var_tag_classes(root: &Node<'_>) -> HashMap<usize, String> {
             && let Some(class) = imports.resolve(&tag.r#type)
         {
             classes.insert(node_id(value), class);
+        }
+        true
+    });
+    classes
+}
+
+/// The methods each anonymous class declares, by the name the object type
+/// resolver gives it, lowercased.
+fn anonymous_class_methods(root: &Node<'_>) -> HashMap<String, HashMap<String, Method>> {
+    let mut classes = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::ExprNew(new) = node
+            && let Some(class @ Node::StmtClass(declaration)) = &new.class
+        {
+            let methods = declaration
+                .stmts
+                .iter()
+                .flatten()
+                .filter_map(|statement| match statement {
+                    Node::StmtClassMethod(method) => classsignature::method(method),
+                    _ => None,
+                })
+                .map(|method| (method.name.to_lowercase(), method))
+                .collect();
+            classes.insert(objecttype::class_like_name(class).to_lowercase(), methods);
         }
         true
     });
@@ -1007,6 +1038,14 @@ mod tests {
     fn leaves_an_object_typed_by_a_var_tag_of_another_variable_untouched() {
         keeps(
             "<?php class AssetResolver { public function saveAsset() {} } class Asset { public static function create(): array { /** @var AssetResolver $other */\n        $resolver = Craft::createObject(AssetResolver::class); return ['resolve' => [$resolver, 'saveAsset']]; } }",
+        );
+    }
+
+    #[test]
+    fn converts_a_public_method_of_an_anonymous_class() {
+        check(
+            "<?php class ExtensionTest { public function testSandbox(): void { $obj = new class() { public function getSecret(): string {} private function hidden() {} }; $argSets = [[[$obj, 'getSecret']], [[$obj, 'hidden']]]; } }",
+            "<?php class ExtensionTest { public function testSandbox(): void { $obj = new class() { public function getSecret(): string {} private function hidden() {} }; $argSets = [[$obj->getSecret(...)], [[$obj, 'hidden']]]; } }",
         );
     }
 

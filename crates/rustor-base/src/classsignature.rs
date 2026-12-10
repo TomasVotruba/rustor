@@ -1052,7 +1052,8 @@ fn flags_value(expr: &Node<'_>) -> Option<u32> {
     }
 }
 
-pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
+/// The signature a method declaration gives.
+pub fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
     let name = identifier_name(node.name.as_ref())?;
     let mut method = Method {
         name: name.to_string(),
