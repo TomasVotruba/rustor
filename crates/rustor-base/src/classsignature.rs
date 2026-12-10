@@ -117,6 +117,9 @@ pub struct Method {
     /// By parameter position, the (class, constant) pair of each default
     /// fetching a constant of a named class, as in `Formatter::NAME`.
     pub default_constants: HashMap<usize, (String, String)>,
+    /// The position of the parameter typed `class-string<T>` for a `@template T`
+    /// the method returns as `@return T`, so a `Foo::class` argument makes it return a Foo.
+    pub class_string_param: Option<usize>,
 }
 
 /// A method as an ancestor declares it, with the lowercased fully qualified
@@ -880,6 +883,54 @@ fn callable_doc(node: &StmtClassMethod<'_>) -> String {
     String::new()
 }
 
+/// The position of the parameter a `@template T` method documents as
+/// `class-string<T>`, alone or in a union, when it documents `@return T`.
+fn class_string_param(node: &StmtClassMethod<'_>) -> Option<usize> {
+    use crate::rule::internal::docblock;
+    let (_, doc) = docblock::doc_comment(docblock::method_leading_token(node))?;
+    let parsed = docblock::parse(doc);
+    let template = parsed.return_tag?.r#type;
+    let declares_template = doc
+        .split('\n')
+        .filter_map(docblock::parse_tag_line)
+        .any(|tag| tag.name == "@template" && tag.description.split_whitespace().next() == Some(template.as_str()));
+    if !declares_template {
+        return None;
+    }
+    let class_string = format!("class-string<{template}>");
+    let param = parsed
+        .params
+        .iter()
+        .find(|param| top_level_members(&param.r#type).contains(&class_string.as_str()))?;
+    let name = param.name.trim_start_matches(['&', '.']);
+    node.params.iter().flatten().position(|declared| {
+        matches!(declared, Node::Parameter(declared)
+            if declared.variadic_tkn.is_none()
+                && matches!(&declared.var, Some(Node::ExprVariable(variable))
+                    if identifier_name(variable.name.as_ref()) == Some(name)))
+    })
+}
+
+/// The members of a union type, split only outside brackets.
+fn top_level_members(type_text: &str) -> Vec<&str> {
+    let mut members = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for (index, character) in type_text.char_indices() {
+        match character {
+            '<' | '{' | '(' | '[' => depth += 1,
+            '>' | '}' | ')' | ']' => depth -= 1,
+            '|' if depth == 0 => {
+                members.push(&type_text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    members.push(&type_text[start..]);
+    members
+}
+
 /// The docblock types that are never a class name.
 const DOC_KEYWORDS: [&str; 20] = [
     "null", "mixed", "array", "iterable", "callable", "object", "bool", "boolean", "int", "integer", "float", "double",
@@ -1052,7 +1103,8 @@ fn flags_value(expr: &Node<'_>) -> Option<u32> {
     }
 }
 
-pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
+/// The signature a method declaration gives.
+pub fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
     let name = identifier_name(node.name.as_ref())?;
     let mut method = Method {
         name: name.to_string(),
@@ -1079,6 +1131,7 @@ pub(crate) fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
     method.default_constants = default_constants(node.params.as_deref().unwrap_or_default());
     method.callable_doc = callable_doc(node);
+    method.class_string_param = class_string_param(node);
     method.no_named_arguments =
         crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
             .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));

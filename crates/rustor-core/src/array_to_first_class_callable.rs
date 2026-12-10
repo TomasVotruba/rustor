@@ -13,11 +13,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprStaticCall, IntoNode, Node, Vec};
+use php_parser::ast::{Arena, Argument, ExprArray, ExprMethodCall, ExprStaticCall, IntoNode, Node, Vec};
 use php_parser::token::TokenId;
 use php_parser::version::Version;
 
-use rustor_base::classsignature::{Collector, Parameter};
+use rustor_base::classsignature::{self, Collector, Method, Parameter};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::localcallee::is_this;
@@ -25,6 +25,7 @@ use rustor_base::rule::internal::nodeutil::{has_modifier, identifier, identifier
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia, token_text};
 use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::{docblock, docclass};
 
 /// Replaces `[$this, 'name']` with `$this->name(...)`.
 #[derive(Default)]
@@ -103,6 +104,8 @@ fn plans(root: &Node<'_>, collector: &Collector) -> HashMap<usize, Plan> {
         resolver: Resolver::new(root, None),
         skipped: skipped_arrays(root),
         static_this: static_this(root),
+        var_tags: var_tag_classes(root),
+        anonymous_classes: anonymous_class_methods(root),
         plans: HashMap::new(),
     };
     mark_returns_rejecting_closure(root, &mut converter.skipped);
@@ -160,6 +163,10 @@ struct Converter<'t, 'a, 'c> {
     skipped: HashSet<usize>,
     /// The `$this` reads in a static method or closure, which have no object
     static_this: HashSet<usize>,
+    /// The values assigned under a `@var` tag naming one class, with that class
+    var_tags: HashMap<usize, String>,
+    /// The methods each anonymous class declares, by its lowercased name
+    anonymous_classes: HashMap<String, HashMap<String, Method>>,
     plans: HashMap<usize, Plan>,
 }
 
@@ -172,12 +179,15 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         let Node::ExprArray(array) = node else {
             return None;
         };
-        let (caller, method_name) = callable_parts(array.items.as_deref().unwrap_or_default())?;
+        let (caller, method_name) = callable_parts(array_items(array))?;
         if method_name == "__construct" {
             return None;
         }
         let class_name = self.caller_class(caller, scope)?;
-        let method = self.collector.method(&class_name, &method_name)?;
+        let method = match self.anonymous_classes.get(&class_name.to_lowercase()) {
+            Some(methods) => methods.get(&method_name.to_lowercase())?,
+            None => self.collector.method(&class_name, &method_name)?,
+        };
 
         match caller {
             Node::ExprClassConstFetch(fetch) => {
@@ -206,7 +216,9 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             if matches!(caller, Node::ExprVariable(_)) && self.static_this.contains(&node_id(caller)) {
                 return None;
             }
-            let classes = self.resolver.object_types(caller, scope)?;
+            let Some(classes) = self.resolver.object_types(caller, scope) else {
+                return self.documented_class(caller, scope);
+            };
             let [class] = classes.as_slice() else {
                 return None;
             };
@@ -236,6 +248,56 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         Some(class_name)
     }
 
+    /// The class the one value a local variable is assigned is documented as:
+    /// by a `@var` tag, or by a `@template` static method given a `Foo::class`.
+    fn documented_class(&self, caller: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
+        let Node::ExprVariable(variable) = caller else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref())?;
+        let (Some(value), None) = self.resolver.sole_definition(name, scope)? else {
+            return None;
+        };
+        if let Some(class) = self.var_tags.get(&node_id(value)) {
+            return Some(class.clone());
+        }
+        self.template_class(value, scope)
+    }
+
+    /// The class a `Factory::create(Foo::class)` call returns, for a method
+    /// documenting `@return T` and the argument as `class-string<T>`.
+    fn template_class(&self, value: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
+        let Node::ExprStaticCall(call) = value else {
+            return None;
+        };
+        let classes = self.resolver.class_types(call.class.as_ref()?, scope)?;
+        let [class_name] = classes.as_slice() else {
+            return None;
+        };
+        let method = self.collector.method(
+            class_name.strip_prefix('\\').unwrap_or(class_name),
+            identifier_name(call.call.as_ref())?,
+        )?;
+        let Some(Node::Argument(argument)) = call.args.as_deref()?.get(method.class_string_param?) else {
+            return None;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return None;
+        }
+        let Some(Node::ExprClassConstFetch(fetch)) = &argument.expr else {
+            return None;
+        };
+        if !identifier_name(fetch.r#const.as_ref()).is_some_and(|constant| constant.eq_ignore_ascii_case("class")) {
+            return None;
+        }
+        let class = fetch.class.as_ref().filter(|class| is_named_class(class))?;
+        let classes = self.resolver.class_types(class, scope)?;
+        let [returned] = classes.as_slice() else {
+            return None;
+        };
+        Some(returned.strip_prefix('\\').unwrap_or(returned).to_string())
+    }
+
     /// Skips the array callables passed to a parameter whose declared type
     /// does not accept a Closure.
     fn mark_arguments_rejecting_closure(&mut self, call: &Node<'_>, scope: &Scope<'t, 'a>) {
@@ -255,7 +317,7 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             let Some(array_node @ Node::ExprArray(array)) = &argument.expr else {
                 continue;
             };
-            if array.items.as_ref().is_none_or(|items| items.len() != 2) {
+            if array_items(array).len() != 2 {
                 continue;
             }
             if params.is_none() {
@@ -542,6 +604,58 @@ fn is_as_collection_cast(class: Option<&Node<'_>>, name: Option<&str>) -> bool {
         && name.is_some_and(|name| name.eq_ignore_ascii_case("of") || name.eq_ignore_ascii_case("using"))
 }
 
+/// The values of `$name = value;` statements under a `/** @var Class $name */`
+/// tag naming one class, with that class resolved.
+fn var_tag_classes(root: &Node<'_>) -> HashMap<usize, String> {
+    let imports = docclass::collect(root);
+    let mut classes = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtExpression(statement) = node
+            && let Some(Node::ExprAssign(assign)) = &statement.expr
+            && let Some(Node::ExprVariable(variable)) = &assign.var
+            && let Some(name) = identifier_name(variable.name.as_ref())
+            && let Some(value) = &assign.expr
+            && let Some((_, comment)) = docblock::doc_comment(leading_token(node))
+            && docblock::count_tags(comment, "@var") == 1
+            && let Some(tag) = comment
+                .split('\n')
+                .filter_map(docblock::parse_tag_line)
+                .find(|tag| tag.name == "@var")
+            && (tag.variable.is_empty() || tag.variable == name)
+            && let Some(class) = imports.resolve(&tag.r#type)
+        {
+            classes.insert(node_id(value), class);
+        }
+        true
+    });
+    classes
+}
+
+/// The methods each anonymous class declares, by the name the object type
+/// resolver gives it, lowercased.
+fn anonymous_class_methods(root: &Node<'_>) -> HashMap<String, HashMap<String, Method>> {
+    let mut classes = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::ExprNew(new) = node
+            && let Some(class @ Node::StmtClass(declaration)) = &new.class
+        {
+            let methods = declaration
+                .stmts
+                .iter()
+                .flatten()
+                .filter_map(|statement| match statement {
+                    Node::StmtClassMethod(method) => classsignature::method(method),
+                    _ => None,
+                })
+                .map(|method| (method.name.to_lowercase(), method))
+                .collect();
+            classes.insert(objecttype::class_like_name(class).to_lowercase(), methods);
+        }
+        true
+    });
+    classes
+}
+
 /// The `$this` reads inside a static method, closure or arrow function.
 fn static_this(root: &Node<'_>) -> HashSet<usize> {
     let mut reads = HashSet::new();
@@ -563,6 +677,18 @@ fn static_this(root: &Node<'_>) -> HashSet<usize> {
         true
     });
     reads
+}
+
+/// The items of an array literal without the empty one a trailing comma leaves.
+fn array_items<'t, 'a>(array: &'t ExprArray<'a>) -> &'t [Node<'a>] {
+    let items = array.items.as_deref().unwrap_or_default();
+    if let Some((Node::ExprArrayItem(last), rest)) = items.split_last()
+        && last.val.is_none()
+        && last.key.is_none()
+    {
+        return rest;
+    }
+    items
 }
 
 /// Splits `[caller, 'method']` into its caller and method name.
@@ -911,6 +1037,67 @@ mod tests {
         check(
             "<?php class MyClass { public static function staticRand() {} } class A { public function run($gate, $data) { $gate->define('foo', [MyClass::class, 'staticRand']); once([MyClass::class, 'staticRand']); $data->groupBy([$this, 'sortByRating']); } public function sortByRating() {} }",
             "<?php class MyClass { public static function staticRand() {} } class A { public function run($gate, $data) { $gate->define('foo', MyClass::staticRand(...)); once(MyClass::staticRand(...)); $data->groupBy($this->sortByRating(...)); } public function sortByRating() {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_multi_line_callable_with_a_trailing_comma() {
+        check(
+            "<?php class CacheTokenParser { public function parse() { $nodes['body'] = $this->parser->subparse([\n            $this,\n            'decideCacheEnd',\n        ], true); } public function decideCacheEnd(Token $token): bool {} }",
+            "<?php class CacheTokenParser { public function parse() { $nodes['body'] = $this->parser->subparse($this->decideCacheEnd(...), true); } public function decideCacheEnd(Token $token): bool {} }",
+        );
+    }
+
+    #[test]
+    fn converts_an_object_also_read_as_an_array_item() {
+        check(
+            "<?php class R { public function saveTag() {} } class A { public function run() { $resolver = new R(); $inputs = [$resolver, [$resolver]]; return ['resolve' => [$resolver, 'saveTag']]; } }",
+            "<?php class R { public function saveTag() {} } class A { public function run() { $resolver = new R(); $inputs = [$resolver, [$resolver]]; return ['resolve' => $resolver->saveTag(...)]; } }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_object_destructured_into_untouched() {
+        keeps(
+            "<?php class R { public function saveTag() {} } class A { public function run($list) { $resolver = new R(); [$resolver] = $list; return [$resolver, 'saveTag']; } }",
+        );
+    }
+
+    #[test]
+    fn converts_an_object_typed_by_a_var_tag() {
+        check(
+            "<?php class AssetResolver { public function saveAsset() {} } class Asset { public static function createSaveMutation(): array { /** @var AssetResolver $resolver */\n        $resolver = Craft::createObject(AssetResolver::class); return ['resolve' => [$resolver, 'saveAsset']]; } }",
+            "<?php class AssetResolver { public function saveAsset() {} } class Asset { public static function createSaveMutation(): array { /** @var AssetResolver $resolver */\n        $resolver = Craft::createObject(AssetResolver::class); return ['resolve' => $resolver->saveAsset(...)]; } }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_object_typed_by_a_var_tag_of_another_variable_untouched() {
+        keeps(
+            "<?php class AssetResolver { public function saveAsset() {} } class Asset { public static function create(): array { /** @var AssetResolver $other */\n        $resolver = Craft::createObject(AssetResolver::class); return ['resolve' => [$resolver, 'saveAsset']]; } }",
+        );
+    }
+
+    #[test]
+    fn converts_a_public_method_of_an_anonymous_class() {
+        check(
+            "<?php class ExtensionTest { public function testSandbox(): void { $obj = new class() { public function getSecret(): string {} private function hidden() {} }; $argSets = [[[$obj, 'getSecret']], [[$obj, 'hidden']]]; } }",
+            "<?php class ExtensionTest { public function testSandbox(): void { $obj = new class() { public function getSecret(): string {} private function hidden() {} }; $argSets = [[$obj->getSecret(...)], [[$obj, 'hidden']]]; } }",
+        );
+    }
+
+    #[test]
+    fn converts_an_object_a_template_factory_creates() {
+        check(
+            "<?php class Craft { /**\n * @template T\n * @param class-string<T>|array{class:class-string<T>}|callable():T $type\n * @return T\n */\n public static function createObject($type, array $params = []) {} } class EntryResolver { public function deleteEntry() {} } class Entry { public static function getMutations(): array { $resolver = Craft::createObject(EntryResolver::class); return ['resolve' => [$resolver, 'deleteEntry']]; } }",
+            "<?php class Craft { /**\n * @template T\n * @param class-string<T>|array{class:class-string<T>}|callable():T $type\n * @return T\n */\n public static function createObject($type, array $params = []) {} } class EntryResolver { public function deleteEntry() {} } class Entry { public static function getMutations(): array { $resolver = Craft::createObject(EntryResolver::class); return ['resolve' => $resolver->deleteEntry(...)]; } }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_object_of_a_factory_without_template_untouched() {
+        keeps(
+            "<?php class Craft { /**\n * @param class-string $type\n * @return object\n */\n public static function createObject($type) {} } class EntryResolver { public function deleteEntry() {} } class Entry { public static function getMutations(): array { $resolver = Craft::createObject(EntryResolver::class); return ['resolve' => [$resolver, 'deleteEntry']]; } }",
         );
     }
 

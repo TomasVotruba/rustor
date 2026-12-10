@@ -111,7 +111,7 @@ fn class_like_scope<'t, 'a>(node: &'t Node<'a>) -> Scope<'t, 'a> {
 
 /// The declaration's fully qualified name, or a name unique to the node for an
 /// anonymous class.
-fn class_like_name(node: &Node<'_>) -> String {
+pub fn class_like_name(node: &Node<'_>) -> String {
     match resolved_name(node) {
         Some(name) => normalize(name).to_string(),
         None => format!("class@anonymous{:p}", node.attributes()),
