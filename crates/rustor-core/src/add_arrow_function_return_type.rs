@@ -272,7 +272,18 @@ impl TypeResolver<'_> {
             Node::ExprUnaryPlus(node) => return self.numeric(node.expr.as_ref()?),
             Node::ExprBinaryMul(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
             Node::ExprBinaryMinus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
-            Node::ExprBinaryPlus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, false),
+            Node::ExprBinaryPlus(node) => {
+                let (left, right) = (node.left.as_ref()?, node.right.as_ref()?);
+                // `+` over two arrays is their union
+                let is_array = |side: &Node<'_>| {
+                    self.resolve(side)
+                        .is_some_and(|members| members.len() == 1 && members.contains("array"))
+                };
+                if is_array(left) && is_array(right) {
+                    return Some(Members::from(["array".to_string()]));
+                }
+                return self.arithmetic(left, right, false);
+            }
             Node::ExprFunctionCall(call) => {
                 if self.replaces_in_string(call) {
                     return Some(Members::from(["string".to_string()]));
@@ -1441,6 +1452,14 @@ class Item
             (
                 "fn (...$args) => array_sum($args)",
                 "fn (...$args): int|float => array_sum($args)",
+            ),
+            (
+                "fn (array $columns) => array_combine($columns, $columns) + ['row_num' => 1]",
+                "fn (array $columns): array => array_combine($columns, $columns) + ['row_num' => 1]",
+            ),
+            (
+                "fn (array $columns, $more) => $columns + $more",
+                "fn (array $columns, $more) => $columns + $more",
             ),
             (
                 "fn (\\DOMNode $node) => simplexml_import_dom($node)",
