@@ -17,7 +17,7 @@ use crate::rule::internal::nodewalk::inspect;
 mod doctypes;
 mod hierarchy;
 
-use doctypes::{record_doc_return, record_property_doc_types};
+use doctypes::{function_raw_doc_return_type, record_doc_return, record_property_doc_types};
 
 /// Which kind of constant value a literal holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,6 +116,9 @@ pub struct Method {
     pub doc_return_type: String,
     /// The item class of a `@return Item[]`, fully qualified; empty otherwise.
     pub doc_return_item_type: String,
+    /// For a function, the `@phpstan-return`, `@psalm-return` or `@return`
+    /// type as written, generics and shapes kept; empty when absent.
+    pub raw_doc_return_type: String,
     /// By parameter position, the (class, constant) pair of each default
     /// fetching a constant of a named class, as in `Formatter::NAME`.
     pub default_constants: HashMap<usize, (String, String)>,
@@ -374,6 +377,7 @@ impl Collector {
                 by_reference_return: node.ampersand_tkn.is_some(),
                 return_type: type_of(node.return_type.as_ref()),
                 params: parameters(node.params.as_deref().unwrap_or_default())?,
+                raw_doc_return_type: function_raw_doc_return_type(node),
                 ..Method::default()
             })
         });
@@ -2300,6 +2304,48 @@ mod tests {
             collector.collect(&root);
         }
         collector
+    }
+
+    #[test]
+    fn function_raw_doc_return_type() {
+        let collector = collect(&[r#"<?php
+namespace Cake\Core;
+if (!function_exists('Cake\Core\namespaceSplit')) {
+    /**
+     * Split the namespace from the classname.
+     *
+     * @param string $class The full class name.
+     * @return array{0: string, 1: string} Array with 2 indexes.
+     */
+    function namespaceSplit(string $class): array
+    {
+        return ['', $class];
+    }
+}
+/**
+ * @return array<string>
+ * @phpstan-return non-empty-list<string>
+ */
+function names(): array
+{
+    return ['a'];
+}
+function bare(): array
+{
+    return [];
+}
+"#]);
+        let raw = |name: &str| {
+            collector
+                .function(name)
+                .map(|function| function.raw_doc_return_type.clone())
+        };
+        assert_eq!(
+            raw("Cake\\Core\\namespaceSplit").as_deref(),
+            Some("array{0: string, 1: string}")
+        );
+        assert_eq!(raw("Cake\\Core\\names").as_deref(), Some("non-empty-list<string>"));
+        assert_eq!(raw("Cake\\Core\\bare").as_deref(), Some(""));
     }
 
     #[test]

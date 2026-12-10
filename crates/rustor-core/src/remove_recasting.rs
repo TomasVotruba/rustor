@@ -8,16 +8,18 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, ExprPropertyFetch, Node};
+use php_parser::ast::{Arena, ExprFunctionCall, ExprPropertyFetch, Node};
 use php_parser::token::Token;
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
 
-use rustor_base::classsignature::Collector;
+use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype::{Kind, Options, Resolver};
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nativetype::{Kind, Options, Resolver, non_empty_item_kind};
+use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::phpunit::by_value_assert_calls;
@@ -70,6 +72,7 @@ impl RemoveRecasting {
             options,
         );
         let member_kinds = self.member_kinds(root);
+        let namespaces = namespaces(root);
         let mut found = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
             let Some((_, Some(operand), kind)) = cast(node) else {
@@ -77,6 +80,7 @@ impl RemoveRecasting {
             };
             let member_kind = member_kinds.get(&address(operand)).copied().unwrap_or_default();
             if resolver.kind(operand) != kind
+                && self.pointer_kind(operand, &resolver, namespace_at(&namespaces, operand)) != kind
                 && (!knows_native_functions || native_kind(operand) != kind)
                 && member_kind != kind
                 && (kind != Kind::String || !is_throwing_json_encode(operand))
@@ -102,6 +106,37 @@ impl RemoveRecasting {
             true
         });
         found
+    }
+
+    /// The kind `end()`, `reset()` or `current()` returns on a local holding the result of a project function whose
+    /// docblock gives a non-empty array of items of one kind. Rector asks PHPStan for the type of a native function
+    /// call with the docblocks read, not just the native type.
+    fn pointer_kind(&self, operand: &Node<'_>, resolver: &Resolver<'_, '_>, namespace: &str) -> Kind {
+        let (Some(signatures), Node::ExprFunctionCall(call)) = (self.signatures.as_deref(), operand) else {
+            return Kind::Unknown;
+        };
+        let is_pointer = single_name_part(call.function.as_ref())
+            .is_some_and(|part| ["end", "reset", "current"].contains(&text(part.value).to_ascii_lowercase().as_str()));
+        // a namespaced function of the project by that name is another function
+        let shadowed = call
+            .function
+            .as_ref()
+            .and_then(resolved_name)
+            .is_some_and(|name| signatures.function(name).is_some());
+        if !is_pointer || shadowed {
+            return Kind::Unknown;
+        }
+        let arguments = positional_arguments(call.args.as_deref().unwrap_or_default());
+        let Some([argument]) = arguments.as_deref() else {
+            return Kind::Unknown;
+        };
+        let Some(Node::ExprFunctionCall(source)) = argument.expr.as_ref().and_then(|expr| resolver.last_value(expr))
+        else {
+            return Kind::Unknown;
+        };
+        project_function(source, signatures, namespace).map_or(Kind::Unknown, |function| {
+            non_empty_item_kind(&function.raw_doc_return_type)
+        })
     }
 
     /// The method and static calls, by address, whose object or class is proven and every method they may reach
@@ -346,6 +381,67 @@ fn truthy_type_kind(type_name: &str) -> Option<Kind> {
         .filter(|member| *member != "null" && *member != "false");
     let kind = native_type_kind(kinds.next()?)?;
     kinds.next().is_none().then_some(kind)
+}
+
+/// The start of each namespace declaration with its name, in source order.
+fn namespaces(root: &Node<'_>) -> std::vec::Vec<(i32, String)> {
+    let mut namespaces = std::vec::Vec::new();
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtNamespace(namespace) = node
+            && let Some(position) = namespace.position
+        {
+            namespaces.push((
+                position.start_pos,
+                namespace.name.as_ref().map(name_text).unwrap_or_default(),
+            ));
+        }
+        true
+    });
+    namespaces
+}
+
+/// The name of the namespace a node sits in: the last one declared before it.
+fn namespace_at<'n>(namespaces: &'n [(i32, String)], node: &Node<'_>) -> &'n str {
+    let start = node.position().map_or(i32::MAX, |position| position.start_pos);
+    namespaces
+        .iter()
+        .rev()
+        .find(|(namespace_start, _)| *namespace_start <= start)
+        .map_or("", |(_, name)| name.as_str())
+}
+
+/// The project function a call in the namespace surely reaches: a qualified or imported name the namespace
+/// resolver resolved to a declared function, or an unqualified one PHP cannot fall back to a global function for.
+fn project_function<'s>(call: &ExprFunctionCall<'_>, signatures: &'s Collector, namespace: &str) -> Option<&'s Method> {
+    if call.args.iter().flatten().any(|argument| {
+        matches!(argument, Node::Argument(argument)
+            if argument.placeholder_tkn.is_some() || (argument.variadic_tkn.is_some() && argument.expr.is_none()))
+    }) {
+        return None;
+    }
+    let function = call.function.as_ref()?;
+    let resolved = resolved_name(function)?;
+    let declared = signatures.function(resolved)?;
+    match function {
+        Node::NameFullyQualified(_) => Some(declared),
+        Node::Name(name) => match name.parts.as_deref().unwrap_or_default() {
+            [Node::NamePart(part)] => {
+                let short = text(part.value);
+                let local = if namespace.is_empty() {
+                    short.to_string()
+                } else {
+                    format!("{namespace}\\{short}")
+                };
+                // a name differing from the local one came from a `use function` import, which never falls back
+                let imported = !resolved.trim_start_matches('\\').eq_ignore_ascii_case(&local);
+                let no_fallback = namespace.is_empty()
+                    || (signatures.function(short).is_none() && nativefunction::lookup(short).is_none());
+                (imported || no_fallback).then_some(declared)
+            }
+            _ => Some(declared),
+        },
+        _ => None,
+    }
 }
 
 /// The kind a native function call returns, or unknown.
@@ -677,6 +773,16 @@ mod tests {
             "$result = new Result();\n    return (string) $result->text();",
             "$result = new Result();\n    return $result->text();",
         );
+    }
+
+    #[test]
+    fn signatures_drops_a_cast_of_end_on_a_function_documenting_a_non_empty_shape() {
+        let source = "<?php\nnamespace Cake\\Core {\n    if (!function_exists('Cake\\Core\\namespaceSplit')) {\n        /**\n         * @return array{0: string, 1: string} Array with 2 indexes.\n         */\n        function namespaceSplit(string $class): array\n        {\n            return ['', $class];\n        }\n    }\n\n    /**\n     * @return list<string>\n     */\n    function names(): array\n    {\n        return [];\n    }\n\n    /**\n     * @return array{a?: string}\n     */\n    function maybe(): array\n    {\n        return [];\n    }\n\n    /**\n     * @return array{0: string, 1: int}\n     */\n    function pair(): array\n    {\n        return ['', 1];\n    }\n\n    function local(): string\n    {\n        $parts = namespaceSplit(self::class);\n\n        return (string)end($parts);\n    }\n}\n\nnamespace {\n    if (!function_exists('namespaceSplit')) {\n        /**\n         * @return array{0: string, 1: string}\n         */\n        function namespaceSplit(string $class): array\n        {\n            return ['', $class];\n        }\n    }\n}\n\nnamespace Cake\\ORM {\n    use function Cake\\Core\\maybe;\n    use function Cake\\Core\\namespaceSplit;\n    use function Cake\\Core\\names;\n    use function Cake\\Core\\pair;\n\n    class Table\n    {\n        public function getTable(): string\n        {\n            if ($this->_table === null) {\n                $table = namespaceSplit(static::class);\n                $table = substr((string)end($table), 0, -5) ?: $this->_alias;\n                $this->_table = $table;\n            }\n\n            return $this->_table;\n        }\n\n        public function others(): array\n        {\n            $parts = namespaceSplit(static::class);\n            $names = names();\n            $maybe = maybe();\n            $pair = pair();\n            $sorted = namespaceSplit(static::class);\n            sort($sorted);\n\n            return [(string)reset($parts), (string)current($parts), (string)end($names), (string)end($maybe), (string)end($pair), (string)end($sorted)];\n        }\n    }\n}";
+        let expected = "<?php\nnamespace Cake\\Core {\n    if (!function_exists('Cake\\Core\\namespaceSplit')) {\n        /**\n         * @return array{0: string, 1: string} Array with 2 indexes.\n         */\n        function namespaceSplit(string $class): array\n        {\n            return ['', $class];\n        }\n    }\n\n    /**\n     * @return list<string>\n     */\n    function names(): array\n    {\n        return [];\n    }\n\n    /**\n     * @return array{a?: string}\n     */\n    function maybe(): array\n    {\n        return [];\n    }\n\n    /**\n     * @return array{0: string, 1: int}\n     */\n    function pair(): array\n    {\n        return ['', 1];\n    }\n\n    function local(): string\n    {\n        $parts = namespaceSplit(self::class);\n\n        return (string)end($parts);\n    }\n}\n\nnamespace {\n    if (!function_exists('namespaceSplit')) {\n        /**\n         * @return array{0: string, 1: string}\n         */\n        function namespaceSplit(string $class): array\n        {\n            return ['', $class];\n        }\n    }\n}\n\nnamespace Cake\\ORM {\n    use function Cake\\Core\\maybe;\n    use function Cake\\Core\\namespaceSplit;\n    use function Cake\\Core\\names;\n    use function Cake\\Core\\pair;\n\n    class Table\n    {\n        public function getTable(): string\n        {\n            if ($this->_table === null) {\n                $table = namespaceSplit(static::class);\n                $table = substr(end($table), 0, -5) ?: $this->_alias;\n                $this->_table = $table;\n            }\n\n            return $this->_table;\n        }\n\n        public function others(): array\n        {\n            $parts = namespaceSplit(static::class);\n            $names = names();\n            $maybe = maybe();\n            $pair = pair();\n            $sorted = namespaceSplit(static::class);\n            sort($sorted);\n\n            return [reset($parts), current($parts), (string)end($names), (string)end($maybe), (string)end($pair), (string)end($sorted)];\n        }\n    }\n}";
+        let mut signatures = Collector::new();
+        with_root(source, |_, root| signatures.collect(root));
+        let rule = RemoveRecasting::with_collector(Some(Version::new(8, 0)), Arc::new(signatures));
+        assert_rule(&rule, source, expected);
     }
 
     #[test]
