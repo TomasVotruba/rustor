@@ -47,6 +47,11 @@ impl ProjectCollector {
         self.php_version = php_version;
     }
 
+    /// Reads the classes the project does not declare from the files Composer autoloads, on demand.
+    pub fn autoload_vendor(&mut self, project_root: &Path) {
+        self.signatures.autoload_vendor(project_root);
+    }
+
     /// Records the file at path, names resolved.
     pub fn collect(&mut self, path: &Path, root: &Node<'_>) {
         self.signatures.collect_file(path, root);

@@ -164,6 +164,9 @@ fn run_sets(
         None => eprintln!("php version: unrestricted - no require.php in composer.json"),
     }
     project.set_php_version(php_version);
+    if let Some(root) = project_root.as_deref() {
+        project.autoload_vendor(root);
+    }
     let data = project.finish();
     let rules = set::rules(set_names, rule_names, &data)?;
     let known_rules: Vec<&'static str> = rules.iter().map(|rule| rule.name()).collect();
