@@ -4,9 +4,12 @@
 //! numbers under `==`. A call to a native function is typed by its PHP 8.0+
 //! signature, also through a local it seeds. A variable read after an
 //! `is_string()` check that nothing in between may undo is a string. A class
-//! constant another file declares is typed by its literal value.
+//! constant another file declares is typed by its literal value. A method
+//! call on a parameter typed with a class or interface takes the native return
+//! type the project declares for it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{
     ExprBinaryIdentical, ExprBinaryNotIdentical, ExprClassConstFetch, ExprFunctionCall, IntoNode, Node,
@@ -15,9 +18,11 @@ use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 
 use crate::add_type_to_const::ConstantLookup;
+use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -28,6 +33,7 @@ use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewa
 pub struct UseIdenticalOverEqualWithSameType {
     php_version: Option<Version>,
     project_constants: Option<ConstantLookup>,
+    collector: Option<Arc<Collector>>,
 }
 
 impl UseIdenticalOverEqualWithSameType {
@@ -35,12 +41,19 @@ impl UseIdenticalOverEqualWithSameType {
         UseIdenticalOverEqualWithSameType {
             php_version,
             project_constants: None,
+            collector: None,
         }
     }
 
     /// Types a fetch of a class constant from the literal the project declares it with.
     pub fn with_project_constants(mut self, lookup: ConstantLookup) -> Self {
         self.project_constants = Some(lookup);
+        self
+    }
+
+    /// Also reads the return types of methods the project declares.
+    pub fn with_collector(mut self, collector: Arc<Collector>) -> Self {
+        self.collector = Some(collector);
         self
     }
 }
@@ -54,7 +67,12 @@ impl Rule for UseIdenticalOverEqualWithSameType {
         let native_functions = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
-        let same_typed = same_typed_comparisons(root, native_functions, self.project_constants.as_ref());
+        let same_typed = same_typed_comparisons(
+            root,
+            native_functions,
+            self.project_constants.as_ref(),
+            self.collector.as_deref(),
+        );
         if same_typed.is_empty() {
             return false;
         }
@@ -104,12 +122,16 @@ fn same_typed_comparisons(
     root: &Node<'_>,
     native_functions: bool,
     project_constants: Option<&ConstantLookup>,
+    collector: Option<&Collector>,
 ) -> HashSet<usize> {
     let types = Types {
         resolver: Resolver::new(root),
         native_functions,
         narrowed_strings: narrowed_strings(root),
         project_constants,
+        method_calls: collector
+            .map(|collector| parameter_method_calls(root, collector))
+            .unwrap_or_default(),
     };
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
@@ -152,6 +174,8 @@ struct Types<'t, 'a, 'l> {
     /// The variable reads an `is_string()` check proves to be strings
     narrowed_strings: HashSet<usize>,
     project_constants: Option<&'l ConstantLookup>,
+    /// The method calls on typed parameters, by address, typed from the project's declarations
+    method_calls: HashMap<usize, Kind>,
 }
 
 impl Types<'_, '_, '_> {
@@ -180,6 +204,11 @@ impl Types<'_, '_, '_> {
                 }
             }
             Node::ExprVariable(_) if self.narrowed_strings.contains(&address(expr)) => return Kind::String,
+            Node::ExprMethodCall(_) => {
+                if let Some(&kind) = self.method_calls.get(&address(expr)) {
+                    return kind;
+                }
+            }
             Node::ExprFunctionCall(_) if self.native_functions => {
                 if let Some(kind) = nativefunction::return_type(expr).and_then(scalar_kind) {
                     return kind;
@@ -501,6 +530,106 @@ impl Types<'_, '_, '_> {
     }
 }
 
+/// Types, by address, the `$param->name()` calls on a parameter declared with
+/// one class or interface that nothing rebinds, from the native scalar return
+/// type the project declares for that method. An override may only narrow it.
+fn parameter_method_calls(root: &Node<'_>, collector: &Collector) -> HashMap<usize, Kind> {
+    let mut calls = HashMap::new();
+    nodewalk::inspect(root, &mut |node| {
+        let (params, body): (&[Node<'_>], &[Node<'_>]) = match node {
+            Node::StmtFunction(function) => (slice(&function.params), slice(&function.stmts)),
+            Node::StmtClassMethod(method) => match &method.stmt {
+                Some(Node::StmtStmtList(list)) => (slice(&method.params), slice(&list.stmts)),
+                _ => return true,
+            },
+            Node::ExprClosure(closure) => (slice(&closure.params), slice(&closure.stmts)),
+            Node::ExprArrowFunction(function) => (slice(&function.params), function.expr.as_slice()),
+            _ => return true,
+        };
+        if body.iter().any(has_hidden_access) {
+            return true;
+        }
+        let classes: HashMap<&str, &str> = params
+            .iter()
+            .filter_map(parameter_class)
+            .filter(|(name, _)| !body.iter().any(|statement| may_rebind(statement, name)))
+            .collect();
+        if classes.is_empty() {
+            return true;
+        }
+        for statement in body {
+            nodewalk::inspect(statement, &mut |node| match node {
+                Node::StmtFunction(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => false,
+                Node::ExprMethodCall(call) => {
+                    if let Some(Node::ExprVariable(variable)) = &call.var
+                        && let Some(class_name) =
+                            identifier_name(variable.name.as_ref()).and_then(|name| classes.get(name))
+                        && let Some(method_name) = identifier_name(call.method.as_ref())
+                        && !is_first_class_callable(slice(&call.args))
+                        && let Some(method) = collector.declared_method(class_name, method_name)
+                        && let Some(kind) = declared_scalar_kind(&method.return_type.source)
+                    {
+                        calls.insert(address(node), kind);
+                    }
+                    true
+                }
+                _ => true,
+            });
+        }
+        true
+    });
+    calls
+}
+
+/// The variable and fully qualified class of a by-value parameter declared
+/// with one class or interface and no default.
+fn parameter_class<'a>(parameter: &Node<'a>) -> Option<(&'a str, &'a str)> {
+    let Node::Parameter(parameter) = parameter else {
+        return None;
+    };
+    if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() || parameter.default_value.is_some() {
+        return None;
+    }
+    let type_node = parameter.r#type.as_ref()?;
+    if !matches!(type_node, Node::Name(_) | Node::NameFullyQualified(_)) {
+        return None;
+    }
+    let class_name = resolved_name(type_node)?;
+    let bare = class_name.strip_prefix('\\').unwrap_or(class_name);
+    if matches!(bare.to_lowercase().as_str(), "self" | "static" | "parent") {
+        return None;
+    }
+    let Some(Node::ExprVariable(variable)) = &parameter.var else {
+        return None;
+    };
+    Some((identifier_name(variable.name.as_ref())?, class_name))
+}
+
+/// Whether a statement may rebind the variable: any write
+/// [`methodreturn::is_written`] sees, or passing it to a call that may take it
+/// by reference.
+fn may_rebind(statement: &Node<'_>, name: &str) -> bool {
+    if methodreturn::is_written(statement, name) {
+        return true;
+    }
+    let mut passed = false;
+    nodewalk::inspect(statement, &mut |node| {
+        passed |= matches!(node, Node::Argument(argument)
+            if matches!(&argument.expr, Some(Node::ExprVariable(variable))
+                if identifier_name(variable.name.as_ref()) == Some(name)));
+        !passed
+    });
+    passed
+}
+
+/// The scalar kind of a declared return type, `bool` included.
+fn declared_scalar_kind(type_name: &str) -> Option<Kind> {
+    match type_name.to_ascii_lowercase().as_str() {
+        "bool" => Some(Kind::Bool),
+        lowered => scalar_kind(lowered),
+    }
+}
+
 fn scalar_kind(type_name: &str) -> Option<Kind> {
     match type_name {
         "int" => Some(Kind::Int),
@@ -572,7 +701,16 @@ mod tests {
     use super::UseIdenticalOverEqualWithSameType;
     use crate::add_type_to_const::ConstantLookup;
     use php_parser::version::Version;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
+
+    const PROVIDER: &str = "<?php\nnamespace App;\ninterface MetaSearchProviderInterface {\n    public function getSortOrder(): int;\n    public function getLabel(): ?int;\n}";
+
+    fn with_provider() -> UseIdenticalOverEqualWithSameType {
+        let mut collector = Collector::new();
+        with_root(PROVIDER, |_, root| collector.collect(root));
+        UseIdenticalOverEqualWithSameType::default().with_collector(Arc::new(collector))
+    }
 
     fn assert(source: &str, expected: &str) {
         assert_rule(&UseIdenticalOverEqualWithSameType::default(), source, expected);
@@ -734,6 +872,27 @@ mod tests {
         assert_rule(&rule, source, source);
         let source = "<?php\nfunction run(int $mode) {\n    return $mode == Form::MODE;\n}";
         assert(source, source);
+    }
+
+    #[test]
+    fn rewrites_interface_method_calls_on_typed_params() {
+        assert_rule(
+            &with_provider(),
+            "<?php\nnamespace App;\nusort($providers, function (MetaSearchProviderInterface $a, MetaSearchProviderInterface $b) {\n    if ($a->getSortOrder() == $b->getSortOrder()) {\n        return 0;\n    }\n    return 1;\n});",
+            "<?php\nnamespace App;\nusort($providers, function (MetaSearchProviderInterface $a, MetaSearchProviderInterface $b) {\n    if ($a->getSortOrder() === $b->getSortOrder()) {\n        return 0;\n    }\n    return 1;\n});",
+        );
+    }
+
+    #[test]
+    fn keeps_method_calls_on_rebound_nullable_or_unknown_params() {
+        let source = "<?php\nnamespace App;\nfunction run(MetaSearchProviderInterface $a, MetaSearchProviderInterface $b, ?MetaSearchProviderInterface $c, Unknown $d) {\n    $a = other();\n    fill($b);\n    return $a->getSortOrder() == 1 || $b->getSortOrder() == 1 || $c->getSortOrder() == 1 || $d->getSortOrder() == 1;\n}";
+        assert_rule(&with_provider(), source, source);
+    }
+
+    #[test]
+    fn keeps_a_nullable_return_type_and_a_default() {
+        let source = "<?php\nnamespace App;\nfunction run(MetaSearchProviderInterface $a, MetaSearchProviderInterface $b = null) {\n    return $a->getLabel() == 1 || $b->getSortOrder() == 1;\n}";
+        assert_rule(&with_provider(), source, source);
     }
 
     #[test]
