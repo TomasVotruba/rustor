@@ -32,6 +32,10 @@ impl Rule for DirectReturn {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
+        if let Node::Root(file) = root {
+            let unsafe_names = unsafe_vars(&[], &[], file.stmts.as_deref().unwrap_or_default());
+            changed |= fold_tree(arena, &mut file.stmts, &unsafe_names);
+        }
         nodewalk::inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) if method.ampersand_tkn.is_none() => {
@@ -67,7 +71,8 @@ impl Rule for DirectReturn {
 }
 
 /// Folds one statement list, then every nested block of the same scope. It
-/// stops at nested function-likes, which get their own scope.
+/// stops at nested function-likes, which get their own scope. The file's
+/// top-level statements are a scope too, as Rector's file node is.
 fn fold_tree<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, unsafe_names: &HashSet<String>) -> bool {
     let Some(statements) = statements.as_mut() else {
         return false;
@@ -119,6 +124,9 @@ fn fold_nested<'a>(arena: &'a Arena, statement: &mut Node<'a>, unsafe_names: &Ha
         }
         Node::StmtCatch(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
         Node::StmtFinally(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
+        Node::StmtNamespace(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
+        Node::StmtDeclare(node) => fold_block(arena, node.stmt.as_mut(), unsafe_names),
+        Node::StmtStmtList(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
         _ => false,
     }
 }
@@ -308,6 +316,12 @@ fn unsafe_vars(params: &[Node<'_>], uses: &[Node<'_>], statements: &[Node<'_>]) 
                 Node::ExprClosureUse(closure_use) if closure_use.ampersand_tkn.is_some() => {
                     names.extend(closure_use.var.as_ref().and_then(variable_name).map(str::to_string));
                 }
+                // named functions and classes have their own variables
+                Node::StmtFunction(_)
+                | Node::StmtClass(_)
+                | Node::StmtInterface(_)
+                | Node::StmtTrait(_)
+                | Node::StmtEnum(_) => return false,
                 _ => {}
             }
             true
@@ -546,6 +560,801 @@ mod tests {
     fn keeps_a_pair_carrying_a_comment() {
         let source =
             "<?php\nfunction run($value)\n{\n    // keep me\n    $result = compute($value);\n    return $result;\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_closure_use_not_by_reference() {
+        check(
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function ClosureUseNOTByReference()
+{
+    $isChanged = false;
+    (function ($x) use ($isChanged) {
+        $isChanged = true;
+        return $isChanged;
+    })('x');
+
+    if ($isChanged) {
+        return true;
+    }
+
+    return false;
+}
+
+?>
+"#,
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function ClosureUseNOTByReference()
+{
+    $isChanged = false;
+    (function ($x) use ($isChanged) {
+        return true;
+    })('x');
+
+    if ($isChanged) {
+        return true;
+    }
+
+    return false;
+}
+
+?>
+"#,
+        );
+    }
+
+    #[test]
+    fn rector_fixture_fixture() {
+        check(
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function () {
+    $a = true;
+    return $a;
+};
+
+function sameVariableInDifferentScope()
+{
+    $n = array_map(function () {
+        return $n + 1;
+    }, []);
+
+    return $n;
+}
+
+function moreVariableOneWithoutAssignment() {
+    $o++;
+    $o = 10;
+
+    return $o;
+}
+
+function assignmentAsFunctionParameter() {
+    doSomething($p = 0);
+    return $p;
+}
+
+function assignmentAfterAssignment() {
+    doSomething($qq = $q = 0);
+    return $q;
+}
+
+function () {
+    $a = 1;
+    $b = 1;
+    $c = [
+        $b-- => $a++,
+        --$b => ++$a,
+    ];
+    return $c;
+};
+
+?>
+"#,
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function () {
+    return true;
+};
+
+function sameVariableInDifferentScope()
+{
+    return array_map(function () {
+        return $n + 1;
+    }, []);
+}
+
+function moreVariableOneWithoutAssignment() {
+    $o++;
+
+    return 10;
+}
+
+function assignmentAsFunctionParameter() {
+    doSomething($p = 0);
+    return $p;
+}
+
+function assignmentAfterAssignment() {
+    doSomething($qq = $q = 0);
+    return $q;
+}
+
+function () {
+    $a = 1;
+    $b = 1;
+    return [
+        $b-- => $a++,
+        --$b => ++$a,
+    ];
+};
+
+?>
+"#,
+        );
+    }
+
+    #[test]
+    fn rector_fixture_fixture3() {
+        check(
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function simplifyUselessVariable3()
+{
+    $fixerConfigurationResolver = new FixerConfigurationResolver($fixerOptions);
+
+
+
+
+
+
+
+    // keep
+
+
+
+
+    return $fixerConfigurationResolver;
+}
+
+?>
+"#,
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function simplifyUselessVariable3()
+{
+    // keep
+
+
+
+
+    return new FixerConfigurationResolver($fixerOptions);
+}
+
+?>
+"#,
+        );
+    }
+
+    #[test]
+    fn rector_fixture_in_a_function() {
+        check(
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function simplifyUselessVariable4()
+{
+    $fixerConfigurationResolver = new FixerConfigurationResolver($fixerOptions);
+
+
+
+
+
+    return $fixerConfigurationResolver;
+}
+
+?>
+"#,
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function simplifyUselessVariable4()
+{
+    return new FixerConfigurationResolver($fixerOptions);
+}
+
+?>
+"#,
+        );
+    }
+
+    #[test]
+    fn rector_fixture_keep_var_doc() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+class KeepVarDoc
+{
+    public function run()
+    {
+        $name = $this->getValue();
+
+        /** @var string $name */
+        return $name;
+    }
+
+    private function getValue()
+    {
+        return 'name';
+    }
+}
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_on_else() {
+        check(
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function ($a) {
+    if ($a) {
+    } else {
+        $a = 'a';
+        return $a;
+    }
+};
+
+?>
+"#,
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function ($a) {
+    if ($a) {
+    } else {
+        return 'a';
+    }
+};
+
+?>
+"#,
+        );
+    }
+
+    #[test]
+    fn rector_fixture_skip_assign_ops() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function () {
+    $b += 1;
+    return $b;
+};
+
+function () {
+    $e /= 1;
+    return $e;
+};
+
+function () {
+    $f **= 1;
+    return $f;
+};
+
+function () {
+    $m .= 1;
+    return $m;
+};
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_skip_closure_use_by_reference() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+function SkipClosureUseByReference()
+{
+    $isChanged = false;
+    (function ($x) use (&$isChanged) {
+        $isChanged = true;
+        return $isChanged;
+    })('x');
+
+    if ($isChanged) {
+        return true;
+    }
+
+    return false;
+}
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_skip_commented_code_between() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+class SkipCommentedCodeBetween
+{
+    public function run($ch)
+    {
+        $pdf = curl_exec($ch);
+
+        // $url = "https://example.com" . "?id=" . $id;
+        // curl_setopt($ch, CURLOPT_URL, $url);
+        // $pdf = curl_exec($ch);
+        // curl_close($ch);
+
+        return $pdf;
+    }
+}
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_skip_fixture2() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+class SkipFixture2
+{
+    private $noError = 'noError';
+
+    private static $static;
+
+    public function __construct($parameter)
+    {
+        self::$static = 'static';
+        $this->$parameter = 'this';
+    }
+
+}
+
+$noErrorToo = null;
+function ($noError = 'noError') use ($noErrorToo) {
+
+};
+
+$used = true;
+
+function foo($foo) {
+    return preg_replace_callback('~~', function ($matches) {
+        return $matches[0];
+    }, $foo);
+}
+
+return $used;
+
+function ($values) {
+    $foo = '';
+
+    foreach ($values as $value) {
+        echo $foo . $value;
+    }
+};
+
+function () {
+    for ($i = 0; $i < 10; $i++) {
+    }
+};
+
+function ($values) {
+    foreach ($values as $value) {
+        $foo = 'foo' . $value;
+    }
+    echo $foo;
+};
+
+function ($values) {
+    list($a, $b) = $values;
+    return $a + $b;
+};
+
+function ($values) {
+    [$c, $d] = $values;
+    return $c * $d;
+};
+
+function ($values) {
+    $current = 'current';
+    $next = 'next';
+
+    while ($next) {
+        if ($current) {
+
+        }
+
+        $current = false;
+
+        if (true) {
+            foreach ($values as $value) {
+                $next = $value;
+            }
+        }
+
+        do {
+            $previous = 'previous';
+        } while ($previous);
+    }
+};
+
+function (&$parameter) {
+    $parameter = 'value-by-reference';
+};
+
+function () use (&$inheritedVariable) {
+    $inheritedVariable = 'value-by-reference';
+};
+
+function ($interval) {
+    $j = 0;
+    for ($i = $j; $i < 10; $i += $interval) {
+    }
+};
+
+function () {
+    static $static = false;
+    if ($static) {
+        return;
+    }
+
+    $static = true;
+};
+
+function () {
+    $a = 'a';
+    $b = 'b';
+
+    $this->compact;
+
+    return compact('a', "b");
+};
+
+function () {
+    $a = '';
+    echo "$a";
+};
+
+function () {
+    $a = '';
+    echo "${a}";
+};
+
+function () {
+    $a = '';
+    echo "$a()";
+};
+
+function () {
+    $a = '';
+    echo <<<TEXT
+	$a
+TEXT;
+};
+
+function () {
+    $a = '';
+    echo <<<TEXT
+	${a}
+TEXT;
+};
+
+function () {
+    $a = 10;
+    max(1, $a += 10);
+};
+
+class Whatever
+{
+
+    public function listFunction($a, $b) {
+        list($this->a, $this->b) = [$a, $b];
+    }
+
+}
+
+function () {
+    $i = 0;
+    while ($i++ <= 10) {
+    }
+};
+
+function () {
+    $i = 0;
+    do {
+    } while (++$i <= 10);
+};
+
+function () {
+    $i = 10;
+    while ($i-- > 0) {
+    }
+};
+
+function () {
+    $i = 10;
+    do {
+    } while (--$i > 0);
+};
+
+function ($data) {
+    $i = 0;
+    $c = '';
+    foreach ($data as $c) {
+        $c = $i++;
+    }
+    echo $c;
+};
+
+function ($values) {
+    $expectedKey = 0;
+
+    foreach ($values as $key => $value) {
+        if ($key !== $expectedKey++) {
+            return $value;
+        }
+    }
+
+    return null;
+};
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_skip_global_variable() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+$conn = new \stdClass;
+
+class SkipGlobalVariable
+{
+    public function clear()
+    {
+        global $conn;
+
+        $conn = null;
+
+        return $conn;
+    }
+}
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_skip_recursive_closure_by_reference() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+final class SkipRecursiveClosureByReference
+{
+    public function run(): \Closure
+    {
+        $walk = function (array $items) use (&$walk): int {
+            return count($items) + $walk([]);
+        };
+
+        return $walk;
+    }
+}
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_skip_return_by_ref() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+class Foobar {
+    function & test()
+    {
+        $var = 9000;
+        return $var;
+    }
+}
+
+
+function & () {
+    $var = 26;
+    return $var;
+};
+
+function & notAnonymous()
+{
+    for ($i = 0; $i < 4; $i++) {
+        $var = 42;
+        return $var;
+    }
+}
+
+function & notAnonymous2()
+{
+    for ($i = 0; $i < 4; $i++) {
+        switch ($i) {
+            case 1:
+                $var = 42;
+                return $var;
+        }
+    }
+}
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_skip_static_variable() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+class SkipStaticVariable
+{
+    public function run()
+    {
+        static $content;
+
+        $content .= 'test';
+
+        return $content;
+    }
+}
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_skip_variable_used_with_date_time_immutable() {
+        let source = r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+use DateTimeImmutable;
+
+final class SkipVariableUsedWithDateTimeImmutable
+{
+    public function run()
+    {
+        $dateTime = new DateTimeImmutable();
+        $dateTime = $dateTime->setTime(14, 0, 0);
+
+        return $dateTime;
+    }
+}
+"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn rector_fixture_special_class_name_with_anonymous_class() {
+        check(
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+use Exception;
+
+final class SpecialClassNameWithAnonymousClass
+{
+    public function weird() : void
+    {
+        $exception = new class() extends Exception {
+            public static function create() : self
+            {
+                $exception = new self();
+
+                return $exception;
+            }
+        };
+
+        throw $exception;
+    }
+}
+?>
+"#,
+            r#"<?php
+
+namespace Rector\Tests\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector\Fixture;
+
+use Exception;
+
+final class SpecialClassNameWithAnonymousClass
+{
+    public function weird() : void
+    {
+        $exception = new class() extends Exception {
+            public static function create() : self
+            {
+                return new self();
+            }
+        };
+
+        throw $exception;
+    }
+}
+?>
+"#,
+        );
+    }
+
+    #[test]
+    fn folds_at_the_top_level_of_a_file() {
+        check(
+            "<?php\n\n$file = __DIR__ . '/vendor/autoload.php';\nif (!\\file_exists($file)) {\n    throw new RuntimeException('Install dependencies.');\n}\n\n$loader = require $file;\n\nreturn $loader;\n",
+            "<?php\n\n$file = __DIR__ . '/vendor/autoload.php';\nif (!\\file_exists($file)) {\n    throw new RuntimeException('Install dependencies.');\n}\n\nreturn require $file;\n",
+        );
+    }
+
+    #[test]
+    fn folds_a_new_instance_assign_then_return() {
+        check(
+            "<?php\nclass Configuration\n{\n    public function getConfigTreeBuilder(): TreeBuilder\n    {\n        $treeBuilder = new TreeBuilder('example_test');\n\n        return $treeBuilder;\n    }\n}",
+            "<?php\nclass Configuration\n{\n    public function getConfigTreeBuilder(): TreeBuilder\n    {\n        return new TreeBuilder('example_test');\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn folds_inside_a_braced_namespace() {
+        check(
+            "<?php\nnamespace App {\n    log();\n    $loader = load();\n    return $loader;\n}",
+            "<?php\nnamespace App {\n    log();\n    return load();\n}",
+        );
+    }
+
+    #[test]
+    fn folds_inside_a_bare_block() {
+        check(
+            "<?php\nfunction run()\n{\n    {\n        log();\n        $result = compute();\n        return $result;\n    }\n}",
+            "<?php\nfunction run()\n{\n    {\n        log();\n        return compute();\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_top_level_global_of_its_own_scope_only() {
+        check(
+            "<?php\nfunction run()\n{\n    global $loader;\n}\n$loader = load();\nreturn $loader;\n",
+            "<?php\nfunction run()\n{\n    global $loader;\n}\nreturn load();\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_top_level_variable_aliased_by_reference() {
+        let source = "<?php\n$loader = &$other;\n$loader = load();\nreturn $loader;\n";
         check(source, source);
     }
 }
