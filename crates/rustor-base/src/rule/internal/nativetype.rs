@@ -12,10 +12,12 @@
 
 use std::collections::HashMap;
 
-use php_parser::ast::{ExprFunctionCall, ExprVariable, Node, Parameter, StmtClass};
+use php_parser::ast::{ExprClassConstFetch, ExprFunctionCall, ExprVariable, Node, Parameter, StmtClass};
+use php_parser::visitor::nsresolver::resolved_name;
 
 use super::boolexpr;
 use super::funccall;
+use super::nativeclass;
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
 
@@ -231,6 +233,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 }
             }
             Node::ExprFunctionCall(call) if is_function_call(call, INT_FUNCTIONS) => return Kind::Int,
+            Node::ExprClassConstFetch(fetch) => {
+                let kind = native_constant_kind(fetch);
+                if kind != Kind::Unknown {
+                    return kind;
+                }
+            }
             _ => {}
         }
         if boolexpr::is_bool(expr) {
@@ -552,6 +560,23 @@ fn shift(left: Kind, right: Kind) -> Kind {
     }
 }
 
+/// The kind of a constant of a native class, e.g. `Memcached::HAVE_JSON`.
+fn native_constant_kind(fetch: &ExprClassConstFetch<'_>) -> Kind {
+    let Some(class_name) = fetch.class.as_ref().and_then(resolved_name) else {
+        return Kind::Unknown;
+    };
+    let Some(constant_name) = identifier_name(fetch.r#const.as_ref()) else {
+        return Kind::Unknown;
+    };
+    match nativeclass::constant_type(class_name, constant_name) {
+        Some("bool") => Kind::Bool,
+        Some("int") => Kind::Int,
+        Some("float") => Kind::Float,
+        Some("string") => Kind::String,
+        _ => Kind::Unknown,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use php_parser::ast::Node;
@@ -605,6 +630,25 @@ mod tests {
         for (source, expected) in cases {
             assert_eq!(returned_kind(source, false), expected, "{source}");
         }
+    }
+
+    #[test]
+    fn resolves_kinds_of_native_class_constants() {
+        let cases = [
+            ("Memcached::HAVE_JSON", Kind::Bool),
+            ("\\PDO::PARAM_INT", Kind::Int),
+            ("PDO::UNKNOWN", Kind::Unknown),
+            ("Foo::HAVE_JSON", Kind::Unknown),
+        ];
+        for (fetch, expected) in cases {
+            let source = format!("<?php\nfunction run() {{\n    return {fetch};\n}}\n");
+            assert_eq!(returned_kind(&source, false), expected, "{fetch}");
+        }
+        let namespaced =
+            "<?php\nnamespace App;\nuse Memcached;\nfunction run() {\n    return Memcached::HAVE_JSON;\n}\n";
+        assert_eq!(returned_kind(namespaced, false), Kind::Bool);
+        let unimported = "<?php\nnamespace App;\nfunction run() {\n    return Memcached::HAVE_JSON;\n}\n";
+        assert_eq!(returned_kind(unimported, false), Kind::Unknown);
     }
 
     #[test]
