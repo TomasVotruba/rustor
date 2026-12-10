@@ -30,6 +30,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::class_name;
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
+use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
@@ -274,6 +275,16 @@ impl ReturnClassifier<'_, '_> {
     /// Types a call to a native function by the return type PHPStan knows for
     /// it; a union needs PHP 8.0+.
     fn function_call_type(&self, expr: &Node<'_>) -> Option<String> {
+        // PHPStan narrows these by their arguments
+        if funccall::named(expr, "version_compare", 3).is_some() {
+            return Some("bool".to_string());
+        }
+        if let Some(call) = funccall::named(expr, "var_export", 2)
+            && let Some(Node::Argument(argument)) = call.args.as_deref().unwrap_or_default().get(1)
+            && argument.expr.as_ref().is_some_and(boolexpr::is_true)
+        {
+            return Some("string".to_string());
+        }
         let members = function_call_type(expr)?;
         if members.len() != 1 {
             return None;
@@ -1087,6 +1098,14 @@ class Tree
         check(written, written);
         let source = "<?php\n$a = function ($e) {\n    return $e * 2;\n};";
         check_on(Some(Version::new(7, 4)), source, source);
+    }
+
+    #[test]
+    fn types_version_compare_with_an_operator_and_var_export_returning() {
+        check(
+            "<?php\n$a = function () use ($version) {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key) {\n    return var_export($key, true);\n};\n$c = function () use ($version) {\n    return version_compare($version, '8.0');\n};",
+            "<?php\n$a = function () use ($version): bool {\n    return version_compare($version, '8.0', '>=');\n};\n$b = function ($key): string {\n    return var_export($key, true);\n};\n$c = function () use ($version) {\n    return version_compare($version, '8.0');\n};",
+        );
     }
 
     #[test]
