@@ -1,8 +1,9 @@
 //! Merges switch cases whose bodies are identical into one body shared by all
 //! their labels. Neighbouring cases merge whenever the body ends in a statement
 //! that never falls through. Cases further apart merge too, their labels moved
-//! up behind the first one, only when every body leaves the switch and every
-//! label is a distinct, non-numeric string literal.
+//! up behind the first one, or down in front of the default, only when every
+//! body leaves the switch and every label is a distinct, non-numeric string
+//! literal.
 
 use php_parser::ast::{Arena, Node, StmtSwitch};
 
@@ -60,9 +61,11 @@ fn merge_neighbours(switch: &mut StmtSwitch<'_>) -> bool {
     changed
 }
 
-/// Moves every later group of labels whose body repeats an earlier group's up
-/// behind that group, keeping one copy of the body. A group is a run of empty
-/// fall-through labels closed by a label with a body. Whether any group was merged.
+/// Merges every later group of labels whose body repeats an earlier group's
+/// with that group, keeping one copy of the body. The merged groups sit where
+/// the first of them was, or where the default was, so the default stays
+/// last. A group is a run of empty fall-through labels closed by a label with
+/// a body. Whether any group was merged.
 fn merge_across_switch<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) -> bool {
     let Some(cases) = switch.cases.as_mut() else {
         return false;
@@ -70,17 +73,15 @@ fn merge_across_switch<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) -> boo
     let mut changed = false;
     let groups = case_groups(cases);
     let mut merged = vec![false; groups.len()];
-    let mut order = Vec::with_capacity(cases.len());
+    let mut clusters: Vec<Vec<usize>> = Vec::new();
     for index in 0..groups.len() {
         if merged[index] {
             continue;
         }
-        let group = groups[index].clone();
-        order.extend(group.clone());
-        let mut body_owner = group.end - 1;
+        let mut cluster = vec![index];
+        let mut body_owner = groups[index].end - 1;
         for later_index in index + 1..groups.len() {
-            let later_group = groups[later_index].clone();
-            let later_owner = later_group.end - 1;
+            let later_owner = groups[later_index].end - 1;
             if merged[later_index] {
                 continue;
             }
@@ -93,12 +94,32 @@ fn merge_across_switch<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) -> boo
             clear_body(&mut cases[body_owner]);
             changed = true;
             body_owner = later_owner;
-            order.extend(later_group.clone());
             merged[later_index] = true;
-            use_colon_separator(arena, &mut cases[group.clone()]);
-            use_colon_separator(arena, &mut cases[later_group]);
+            cluster.push(later_index);
+            use_colon_separator(arena, &mut cases[groups[index].clone()]);
+            use_colon_separator(arena, &mut cases[groups[later_index].clone()]);
         }
+        clusters.push(cluster);
     }
+    let mut anchored: Vec<Option<Vec<usize>>> = vec![None; groups.len()];
+    for cluster in clusters {
+        let anchor = cluster
+            .iter()
+            .copied()
+            .find(|&group| {
+                cases[groups[group].clone()]
+                    .iter()
+                    .any(|case| matches!(case, Node::StmtDefault(_)))
+            })
+            .unwrap_or(cluster[0]);
+        anchored[anchor] = Some(cluster);
+    }
+    let order: Vec<usize> = anchored
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|group| groups[group].clone())
+        .collect();
     let mut taken: Vec<Option<Node<'a>>> = cases.drain(..).map(Some).collect();
     for index in order {
         if let Some(case) = taken[index].take() {
@@ -307,10 +328,18 @@ mod tests {
     }
 
     #[test]
-    fn moves_a_distant_default_up_with_its_fall_through_labels() {
+    fn moves_a_distant_case_down_in_front_of_the_default_with_the_same_body() {
         check(
             "<?php\nswitch ($value) {\n    case 'a':\n        return 'A';\n    case 'b':\n        return 'B';\n    case 'c':\n    default:\n        return 'A';\n}",
-            "<?php\nswitch ($value) {\n    case 'a':\n    case 'c':\n    default:\n        return 'A';\n    case 'b':\n        return 'B';\n}",
+            "<?php\nswitch ($value) {\n    case 'b':\n        return 'B';\n    case 'a':\n    case 'c':\n    default:\n        return 'A';\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_the_default_last_when_merging_a_distant_case_into_it() {
+        check(
+            "<?php\nswitch ($part) {\n    case 'max':\n        $new = 'max';\n\n        break;\n    case 'total':\n        $new = $parts[3];\n\n        break;\n    default:\n        $new = 'max';\n\n        break;\n}",
+            "<?php\nswitch ($part) {\n    case 'total':\n        $new = $parts[3];\n\n        break;\n    case 'max':\n    default:\n        $new = 'max';\n\n        break;\n}",
         );
     }
 
