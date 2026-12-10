@@ -3,7 +3,8 @@
 //! non-numeric literal or a `::class`, since two numeric strings compare as
 //! numbers under `==`. A call to a native function is typed by its PHP 8.0+
 //! signature, also through a local it seeds. A variable read after an
-//! `is_string()` check that nothing in between may undo is a string.
+//! `is_string()` check that nothing in between may undo is a string. A class
+//! constant another file declares is typed by its literal value.
 
 use std::collections::HashSet;
 
@@ -12,8 +13,11 @@ use php_parser::ast::{
 };
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
+
+use crate::add_type_to_const::ConstantLookup;
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -23,11 +27,21 @@ use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewa
 #[derive(Default)]
 pub struct UseIdenticalOverEqualWithSameType {
     php_version: Option<Version>,
+    project_constants: Option<ConstantLookup>,
 }
 
 impl UseIdenticalOverEqualWithSameType {
     pub fn new(php_version: Option<Version>) -> Self {
-        UseIdenticalOverEqualWithSameType { php_version }
+        UseIdenticalOverEqualWithSameType {
+            php_version,
+            project_constants: None,
+        }
+    }
+
+    /// Types a fetch of a class constant from the literal the project declares it with.
+    pub fn with_project_constants(mut self, lookup: ConstantLookup) -> Self {
+        self.project_constants = Some(lookup);
+        self
     }
 }
 
@@ -40,7 +54,7 @@ impl Rule for UseIdenticalOverEqualWithSameType {
         let native_functions = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
-        let same_typed = same_typed_comparisons(root, native_functions);
+        let same_typed = same_typed_comparisons(root, native_functions, self.project_constants.as_ref());
         if same_typed.is_empty() {
             return false;
         }
@@ -86,11 +100,16 @@ impl Rule for UseIdenticalOverEqualWithSameType {
 }
 
 /// The loose comparisons, by address, whose operands share one scalar type.
-fn same_typed_comparisons(root: &Node<'_>, native_functions: bool) -> HashSet<usize> {
+fn same_typed_comparisons(
+    root: &Node<'_>,
+    native_functions: bool,
+    project_constants: Option<&ConstantLookup>,
+) -> HashSet<usize> {
     let types = Types {
         resolver: Resolver::new(root),
         native_functions,
         narrowed_strings: narrowed_strings(root),
+        project_constants,
     };
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
@@ -113,7 +132,7 @@ fn address(node: &Node<'_>) -> usize {
     std::ptr::from_ref(node.attributes()) as usize
 }
 
-fn have_same_type(left: &Node<'_>, right: &Node<'_>, types: &Types<'_, '_>) -> bool {
+fn have_same_type(left: &Node<'_>, right: &Node<'_>, types: &Types<'_, '_, '_>) -> bool {
     let left_kind = types.kind(Some(left));
     if left_kind != types.kind(Some(right)) {
         return false;
@@ -126,15 +145,16 @@ fn have_same_type(left: &Node<'_>, right: &Node<'_>, types: &Types<'_, '_>) -> b
 }
 
 /// The native type resolver, extended for this rule.
-struct Types<'t, 'a> {
+struct Types<'t, 'a, 'l> {
     resolver: Resolver<'t, 'a>,
     /// Whether native functions are typed by their PHP 8.0+ signatures
     native_functions: bool,
     /// The variable reads an `is_string()` check proves to be strings
     narrowed_strings: HashSet<usize>,
+    project_constants: Option<&'l ConstantLookup>,
 }
 
-impl Types<'_, '_> {
+impl Types<'_, '_, '_> {
     /// Extends the native type resolver with a ternary whose branches agree, a
     /// `::class` fetch, a native function call and a local only its seed writes.
     fn kind(&self, expr: Option<&Node<'_>>) -> Kind {
@@ -154,6 +174,11 @@ impl Types<'_, '_> {
                 return branch_kind;
             }
             Node::ExprClassConstFetch(fetch) if is_class_name_fetch(fetch) => return Kind::String,
+            Node::ExprClassConstFetch(fetch) => {
+                if let Some(kind) = self.project_constant_kind(fetch) {
+                    return kind;
+                }
+            }
             Node::ExprVariable(_) if self.narrowed_strings.contains(&address(expr)) => return Kind::String,
             Node::ExprFunctionCall(_) if self.native_functions => {
                 if let Some(kind) = nativefunction::return_type(expr).and_then(scalar_kind) {
@@ -455,6 +480,27 @@ fn slice<'t, 'a>(nodes: &'t Option<php_parser::ast::Vec<'a, Node<'a>>>) -> &'t [
     nodes.as_deref().unwrap_or_default()
 }
 
+impl Types<'_, '_, '_> {
+    /// Types a fetch of a constant of a named class from the literal it holds.
+    fn project_constant_kind(&self, fetch: &ExprClassConstFetch<'_>) -> Option<Kind> {
+        let lookup = self.project_constants?;
+        let class = fetch.class.as_ref()?;
+        if !matches!(
+            class,
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
+        ) {
+            return None;
+        }
+        let class_name = resolved_name(class)?;
+        let bare = class_name.strip_prefix('\\').unwrap_or(class_name);
+        if matches!(bare.to_lowercase().as_str(), "self" | "static" | "parent") {
+            return None;
+        }
+        let constant_name = identifier_name(fetch.r#const.as_ref())?;
+        scalar_kind(&lookup(class_name, constant_name)?)
+    }
+}
+
 fn scalar_kind(type_name: &str) -> Option<Kind> {
     match type_name {
         "int" => Some(Kind::Int),
@@ -521,7 +567,10 @@ fn parses_as_hex_float(hex: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::UseIdenticalOverEqualWithSameType;
+    use crate::add_type_to_const::ConstantLookup;
     use php_parser::version::Version;
     use rustor_base::testing::assert_rule;
 
@@ -661,6 +710,29 @@ mod tests {
     #[test]
     fn keeps_a_closure_variable_of_the_same_name() {
         let source = "<?php\nfunction run($params) {\n    if (is_string($params)) {\n        $check = function ($params) {\n            return $params != '';\n        };\n    }\n}";
+        assert(source, source);
+    }
+
+    #[test]
+    fn rewrites_an_int_method_against_an_int_constant_of_another_file() {
+        let lookup: ConstantLookup = Arc::new(|class_name, constant_name| {
+            (class_name == "App\\MailSummaryForm" && constant_name == "LIMIT_MODE_INCLUDE").then(|| "int".to_string())
+        });
+        let rule = UseIdenticalOverEqualWithSameType::default().with_project_constants(lookup);
+        assert_rule(
+            &rule,
+            "<?php\nnamespace App;\nclass ActiveQueryActivity {\n    public function run($user) {\n        return ($this->getLimitContentContainerMode(\n            $user,\n        ) == MailSummaryForm::LIMIT_MODE_INCLUDE) ? 'IN' : 'NOT IN';\n    }\n    private function getLimitContentContainerMode($user): int { return 1; }\n}",
+            "<?php\nnamespace App;\nclass ActiveQueryActivity {\n    public function run($user) {\n        return ($this->getLimitContentContainerMode(\n            $user,\n        ) === MailSummaryForm::LIMIT_MODE_INCLUDE) ? 'IN' : 'NOT IN';\n    }\n    private function getLimitContentContainerMode($user): int { return 1; }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_unknown_or_late_static_constant() {
+        let lookup: ConstantLookup = Arc::new(|_, _| Some("int".to_string()));
+        let rule = UseIdenticalOverEqualWithSameType::default().with_project_constants(lookup);
+        let source = "<?php\nfunction run(int $mode) {\n    return $mode == static::MODE || $mode == $class::MODE;\n}";
+        assert_rule(&rule, source, source);
+        let source = "<?php\nfunction run(int $mode) {\n    return $mode == Form::MODE;\n}";
         assert(source, source);
     }
 
