@@ -1,8 +1,11 @@
 //! Drops an (int), (float), (bool), (array), (string) or (object) cast whose operand provably has that type
 //! already: a literal, a cast, a comparison, a typed parameter or local nothing retypes, or a call to an own
 //! method declaring that return type - or, with the project-wide signatures, a method or typed property every
-//! class the object is proven to be declares with that type. Like Rector, parentheses around the operand stay
-//! only where precedence needs them; the cast stays where it separates two signs or carries a comment.
+//! class the object is proven to be declares with that type. On PHP 8.0+ a native function call counts by the
+//! type PHPStan gives it with the docblocks read, as Rector asks for it: `max()` or `min()` of one kind, `end()`
+//! on a function result documented as a non-empty shape, or a call through a local holding native function names.
+//! Like Rector, parentheses around the operand stay only where precedence needs them; the cast stays where it
+//! separates two signs or carries a comment.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -63,14 +66,22 @@ impl RemoveRecasting {
         let knows_native_functions = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
+        let by_value_call =
+            |call: &Node<'_>| by_value_asserts.contains(call) || by_value_calls.contains(&address(call));
         let options = Options {
             native_functions: knows_native_functions,
+            typed_properties: true,
+            full_types: false,
         };
-        let resolver = Resolver::with_options(
-            root,
-            &|call| by_value_asserts.contains(call) || by_value_calls.contains(&address(call)),
-            options,
-        );
+        let resolver = Resolver::with_options(root, &by_value_call, options);
+        // Rector asks PHPStan for the type of a native function call with the docblocks read, not just the native type
+        let full_types = knows_native_functions.then(|| {
+            let options = Options {
+                full_types: true,
+                ..options
+            };
+            Resolver::with_options(root, &by_value_call, options)
+        });
         let member_kinds = self.member_kinds(root);
         let namespaces = namespaces(root);
         let mut found = HashSet::new();
@@ -79,7 +90,12 @@ impl RemoveRecasting {
                 return true;
             };
             let member_kind = member_kinds.get(&address(operand)).copied().unwrap_or_default();
+            let full_kind = match &full_types {
+                Some(full_types) if self.is_native_call(operand) => full_types.kind(operand),
+                _ => Kind::Unknown,
+            };
             if resolver.kind(operand) != kind
+                && full_kind != kind
                 && self.pointer_kind(operand, &resolver, namespace_at(&namespaces, operand)) != kind
                 && (!knows_native_functions || native_kind(operand) != kind)
                 && member_kind != kind
@@ -106,6 +122,23 @@ impl RemoveRecasting {
             true
         });
         found
+    }
+
+    /// Whether the node calls a native function by its name, not a project function of the namespace by that name.
+    fn is_native_call(&self, operand: &Node<'_>) -> bool {
+        let Node::ExprFunctionCall(call) = operand else {
+            return false;
+        };
+        let Some(part) = single_name_part(call.function.as_ref()) else {
+            return false;
+        };
+        let shadowed = self.signatures.as_deref().is_some_and(|signatures| {
+            call.function
+                .as_ref()
+                .and_then(resolved_name)
+                .is_some_and(|name| signatures.function(name).is_some())
+        });
+        nativefunction::lookup(text(part.value)).is_some() && !shadowed
     }
 
     /// The kind `end()`, `reset()` or `current()` returns on a local holding the result of a project function whose
@@ -638,6 +671,22 @@ mod tests {
             "<?php\nfunction run(string $text)\n{\n    $substr = 'mb_substr';\n    return (string)$substr($text, 1);\n}",
             "<?php\nfunction run(string $text)\n{\n    $substr = 'mb_substr';\n    return (string)$substr($text, 1);\n}",
         );
+    }
+
+    #[test]
+    fn removes_a_cast_of_max_or_min_over_ints() {
+        check(
+            "<?php\nclass BannerHelper\n{\n    private int $padding = 2;\n\n    public function output(array $args): void\n    {\n        $lengths = array_map(mb_strlen(...), $args);\n        $maxLength = max($lengths);\n        $bannerLength = $maxLength + $this->padding * 2;\n        foreach ($args as $line) {\n            $lineLength = mb_strlen($line);\n            $linePadding = (int)max($this->padding, $bannerLength - $lineLength - $this->padding);\n            $shortest = (int)min(array_map('strlen', $args));\n        }\n    }\n}",
+            "<?php\nclass BannerHelper\n{\n    private int $padding = 2;\n\n    public function output(array $args): void\n    {\n        $lengths = array_map(mb_strlen(...), $args);\n        $maxLength = max($lengths);\n        $bannerLength = $maxLength + $this->padding * 2;\n        foreach ($args as $line) {\n            $lineLength = mb_strlen($line);\n            $linePadding = max($this->padding, $bannerLength - $lineLength - $this->padding);\n            $shortest = min(array_map('strlen', $args));\n        }\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_cast_of_max_or_min_of_values_maybe_of_another_type() {
+        let source = "<?php\nclass BannerHelper\n{\n    private ?int $padding = 2;\n    private static int $width = 2;\n\n    public function output(array $args, $untyped, int $count): void\n    {\n        $lengths = array_map(mb_strlen(...), $args);\n        $maxLength = max($lengths);\n        $a = (int)$maxLength;\n        $b = (int)max($this->padding, 1);\n        $c = (int)max(self::$width, 1);\n        $d = (int)max($count, 1.5);\n        $e = (int)max($untyped);\n        $f = (int)max(array_map(fn($item) => 1, $args));\n        $g = (int)max(...$args);\n        $h = (string)max('a', $count);\n    }\n}";
+        check(source, source);
+        let banner = "<?php\nclass BannerHelper\n{\n    private int $padding = 2;\n\n    public function output(array $args): void\n    {\n        $lengths = array_map(mb_strlen(...), $args);\n        $maxLength = max($lengths);\n        $bannerLength = $maxLength + $this->padding * 2;\n        foreach ($args as $line) {\n            $lineLength = mb_strlen($line);\n            $linePadding = (int)max($this->padding, $bannerLength - $lineLength - $this->padding);\n            $shortest = (int)min(array_map('strlen', $args));\n        }\n    }\n}";
+        assert_rule(&RemoveRecasting::with_version(Version::new(7, 4)), banner, banner);
     }
 
     #[test]

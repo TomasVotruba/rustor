@@ -208,13 +208,15 @@ impl<'t, 'a> Resolver<'t, 'a> {
         // a local holds its seed value only once the seed statement has run
         for seed in &seeds {
             self.scopes[index].defined_from.insert(seed.name.to_string(), seed.end);
+        }
+        // the seed values come first: the kind of a seed may read an earlier one
+        self.analyse_sole_writes(nullable, &seeds, &writes, index);
+        for seed in &seeds {
             let kind = self.kind(seed.value);
             if kind != Kind::Unknown {
                 self.scopes[index].kinds.insert(seed.name.to_string(), kind);
             }
         }
-
-        self.analyse_sole_writes(nullable, &seeds, &writes, index);
 
         // a write that only keeps the type given the other variables' types may
         // fall once one of those variables drops out, so repeat until stable

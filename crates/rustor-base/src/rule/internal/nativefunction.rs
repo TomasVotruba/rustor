@@ -22,6 +22,7 @@ fn return_type_of(name: &str) -> Option<&'static str> {
         | "intval"
         | "iterator_count"
         | "levenshtein"
+        | "mb_strlen"
         | "memory_get_peak_usage"
         | "memory_get_usage"
         | "mt_getrandmax"
