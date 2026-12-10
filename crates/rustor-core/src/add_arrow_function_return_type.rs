@@ -223,7 +223,7 @@ struct TypeResolver<'c> {
 }
 
 impl TypeResolver<'_> {
-    fn resolve(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
+    fn resolve(&self, expr: &Node<'_>) -> Option<Members> {
         match expr {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
             Node::ExprTernary(node) => {
@@ -235,11 +235,11 @@ impl TypeResolver<'_> {
             Node::ExprBinaryCoalesce(node) => {
                 let parameter_type = self.parameter_type(node.left.as_ref())?;
                 let Some(non_null_type) = parameter_type.strip_prefix('?') else {
-                    return Some(HashSet::from([parameter_type.to_string()]));
+                    return Some(Members::from([parameter_type.to_string()]));
                 };
-                let mut fallback = self.resolve(node.right.as_ref()?)?;
-                fallback.insert(non_null_type.to_string());
-                return Some(fallback);
+                let mut members = Members::from([non_null_type.to_string()]);
+                members.extend(self.resolve(node.right.as_ref()?)?);
+                return Some(members);
             }
             Node::ExprVariable(variable) => {
                 let Some(parameter_type) = self.parameter_type(Some(expr)) else {
@@ -250,18 +250,18 @@ impl TypeResolver<'_> {
                         .map(|type_name| nullable_members(type_name));
                 };
                 if let Some(non_null_type) = parameter_type.strip_prefix('?') {
-                    return Some(HashSet::from([non_null_type.to_string(), "null".to_string()]));
+                    return Some(Members::from([non_null_type.to_string(), "null".to_string()]));
                 }
-                return Some(HashSet::from([parameter_type.to_string()]));
+                return Some(Members::from([parameter_type.to_string()]));
             }
-            Node::ExprConstFetch(node) if is_null(node) => return Some(HashSet::from(["null".to_string()])),
+            Node::ExprConstFetch(node) if is_null(node) => return Some(Members::from(["null".to_string()])),
             Node::ExprArrayDimFetch(node) => {
                 if let Some(type_name) = self.shape_key_type(node) {
-                    return Some(HashSet::from([type_name.to_string()]));
+                    return Some(Members::from([type_name.to_string()]));
                 }
             }
-            Node::ExprNew(node) => return Some(HashSet::from([self.classify_new(expr, node)?])),
-            Node::ExprThrow(_) => return Some(HashSet::from(["never".to_string()])),
+            Node::ExprNew(node) => return Some(Members::from([self.classify_new(expr, node)?])),
+            Node::ExprThrow(_) => return Some(Members::from(["never".to_string()])),
             Node::ExprMethodCall(call) => return self.method_call_type(call),
             Node::ExprPropertyFetch(fetch) => return self.property_fetch_type(fetch),
             Node::ExprStaticCall(call) => return self.static_call_type(call),
@@ -274,13 +274,13 @@ impl TypeResolver<'_> {
             Node::ExprBinaryPlus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, false),
             Node::ExprFunctionCall(call) => {
                 if self.replaces_in_string(call) {
-                    return Some(HashSet::from(["string".to_string()]));
+                    return Some(Members::from(["string".to_string()]));
                 }
                 return function_call_type(expr);
             }
             _ => {}
         }
-        Some(HashSet::from([expression_type(expr)?.to_string()]))
+        Some(Members::from([expression_type(expr)?.to_string()]))
     }
 
     /// The single class, fully qualified, an expression's object is an instance
@@ -313,7 +313,7 @@ impl TypeResolver<'_> {
 
     /// Types `$object->method()` from the return type the object's class
     /// declares for the method.
-    fn method_call_type(&self, call: &ExprMethodCall<'_>) -> Option<HashSet<String>> {
+    fn method_call_type(&self, call: &ExprMethodCall<'_>) -> Option<Members> {
         if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
             return None;
         }
@@ -321,25 +321,25 @@ impl TypeResolver<'_> {
         let object = call.var.as_ref()?;
         let class = self.object_class(object)?;
         if let Some(type_name) = nativefunction::method_return_type(&class, method_name) {
-            return Some(HashSet::from([type_name.to_string()]));
+            return Some(Members::from([type_name.to_string()]));
         }
         let method = self.collector?.declared_method(&class, method_name)?;
         // a `static` return on `$this` stays `static`, as PHPStan types it
         if method.return_type.text.eq_ignore_ascii_case("static") && is_this(object) {
-            return self.static_allowed.then(|| HashSet::from(["static".to_string()]));
+            return self.static_allowed.then(|| Members::from(["static".to_string()]));
         }
         self.declared_return_type(method, &class, method_name)
     }
 
     /// Types `$object->property` from the native type the object's class
     /// declares for the property.
-    fn property_fetch_type(&self, fetch: &ExprPropertyFetch<'_>) -> Option<HashSet<String>> {
+    fn property_fetch_type(&self, fetch: &ExprPropertyFetch<'_>) -> Option<Members> {
         let property_name = identifier_name(fetch.prop.as_ref())?;
         let class = self.object_class(fetch.var.as_ref()?)?;
         // the properties native enum interfaces declare
         match (class.to_lowercase().as_str(), property_name) {
-            ("\\backedenum", "value") => return Some(HashSet::from(["int".to_string(), "string".to_string()])),
-            ("\\backedenum" | "\\unitenum", "name") => return Some(HashSet::from(["string".to_string()])),
+            ("\\backedenum", "value") => return Some(Members::from(["int".to_string(), "string".to_string()])),
+            ("\\backedenum" | "\\unitenum", "name") => return Some(Members::from(["string".to_string()])),
             _ => {}
         }
         let declared_type = self.collector?.property_type(&class, property_name, false)?;
@@ -348,7 +348,7 @@ impl TypeResolver<'_> {
 
     /// Types `Foo::method()`, and `self::method()` or `static::method()` inside
     /// a class, from the return type the class declares for the static method.
-    fn static_call_type(&self, call: &ExprStaticCall<'_>) -> Option<HashSet<String>> {
+    fn static_call_type(&self, call: &ExprStaticCall<'_>) -> Option<Members> {
         if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
             return None;
         }
@@ -379,7 +379,7 @@ impl TypeResolver<'_> {
 
     /// The members of a method's native return type; `self` and `static` name
     /// the called class when that class declares the method itself.
-    fn declared_return_type(&self, method: &Method, class: &str, method_name: &str) -> Option<HashSet<String>> {
+    fn declared_return_type(&self, method: &Method, class: &str, method_name: &str) -> Option<Members> {
         let collector = self.collector?;
         if method.returns_self || method.return_type.text.eq_ignore_ascii_case("static") {
             if collector
@@ -388,7 +388,7 @@ impl TypeResolver<'_> {
             {
                 return None;
             }
-            return Some(HashSet::from([class.to_string()]));
+            return Some(Members::from([class.to_string()]));
         }
         // PHPStan skips a native `mixed` its generic `@return` resolves to null
         if method.return_type.text.eq_ignore_ascii_case("mixed")
@@ -401,7 +401,7 @@ impl TypeResolver<'_> {
     }
 
     /// The members of an expression typed `int`, `float` or both.
-    fn numeric(&self, expr: &Node<'_>) -> Option<HashSet<String>> {
+    fn numeric(&self, expr: &Node<'_>) -> Option<Members> {
         let members = self.resolve(expr)?;
         members
             .iter()
@@ -413,24 +413,24 @@ impl TypeResolver<'_> {
     /// when a side is a float, else `int|float`. An untyped parameter, which
     /// PHPStan reads as mixed, beside a number gives `int|float` too, except
     /// with `+`, which also adds arrays.
-    fn arithmetic(&self, left: &Node<'_>, right: &Node<'_>, mixed_allowed: bool) -> Option<HashSet<String>> {
+    fn arithmetic(&self, left: &Node<'_>, right: &Node<'_>, mixed_allowed: bool) -> Option<Members> {
         let (left, right) = match (self.numeric(left), self.numeric(right)) {
             (Some(left), Some(right)) => (left, right),
             (Some(_), None) if mixed_allowed && self.is_untyped_parameter(right) => {
-                return Some(HashSet::from(["int".to_string(), "float".to_string()]));
+                return Some(Members::from(["int".to_string(), "float".to_string()]));
             }
             (None, Some(_)) if mixed_allowed && self.is_untyped_parameter(left) => {
-                return Some(HashSet::from(["int".to_string(), "float".to_string()]));
+                return Some(Members::from(["int".to_string(), "float".to_string()]));
             }
             _ => return None,
         };
-        let only = |members: &HashSet<String>, type_name: &str| members.len() == 1 && members.contains(type_name);
+        let only = |members: &Members, type_name: &str| members.len() == 1 && members.contains(type_name);
         let members = if only(&left, "int") && only(&right, "int") {
-            HashSet::from(["int".to_string()])
+            Members::from(["int".to_string()])
         } else if only(&left, "float") || only(&right, "float") {
-            HashSet::from(["float".to_string()])
+            Members::from(["float".to_string()])
         } else {
-            HashSet::from(["int".to_string(), "float".to_string()])
+            Members::from(["int".to_string(), "float".to_string()])
         };
         Some(members)
     }
@@ -520,12 +520,55 @@ impl TypeResolver<'_> {
     }
 }
 
-/// Joins the member types into a declaration: `T`, `?T`, or a union sorted by
-/// name with null last. A union of several non-null types needs PHP 8.0+. A
+/// The types an expression may evaluate to, "null" among them when it may be
+/// null, in the order PHPStan joins them: declared members in their source
+/// order, the branches of a ternary or coalesce left to right. Rector prints a
+/// native union in this order, with null last.
+#[derive(Debug, Default, Clone)]
+struct Members(Vec<String>);
+
+impl Members {
+    fn insert(&mut self, member: String) {
+        if !self.0.contains(&member) {
+            self.0.push(member);
+        }
+    }
+
+    fn extend(&mut self, members: Members) {
+        for member in members.0 {
+            self.insert(member);
+        }
+    }
+
+    fn contains(&self, member: &str) -> bool {
+        self.0.iter().any(|known| known == member)
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, String> {
+        self.0.iter()
+    }
+}
+
+impl<const N: usize> From<[String; N]> for Members {
+    fn from(members: [String; N]) -> Self {
+        let mut ordered = Members::default();
+        for member in members {
+            ordered.insert(member);
+        }
+        ordered
+    }
+}
+
+/// Joins the member types into a declaration: `T`, `?T`, or a union in their
+/// order with null last. A union of several non-null types needs PHP 8.0+. A
 /// class-relative keyword is only rendered on its own, and `object` beside a
 /// class name is a redundant union PHP rejects. `mixed` (8.0+), `never` (8.1+),
 /// and `null`, `false` or `true` (8.2+) stand only on their own.
-fn render(members: &HashSet<String>, php: Php) -> Option<String> {
+fn render(members: &Members, php: Php) -> Option<String> {
     if members.contains("mixed") || members.contains("never") || members.contains("void") {
         let [member] = members.iter().collect::<Vec<_>>()[..] else {
             return None;
@@ -549,7 +592,7 @@ fn render(members: &HashSet<String>, php: Php) -> Option<String> {
     let nullable = members.contains("null");
     let mut names = Vec::new();
     let (mut has_object, mut has_class, mut has_relative) = (false, false, false);
-    for member in members {
+    for member in members.iter() {
         match member.to_lowercase().as_str() {
             "null" => continue,
             "object" => has_object = true,
@@ -571,8 +614,6 @@ fn render(members: &HashSet<String>, php: Php) -> Option<String> {
     if !union_allowed {
         return None;
     }
-    names.sort();
-    names.sort_by_key(|name| union_sort_key(name));
     if nullable {
         names.push("null".to_string());
     }
@@ -582,7 +623,7 @@ fn render(members: &HashSet<String>, php: Php) -> Option<String> {
 /// Splits a declared return type, written with class names fully qualified,
 /// into its members; none for an intersection, `void`, a class-relative name or
 /// an empty source.
-fn declared_members(source: &str) -> Option<HashSet<String>> {
+fn declared_members(source: &str) -> Option<Members> {
     if source.is_empty() || source.contains(['&', '(']) {
         return None;
     }
@@ -590,7 +631,7 @@ fn declared_members(source: &str) -> Option<HashSet<String>> {
         Some(rest) => (rest, true),
         None => (source, false),
     };
-    let mut members = HashSet::new();
+    let mut members = Members::default();
     for member in source.split('|') {
         let lowered = member.to_lowercase();
         let never_alone = lowered == "never" && !nullable && !source.contains('|');
@@ -609,20 +650,20 @@ fn declared_members(source: &str) -> Option<HashSet<String>> {
 }
 
 /// A class type, `?` prefixed when nullable, as members.
-fn nullable_members(type_name: &str) -> HashSet<String> {
+fn nullable_members(type_name: &str) -> Members {
     match type_name.strip_prefix('?') {
-        Some(class) => HashSet::from([class.to_string(), "null".to_string()]),
-        None => HashSet::from([type_name.to_string()]),
+        Some(class) => Members::from([class.to_string(), "null".to_string()]),
+        None => Members::from([type_name.to_string()]),
     }
 }
 
 /// Types a call to a native function by the return type PHPStan knows for it.
-fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
+fn function_call_type(expr: &Node<'_>) -> Option<Members> {
     if boolexpr::is_bool(expr) {
-        return Some(HashSet::from(["bool".to_string()]));
+        return Some(Members::from(["bool".to_string()]));
     }
     if let Some(type_name) = nativefunction::return_type(expr) {
-        return Some(HashSet::from([type_name.to_string()]));
+        return Some(Members::from([type_name.to_string()]));
     }
     let Node::ExprFunctionCall(call) = expr else {
         return None;
@@ -634,24 +675,11 @@ fn function_call_type(expr: &Node<'_>) -> Option<HashSet<String>> {
     }
     // kept whole, the table holds the union in the order Rector prints it
     if let Some(type_name) = nativefunction::union_return_type(expr) {
-        return Some(HashSet::from([type_name.to_string()]));
+        return Some(Members::from([type_name.to_string()]));
     }
     (text(part.value).eq_ignore_ascii_case("json_decode")
         && !is_first_class_callable(call.args.as_deref().unwrap_or_default()))
-    .then(|| HashSet::from(["mixed".to_string()]))
-}
-
-/// Orders union members by name, as Rector prints them, except that `object`
-/// leads and `float` follows `int`.
-fn union_sort_key(type_name: &str) -> String {
-    if type_name == "object" {
-        return String::new();
-    }
-    // PHPStan prints `int|float`
-    if type_name == "float" {
-        return "int~".to_string();
-    }
-    type_name.strip_prefix('\\').unwrap_or(type_name).to_lowercase()
+    .then(|| Members::from(["mixed".to_string()]))
 }
 
 /// Each parameter, named with its `$`, declared with a plain or nullable scalar
@@ -1175,6 +1203,8 @@ class Item
     /** @return T */
     public function generic(): mixed { return null; }
     public function anything(): mixed { return null; }
+    public function findOrCreate(): Item|array { return []; }
+    public function pathOrFalse(): string|false|null { return null; }
     public static function create(): self { return new self(); }
     public static function count(): int { return 0; }
 }
@@ -1245,6 +1275,15 @@ class Item
             (
                 "fn (Item $item) => $item->anything()",
                 "fn (Item $item): mixed => $item->anything()",
+            ),
+            // a declared union keeps its order, null last
+            (
+                "fn (Item $item) => $item->findOrCreate()",
+                "fn (Item $item): \\App\\Item|array => $item->findOrCreate()",
+            ),
+            (
+                "fn (Item $item) => $item->pathOrFalse()",
+                "fn (Item $item): string|false|null => $item->pathOrFalse()",
             ),
             // generic mixed may resolve to null
             (
@@ -1542,16 +1581,16 @@ class Item
             // ternary union sorted by name
             (
                 "fn ($value) => $value ? true : ($value ? [] : 0)",
-                "fn ($value): array|bool|int => $value ? true : ($value ? [] : 0)",
+                "fn ($value): bool|array|int => $value ? true : ($value ? [] : 0)",
             ),
             // ternary union with null last
             (
                 "fn ($value) => $value ? 'one' : ($value ? 1 : null)",
-                "fn ($value): int|string|null => $value ? 'one' : ($value ? 1 : null)",
+                "fn ($value): string|int|null => $value ? 'one' : ($value ? 1 : null)",
             ),
             // anonymous class
             ("fn () => new class {}", "fn (): object => new class {}"),
-            // ternary of anonymous class leads with object
+            // ternary branches in their order
             (
                 "fn ($value) => $value ? new class {} : true",
                 "fn ($value): object|bool => $value ? new class {} : true",
@@ -1578,7 +1617,7 @@ class Item
             // coalesce of a nullable parameter with a fallback
             (
                 "fn (?string $value) => $value ?? 1",
-                "fn (?string $value): int|string => $value ?? 1",
+                "fn (?string $value): string|int => $value ?? 1",
             ),
             // leaves a short ternary
             ("fn ($value) => $value ?: 'one'", "fn ($value) => $value ?: 'one'"),
