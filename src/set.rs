@@ -1329,10 +1329,17 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
         }
     }
     for rule_name in rule_names {
-        if !known_rules.contains(&rule_name.as_str()) {
+        if known_rules.contains(&rule_name.as_str()) {
+            take(rule_name, &mut rules);
+            continue;
+        }
+        let ported = crate::rectorskip::rector_rule_names(rule_name, &known_rules);
+        if ported.is_empty() {
             return Err(format!("unknown rule {rule_name:?}"));
         }
-        take(rule_name, &mut rules);
+        for rule_name in ported {
+            take(rule_name, &mut rules);
+        }
     }
     Ok(rules)
 }
@@ -1387,6 +1394,92 @@ mod tests {
         assert_eq!(
             picked.iter().map(|rule| rule.name()).collect::<Vec<_>>(),
             ["remove-useless-param-tag"]
+        );
+    }
+
+    #[test]
+    fn picks_the_ports_of_a_rector_rule() {
+        let data = ProjectCollector::default().finish();
+        for rector_rule in [
+            "Rector\\TypeDeclaration\\Rector\\ClassLike\\AddVoidReturnTypeWhereNoReturnRector",
+            "AddVoidReturnTypeWhereNoReturnRector",
+            "add-void-return-type-where-no-return",
+        ] {
+            let picked = rules(&[], &[rector_rule.to_string()], &data).expect("known Rector rule");
+            assert_eq!(
+                picked.iter().map(|rule| rule.name()).collect::<Vec<_>>(),
+                [
+                    "add-private-method-void-return-type",
+                    "add-protected-method-void-return-type",
+                    "add-public-method-void-return-type"
+                ],
+                "{rector_rule}"
+            );
+        }
+    }
+
+    /// Rules with no Rector counterpart, ported from coding standard fixers or written for rustor.
+    const NOT_FROM_RECTOR: &[&str] = &[
+        "add-constant-visibility",
+        "add-foreach-var-tag-variable-name",
+        "add-missing-property-var-tag",
+        "add-private-method-object-param-type",
+        "add-private-method-object-return-type",
+        "add-var-param-tag-variable-name",
+        "collection-generic-int-key",
+        "convert-array-shape-docblock",
+        "correct-near-match-param-tag-name",
+        "correct-param-tag-name",
+        "else-if-to-elseif",
+        "finalize-classes-without-children",
+        "fix-docblock-tags",
+        "inline-property-fetch-variable",
+        "lowercase-cast",
+        "lowercase-constants",
+        "lowercase-logical-operator",
+        "lowercase-type-keyword",
+        "move-param-tag-variable-before-description",
+        "native-bool-arg-to-bool",
+        "new-without-parens",
+        "no-leading-import-slash",
+        "nullable-union-docblock-type",
+        "reformat-docblocks",
+        "remove-dead-initial-assign",
+        "remove-empty-docblock-opening-line",
+        "remove-extra-docblock-asterisk",
+        "remove-mismatching-tags",
+        "remove-param-description-duplicate-name",
+        "remove-placeholder-docblock-tags",
+        "remove-useless-comments",
+        "short-scalar-cast",
+        "short-scalar-docblock-type",
+        "single-space-use-import",
+        "sort-use-imports",
+        "var-tag-above-method-to-param-return",
+    ];
+
+    #[test]
+    fn every_rule_refers_to_a_rector_rule() {
+        let data = ProjectCollector::default().finish();
+        let all: Vec<_> = phpunit_rules(&data)
+            .into_iter()
+            .chain(return_type_rules(&data))
+            .chain(dead_code_rules(&data))
+            .chain(doctrine_rules(&data))
+            .chain(pest_rules(&data))
+            .chain(symfony_rules(&data))
+            .chain(downgrade_rules(&data))
+            .chain(dead_doc_rules(&data))
+            .chain(core_rules(&data))
+            .collect();
+        let missing: Vec<&str> = all
+            .iter()
+            .map(|rule| rule.name())
+            .filter(|name| !crate::rectorskip::is_ported_from_rector(name) && !NOT_FROM_RECTOR.contains(name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add these rules to scripts/rector-classes.txt or NOT_FROM_RECTOR: {missing:?}"
         );
     }
 

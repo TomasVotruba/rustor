@@ -40,7 +40,7 @@ enum Command {
         /// downgrade-php81, repeat for more
         #[arg(long = "set", required_unless_present = "rules")]
         sets: Vec<String>,
-        /// Single rule to apply, repeat for more.
+        /// Single rule to apply, rustor or Rector name, e.g. AddVoidReturnTypeWhereNoReturnRector, repeat for more.
         #[arg(long = "rule")]
         rules: Vec<String>,
         /// Import the names rules add, whatever the project does.
