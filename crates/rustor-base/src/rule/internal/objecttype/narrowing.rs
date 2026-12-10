@@ -1,5 +1,6 @@
-//! Narrows a local to the class an `instanceof` check proves, as PHPStan does: within the guarded `if`
-//! branch, or in the statements following an early exit. A region that may write the local is left out.
+//! Narrows a local to the class an `instanceof` check, an `assert()` of one or a PHPUnit
+//! `assertInstanceOf()` proves, as PHPStan does: within the guarded `if` branch, or in the statements
+//! following an early exit or the assertion. A region that may write the local is left out.
 
 use std::collections::HashMap;
 
@@ -32,24 +33,32 @@ pub(super) fn narrowings(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
 /// Records the narrowings one statement list proves.
 fn scan(statements: &[Node<'_>], narrowed: &mut HashMap<usize, Vec<String>>) {
     for (index, statement) in statements.iter().enumerate() {
-        let Node::StmtIf(if_statement) = statement else {
-            continue;
-        };
-        let Some(condition) = if_statement.cond.as_ref() else {
-            continue;
-        };
-        if let Some(body) = if_statement.stmt.as_ref() {
-            for (name, class) in conjunct_checks(condition) {
-                narrow(name, class, std::slice::from_ref(body), narrowed);
+        match statement {
+            Node::StmtIf(if_statement) => {
+                let Some(condition) = if_statement.cond.as_ref() else {
+                    continue;
+                };
+                if let Some(body) = if_statement.stmt.as_ref() {
+                    for (name, class) in conjunct_checks(condition) {
+                        narrow(name, class, std::slice::from_ref(body), narrowed);
+                    }
+                }
+                let exits = if_statement.stmt.as_ref().is_some_and(always_exits);
+                let alone =
+                    if_statement.else_if.as_deref().unwrap_or_default().is_empty() && if_statement.r#else.is_none();
+                if exits
+                    && alone
+                    && let Some((name, class)) = negated_check(condition)
+                {
+                    narrow(name, class, &statements[index + 1..], narrowed);
+                }
             }
-        }
-        let exits = if_statement.stmt.as_ref().is_some_and(always_exits);
-        let alone = if_statement.else_if.as_deref().unwrap_or_default().is_empty() && if_statement.r#else.is_none();
-        if exits
-            && alone
-            && let Some((name, class)) = negated_check(condition)
-        {
-            narrow(name, class, &statements[index + 1..], narrowed);
+            Node::StmtExpression(expression) => {
+                if let Some((name, class)) = expression.expr.as_ref().and_then(asserted_instance) {
+                    narrow(name, class, &statements[index + 1..], narrowed);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -181,6 +190,53 @@ fn instance_check<'a>(node: &Node<'a>) -> Option<(&'a str, String)> {
     Some((name, class_name(check.class.as_ref()?)?))
 }
 
+/// The variable and class an `assert($var instanceof Foo)` or `assertInstanceOf(Foo::class, $var)` proves.
+fn asserted_instance<'a>(expr: &Node<'a>) -> Option<(&'a str, String)> {
+    let (method, arguments) = match expr {
+        Node::ExprFunctionCall(call) => {
+            let part = single_name_part(call.function.as_ref())?;
+            if !text(part.value).eq_ignore_ascii_case("assert") {
+                return None;
+            }
+            let [Node::Argument(argument), ..] = call.args.as_deref()? else {
+                return None;
+            };
+            return instance_check(argument.expr.as_ref()?);
+        }
+        Node::ExprMethodCall(call) if variable_name_of(call.var.as_ref()) == "$this" => {
+            (call.method.as_ref(), &call.args)
+        }
+        Node::ExprStaticCall(call) => {
+            let class = call.class.as_ref()?;
+            let receiver = match class {
+                Node::Identifier(identifier) => text(identifier.value).to_string(),
+                _ => resolved_name(class)?.to_string(),
+            };
+            if !matches!(receiver.to_lowercase().as_str(), "self" | "static" | "parent") {
+                return None;
+            }
+            (call.call.as_ref(), &call.args)
+        }
+        _ => return None,
+    };
+    if !identifier_name(method)?.eq_ignore_ascii_case("assertInstanceOf") {
+        return None;
+    }
+    let [Node::Argument(expected), Node::Argument(actual), ..] = arguments.as_deref()? else {
+        return None;
+    };
+    if expected.name.is_some() || actual.name.is_some() || expected.variadic_tkn.is_some() {
+        return None;
+    }
+    let Some(Node::ExprClassConstFetch(fetch)) = expected.expr.as_ref() else {
+        return None;
+    };
+    if !identifier_name(fetch.r#const.as_ref())?.eq_ignore_ascii_case("class") {
+        return None;
+    }
+    Some((local_name(actual.expr.as_ref()?)?, class_name(fetch.class.as_ref()?)?))
+}
+
 fn local_name<'a>(node: &Node<'a>) -> Option<&'a str> {
     let name = variable_name_of(Some(unwrap_brackets(node)));
     (!name.is_empty() && name != "$this").then_some(name)
@@ -294,6 +350,52 @@ function other($x) {
 "#;
         let foo = Some("Foo".to_string());
         assert_eq!(narrowed_reads(source), vec![None, None, foo, None, None, None, None]);
+    }
+
+    #[test]
+    fn narrows_after_an_assertion() {
+        let source = r#"<?php
+class FooTest {
+    public function testAssertInstanceOf() {
+        $x = make();
+        $this->assertInstanceOf(\Foo::class, $x);
+        $this->assertSame('tag', $x->getName());
+    }
+    public function testStaticAssert() {
+        $x = make();
+        self::assertInstanceOf(\Foo::class, $x);
+        $x->run();
+    }
+    public function testAssert() {
+        $x = make();
+        assert($x instanceof \Foo);
+        $x->run();
+    }
+    public function testOtherObject() {
+        $x = make();
+        $other->assertInstanceOf(\Foo::class, $x);
+        $x->run();
+    }
+}
+"#;
+        let foo = Some("Foo".to_string());
+        assert_eq!(
+            narrowed_reads(source),
+            vec![
+                None,
+                None,
+                foo.clone(),
+                None,
+                None,
+                foo.clone(),
+                None,
+                None,
+                foo,
+                None,
+                None,
+                None
+            ]
+        );
     }
 
     #[test]

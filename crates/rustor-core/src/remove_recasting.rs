@@ -678,6 +678,16 @@ mod tests {
     }
 
     #[test]
+    fn signatures_drops_a_cast_of_a_method_on_a_variable_narrowed_by_an_assertion() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\n{FOREIGN_KEY}\n\nclass ForeignKeyTest extends \\PHPUnit\\Framework\\TestCase\n{{\n    public function testBuild(): void\n    {{\n        $key = make();\n        $this->assertInstanceOf(ForeignKey::class, $key);\n        $this->assertSame([], {cast}$key->getReferencedColumns());\n        $other = make();\n        assert($other instanceof ForeignKey);\n        $this->assertSame([], {cast}$other->getReferencedColumns());\n    }}\n}}"
+            )
+        };
+        check_own_signatures(&source("(array) "), &source(""));
+    }
+
+    #[test]
     fn signatures_drops_a_cast_of_a_parameter_passed_to_a_by_value_method() {
         check_own_signatures(
             "<?php\nclass Text\n{\n    public static function insert(int $count): int\n    {\n        static::clean($count);\n        $this->clean($count);\n        return (int) $count;\n    }\n\n    public static function clean(int $count): void\n    {\n    }\n}",
