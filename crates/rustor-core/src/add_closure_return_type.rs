@@ -2,7 +2,7 @@
 //! type its syntax fixes: a literal, a cast, `+`, `-`, `*` or `%` over numbers
 //! or untyped parameters, a bool expression, a native function call by the
 //! return type PHPStan knows, a returned closure, a concatenation, `new` of a
-//! plainly named class, `new self`/`new parent` (and `new static` on PHP 8.0+)
+//! named class, printed fully qualified, `new self`/`new parent` (and `new static` on PHP 8.0+)
 //! inside a class-like, a scalar typed parameter the body never writes, a
 //! `$this->name` read of a natively typed property in a closure bound to the
 //! class, an array variable, a call to a static method of a named class the
@@ -203,11 +203,13 @@ impl ReturnClassifier<'_, '_> {
     }
 
     fn classify(&self, expr: &Node<'_>) -> Option<String> {
+        if let Node::ExprNew(node) = expr {
+            return self.new_class(node);
+        }
         if let Some(type_name) = methodreturn::expression_type(expr) {
             return Some(type_name.to_string());
         }
         match expr {
-            Node::ExprNew(node) => return fully_qualified_class(node).or_else(|| self.class_relative_new(node)),
             Node::ExprVariable(variable) => {
                 let name = identifier_name(variable.name.as_ref())?;
                 let type_name = self.parameter_types.get(name)?;
@@ -389,6 +391,16 @@ impl ReturnClassifier<'_, '_> {
         None
     }
 
+    /// Resolves `new Foo()` to the class fully qualified, as Rector prints it,
+    /// and `new self`, `new parent` or `new static` to that keyword.
+    fn new_class(&self, node: &ExprNew<'_>) -> Option<String> {
+        let class = node.class.as_ref()?;
+        if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+            return self.class_relative_new(node);
+        }
+        class_name(class).or_else(|| self.class_relative_new(node))
+    }
+
     /// Resolves `new self`/`new parent`, and `new static` where the version
     /// allows the type, to that keyword. Outside a class-like the keywords
     /// name no class.
@@ -516,7 +528,7 @@ fn resolved_type(
     // PHPStan joins the returned types in the order they appear, as Rector prints them
     let mut members = Members::default();
     for return_node in returns {
-        members.extend(resolver.resolve(return_node.expr.as_ref()?)?);
+        members.extend(return_members(return_node.expr.as_ref()?, &resolver)?);
     }
     // an inferred mixed is never declared, and Rector names the interface of an anonymous class
     if members.contains("mixed") || members.contains("object") {
@@ -526,6 +538,17 @@ fn resolved_type(
         return None;
     }
     render(&members, php)
+}
+
+/// The types a returned expression may evaluate to; `new` of a named class is
+/// printed fully qualified, as Rector does.
+fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Members> {
+    if let Node::ExprNew(node) = expr
+        && let Some(class) = node.class.as_ref().and_then(class_name)
+    {
+        return Some(Members::from([class]));
+    }
+    resolver.resolve(expr)
 }
 
 /// Each local a return yields that the body assigns once a `new` of a named
@@ -567,15 +590,6 @@ fn new_locals(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> HashMap
         locals.insert(name.to_string(), class);
     }
     locals
-}
-
-/// Resolves `new \Foo\Bar()` to `\Foo\Bar`, which reads the same in a return
-/// type.
-fn fully_qualified_class(node: &ExprNew<'_>) -> Option<String> {
-    match node.class.as_ref()? {
-        class @ Node::NameFullyQualified(_) => methodreturn::type_text(class),
-        _ => None,
-    }
 }
 
 /// A variable's name without its `$`.
@@ -1123,7 +1137,30 @@ class Tree
     fn types_a_plainly_named_class_from_new() {
         check(
             &closure("", "return new DateTime();"),
-            &closure(": DateTime", "return new DateTime();"),
+            &closure(": \\DateTime", "return new DateTime();"),
+        );
+    }
+
+    #[test]
+    fn types_an_imported_class_from_new_fully_qualified() {
+        // craftcms/cms src/services/OAuth.php
+        check(
+            "<?php\nnamespace App;\nuse craft\\oauth\\Scope;\n$callback = function () {\n    return new Scope();\n};",
+            "<?php\nnamespace App;\nuse craft\\oauth\\Scope;\n$callback = function (): \\craft\\oauth\\Scope {\n    return new Scope();\n};",
+        );
+    }
+
+    #[test]
+    fn types_a_nullable_new_fully_qualified() {
+        // craftcms/cms src/services/PersonalAccessTokens.php
+        let body = "if (!$item) {\n        return null;\n    }\n    return new ScopeGroup(handle: 'mcp');";
+        check(
+            &format!(
+                "<?php\nnamespace App;\nuse craft\\oauth\\ScopeGroup;\n$callback = function ($item) {{\n    {body}\n}};"
+            ),
+            &format!(
+                "<?php\nnamespace App;\nuse craft\\oauth\\ScopeGroup;\n$callback = function ($item): ?\\craft\\oauth\\ScopeGroup {{\n    {body}\n}};"
+            ),
         );
     }
 
