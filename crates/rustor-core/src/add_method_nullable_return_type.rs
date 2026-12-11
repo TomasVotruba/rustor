@@ -1,21 +1,30 @@
 //! Adds a nullable return type to a method whose returns mix `null` with
-//! values of one other type fixed by their syntax: a number, string or array
-//! literal, or a bool expression. On PHP 8.2+, `null` next to only `false`
-//! gives `?false`. Requires PHP 7.1+.
+//! values of one other type: a number, string or array literal, a bool
+//! expression, or an expression whose native type is proven, like a typed
+//! parameter, a local kept at one type, a native function call, or a local
+//! only ever written through `$local[...] = ...`, an array. On PHP 8.2+,
+//! `null` next to only `false` gives `?false`. Requires PHP 7.1+.
 //!
 //! A public or protected method is held back when a subclass overrides it or
 //! its hierarchy cannot be proven.
 
 use std::sync::Arc;
 
+use std::collections::HashMap;
+
 use php_parser::ast::{Node, StmtReturn};
 use php_parser::version::Version;
+use php_parser::visitor::walk::walk;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::methodreturn;
+use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::nodeutil::{identifier_name, is_return_type_forbidden};
+use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
 /// Types methods returning null or one other syntax-fixed type.
 #[derive(Default)]
@@ -58,32 +67,81 @@ impl Rule for AddMethodNullableReturnType {
                 &built
             }
         };
-        let mut changed = false;
-        methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
-            if methodreturn::contains_yield(body) {
-                return None;
-            }
-            let type_name = resolve_nullable(returns, false_type_allowed);
-            changed |= type_name.is_some();
-            type_name
-        });
-        changed
+        let mut types = HashMap::new();
+        {
+            let overridden = methodreturn::overridden_methods_in(root, class_registry);
+            let options = nativetype::Options {
+                native_functions: true,
+                typed_properties: true,
+                ..nativetype::Options::default()
+            };
+            let resolver = nativetype::Resolver::with_options(root, &|_| false, options);
+            inspect(root, &mut |node| {
+                let Node::StmtClassMethod(method) = node else {
+                    return true;
+                };
+                let Some(body) = &method.stmt else {
+                    return true;
+                };
+                if method.return_type.is_some()
+                    || is_return_type_forbidden(method)
+                    || overridden.contains(&std::ptr::from_ref(&**method))
+                    || methodreturn::contains_yield(body)
+                {
+                    return true;
+                }
+                let returns = methodreturn::collect_returns(body);
+                if returns.is_empty() || !methodreturn::always_returns(body) {
+                    return true;
+                }
+                if let Some(type_name) = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
+                    dim_written_array(expr, body, method.params.as_deref().unwrap_or_default())
+                }) {
+                    types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
+                }
+                true
+            });
+        }
+        if types.is_empty() {
+            return false;
+        }
+        methodreturn::add_types(context.arena, root, &types);
+        true
     }
 }
 
 /// Requires at least one `null` return and every other return to share one
 /// type.
-fn resolve_nullable(returns: &[&StmtReturn<'_>], false_type_allowed: bool) -> Option<String> {
+fn resolve_nullable(
+    returns: &[&StmtReturn<'_>],
+    false_type_allowed: bool,
+    resolver: &nativetype::Resolver<'_, '_>,
+    dim_written: &dyn Fn(&Node<'_>) -> bool,
+) -> Option<String> {
     let mut has_null = false;
     let mut only_false = true;
     let mut type_name: Option<&str> = None;
     for return_node in returns {
-        let expr = return_node.expr.as_ref()?;
+        let mut expr = return_node.expr.as_ref()?;
         if is_constant(expr, "null") {
             has_null = true;
             continue;
         }
-        let return_type = classify(expr)?;
+        // `$condition ? $value : null` returns either
+        if let Node::ExprTernary(ternary) = expr
+            && let (Some(if_true), Some(if_false)) = (&ternary.if_true, &ternary.if_false)
+        {
+            if is_constant(if_false, "null") {
+                has_null = true;
+                expr = if_true;
+            } else if is_constant(if_true, "null") {
+                has_null = true;
+                expr = if_false;
+            }
+        }
+        let return_type = classify(expr)
+            .or_else(|| kind_name(resolver.kind(expr)))
+            .or_else(|| dim_written(expr).then_some("array"))?;
         if type_name.is_some_and(|type_name| type_name != return_type) {
             return None;
         }
@@ -105,6 +163,65 @@ fn classify(expr: &Node<'_>) -> Option<&'static str> {
         Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) => Some("string"),
         Node::ExprArray(_) => Some("array"),
         _ => boolexpr::is_bool(expr).then_some("bool"),
+    }
+}
+
+/// Whether expr is a local that is not a parameter and every other mention of
+/// it in the body is a `$local[...] = ...` write or a `return $local;`, so it
+/// holds an array whenever it is returned.
+fn dim_written_array(expr: &Node<'_>, body: &Node<'_>, parameters: &[Node<'_>]) -> bool {
+    let Node::ExprVariable(variable) = expr else {
+        return false;
+    };
+    let Some(name) = identifier_name(variable.name.as_ref()) else {
+        return false;
+    };
+    let is_parameter = parameters.iter().any(|parameter| {
+        matches!(parameter, Node::Parameter(parameter)
+            if matches!(&parameter.var, Some(Node::ExprVariable(variable))
+                if identifier_name(variable.name.as_ref()) == Some(name)))
+    });
+    if is_parameter || name == "$this" || has_hidden_access(body) {
+        return false;
+    }
+    let mut known = 0;
+    let mut writes = 0;
+    walk(body, &mut |node| match node {
+        Node::ExprAssign(assign) => {
+            let mut target = assign.var.as_ref();
+            let mut through_dim = false;
+            while let Some(Node::ExprArrayDimFetch(fetch)) = target {
+                target = fetch.var.as_ref();
+                through_dim = true;
+            }
+            if through_dim
+                && let Some(Node::ExprVariable(variable)) = target
+                && identifier_name(variable.name.as_ref()) == Some(name)
+            {
+                writes += 1;
+            }
+        }
+        Node::StmtReturn(return_node) => {
+            if let Some(Node::ExprVariable(variable)) = &return_node.expr
+                && identifier_name(variable.name.as_ref()) == Some(name)
+            {
+                known += 1;
+            }
+        }
+        _ => {}
+    });
+    writes > 0 && count_variable(body, name) == writes + known
+}
+
+/// The type name of a proven native kind; an object has no single name.
+fn kind_name(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Bool => Some("bool"),
+        Kind::Int => Some("int"),
+        Kind::Float => Some("float"),
+        Kind::Array => Some("array"),
+        Kind::String => Some("string"),
+        Kind::Object | Kind::Unknown => None,
     }
 }
 
@@ -256,6 +373,83 @@ class SpecialRepository extends Repository
     }
 }"#;
         check(source, source, None);
+    }
+
+    #[test]
+    fn types_array_from_a_typed_parameter_written_by_element() {
+        // reduced from GolemBridge::parseItem() of RSS-Bridge
+        let body = "$item['content'] ??= '';\n        if ($item['uri'] === '') {\n            return null;\n        }\n        $item['content'] .= 'x';\n        return $item;";
+        check(
+            &method("protected ", "array $item", "", body),
+            &method("protected ", "array $item", ": ?array", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_array_from_a_local_only_written_by_element() {
+        // reduced from ThreadsBridge::detectParameters() of RSS-Bridge
+        let body = "if (preg_match('/x/', $url, $matches) > 0) {\n            $params['context'] = 'By username';\n            $params['u'][] = urldecode($matches[3]);\n            return $params;\n        }\n        return null;";
+        check(
+            &method("public ", "$url", "", body),
+            &method("public ", "$url", ": ?array", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_string_from_a_local_assigned_a_native_call() {
+        // reduced from DeveloppezDotComBridge::getVideoUrl() of RSS-Bridge
+        let body = "if (empty($p)) {\n            return null;\n        }\n        $src = trim($p->getAttribute('src'));\n        if (str_starts_with($src, '//')) {\n            $src = 'https:' . $src;\n        }\n        return $src;";
+        check(
+            &method("private ", "$p", "", body),
+            &method("private ", "$p", ": ?string", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_array_from_a_ternary_with_null() {
+        // reduced from FilterBridge::parseItem() of RSS-Bridge
+        let body = "return $keep ? $item : null;";
+        check(
+            &method("protected ", "array $item, $keep", "", body),
+            &method("protected ", "array $item, $keep", ": ?array", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn leaves_a_local_also_written_otherwise_untouched() {
+        let source = method(
+            "public ",
+            "$url",
+            "",
+            "if ($url) {\n            $params['u'] = $url;\n            return $params;\n        }\n        $params = $url;\n        return null;",
+        );
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn leaves_a_parameter_written_by_element_untyped_untouched() {
+        let source = method(
+            "public ",
+            "$item",
+            "",
+            "if (!$item) {\n            return null;\n        }\n        $item['u'] = 1;\n        return $item;",
+        );
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn leaves_an_object_variable_untouched() {
+        let source = method(
+            "public ",
+            "$value",
+            "",
+            "if ($value) {\n            return null;\n        }\n        $object = new \\stdClass();\n        return $object;",
+        );
+        check(&source, &source, None);
     }
 
     #[test]
