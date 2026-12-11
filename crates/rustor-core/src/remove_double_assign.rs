@@ -828,4 +828,27 @@ function run()
 }";
         check(source, source);
     }
+
+    #[test]
+    fn keeps_the_blank_line_before_a_dropped_assign() {
+        check(
+            "<?php
+function run()
+{
+    foo();
+
+    $list = [];
+    $list = bar();
+    return $list;
+}",
+            "<?php
+function run()
+{
+    foo();
+
+    $list = bar();
+    return $list;
+}",
+        );
+    }
 }
