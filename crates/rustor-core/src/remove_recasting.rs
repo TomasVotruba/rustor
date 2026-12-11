@@ -1027,7 +1027,10 @@ mod tests {
                 "<?php\nnamespace App;\n\nuse Webmozart\\Assert\\Assert;\n\nfunction run(array $filters, $queryBuilder)\n{{\n    $limit = $filters['limit'] ?? null;\n    if (null !== $limit) {{\n        Assert::integer($limit);\n        $queryBuilder->setMaxResults($limit);\n    }}\n\n    $page = $filters['page'] ?? null;\n    if (null !== $page) {{\n        Assert::integer($page);\n        Assert::notNull($limit);\n        $offset = {cast}($limit * ($page - 1)){end};\n    }}\n}}"
             )
         };
-        check(&source("(int) ", ""), &source("", "").replace("($limit * ($page - 1))", "$limit * ($page - 1)"));
+        check(
+            &source("(int) ", ""),
+            &source("", "").replace("($limit * ($page - 1))", "$limit * ($page - 1)"),
+        );
     }
 
     #[test]
@@ -1044,5 +1047,19 @@ mod tests {
         }
         let without_not_null = "<?php\nnamespace App;\n\nuse Webmozart\\Assert\\Assert;\n\nfunction run($limit)\n{\n    if (null !== $limit) {\n        Assert::integer($limit);\n    }\n    return (int) $limit;\n}";
         check(without_not_null, without_not_null);
+    }
+    #[test]
+    fn signatures_drops_a_cast_of_a_method_called_on_an_object_asserted_by_webmozart() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\nnamespace App;\n\nuse Webmozart\\Assert\\Assert;\n\ninterface CustomUrl\n{{\n    public function getUuid(): string;\n}}\n\nfinal class TrashHandler\n{{\n    public function store(object $customUrl): string\n    {{\n        Assert::isInstanceOf($customUrl, CustomUrl::class);\n        Assert::notNull($customUrl);\n        return {cast}$customUrl->getUuid();\n    }}\n}}"
+            )
+        };
+        check_own_signatures(&source("(string) "), &source(""));
+        let reversed = source("(string) ").replace(
+            "Assert::isInstanceOf($customUrl, CustomUrl::class)",
+            "Assert::isInstanceOf(CustomUrl::class, $customUrl)",
+        );
+        check_own_signatures(&reversed, &reversed);
     }
 }
