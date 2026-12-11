@@ -6,10 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use php_parser::ast::{Arena, Node};
+use php_parser::token::{Token, TokenId};
 
 use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
-use crate::rule::internal::nodewalk::{inspect, inspect_mut};
-use crate::rule::internal::tokens::with_value;
+use crate::rule::internal::nodewalk::{for_each_token, for_each_token_mut, inspect, inspect_mut};
+use crate::rule::internal::tokens::{with_trivia, with_value};
 
 /// Whether added names are imported.
 pub enum ImportNames {
@@ -195,8 +196,9 @@ pub struct FileImports {
     pub skipped: Vec<String>,
 }
 
-/// Shortens the fully qualified class names the rules added - those whose tokens are not in the source - and
-/// imports them, when the decision says so and the short name is free.
+/// Shortens the fully qualified class names the rules added - in name nodes, type tokens and new docblocks, whose
+/// tokens are not in the source. A name the file already imports, or one of the file's namespace, always goes short;
+/// others are imported when the decision says so and the short name is free.
 pub fn import_added_names<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
@@ -205,7 +207,7 @@ pub fn import_added_names<'a>(
 ) -> FileImports {
     let mut result = FileImports::default();
     let added = added_names(root, source);
-    let mut wanted = Vec::new();
+    let mut any_wanted = false;
     for name in &added {
         let Some((namespace, _)) = name.rsplit_once('\\') else {
             continue;
@@ -213,11 +215,9 @@ pub fn import_added_names<'a>(
         if !result.namespaces.iter().any(|seen| seen == namespace) {
             result.namespaces.push(namespace.to_string());
         }
-        if decision.imports(namespace) {
-            wanted.push(name.clone());
-        }
+        any_wanted |= decision.imports(namespace);
     }
-    if wanted.is_empty() {
+    if added.is_empty() {
         return result;
     }
 
@@ -225,34 +225,52 @@ pub fn import_added_names<'a>(
         return result;
     };
     let statements = file.stmts.as_deref().unwrap_or_default();
-    let namespaces = statements
+    let namespace_names: Vec<String> = statements
         .iter()
-        .filter(|statement| matches!(statement, Node::StmtNamespace(_)))
-        .count();
+        .filter_map(|statement| match statement {
+            Node::StmtNamespace(namespace) => Some(namespace.name.as_ref().map(name_text).unwrap_or_default()),
+            _ => None,
+        })
+        .collect();
     let braced = statements.iter().any(
         |statement| matches!(statement, Node::StmtNamespace(namespace) if namespace.open_curly_bracket_tkn.is_some()),
     );
     let has_imports = statements
         .iter()
         .any(|statement| matches!(statement, Node::StmtUseList(_) | Node::StmtGroupUseList(_)));
-    if namespaces > 1 || braced {
-        result.skipped.push("several or braced namespaces".to_string());
+    if namespace_names.len() > 1 || braced {
+        if any_wanted {
+            result.skipped.push("several or braced namespaces".to_string());
+        }
         return result;
     }
-    if namespaces == 0 && !has_imports {
-        result.skipped.push("no namespace and no imports".to_string());
+    if namespace_names.is_empty() && !has_imports {
+        if any_wanted {
+            result.skipped.push("no namespace and no imports".to_string());
+        }
         return result;
     }
+    let current_namespace = namespace_names.first().map(|name| name.to_ascii_lowercase());
 
     let file_scope = FileScope::read(root, source);
     let mut short_names = HashMap::new();
     let mut to_add = Vec::new();
-    for name in wanted {
+    for name in added {
         let lowered = name.to_ascii_lowercase();
-        let short = name.rsplit('\\').next().unwrap_or_default().to_string();
+        let Some((namespace, short)) = name.rsplit_once('\\') else {
+            continue;
+        };
+        let short = short.to_string();
+        let lowered_short = short.to_ascii_lowercase();
         if let Some(alias) = file_scope.alias_of(&lowered) {
             short_names.insert(name, alias);
-        } else if file_scope.taken.contains(&short.to_ascii_lowercase()) {
+        } else if current_namespace.as_deref() == Some(namespace.to_ascii_lowercase().as_str())
+            && !file_scope.aliases.contains(&lowered_short)
+        {
+            short_names.insert(name, short);
+        } else if !decision.imports(namespace) {
+            continue;
+        } else if file_scope.taken.contains(&lowered_short) {
             result
                 .skipped
                 .push(format!("{short} is already taken, {name} stays fully qualified"));
@@ -272,7 +290,8 @@ pub fn import_added_names<'a>(
     result
 }
 
-/// The fully qualified class names whose tokens a rule allocated, in order, each once.
+/// The fully qualified class names rules added, in order, each once: name nodes whose tokens a rule allocated, names
+/// in type tokens a rule allocated, and names in docblocks a rule allocated that the source does not hold.
 fn added_names(root: &Node<'_>, source: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
     inspect(root, &mut |node| {
@@ -286,7 +305,95 @@ fn added_names(root: &Node<'_>, source: &[u8]) -> Vec<String> {
         }
         true
     });
+    for_each_token(root, &mut |token| {
+        for (text, in_docblock) in added_texts(token, source) {
+            for (start, end) in qualified_names(text) {
+                if in_docblock && source_holds(source, &text[start..end]) {
+                    continue;
+                }
+                let name = &text[start + 1..end];
+                if !names.iter().any(|seen| seen == name) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    });
     names
+}
+
+/// The texts of a token a rule allocated that may name classes, each with whether it is a docblock: its own value
+/// when it is a type identifier, and new docblocks among its trivia.
+fn added_texts<'a>(token: &Token<'a>, source: &[u8]) -> Vec<(&'a str, bool)> {
+    let mut texts = Vec::new();
+    if is_added_type(token, source) {
+        texts.push((text(token.value), false));
+    }
+    for trivia in token.free_floating.unwrap_or_default() {
+        if is_added_doc_comment(trivia, source) {
+            texts.push((text(trivia.value), true));
+        }
+    }
+    texts
+}
+
+fn is_allocated(token: &Token<'_>, source: &[u8]) -> bool {
+    token
+        .value
+        .is_some_and(|value| !source.as_ptr_range().contains(&value.as_ptr()))
+}
+
+/// A `T_STRING` a rule allocated holding a type, e.g. `?\App\Photo`.
+fn is_added_type(token: &Token<'_>, source: &[u8]) -> bool {
+    token.id == TokenId::T_STRING && is_allocated(token, source) && text(token.value).contains('\\')
+}
+
+fn is_added_doc_comment(token: &Token<'_>, source: &[u8]) -> bool {
+    token.id == TokenId::T_DOC_COMMENT && is_allocated(token, source)
+}
+
+/// The byte ranges of the fully qualified names in a text, leading `\` included, at least two parts each; in a
+/// docblock, the caller leaves out names the source holds, as the rule may have copied them.
+fn qualified_names(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let is_name_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'\\' || (index > 0 && (is_name_byte(bytes[index - 1]) || bytes[index - 1] == b'\\')) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let mut parts = 0;
+        while index < bytes.len()
+            && bytes[index] == b'\\'
+            && bytes
+                .get(index + 1)
+                .is_some_and(|byte| is_name_byte(*byte) && !byte.is_ascii_digit())
+        {
+            index += 1;
+            while index < bytes.len() && is_name_byte(bytes[index]) {
+                index += 1;
+            }
+            parts += 1;
+        }
+        if parts >= 2 && bytes.get(index) != Some(&b'\\') {
+            ranges.push((start, index));
+        }
+        index = index.max(start + 1);
+    }
+    ranges
+}
+
+/// Whether the source holds the name, leading `\` included, as a whole name.
+fn source_holds(source: &[u8], name: &str) -> bool {
+    let needle = name.as_bytes();
+    source.windows(needle.len()).enumerate().any(|(index, window)| {
+        window.eq_ignore_ascii_case(needle)
+            && source
+                .get(index + needle.len())
+                .is_none_or(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_' || *byte >= 0x80 || *byte == b'\\'))
+    })
 }
 
 /// Whether a name's first part points outside the source, into tokens a rule allocated.
@@ -309,6 +416,8 @@ struct FileScope {
     imports: HashMap<String, String>,
     /// Lowercased short names already in use: aliases, declared classes and unqualified names in the source.
     taken: HashSet<String>,
+    /// Lowercased aliases of the class imports.
+    aliases: HashSet<String>,
 }
 
 impl FileScope {
@@ -316,6 +425,7 @@ impl FileScope {
         let mut scope = FileScope {
             imports: HashMap::new(),
             taken: HashSet::new(),
+            aliases: HashSet::new(),
         };
         inspect(root, &mut |node| {
             match node {
@@ -365,6 +475,7 @@ impl FileScope {
         self.taken.insert(alias.to_ascii_lowercase());
         let item_is_class = is_class && item.r#type.is_none();
         if item_is_class {
+            self.aliases.insert(alias.to_ascii_lowercase());
             self.imports.insert(name.to_ascii_lowercase(), alias);
         }
     }
@@ -409,6 +520,67 @@ fn shorten<'a>(arena: &'a Arena, root: &mut Node<'a>, source: &[u8], short_names
         }
         false
     });
+    for_each_token_mut(root, &mut |slot| {
+        let token: &'a Token<'a> = slot;
+        let mut changed = false;
+        let mut value = None;
+        if is_added_type(token, source)
+            && let Some(rewritten) = shorten_text(text(token.value), source, short_names, false)
+        {
+            value = Some(rewritten);
+            changed = true;
+        }
+        let mut trivia = None;
+        let free_floating = token.free_floating.unwrap_or_default();
+        for (index, item) in free_floating.iter().enumerate() {
+            if is_added_doc_comment(item, source)
+                && let Some(rewritten) = shorten_text(text(item.value), source, short_names, true)
+            {
+                let items: &mut Vec<Token<'a>> = trivia.get_or_insert_with(|| free_floating.to_vec());
+                items[index] = *with_value(arena, item, &rewritten);
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        let mut new_token = match value {
+            Some(value) => with_value(arena, token, &value),
+            None => token,
+        };
+        if let Some(trivia) = trivia {
+            new_token = with_trivia(arena, new_token, Some(arena.alloc_slice_copy(&trivia)));
+        }
+        *slot = new_token;
+    });
+}
+
+/// The text with its fully qualified names written short, none when no name changes; in a docblock, names the source
+/// holds stay.
+fn shorten_text(
+    value: &str,
+    source: &[u8],
+    short_names: &HashMap<String, String>,
+    in_docblock: bool,
+) -> Option<String> {
+    let mut output = String::new();
+    let mut last = 0;
+    for (start, end) in qualified_names(value) {
+        if in_docblock && source_holds(source, &value[start..end]) {
+            continue;
+        }
+        let Some(short) = short_names.get(&value[start + 1..end]) else {
+            continue;
+        };
+        output.push_str(&value[last..start]);
+        output.push_str(short);
+        last = end;
+    }
+    if last == 0 {
+        return None;
+    }
+    output.push_str(&value[last..]);
+    Some(output)
 }
 
 /// The key imports sort by, like PHP-CS-Fixer's ordered_imports: case-insensitive, `\` ahead of any letter.
@@ -517,6 +689,7 @@ mod tests {
     use super::*;
     use crate::rule::internal::doctrineannotation::parse_attribute;
     use crate::rule::internal::phpunit::append_attributes;
+    use crate::rule::internal::{docblock, methodreturn, tokens};
     use crate::testing::print;
 
     /// Adds `#[\PHPUnit\Framework\Attributes\DataProvider('items')]` to every class method, imports and prints.
@@ -627,6 +800,121 @@ mod tests {
         let (output, _) = add_attribute(&source, &ImportNames::Never("test".to_string()));
         assert!(output.contains("#[\\PHPUnit\\Framework\\Attributes\\DataProvider('items')]"));
         assert!(!output.contains("use "));
+    }
+
+    /// Gives every closure the return type and every class method a new `@return` docblock with the doc type,
+    /// imports and prints.
+    fn add_types(source: &str, type_name: &str, doc_type: Option<&str>, decision: &ImportNames) -> String {
+        let arena = Arena::new();
+        let config = Config {
+            version: Some(Version::new(8, 4)),
+        };
+        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
+        let mut root = result.root.expect("root node");
+        inspect_mut(&mut root, &mut |node| {
+            match node {
+                Node::ExprClosure(closure) => {
+                    closure.return_type = Some(methodreturn::type_identifier(&arena, type_name));
+                }
+                Node::StmtClassMethod(method) => {
+                    if let Some(doc_type) = doc_type
+                        && let Some(slot) = docblock::leading_token_mut(method)
+                    {
+                        let comment = format!("/** @return {doc_type} */");
+                        let mut trivia = slot.free_floating.unwrap_or_default().to_vec();
+                        let at = trivia.len().saturating_sub(1);
+                        trivia.insert(at, *tokens::token(&arena, TokenId::T_DOC_COMMENT, &comment));
+                        *slot = with_trivia(&arena, slot, Some(arena.alloc_slice_copy(&trivia)));
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+        import_added_names(&arena, &mut root, source.as_bytes(), decision);
+        print(&root)
+    }
+
+    fn never() -> ImportNames {
+        ImportNames::Never("test".to_string())
+    }
+
+    const CLOSURE_CLASS: &str = "\nfinal class C\n{\n    public function run()\n    {\n        return function () {\n            return 1;\n        };\n    }\n}\n";
+
+    #[test]
+    fn shortens_already_imported_type_without_import_preference() {
+        let source = format!("<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n{CLOSURE_CLASS}");
+        let output = add_types(&source, "?\\App\\Models\\Photo", None, &never());
+        assert!(output.contains("function (): ?Photo {"));
+        assert_eq!(output.matches("use ").count(), 1);
+    }
+
+    #[test]
+    fn shortens_type_to_its_alias() {
+        let source = format!("<?php\n\nnamespace App;\n\nuse App\\Models\\Photo as Picture;\n{CLOSURE_CLASS}");
+        let output = add_types(&source, "\\App\\Models\\Photo|\\Closure", None, &never());
+        assert!(output.contains("function (): Picture|\\Closure {"));
+    }
+
+    #[test]
+    fn shortens_type_of_the_same_namespace() {
+        let source = format!("<?php\n\nnamespace App\\Models;\n{CLOSURE_CLASS}");
+        let output = add_types(&source, "\\App\\Models\\Photo", None, &never());
+        assert!(output.contains("function (): Photo {"));
+        assert!(!output.contains("use "));
+    }
+
+    #[test]
+    fn keeps_same_namespace_type_fully_qualified_on_clash() {
+        let source = format!("<?php\n\nnamespace App\\Models;\n\nuse Other\\Photo;\n{CLOSURE_CLASS}");
+        let output = add_types(&source, "\\App\\Models\\Photo", None, &always());
+        assert!(output.contains("function (): \\App\\Models\\Photo {"));
+        assert_eq!(output.matches("use ").count(), 1);
+    }
+
+    #[test]
+    fn keeps_type_fully_qualified_when_not_wanted() {
+        let source = format!("<?php\n\nnamespace App;\n{CLOSURE_CLASS}");
+        let output = add_types(&source, "\\App\\Models\\Photo", None, &never());
+        assert!(output.contains("function (): \\App\\Models\\Photo {"));
+    }
+
+    #[test]
+    fn imports_type_when_wanted() {
+        let source = format!("<?php\n\nnamespace App;\n{CLOSURE_CLASS}");
+        let output = add_types(&source, "\\App\\Models\\Photo", None, &always());
+        assert!(output.starts_with("<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n"));
+        assert!(output.contains("function (): Photo {"));
+    }
+
+    #[test]
+    fn shortens_names_in_new_docblock() {
+        let source = format!("<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n{CLOSURE_CLASS}");
+        let output = add_types(&source, "array", Some("list<\\App\\Models\\Photo>"), &never());
+        assert!(output.contains("/** @return list<Photo> */\n    public function run()"));
+    }
+
+    #[test]
+    fn keeps_docblock_names_the_source_holds() {
+        let source = format!(
+            "<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n\n/** @see \\App\\Models\\Photo */{CLOSURE_CLASS}"
+        );
+        let output = add_types(
+            &source,
+            "\\App\\Models\\Photo",
+            Some("list<\\App\\Models\\Photo>"),
+            &never(),
+        );
+        assert!(output.contains("/** @return list<\\App\\Models\\Photo> */"));
+        assert!(output.contains("function (): Photo {"));
+    }
+
+    #[test]
+    fn shortens_already_imported_name_without_import_preference() {
+        let source =
+            format!("<?php\n\nnamespace App;\n\nuse PHPUnit\\Framework\\Attributes\\DataProvider;\n{TEST_CLASS}");
+        let (output, _) = add_attribute(&source, &never());
+        assert!(output.contains("    #[DataProvider('items')]\n"));
     }
 
     fn convention(sources: &[&str]) -> Convention {
