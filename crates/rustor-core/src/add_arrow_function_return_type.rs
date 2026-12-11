@@ -685,6 +685,15 @@ fn flow_walk<'t, 'a, 'c>(
         let written = written_variables(statement);
         let mut current = env.clone();
         for name in &written {
+            // a write to an item keeps an array an array, as its native type
+            if current
+                .parameter_types
+                .get(name)
+                .is_some_and(|type_name| type_name == "array")
+                && writes_only_items(statement, name)
+            {
+                continue;
+            }
             current.forget(name);
         }
         let narrowable = narrowable_variables(statement, &current);
@@ -945,6 +954,31 @@ fn narrowed_class<'a>(statement: &Node<'a>, in_test_case: bool) -> Option<(&'a s
     ))
 }
 
+/// Whether the statement writes the variable only through its items, `$name[...] = ...` and the like, never the
+/// variable itself, nor unsets it, nor passes it to a call.
+fn writes_only_items(statement: &Node<'_>, name: &str) -> bool {
+    if write_count_in(statement, name) > 0 {
+        return false;
+    }
+    let mut only_items = true;
+    inspect(statement, &mut |node| {
+        match node {
+            Node::StmtUnset(_) => {
+                inspect(node, &mut |inner| {
+                    only_items &= variable_or_item_of(inner) != Some(name);
+                    only_items
+                });
+            }
+            Node::Argument(argument) => {
+                only_items &= argument.expr.as_ref().and_then(variable_or_item_of) != Some(name);
+            }
+            _ => {}
+        }
+        only_items
+    });
+    only_items
+}
+
 /// The locals a statement may write: assigned, incremented, unset, bound as a
 /// loop or catch variable, or passed to a call other than by value to a native
 /// function. A variable-variable write marks every local the statement names.
@@ -1029,6 +1063,14 @@ fn written_variables(statement: &Node<'_>) -> HashSet<String> {
 }
 
 /// The local an item write `$items[$key]...` lands in.
+/// The name of a variable, or of the variable whose item the node reads.
+fn variable_or_item_of<'a>(node: &Node<'a>) -> Option<&'a str> {
+    match node {
+        Node::ExprVariable(variable) => identifier_name(variable.name.as_ref()),
+        _ => dim_root(node),
+    }
+}
+
 fn dim_root<'a>(target: &Node<'a>) -> Option<&'a str> {
     let Node::ExprArrayDimFetch(fetch) = target else {
         return None;

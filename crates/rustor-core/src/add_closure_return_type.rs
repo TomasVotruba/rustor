@@ -1701,6 +1701,18 @@ class Behavior
     }
 
     #[test]
+    fn keeps_an_array_local_an_array_through_writes_to_its_items() {
+        check(
+            &flow(
+                "        $a = function ($value) use ($validator, $message) {\n            if (!is_array($value)) {\n                return false;\n            }\n            $errors = [];\n            foreach ($value as $i => $row) {\n                if (!is_array($row)) {\n                    return false;\n                }\n                $check = $validator->validate($row);\n                if ($check) {\n                    $errors[$i] = $check;\n                }\n            }\n\n            $message = $message ? ['nested' => $message] : [];\n\n            return $errors === [] ? true : $errors + $message;\n        };\n        $b = function () {\n            $items = [];\n            fill($items);\n            $items[] = 1;\n\n            return $items === [] ? true : $items + [];\n        };",
+            ),
+            &flow(
+                "        $a = function ($value) use ($validator, $message): bool|array {\n            if (!is_array($value)) {\n                return false;\n            }\n            $errors = [];\n            foreach ($value as $i => $row) {\n                if (!is_array($row)) {\n                    return false;\n                }\n                $check = $validator->validate($row);\n                if ($check) {\n                    $errors[$i] = $check;\n                }\n            }\n\n            $message = $message ? ['nested' => $message] : [];\n\n            return $errors === [] ? true : $errors + $message;\n        };\n        $b = function () {\n            $items = [];\n            fill($items);\n            $items[] = 1;\n\n            return $items === [] ? true : $items + [];\n        };",
+            ),
+        );
+    }
+
+    #[test]
     fn keeps_locals_a_statement_may_change_or_narrow() {
         let source = flow(
             "        $a = function () {\n            $loader = new Loader();\n            reset($loader);\n\n            return $loader;\n        };\n        $b = function ($package) {\n            $package = $package ? new \\App\\Package() : null;\n            if ($package === null) {\n                throw new \\Exception();\n            }\n\n            return $package;\n        };\n        $c = function (CollectionInterface $results) {\n            if ($results instanceof TreeIterator) {\n                return $results->printer();\n            }\n\n            return $results;\n        };\n        $e = function () {\n            $loader = new Loader();\n            $alias = &$loader;\n            $alias = null;\n\n            return $loader;\n        };",
