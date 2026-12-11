@@ -47,6 +47,10 @@ target/release/rustor run --rule add-void-return-type-where-no-return --dry-run 
 Directories are walked for `*.php` files, `vendor` directories are skipped. The diff goes to stdout, the summary goes
 to stderr: changed files, per-rule counts and files that do not parse.
 
+When a rule asks for a class the paths do not declare, e.g. a parent from `vendor/`, its file is found through
+Composer's `vendor/composer/autoload_classmap.php` and `autoload_psr4.php`, and only its signatures are read, once per
+run. Files in `vendor/` are never changed. Without the autoload maps nothing is read.
+
 Sets are exactly Rector's, with the same rules: those of rector-src (`dead-code`, `code-quality`, `type-declaration`,
 `php52` to `php86`, `php-version-based`...) and of its extensions (`phpunit-code-quality`, `symfony-code-quality`,
 `doctrine-code-quality`, `downgrade-php86` to `downgrade-php72`...), named by their config file. CI fails when they

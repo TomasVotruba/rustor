@@ -16,6 +16,7 @@ use crate::rule::internal::nodewalk::inspect;
 
 mod doctypes;
 mod hierarchy;
+mod vendor;
 
 use doctypes::{function_raw_doc_return_type, record_doc_return, record_property_doc_types};
 
@@ -205,6 +206,8 @@ pub struct Collector {
     trait_methods: HashMap<String, Option<HashMap<String, Method>>>,
     /// The namespaced constants declared with `const`, normalized
     namespaced_constants: HashSet<String>,
+    /// The classes Composer autoloads, read on demand when a class is not collected
+    vendor: Option<vendor::Vendor>,
 }
 
 impl Collector {
@@ -221,6 +224,17 @@ impl Collector {
     /// Like [`Collector::collect`], recording the file each class is declared in.
     pub fn collect_file(&mut self, path: &Path, root: &Node<'_>) {
         self.collect_from(Some(path), root);
+    }
+
+    /// Reads the classes the project does not declare from the files Composer autoloads under
+    /// project_root/vendor, on demand. Nothing changes without its autoload maps.
+    pub fn autoload_vendor(&mut self, project_root: &Path) {
+        self.vendor = vendor::Vendor::read(project_root);
+    }
+
+    /// The class or interface by lowercased name, collected or else autoloaded.
+    fn class(&self, key: &str) -> Option<&Class> {
+        self.classes.get(key).or_else(|| self.vendor.as_ref()?.class(key))
     }
 
     /// Folds in a collector of files that come after the ones collected here, as if collected here.
@@ -347,7 +361,7 @@ impl Collector {
     /// The name a class is declared with and the file it was collected from; None when the class is not
     /// collected, declared twice or collected without a file.
     pub fn class_file(&self, class_fqn: &str) -> Option<(&str, &Path)> {
-        let declared = self.classes.get(&normalize(class_fqn))?;
+        let declared = self.class(&normalize(class_fqn))?;
         if declared.ambiguous {
             return None;
         }
@@ -389,7 +403,7 @@ impl Collector {
     /// way is unknown, declared twice or uses a trait, or when no class
     /// declares it. PHP's own exception classes are known by their constructor.
     pub fn parent_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
-        let current = self.classes.get(&normalize(class_fqn))?;
+        let current = self.class(&normalize(class_fqn))?;
         if current.ambiguous || current.is_interface {
             return None;
         }
@@ -400,7 +414,7 @@ impl Collector {
             if !seen.insert(name) {
                 return None;
             }
-            let Some(declaration) = self.classes.get(name) else {
+            let Some(declaration) = self.class(name) else {
                 return builtin_method(name, &method_key);
             };
             if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
@@ -417,7 +431,7 @@ impl Collector {
     /// The method a `$this->name()` call inside the class reaches: its own
     /// declaration, or else the one [`Collector::parent_method`] finds.
     pub fn method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
-        let current = self.classes.get(&normalize(class_fqn))?;
+        let current = self.class(&normalize(class_fqn))?;
         if current.ambiguous || current.is_interface {
             return None;
         }
@@ -432,7 +446,7 @@ impl Collector {
     /// None when a class on the way is unknown, declared twice or uses a trait,
     /// or when nothing declares it.
     pub fn declared_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
-        let current = self.classes.get(&normalize(class_fqn))?;
+        let current = self.class(&normalize(class_fqn))?;
         if current.ambiguous {
             return None;
         }
@@ -464,7 +478,7 @@ impl Collector {
     /// Whether the class is declared once and its docblock maps it as a
     /// Doctrine entity or document.
     pub fn is_entity_document(&self, class_fqn: &str) -> bool {
-        self.classes.get(&normalize(class_fqn)).is_some_and(|declaration| {
+        self.class(&normalize(class_fqn)).is_some_and(|declaration| {
             !declaration.ambiguous && !declaration.is_interface && declaration.entity_document
         })
     }
@@ -474,7 +488,7 @@ impl Collector {
     /// and needs no argument. Not when a class on the way is unknown, declared
     /// twice or uses a trait, which may bring a constructor in.
     pub fn is_instantiable_without_arguments(&self, class_fqn: &str) -> bool {
-        let Some(current) = self.classes.get(&normalize(class_fqn)) else {
+        let Some(current) = self.class(&normalize(class_fqn)) else {
             return false;
         };
         if current.ambiguous || current.is_interface || current.is_abstract {
@@ -500,7 +514,7 @@ impl Collector {
             if !seen.insert(declaration.parent.as_str()) {
                 return false;
             }
-            let Some(parent) = self.classes.get(&declaration.parent) else {
+            let Some(parent) = self.class(&declaration.parent) else {
                 return false;
             };
             declaration = parent;
@@ -509,22 +523,19 @@ impl Collector {
 
     /// Whether the class is declared once, as final.
     pub fn is_final_class(&self, class_fqn: &str) -> bool {
-        self.classes
-            .get(&normalize(class_fqn))
+        self.class(&normalize(class_fqn))
             .is_some_and(|declaration| !declaration.ambiguous && declaration.is_final)
     }
 
     /// Whether the class is declared once, as readonly.
     pub fn is_readonly_class(&self, class_fqn: &str) -> bool {
-        self.classes
-            .get(&normalize(class_fqn))
+        self.class(&normalize(class_fqn))
             .is_some_and(|declaration| !declaration.ambiguous && declaration.is_readonly)
     }
 
     /// Whether the class, declared once, declares the constant itself as final.
     pub fn is_final_constant(&self, class_fqn: &str, constant_name: &str) -> bool {
-        self.classes
-            .get(&normalize(class_fqn))
+        self.class(&normalize(class_fqn))
             .is_some_and(|declaration| !declaration.ambiguous && declaration.final_constants.contains(constant_name))
     }
 
@@ -532,7 +543,7 @@ impl Collector {
     /// in a collected file, or one of PHP's own throwable classes.
     pub fn is_class(&self, class_fqn: &str) -> bool {
         let name = normalize(class_fqn);
-        if let Some(declaration) = self.classes.get(&name) {
+        if let Some(declaration) = self.class(&name) {
             return !declaration.ambiguous && !declaration.is_interface;
         }
         BUILTIN_THROWABLES.contains(&name.as_str()) && name != "throwable" && name != "stringable"
@@ -552,7 +563,7 @@ impl Collector {
         let mut seen = HashSet::new();
         let mut name = normalize(class_fqn);
         while !name.is_empty() && seen.insert(name.clone()) {
-            let Some(declaration) = self.classes.get(&name) else {
+            let Some(declaration) = self.class(&name) else {
                 return false;
             };
             if declaration.ambiguous {
@@ -590,7 +601,7 @@ impl Collector {
     /// Whether a class above the named one is the ancestor.
     fn extends(&self, name: &str, ancestor: &str) -> bool {
         let mut seen = HashSet::new();
-        let mut current = self.classes.get(name);
+        let mut current = self.class(name);
         while let Some(declaration) = current {
             if declaration.parent.is_empty() || !seen.insert(declaration.parent.as_str()) {
                 return false;
@@ -598,7 +609,7 @@ impl Collector {
             if declaration.parent == ancestor {
                 return true;
             }
-            current = self.classes.get(&declaration.parent);
+            current = self.class(&declaration.parent);
         }
         false
     }
@@ -616,7 +627,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 continue;
             }
-            if let Some(declaration) = self.classes.get(&name) {
+            if let Some(declaration) = self.class(&name) {
                 if declaration.ambiguous {
                     continue;
                 }
@@ -637,7 +648,7 @@ impl Collector {
     /// trait, so a declaration may be missing from the list.
     pub fn ancestor_methods(&self, class_fqn: &str, method_name: &str) -> (Vec<AncestorMethod<'_>>, bool) {
         let mut methods = Vec::new();
-        let Some(current) = self.classes.get(&normalize(class_fqn)) else {
+        let Some(current) = self.class(&normalize(class_fqn)) else {
             return (methods, false);
         };
         if current.ambiguous {
@@ -653,7 +664,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 return (methods, false);
             }
-            let Some(declaration) = self.classes.get(&name).filter(|declaration| !declaration.ambiguous) else {
+            let Some(declaration) = self.class(&name).filter(|declaration| !declaration.ambiguous) else {
                 return (methods, false);
             };
             if declaration.uses_traits {
@@ -673,7 +684,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 continue;
             }
-            let Some(declaration) = self.classes.get(&name).filter(|declaration| !declaration.ambiguous) else {
+            let Some(declaration) = self.class(&name).filter(|declaration| !declaration.ambiguous) else {
                 complete = false;
                 continue;
             };
@@ -1512,7 +1523,7 @@ impl Collector {
     /// method with one. None when a class on the way is unknown, declared
     /// twice, an interface or uses a trait, or declares the method private.
     pub fn inherited_return_type(&self, class_fqn: &str, method_name: &str) -> Option<&Type> {
-        let current = self.classes.get(&normalize(class_fqn))?;
+        let current = self.class(&normalize(class_fqn))?;
         if current.ambiguous || current.is_interface {
             return None;
         }
@@ -1523,7 +1534,7 @@ impl Collector {
             if !seen.insert(name) {
                 return None;
             }
-            let declaration = self.classes.get(name)?;
+            let declaration = self.class(name)?;
             if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
                 return None;
             }
@@ -1552,7 +1563,7 @@ impl Collector {
         let mut seen = HashSet::new();
         let mut name = normalize(class_fqn);
         while !name.is_empty() && seen.insert(name.clone()) {
-            let current = self.classes.get(&name)?;
+            let current = self.class(&name)?;
             if current.ambiguous || current.is_interface {
                 return None;
             }
@@ -1574,7 +1585,7 @@ impl Collector {
         let mut seen = HashSet::new();
         let mut name = normalize(class_fqn);
         while !name.is_empty() && seen.insert(name.clone()) {
-            let Some(current) = self.classes.get(&name) else {
+            let Some(current) = self.class(&name) else {
                 return false;
             };
             if current.ambiguous || current.is_interface {
@@ -1601,7 +1612,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 return None;
             }
-            let current = self.classes.get(&name)?;
+            let current = self.class(&name)?;
             if current.ambiguous || current.is_interface {
                 return None;
             }
@@ -1624,7 +1635,7 @@ impl Collector {
         let method_key = method_name.to_lowercase();
         let mut found: Option<&Type> = None;
         for name in &ancestry {
-            let Some(declaration) = self.classes.get(name) else {
+            let Some(declaration) = self.class(name) else {
                 continue;
             };
             if !declaration.is_interface {
@@ -1656,7 +1667,7 @@ impl Collector {
             if name == own {
                 continue;
             }
-            let declaration = self.classes.get(&name)?;
+            let declaration = self.class(&name)?;
             if declaration.uses_traits {
                 return None;
             }
@@ -1675,7 +1686,7 @@ impl Collector {
             if ancestry.contains(&name) {
                 continue;
             }
-            if let Some(declaration) = self.classes.get(&name) {
+            if let Some(declaration) = self.class(&name) {
                 if declaration.ambiguous {
                     return None;
                 }
@@ -1993,7 +2004,7 @@ fn is_portable_value(expr: &Node<'_>) -> bool {
 impl Collector {
     /// Whether the class is marked #[Attribute]; none when it is not collected, declared twice or an interface.
     pub fn is_attribute_class(&self, class_fqn: &str) -> Option<bool> {
-        let declaration = self.classes.get(&normalize(class_fqn))?;
+        let declaration = self.class(&normalize(class_fqn))?;
         (!declaration.ambiguous && !declaration.is_interface).then_some(declaration.is_attribute)
     }
 
@@ -2001,7 +2012,7 @@ impl Collector {
     /// none when the class is not collected, declared twice, not marked or its flags are not a literal combination
     /// of Attribute constants.
     pub fn attribute_flags(&self, class_fqn: &str) -> Option<u32> {
-        let declaration = self.classes.get(&normalize(class_fqn))?;
+        let declaration = self.class(&normalize(class_fqn))?;
         if declaration.ambiguous || declaration.is_interface || !declaration.is_attribute {
             return None;
         }
@@ -2011,7 +2022,7 @@ impl Collector {
     /// Whether a call to the method on the class fails for want of a declaration: the class and all its ancestors
     /// are known, use no trait, and none declares the method or `__call`.
     pub fn proves_method_missing(&self, class_fqn: &str, method_name: &str) -> bool {
-        match self.classes.get(&normalize(class_fqn)) {
+        match self.class(&normalize(class_fqn)) {
             Some(current) if !current.ambiguous && !current.is_interface => {}
             _ => return false,
         }
@@ -2020,7 +2031,7 @@ impl Collector {
         };
         let method_key = method_name.to_lowercase();
         ancestry.iter().all(|name| {
-            self.classes.get(name).is_some_and(|declaration| {
+            self.class(name).is_some_and(|declaration| {
                 !declaration.uses_traits
                     && !declaration.methods.contains_key(&method_key)
                     && !declaration.methods.contains_key("__call")
@@ -2032,7 +2043,7 @@ impl Collector {
     /// class has a parent, an interface above it is unknown or declared twice,
     /// or not exactly one interface declares the method.
     pub fn interface_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
-        let current = self.classes.get(&normalize(class_fqn))?;
+        let current = self.class(&normalize(class_fqn))?;
         if current.ambiguous || current.is_interface || !current.parent.is_empty() {
             return None;
         }
@@ -2040,7 +2051,7 @@ impl Collector {
         let method_key = method_name.to_lowercase();
         let mut found = None;
         for name in &ancestry {
-            let Some(declaration) = self.classes.get(name).filter(|declaration| declaration.is_interface) else {
+            let Some(declaration) = self.class(name).filter(|declaration| declaration.is_interface) else {
                 continue;
             };
             if let Some(method) = declaration.methods.get(&method_key) {
@@ -2070,7 +2081,7 @@ impl Collector {
             if name == own {
                 continue;
             }
-            let Some(declaration) = self.classes.get(&name) else {
+            let Some(declaration) = self.class(&name) else {
                 if missing(&name) {
                     continue;
                 }
@@ -2092,7 +2103,7 @@ impl Collector {
             if ancestry.contains(&name) {
                 continue;
             }
-            if let Some(declaration) = self.classes.get(&name) {
+            if let Some(declaration) = self.class(&name) {
                 if declaration.ambiguous {
                     return None;
                 }
@@ -2234,7 +2245,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 return None;
             }
-            let declaration = self.classes.get(&name)?;
+            let declaration = self.class(&name)?;
             if declaration.ambiguous || declaration.is_interface {
                 return None;
             }
@@ -2263,7 +2274,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 return false;
             }
-            let Some(declaration) = self.classes.get(&name) else {
+            let Some(declaration) = self.class(&name) else {
                 return false;
             };
             if declaration.ambiguous || declaration.is_interface {

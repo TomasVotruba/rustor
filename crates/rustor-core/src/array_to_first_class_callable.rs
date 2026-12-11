@@ -216,6 +216,14 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             if matches!(caller, Node::ExprVariable(_)) && self.static_this.contains(&node_id(caller)) {
                 return None;
             }
+            // Rector reads a caller typed with null as no class
+            if self
+                .resolver
+                .nullable_object_type(caller, scope)
+                .is_some_and(|(_, nullable)| nullable)
+            {
+                return None;
+            }
             let Some(classes) = self.resolver.object_types(caller, scope) else {
                 return self.documented_class(caller, scope);
             };
@@ -771,6 +779,74 @@ mod tests {
 
     fn keeps(source: &str) {
         check(source, source);
+    }
+
+    /// Checks with the classes of a fake `vendor/` the project autoloads through Composer.
+    fn check_with_vendor(name: &str, source: &str, expected: &str) {
+        let root = std::env::temp_dir().join(format!("rustor-fcc-vendor-{}-{name}", std::process::id()));
+        let files = [
+            (
+                "vendor/composer/autoload_classmap.php",
+                "<?php\n\nreturn array(\n    'Illuminate\\\\Support\\\\Arr' => $vendorDir . '/laravel/Arr.php',\n);\n",
+            ),
+            (
+                "vendor/composer/autoload_psr4.php",
+                "<?php\n\nreturn array(\n    'yii\\\\' => array($vendorDir . '/yiisoft/yii2'),\n);\n",
+            ),
+            (
+                "vendor/laravel/Arr.php",
+                "<?php namespace Illuminate\\Support; class Arr { public static function flatten($array) {} }",
+            ),
+            (
+                "vendor/yiisoft/yii2/helpers/BaseJson.php",
+                "<?php namespace yii\\helpers; class BaseJson { public static function decode($json) {} public function encode($value) {} protected static function process($value) {} }",
+            ),
+        ];
+        for (path, content) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("create dir");
+            std::fs::write(file, content).expect("write");
+        }
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        collector.autoload_vendor(&root);
+        assert_rule(
+            &ArrayToFirstClassCallable::with_collector(None, Arc::new(collector)),
+            source,
+            expected,
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn leaves_a_nullable_property_untouched() {
+        keeps(
+            "<?php class A { public function __construct(private ?B $b) {} public function run($items) { return array_map([$this->b, 'format'], $items); } } class B { public function format($item) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_public_static_method_of_a_vendor_class() {
+        check_with_vendor(
+            "classmap",
+            "<?php use Illuminate\\Support\\Arr; class A { public function run($items) { return array_map([Arr::class, 'flatten'], $items); } }",
+            "<?php use Illuminate\\Support\\Arr; class A { public function run($items) { return array_map(Arr::flatten(...), $items); } }",
+        );
+    }
+
+    #[test]
+    fn converts_a_public_static_method_a_vendor_parent_declares() {
+        check_with_vendor(
+            "parent",
+            "<?php class Json extends yii\\helpers\\BaseJson {} class A { public function run($items) { return array_map([Json::class, 'decode'], $items); } }",
+            "<?php class Json extends yii\\helpers\\BaseJson {} class A { public function run($items) { return array_map(Json::decode(...), $items); } }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_vendor_method_that_is_not_public_and_static_untouched() {
+        let source = "<?php class Json extends yii\\helpers\\BaseJson {} class A { public function run($items) { array_map([Json::class, 'encode'], $items); array_map([Json::class, 'process'], $items); array_map([Json::class, 'missing'], $items); } }";
+        check_with_vendor("not-static", source, source);
     }
 
     #[test]
