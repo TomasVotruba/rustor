@@ -12,10 +12,11 @@
 use std::collections::HashSet;
 
 use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, Vec as ArenaVec};
+use php_parser::token::Token;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::{funccall, nodeutil, nodewalk, sideeffect, variablescope};
+use rustor_base::rule::internal::{docblock, funccall, nodeutil, nodewalk, sideeffect, variablescope};
 
 /// Built-ins that return a scalar, an array or false, never an object or a
 /// resource.
@@ -246,6 +247,10 @@ fn keep_value<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>, ind
         statement.expr = Some(assign);
         return;
     };
+    let trivia = match (trivia, variable_name(assign_node.var.as_ref())) {
+        (Some(Some(free_floating)), Some(name)) => Some(without_var_tag(arena, free_floating, name)),
+        (trivia, _) => trivia,
+    };
     let Some(mut value) = assign_node.expr.take() else {
         return;
     };
@@ -276,6 +281,33 @@ fn keep_value<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>, ind
         ..Default::default()
     }
     .node(arena);
+}
+
+/// The trivia without the `@var` tag of the dropped variable, one naming it or
+/// naming no variable, and without the docblock when nothing else is left.
+fn without_var_tag<'a>(arena: &'a Arena, free_floating: &'a [Token<'a>], name: &str) -> Option<&'a [Token<'a>]> {
+    let Some(doc_index) = docblock::comment_index(free_floating) else {
+        return Some(free_floating);
+    };
+    let comment = nodeutil::text(free_floating[doc_index].value);
+    let name = name.trim_start_matches('$');
+    let (new_value, changed) = docblock::remove_tag_lines(comment, |tag| {
+        tag.name == "@var" && (tag.variable.is_empty() || tag.variable_name().trim_start_matches('$') == name)
+    });
+    if !changed {
+        return Some(free_floating);
+    }
+    let trivia = if docblock::is_empty(&new_value) {
+        docblock::remove_comment(free_floating, doc_index)
+    } else {
+        let mut trivia = free_floating.to_vec();
+        trivia[doc_index].value = Some(arena.alloc_str(&new_value).as_bytes());
+        trivia
+    };
+    if trivia.is_empty() {
+        return None;
+    }
+    Some(arena.alloc_slice_copy(&trivia))
 }
 
 /// Whether the function assigns the variable a `new` instance of a global
@@ -1228,6 +1260,38 @@ function run($object, $method)
 function run($object, $method)
 {
     $value = $object->{$method}();
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_the_var_tag_of_a_dropped_variable_kept_as_a_call() {
+        check(
+            r#"<?php
+function run($app)
+{
+    /** @var Module */
+    $module = $app->getModule('space');
+
+    /**
+     * Loads the user module.
+     * @var Module
+     */
+    $user = $app->getModule('user');
+
+    return 5;
+}"#,
+            r#"<?php
+function run($app)
+{
+    $app->getModule('space');
+
+    /**
+     * Loads the user module.
+     */
+    $app->getModule('user');
+
+    return 5;
 }"#,
         );
     }
