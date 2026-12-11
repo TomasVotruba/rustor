@@ -1342,6 +1342,11 @@ class Item
                 "fn ($value) => \\in_array($value, [])",
                 "fn ($value): bool => \\in_array($value, [])",
             ),
+            // pathinfo() with a flag returns one part of the path
+            (
+                "fn (string $p) => pathinfo($p, PATHINFO_FILENAME)",
+                "fn (string $p): string => pathinfo($p, PATHINFO_FILENAME)",
+            ),
             (
                 "fn ($value) => json_decode($value)",
                 "fn ($value): mixed => json_decode($value)",

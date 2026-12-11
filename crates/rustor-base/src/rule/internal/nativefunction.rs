@@ -3,7 +3,7 @@
 use php_parser::ast::Node;
 
 use super::callarg::{is_first_class_callable, string_value};
-use super::funccall::single_name_part;
+use super::funccall::{is_constant, single_name_part};
 use super::nodeutil::text;
 
 mod parameters;
@@ -165,6 +165,9 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
     if name == "version_compare" {
         return version_compare_type(call.args.as_deref().unwrap_or_default());
     }
+    if name == "pathinfo" {
+        return pathinfo_type(call.args.as_deref().unwrap_or_default());
+    }
     let type_name = return_type_of(&name)?;
     // `strlen(...)` is a first-class callable, yielding a Closure rather than a call result
     if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
@@ -196,6 +199,27 @@ fn version_compare_type(args: &[Node<'_>]) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+/// Types `pathinfo()` as PHPStan does: `string` with a flag naming one path
+/// part, the union otherwise.
+fn pathinfo_type(args: &[Node<'_>]) -> Option<&'static str> {
+    let [Node::Argument(path), Node::Argument(flag)] = args else {
+        return None;
+    };
+    let positional = [path, flag].iter().all(|argument| {
+        argument.name.is_none() && argument.variadic_tkn.is_none() && argument.placeholder_tkn.is_none()
+    });
+    let flag = flag.expr.as_ref()?;
+    let names_part = [
+        "PATHINFO_DIRNAME",
+        "PATHINFO_BASENAME",
+        "PATHINFO_EXTENSION",
+        "PATHINFO_FILENAME",
+    ]
+    .iter()
+    .any(|name| is_constant(flag, name));
+    (positional && names_part).then_some("string")
 }
 
 /// The union a known native function's PHP 8.0+ signature declares, members
@@ -377,6 +401,12 @@ mod tests {
             ("Foo\\strlen($a)", None),
             ("in_array($a, $b)", None),
             ("strpos($a, $b)", None),
+            ("pathinfo($p, PATHINFO_FILENAME)", Some("string")),
+            ("\\PATHINFO($p, \\PATHINFO_EXTENSION)", Some("string")),
+            ("pathinfo($p)", None),
+            ("pathinfo($p, PATHINFO_ALL)", None),
+            ("pathinfo($p, $flags)", None),
+            ("pathinfo(path: $p, flags: PATHINFO_DIRNAME)", None),
             ("$f($a)", None),
             ("$a->strlen($b)", None),
         ] {

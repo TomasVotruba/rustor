@@ -1001,7 +1001,7 @@ mod tests {
     #[test]
     fn types_native_function_calls() {
         let php74 = Some(Version::new(7, 4));
-        let cases: [(&str, Option<Version>, &str, &str); 6] = [
+        let cases: [(&str, Option<Version>, &str, &str); 7] = [
             (
                 "types a native function declaring one type",
                 None,
@@ -1011,8 +1011,14 @@ mod tests {
             (
                 "types a native function declaring a union",
                 None,
+                "return strpos('file.php', '.');",
+                ": int|false",
+            ),
+            (
+                "types pathinfo() with a flag as a string",
+                None,
                 "return pathinfo('file.php', PATHINFO_EXTENSION);",
-                ": string|array",
+                ": string",
             ),
             (
                 "joins a native call with a typed method call",
