@@ -1,6 +1,5 @@
-//! Drops a private promoted property its class never reads. The parameter
-//! itself goes only while it trails the signature and the constructor body
-//! never reads it; any other such parameter is demoted to a plain one instead.
+//! Demotes a private promoted property its class never reads to a plain
+//! parameter, keeping the constructor signature intact for its callers.
 //! Classes that may reach properties without naming them - a dynamic fetch,
 //! `get_object_vars($this)`, an array cast, magic accessors, a trait - are
 //! left alone.
@@ -11,21 +10,12 @@ use php_parser::ast::{Arena, Node, Parameter, StmtClass};
 
 use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::{nodeutil, nodewalk, paramremove};
+use rustor_base::rule::internal::{nodeutil, nodewalk};
 
 /// Methods that reach or expose properties by a name the walk cannot see.
 const MAGIC_METHODS: &[&str] = &["__get", "__isset", "__unset", "__sleep", "__serialize"];
 
-/// Functions that read the constructor's arguments without naming the parameter.
-const SCOPE_READERS: &[&str] = &[
-    "func_get_args",
-    "func_get_arg",
-    "func_num_args",
-    "get_defined_vars",
-    "compact",
-];
-
-/// Removes private promoted properties nothing in the class reads.
+/// Demotes private promoted properties nothing in the class reads.
 pub struct RemoveUnusedPromotedProperty;
 
 impl Rule for RemoveUnusedPromotedProperty {
@@ -40,7 +30,7 @@ impl Rule for RemoveUnusedPromotedProperty {
             if let Node::StmtClass(class) = node
                 && let Some(plan) = plan(class)
             {
-                changed |= !plan.demote.is_empty() || !plan.remove.is_empty();
+                changed |= !plan.demote.is_empty();
                 apply_plan(arena, class, plan);
             }
             true
@@ -49,13 +39,10 @@ impl Rule for RemoveUnusedPromotedProperty {
     }
 }
 
-/// The constructor's statement index, the parameters to demote and those to
-/// remove with their names.
+/// The constructor's statement index and the parameters to demote.
 struct Plan {
     constructor: usize,
     demote: Vec<usize>,
-    remove: Vec<usize>,
-    removed_names: HashSet<String>,
 }
 
 fn plan(class: &StmtClass<'_>) -> Option<Plan> {
@@ -76,44 +63,24 @@ fn plan(class: &StmtClass<'_>) -> Option<Plan> {
     if params.is_empty() {
         return None;
     }
-    let Some(body @ Node::StmtStmtList(_)) = constructor.stmt.as_ref() else {
+    let Some(Node::StmtStmtList(_)) = constructor.stmt.as_ref() else {
         return None;
     };
     let (property_names, opaque) = collect_property_usage(class);
     if opaque {
         return None;
     }
-    let variables = variable_usage(body);
 
-    let mut demote = Vec::new();
-    let mut remove = Vec::new();
-    let mut trailing = true;
-    for (index, param) in params.iter().enumerate().rev() {
-        let Some(name) = unused_private_promotion(param, &property_names) else {
-            trailing = false;
-            continue;
-        };
-        if trailing && variables.as_ref().is_some_and(|names| !names.contains(name)) {
-            remove.push(index);
-            continue;
-        }
-        trailing = false;
-        demote.push(index);
-    }
-
-    let mut removed_names: HashSet<String> = remove
+    // removing a parameter would break callers, so it only loses its property
+    let demote = params
         .iter()
-        .map(|&index| parameter_name(&params[index]).to_string())
+        .enumerate()
+        .filter(|(_, param)| unused_private_promotion(param, &property_names).is_some())
+        .map(|(index, _)| index)
         .collect();
-    if !paramremove::can_remove_param_tags(constructor, &removed_names) {
-        demote.append(&mut remove);
-        removed_names.clear();
-    }
     Some(Plan {
         constructor: constructor_index,
         demote,
-        remove,
-        removed_names,
     })
 }
 
@@ -127,10 +94,6 @@ fn apply_plan<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, plan: Plan) {
         if let Some(Node::Parameter(parameter)) = constructor.params.as_mut().and_then(|params| params.get_mut(index)) {
             demote_parameter(arena, parameter);
         }
-    }
-    if !plan.remove.is_empty() {
-        paramremove::remove_params(arena, constructor, &plan.remove);
-        paramremove::remove_param_tags(arena, constructor, &plan.removed_names);
     }
 }
 
@@ -291,41 +254,6 @@ fn is_this(node: &Node<'_>) -> bool {
     matches!(node, Node::ExprVariable(variable) if nodeutil::identifier_name(variable.name.as_ref()) == Some("$this"))
 }
 
-/// The variable names the constructor body reads, none when it may read a
-/// parameter without naming it.
-fn variable_usage<'a>(body: &Node<'a>) -> Option<HashSet<&'a str>> {
-    let mut names = HashSet::new();
-    let mut opaque = false;
-    nodewalk::inspect(body, &mut |node| {
-        match node {
-            Node::ExprVariable(variable) => match nodeutil::identifier_name(variable.name.as_ref()) {
-                Some(name) => {
-                    names.insert(name);
-                }
-                None => opaque = true,
-            },
-            Node::ExprFunctionCall(call) => match call.function.as_ref() {
-                Some(Node::Name(name)) if !name.parts.as_ref().is_none_or(|parts| parts.is_empty()) => {
-                    if let Some(Node::NamePart(part)) = name.parts.as_deref().unwrap_or_default().last()
-                        && SCOPE_READERS.contains(&nodeutil::text(part.value).to_lowercase().as_str())
-                    {
-                        opaque = true;
-                    }
-                }
-                _ => opaque = true,
-            },
-            Node::ExprInclude(_)
-            | Node::ExprIncludeOnce(_)
-            | Node::ExprRequire(_)
-            | Node::ExprRequireOnce(_)
-            | Node::ExprEval(_) => opaque = true,
-            _ => {}
-        }
-        true
-    });
-    (!opaque).then_some(names)
-}
-
 #[cfg(test)]
 mod tests {
     use super::RemoveUnusedPromotedProperty;
@@ -336,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn drops_the_only_unused_promoted_property() {
+    fn demotes_the_only_unused_promoted_property() {
         check(
             r#"<?php
 class SomeClass
@@ -348,7 +276,7 @@ class SomeClass
             r#"<?php
 class SomeClass
 {
-    public function __construct()
+    public function __construct(stdClass $someUnusedDependency)
     {
     }
 }"#,
@@ -356,7 +284,7 @@ class SomeClass
     }
 
     #[test]
-    fn drops_a_trailing_unused_promoted_property_and_its_docblock_tag() {
+    fn demotes_a_trailing_unused_promoted_property_keeping_its_docblock_tag() {
         check(
             r#"<?php
 class SomeClass
@@ -378,8 +306,12 @@ class SomeClass
             r#"<?php
 class SomeClass
 {
+    /**
+     * @param non-empty-string $unused
+     */
     public function __construct(
-        private $usedDependency
+        private $usedDependency,
+        $unused
     ) {
     }
 
@@ -446,6 +378,22 @@ final class SomeClass
         echo $usedDependency;
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn demotes_a_trailing_unused_promoted_property_keeping_order_and_trailing_comma() {
+        check(
+            "<?php\nclass TokenManager\n{\n\tpublic function __construct(\n\t\tprivate Helper $helper,\n\t\tprivate PermissionManager $permissionManager,\n\t\tprivate LoggerInterface $logger,\n\t) {\n\t}\n\n\tpublic function get()\n\t{\n\t\treturn $this->helper;\n\t}\n}",
+            "<?php\nclass TokenManager\n{\n\tpublic function __construct(\n\t\tprivate Helper $helper,\n\t\tPermissionManager $permissionManager,\n\t\tLoggerInterface $logger,\n\t) {\n\t}\n\n\tpublic function get()\n\t{\n\t\treturn $this->helper;\n\t}\n}",
+        );
+    }
+
+    #[test]
+    fn demotes_an_unused_promoted_property_between_used_ones() {
+        check(
+            "<?php\nclass SomeClass\n{\n    public function __construct(private A $a, private readonly B $b, private C $c)\n    {\n    }\n\n    public function get()\n    {\n        return [$this->a, $this->c];\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function __construct(private A $a, B $b, private C $c)\n    {\n    }\n\n    public function get()\n    {\n        return [$this->a, $this->c];\n    }\n}",
         );
     }
 
