@@ -1198,6 +1198,7 @@ class Limiter
      * Broadcast the given event.
      *
      * @return void
+     *
      * @throws \RuntimeException
      */
     #[\Override]
@@ -1317,6 +1318,88 @@ class Request
     }
 
     #[test]
+    fn rector_removed_tags_leave_no_blank_line_doubled_or_before_the_closer() {
+        let source = r#"<?php
+final class UrlValidation
+{
+    /**
+     * Whether it is private.
+     *
+     * @param string $ip
+     *
+     * @return bool
+     */
+    private function isPrivate(string $ip): bool
+    {
+        return $ip === '';
+    }
+
+    /**
+     * Validates the url.
+     *
+     * @return bool
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function validate(): bool
+    {
+        return true;
+    }
+}"#;
+        let without_params = r#"<?php
+final class UrlValidation
+{
+    /**
+     * Whether it is private.
+     *
+     * @return bool
+     */
+    private function isPrivate(string $ip): bool
+    {
+        return $ip === '';
+    }
+
+    /**
+     * Validates the url.
+     *
+     * @return bool
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function validate(): bool
+    {
+        return true;
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().param_only(), source, without_params);
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            without_params,
+            r#"<?php
+final class UrlValidation
+{
+    /**
+     * Whether it is private.
+     */
+    private function isPrivate(string $ip): bool
+    {
+        return $ip === '';
+    }
+
+    /**
+     * Validates the url.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function validate(): bool
+    {
+        return true;
+    }
+}"#,
+        );
+    }
+
+    #[test]
     fn rector_removes_return_tags_naming_the_declaring_class() {
         assert_rule(
             &RemoveRedundantTags::new().return_only(),
@@ -1388,7 +1471,6 @@ class Numeric
 
     /**
      * {@inheritdoc}
-     *
      *
      * @throws \InvalidArgumentException
      */

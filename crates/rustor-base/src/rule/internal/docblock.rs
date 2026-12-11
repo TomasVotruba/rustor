@@ -465,10 +465,11 @@ fn is_closer_line(line: &str) -> bool {
 
 /// Removes the given lines of a multi-line docblock the way Rector's
 /// format-preserving printer does: each removed tag goes with its line, and
-/// the node at index `remaining - 1` of the original node list loses one blank
-/// line right above it. Returns an empty string when only blank nodes stay,
-/// and None for a docblock not opened by a bare `/**` line and closed by a bare
-/// `*/` line. A removed tag continued on the next lines stays.
+/// blank lines left trailing go too, unless the docblock ended with one.
+/// Unlike Rector, a blank line left doubled or right below the `/**` goes as
+/// well. Returns an empty string when only blank nodes stay, and None for a
+/// docblock not opened by a bare `/**` line and closed by a bare `*/` line. A
+/// removed tag continued on the next lines stays.
 pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<usize>) -> Option<String> {
     let lines: std::vec::Vec<&str> = comment.split('\n').collect();
     let closer = lines.len().checked_sub(1)?;
@@ -499,33 +500,39 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
     }
 
     // a tag continued on the next lines has a description, Rector keeps it
-    let kept: std::vec::Vec<(usize, usize, usize)> = nodes
+    let is_removed = |&(start, end): &(usize, usize)| removed.contains(&start) && end == start;
+    if nodes
         .iter()
-        .enumerate()
-        .filter(|(_, (start, end))| !removed.contains(start) || end != start)
-        .map(|(original, &(start, end))| (original, start, end))
-        .collect();
-    if kept.iter().all(|&(_, start, _)| is_rector_blank(lines[start])) {
+        .all(|node| is_removed(node) || is_rector_blank(lines[node.0]))
+    {
         return Some(String::new());
     }
 
-    let last_key = kept.len() - 1;
-    let mut output: std::vec::Vec<&str> = vec![lines[0]];
-    let mut previous_end: Option<usize> = None;
-    for &(original, start, end) in &kept {
-        let skips_blank_above = original == last_key
-            && is_rector_blank(lines[start])
-            && match previous_end {
-                Some(previous_end) => {
-                    previous_end + 1 == start
-                        && (is_rector_blank(lines[previous_end]) || !lines[previous_end].ends_with([' ', '\t']))
-                }
-                None => original != 0,
-            };
-        if !skips_blank_above {
-            output.extend_from_slice(&lines[start..=end]);
+    let mut kept: std::vec::Vec<(usize, usize)> = std::vec::Vec::new();
+    let mut removed_since_kept = false;
+    for node in &nodes {
+        if is_removed(node) {
+            removed_since_kept = true;
+            continue;
         }
-        previous_end = Some(end);
+        let blank = is_rector_blank(lines[node.0]);
+        let follows_blank_or_opener = kept.last().is_none_or(|&(start, _)| is_rector_blank(lines[start]));
+        if !(blank && removed_since_kept && follows_blank_or_opener) {
+            kept.push(*node);
+        }
+        removed_since_kept = false;
+    }
+
+    let ends_blank = nodes.last().is_some_and(|&(start, _)| is_rector_blank(lines[start]));
+    if !ends_blank {
+        while kept.last().is_some_and(|&(start, _)| is_rector_blank(lines[start])) {
+            kept.pop();
+        }
+    }
+
+    let mut output: std::vec::Vec<&str> = vec![lines[0]];
+    for &(start, end) in &kept {
+        output.extend_from_slice(&lines[start..=end]);
     }
     output.push(lines[closer]);
     Some(output.join("\n").replace(" \n", "\n"))
@@ -950,6 +957,56 @@ mod tests {
         for (name, comment, expected) in cases {
             let (actual, _) = remove_tag_lines(comment, |tag| tag.name == "@var");
             assert_eq!(actual, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn rector_remove_lines_cases() {
+        let cases = [
+            (
+                "drops a blank line left before the closer",
+                "/**\n * Whether it is private.\n *\n * @param string $ip\n */",
+                vec![3],
+                "/**\n * Whether it is private.\n */",
+            ),
+            (
+                "drops every blank line left before the closer",
+                "/**\n * Whether it is private.\n *\n * @param string $ip\n *\n * @return bool\n */",
+                vec![3, 5],
+                "/**\n * Whether it is private.\n */",
+            ),
+            (
+                "keeps one of the blank lines around a removed tag",
+                "/**\n * Whether it is private.\n *\n * @param string $ip\n *\n * @return bool\n */",
+                vec![3],
+                "/**\n * Whether it is private.\n *\n * @return bool\n */",
+            ),
+            (
+                "keeps one blank line between description and next tag",
+                "/**\n * Validates.\n *\n * @return bool\n *\n * @throws Exception\n */",
+                vec![3],
+                "/**\n * Validates.\n *\n * @throws Exception\n */",
+            ),
+            (
+                "drops a blank line left below the opener",
+                "/**\n * @param int $a\n *\n * @return bool\n */",
+                vec![1],
+                "/**\n * @return bool\n */",
+            ),
+            (
+                "keeps a doubled blank line it did not create",
+                "/**\n * Summary\n *\n *\n * More\n *\n * @var int\n */",
+                vec![6],
+                "/**\n * Summary\n *\n *\n * More\n */",
+            ),
+        ];
+        for (name, comment, removed, expected) in cases {
+            let removed = removed.into_iter().collect();
+            assert_eq!(
+                rector_remove_lines(comment, &removed).as_deref(),
+                Some(expected),
+                "{name}"
+            );
         }
     }
 }
