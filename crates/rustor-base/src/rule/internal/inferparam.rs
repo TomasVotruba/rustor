@@ -98,6 +98,7 @@ fn infer_call_argument_type(
         Node::ExprVariable(_) | Node::ExprArrayDimFetch(_) => resolver.resolve(expr, call_position),
         Node::ExprFunctionCall(call) => resolver.project_function_return_type(call),
         Node::ExprClassConstFetch(_) => resolver.own_constant_type(expr),
+        Node::ScalarEncapsed(_) => Some("string".to_string()),
         _ => None,
     }
 }

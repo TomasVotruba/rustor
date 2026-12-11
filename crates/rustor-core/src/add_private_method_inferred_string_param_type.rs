@@ -164,6 +164,40 @@ class Repository
     }
 
     #[test]
+    fn types_a_string_parameter_from_interpolated_strings() {
+        check(
+            r#"<?php
+class ComickBridge
+{
+    public function collectData($slug, $hid)
+    {
+        $this->getComick("comic/$slug");
+        $this->getComick("chapter/{$hid}");
+    }
+
+    private function getComick($url)
+    {
+        return $url;
+    }
+}"#,
+            r#"<?php
+class ComickBridge
+{
+    public function collectData($slug, $hid)
+    {
+        $this->getComick("comic/$slug");
+        $this->getComick("chapter/{$hid}");
+    }
+
+    private function getComick(string $url)
+    {
+        return $url;
+    }
+}"#,
+        );
+    }
+
+    #[test]
     fn types_a_string_parameter_from_own_class_constants() {
         check(
             r"<?php
