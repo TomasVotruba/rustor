@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use ignore::WalkBuilder;
 use php_parser::ast::{Arena, Node};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolve_names;
@@ -55,13 +56,13 @@ enum Command {
         /// Print a table of the applied rules and their changed files, most first, instead of the diff.
         #[arg(long)]
         table: bool,
-        /// Files or directories, `vendor` directories are skipped.
+        /// Files or directories, `vendor` directories and paths git ignores are skipped.
         #[arg(required = true)]
         paths: Vec<PathBuf>,
     },
     /// Reports native type coverage of param, return, property and constant, changes nothing.
     TypeCoverage {
-        /// Files or directories, `vendor` directories are skipped.
+        /// Files or directories, `vendor` directories and paths git ignores are skipped.
         #[arg(required = true)]
         paths: Vec<PathBuf>,
     },
@@ -384,23 +385,30 @@ fn import_decision(import_flag: Option<bool>, paths: &[PathBuf], convention: Con
     }
 }
 
-/// Collects the `*.php` files under path, sorted later. A file given directly is taken whatever its extension.
+/// Collects the `*.php` files under path, sorted later, skipping `vendor` directories and paths git ignores.
+/// A file given directly is taken whatever its extension.
 fn collect_php_files(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if !path.is_dir() {
         fs::metadata(path)?;
         files.push(path.to_path_buf());
         return Ok(());
     }
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
+    let walker = WalkBuilder::new(path)
+        .hidden(false)
+        .ignore(false)
+        .require_git(false)
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !(entry.file_name() == "vendor" && entry.file_type().is_some_and(|file_type| file_type.is_dir()))
+        })
+        .build();
+    for entry in walker {
+        let entry = entry.map_err(std::io::Error::other)?;
         let entry_path = entry.path();
-        if file_type.is_dir() {
-            if entry.file_name() != "vendor" {
-                collect_php_files(&entry_path, files)?;
-            }
-        } else if file_type.is_file() && entry_path.extension().is_some_and(|extension| extension == "php") {
-            files.push(entry_path);
+        if entry.file_type().is_some_and(|file_type| file_type.is_file())
+            && entry_path.extension().is_some_and(|extension| extension == "php")
+        {
+            files.push(entry_path.to_path_buf());
         }
     }
     Ok(())
@@ -585,6 +593,37 @@ mod tests {
             fs::canonicalize(&nested).ok()
         );
         assert_eq!(php_version_root_from(None, &paths), fs::canonicalize(&nested).ok());
+
+        fs::remove_dir_all(&root).expect("remove directories");
+    }
+
+    #[test]
+    fn skips_vendor_and_git_ignored_paths_but_not_given_files() {
+        let root = std::env::temp_dir().join(format!("rustor-collect-{}", std::process::id()));
+        fs::create_dir_all(root.join("src/build")).expect("create directories");
+        fs::create_dir_all(root.join("sut/core")).expect("create directories");
+        fs::create_dir_all(root.join("vendor/lib")).expect("create directories");
+        fs::write(root.join(".gitignore"), "/sut/core\n").expect("write .gitignore");
+        fs::write(root.join("src/.gitignore"), "build/\n").expect("write .gitignore");
+        for file in [
+            "a.php",
+            "src/b.php",
+            "src/build/c.php",
+            "sut/core/d.php",
+            "vendor/lib/e.php",
+            "src/f.txt",
+        ] {
+            fs::write(root.join(file), "<?php\n").expect("write file");
+        }
+
+        let mut files = Vec::new();
+        collect_php_files(&root, &mut files).expect("collect");
+        collect_php_files(&root.join("sut/core/d.php"), &mut files).expect("collect");
+        files.sort();
+        assert_eq!(
+            files,
+            vec![root.join("a.php"), root.join("src/b.php"), root.join("sut/core/d.php")]
+        );
 
         fs::remove_dir_all(&root).expect("remove directories");
     }
