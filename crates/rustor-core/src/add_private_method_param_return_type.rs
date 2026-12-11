@@ -18,6 +18,7 @@ use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::{funccall, nativefunction};
 
 /// Types methods returning one of their own typed parameters.
 #[derive(Default)]
@@ -189,16 +190,22 @@ fn typed_parameters(parameters: Option<&[Node<'_>]>) -> HashMap<String, String> 
 }
 
 /// Whether the variable is handed to a call that may take it by reference.
-/// Only a `$this->`, `self::` or `static::` call to a method the class declares
-/// itself, taking that argument by value, is proven harmless.
+/// Only a native function or a `$this->`, `self::` or `static::` call to a
+/// method the class declares itself, taking that argument by value, is proven
+/// harmless.
 fn passed_to_unproven_call(body: &Node<'_>, name: &str, class: Option<&StmtClass<'_>>) -> bool {
     let mut unproven = false;
     inspect(body, &mut |node| {
         if unproven {
             return false;
         }
+        let mut native_parameters = None;
         let (arguments, callee_name) = match node {
-            Node::ExprFunctionCall(call) => (call.args.as_deref(), None),
+            Node::ExprFunctionCall(call) => {
+                native_parameters = funccall::single_name_part(call.function.as_ref())
+                    .and_then(|part| nativefunction::parameters(text(part.value)));
+                (call.args.as_deref(), None)
+            }
             Node::ExprNew(call) => (call.args.as_deref(), None),
             Node::ExprNullsafeMethodCall(call) => (call.args.as_deref(), None),
             Node::ExprMethodCall(call) => (
@@ -223,7 +230,11 @@ fn passed_to_unproven_call(body: &Node<'_>, name: &str, class: Option<&StmtClass
             if variable_name(argument.expr.as_ref()) != Some(name) {
                 continue;
             }
-            if argument.name.is_some() || !takes_by_value(class, callee_name, position) {
+            let by_value = match &native_parameters {
+                Some(parameters) => native_takes_by_value(parameters, position),
+                None => takes_by_value(class, callee_name, position),
+            };
+            if argument.name.is_some() || argument.variadic_tkn.is_some() || !by_value {
                 unproven = true;
                 break;
             }
@@ -231,6 +242,15 @@ fn passed_to_unproven_call(body: &Node<'_>, name: &str, class: Option<&StmtClass
         true
     });
     unproven
+}
+
+/// Whether a native function takes the argument at position by value; a
+/// variadic last parameter covers every later position.
+fn native_takes_by_value(parameters: &[nativefunction::Parameter], position: usize) -> bool {
+    parameters
+        .get(position)
+        .or_else(|| parameters.last().filter(|parameter| parameter.variadic))
+        .is_some_and(|parameter| !parameter.by_reference)
 }
 
 /// Whether the class's own method takes the argument at position by value; a
@@ -432,6 +452,23 @@ mod tests {
             &resolve("string $name", "", "$this->log($name); return $name;"),
             &resolve("string $name", "", "$this->log($name); return $name;"),
         );
+    }
+
+    #[test]
+    fn types_a_parameter_passed_by_value_to_a_native_function() {
+        // reduced from ModifyBridge::parseItem() of RSS-Bridge
+        let body = "if (array_key_exists('enclosures', $item)) {\n            $item['enclosures'][0] = 'x';\n        }\n        return $item;";
+        assert_rule(
+            &AddPrivateMethodParamReturnType::new(),
+            &resolve("array $item", "", body),
+            &resolve("array $item", ": array", body),
+        );
+    }
+
+    #[test]
+    fn leaves_a_parameter_passed_to_an_unknown_function_untouched() {
+        let source = resolve("array $item", "", "normalize($item); return $item;");
+        assert_rule(&AddPrivateMethodParamReturnType::new(), &source, &source);
     }
 
     #[test]
