@@ -1964,7 +1964,7 @@ final class Collector
         assert_rule(&rule, source, source);
     }
 
-    /// Parses the source as php_version, applies this rule, then ReadonlyClass with a registry of the result.
+    /// Parses the source as php_version, applies this rule, then ReadonlyClass.
     fn check_with_readonly_class(php_version: Version, source: &str, expected: &str) {
         let arena = php_parser::ast::Arena::new();
         let config = php_parser::Config {
@@ -1981,9 +1981,7 @@ final class Collector
             changed || rustor_base::testing::print(&root) == before,
             "add-readonly-private-property changed the tree but returned false"
         );
-        let mut class_registry = Registry::new();
-        class_registry.collect(&root);
-        ReadonlyClass::with_registry(Some(php_version), Arc::new(class_registry), None).apply(&mut root, &context);
+        ReadonlyClass::with_version(Some(php_version)).apply(&mut root, &context);
 
         let actual = rustor_base::testing::print(&root);
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
@@ -2023,7 +2021,7 @@ final readonly class Money
     }
 
     #[test]
-    fn with_readonly_class_collapses_a_leaf_class_with_no_subclass() {
+    fn with_readonly_class_leaves_a_non_final_class_marking_each_property() {
         check_with_readonly_class(
             Version::new(8, 2),
             r#"<?php
@@ -2037,9 +2035,9 @@ class Money
     }
 }"#,
             r#"<?php
-readonly class Money
+class Money
 {
-    private int $amount;
+    private readonly int $amount;
 
     public function __construct(int $amount)
     {

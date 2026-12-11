@@ -1561,10 +1561,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             data.php_version,
             signatures(),
         )),
-        Box::new(readonly_class::ReadonlyClass::with_registry(
+        Box::new(readonly_class::ReadonlyClass::with_collector(
             data.php_version,
-            registry(),
-            Some(signatures()),
+            signatures(),
         )),
         Box::new(reduce_multiple_default_switch::ReduceMultipleDefaultSwitch::new(
             data.php_version,
