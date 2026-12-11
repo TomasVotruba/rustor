@@ -11,6 +11,8 @@
 //! class, an array variable, a call to a static method of a named class the
 //! project declares with a scalar, class or `self` return type, or on PHP 8.0+
 //! a method of a known native class called on a local assigned a `new` of it.
+//! A `preg_replace_callback()` callback without flags reads its matches as
+//! strings: `$matches[0]`, or any offset with a string `??` fallback.
 //! Variables captured by `use` are typed as the method or function creating
 //! the closure knows them: a typed parameter, or a local assigned once ahead.
 //! A returned variable narrowed first by `assert($value instanceof Foo)`, an
@@ -109,6 +111,7 @@ impl Rule for AddClosureReturnType {
             php82: self.allows(8, 2),
         };
         let captured = captured_types(root, php, self.collector.as_deref());
+        let match_callbacks = match_callbacks(root);
         let no_properties = PropertyTypes::new();
         let mut changed = false;
 
@@ -143,7 +146,12 @@ impl Rule for AddClosureReturnType {
             let this_class = (scope.this_bound && closure.static_tkn.is_none())
                 .then(|| scope.class.clone())
                 .flatten();
+            let hidden_access = statements.iter().any(has_hidden_access) || statements.iter().any(contains_goto);
+            let matches_parameter = match_callbacks.get(&address).filter(|name| {
+                !hidden_access && reads_only_offsets(statements, name, self.collector.as_deref(), this_class.as_deref())
+            });
             let classifier = ReturnClassifier {
+                matches_parameter: matches_parameter.cloned(),
                 this_class,
                 parameter_types,
                 untyped_parameters: untyped_parameters(closure.params.as_deref().unwrap_or_default(), &|name| {
@@ -151,7 +159,7 @@ impl Rule for AddClosureReturnType {
                         .iter()
                         .any(|statement| methodreturn::is_written(statement, name))
                 }),
-                hidden_access: statements.iter().any(has_hidden_access) || statements.iter().any(contains_goto),
+                hidden_access,
                 references: reference_names(closure),
                 statements,
                 relative_allowed,
@@ -401,8 +409,9 @@ fn this_trait_call_type(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<
 }
 
 /// Whether a call takes the variable as an argument where it could be bound
-/// by reference. Safe are only calls to a method whose signature is known: a
-/// static call naming its class, or a `$this` call inside a known class.
+/// by reference. Safe are only calls whose signature is known: a native
+/// function, a static call naming its class, or a `$this` call inside a known
+/// class.
 /// Nested closures and functions are left out, they hold a copy.
 fn passes_by_reference(
     statement: &Node<'_>,
@@ -424,8 +433,6 @@ fn passes_by_reference(
             }
             _ => return !passed,
         };
-        let mut method = None;
-        let mut resolved = false;
         for (position, argument) in arguments.unwrap_or_default().iter().enumerate() {
             let Node::Argument(argument) = argument else {
                 continue;
@@ -433,22 +440,45 @@ fn passes_by_reference(
             if !is_variable_named(argument.expr.as_ref(), name) {
                 continue;
             }
-            if !resolved {
-                method = known_method(node, collector, this_class);
-                resolved = true;
-            }
-            let safe = argument.name.is_none()
-                && argument.variadic_tkn.is_none()
-                && method.is_some_and(|method: &Method| {
-                    method.params.iter().enumerate().all(|(index, parameter)| {
-                        !parameter.by_reference || (index != position && !(parameter.variadic && index < position))
-                    })
-                });
-            passed |= !safe;
+            passed |= argument.name.is_some()
+                || argument.variadic_tkn.is_some()
+                || call_takes_by_reference(node, position, collector, this_class);
         }
         !passed
     });
     passed
+}
+
+/// Whether a call may take the argument at the position by reference: true
+/// unless the signature is known, of a native function or a method
+/// [`known_method`] finds.
+fn call_takes_by_reference(
+    call: &Node<'_>,
+    position: usize,
+    collector: Option<&Collector>,
+    this_class: Option<&str>,
+) -> bool {
+    let at = |by_reference: bool, variadic: bool, index: usize| {
+        by_reference && (index == position || (variadic && index < position))
+    };
+    if let Node::ExprFunctionCall(function) = call {
+        let Some(part) = funccall::single_name_part(function.function.as_ref()) else {
+            return true;
+        };
+        return nativefunction::parameters(text(part.value)).is_none_or(|parameters| {
+            parameters
+                .iter()
+                .enumerate()
+                .any(|(index, parameter)| at(parameter.by_reference, parameter.variadic, index))
+        });
+    }
+    known_method(call, collector, this_class).is_none_or(|method| {
+        method
+            .params
+            .iter()
+            .enumerate()
+            .any(|(index, parameter)| at(parameter.by_reference, parameter.variadic, index))
+    })
 }
 
 /// The signature of a static call naming its class, or of a `$this` call
@@ -472,6 +502,148 @@ fn known_method<'c>(call: &Node<'_>, collector: Option<&'c Collector>, this_clas
         }
         _ => None,
     }
+}
+
+/// The closures passed as the callback of `preg_replace_callback()` without
+/// flags, by address, with the name of the by-value parameter receiving the
+/// matches, untyped or typed `array`.
+fn match_callbacks(root: &Node<'_>) -> HashMap<usize, String> {
+    let mut callbacks = HashMap::new();
+    inspect(root, &mut |node| {
+        let Node::ExprFunctionCall(call) = node else {
+            return true;
+        };
+        if !funccall::single_name_part(call.function.as_ref())
+            .is_some_and(|part| text(part.value).eq_ignore_ascii_case("preg_replace_callback"))
+        {
+            return true;
+        }
+        let arguments = call.args.as_deref().unwrap_or_default();
+        // a sixth argument passes flags that change the matches
+        if !(3..=5).contains(&arguments.len())
+            || !arguments
+                .iter()
+                .all(|argument| positional_argument(argument).flatten().is_some())
+        {
+            return true;
+        }
+        let Some(Some(Node::ExprClosure(closure))) = arguments.get(1).and_then(positional_argument) else {
+            return true;
+        };
+        let Some(Node::Parameter(parameter)) = closure.params.as_deref().unwrap_or_default().first() else {
+            return true;
+        };
+        let typed_array = parameter.r#type.as_ref().is_none_or(|type_node| {
+            methodreturn::type_text(type_node).is_some_and(|type_name| type_name.eq_ignore_ascii_case("array"))
+        });
+        if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() || !typed_array {
+            return true;
+        }
+        if let Some(name) = variable_name(parameter.var.as_ref()) {
+            callbacks.insert(closure_address(closure), format!("${name}"));
+        }
+        true
+    });
+    callbacks
+}
+
+/// Whether the body reads the variable only by offset, never writing it or an
+/// offset of it, and passes an offset only to a method known to take it by
+/// value.
+fn reads_only_offsets(
+    statements: &[Node<'_>],
+    name: &str,
+    collector: Option<&Collector>,
+    this_class: Option<&str>,
+) -> bool {
+    let mut mentions = 0;
+    let mut offsets = 0;
+    let mut written = false;
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            let target = match node {
+                Node::ExprVariable(_) => {
+                    mentions += usize::from(is_variable_named(Some(node), name));
+                    return true;
+                }
+                Node::ExprArrayDimFetch(fetch) => {
+                    offsets += usize::from(fetch.dim.is_some() && is_variable_named(fetch.var.as_ref(), name));
+                    return true;
+                }
+                Node::ExprAssign(assign) => assign.var.as_ref(),
+                Node::ExprAssignReference(assign) => {
+                    written |= assign.expr.as_ref().is_some_and(|value| mentions_variable(value, name));
+                    assign.var.as_ref()
+                }
+                Node::ExprAssignConcat(assign) => assign.var.as_ref(),
+                Node::ExprAssignCoalesce(assign) => assign.var.as_ref(),
+                Node::ExprAssignPlus(assign) => assign.var.as_ref(),
+                Node::ExprAssignMinus(assign) => assign.var.as_ref(),
+                Node::ExprAssignMul(assign) => assign.var.as_ref(),
+                Node::ExprAssignDiv(assign) => assign.var.as_ref(),
+                Node::ExprAssignMod(assign) => assign.var.as_ref(),
+                Node::ExprAssignPow(assign) => assign.var.as_ref(),
+                Node::ExprAssignBitwiseAnd(assign) => assign.var.as_ref(),
+                Node::ExprAssignBitwiseOr(assign) => assign.var.as_ref(),
+                Node::ExprAssignBitwiseXor(assign) => assign.var.as_ref(),
+                Node::ExprAssignShiftLeft(assign) => assign.var.as_ref(),
+                Node::ExprAssignShiftRight(assign) => assign.var.as_ref(),
+                Node::ExprPreInc(node) => node.var.as_ref(),
+                Node::ExprPreDec(node) => node.var.as_ref(),
+                Node::ExprPostInc(node) => node.var.as_ref(),
+                Node::ExprPostDec(node) => node.var.as_ref(),
+                Node::ExprArrayItem(item) if item.ampersand_tkn.is_some() => item.val.as_ref(),
+                Node::StmtUnset(_) | Node::StmtForeach(_) | Node::StmtGlobal(_) | Node::StmtStaticVar(_) => {
+                    written |= mentions_variable(node, name);
+                    return true;
+                }
+                Node::ExprMethodCall(_)
+                | Node::ExprNullsafeMethodCall(_)
+                | Node::ExprStaticCall(_)
+                | Node::ExprFunctionCall(_)
+                | Node::ExprNew(_) => {
+                    written |= passes_offset(node, name, collector, this_class);
+                    return true;
+                }
+                _ => return true,
+            };
+            written |= target.is_some_and(|target| mentions_variable(target, name));
+            true
+        });
+    }
+    !written && mentions == offsets
+}
+
+/// Whether a call takes an offset of the variable as an argument where it
+/// could be bound by reference.
+fn passes_offset(call: &Node<'_>, name: &str, collector: Option<&Collector>, this_class: Option<&str>) -> bool {
+    let arguments = match call {
+        Node::ExprMethodCall(call) => call.args.as_deref(),
+        Node::ExprNullsafeMethodCall(call) => call.args.as_deref(),
+        Node::ExprStaticCall(call) => call.args.as_deref(),
+        Node::ExprFunctionCall(call) => call.args.as_deref(),
+        Node::ExprNew(new) => new.args.as_deref(),
+        _ => return false,
+    };
+    for (position, argument) in arguments.unwrap_or_default().iter().enumerate() {
+        let Node::Argument(argument) = argument else {
+            continue;
+        };
+        let mut root = argument.expr.as_ref();
+        while let Some(Node::ExprArrayDimFetch(fetch)) = root {
+            root = fetch.var.as_ref();
+        }
+        if !is_variable_named(root, name) {
+            continue;
+        }
+        if argument.name.is_some()
+            || argument.variadic_tkn.is_some()
+            || call_takes_by_reference(call, position, collector, this_class)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// A write to a local: `=` of a value, `.=`, or `+=`, `-=` or `*=` of a value.
@@ -525,6 +697,9 @@ struct ReturnClassifier<'t, 'a> {
     this_properties: &'t PropertyTypes,
     /// The class `$this` is bound to, when known.
     this_class: Option<String>,
+    /// The parameter receiving the matches of `preg_replace_callback()`,
+    /// every one a string, when the body only reads offsets of it.
+    matches_parameter: Option<String>,
     static_allowed: bool,
     collector: Option<&'t Collector>,
     /// Allows native class methods, whose PHP 8.0+ signatures are known.
@@ -573,6 +748,17 @@ impl ReturnClassifier<'_, '_> {
             return Some("bool".to_string());
         }
         match expr {
+            Node::ExprArrayDimFetch(fetch) => self.whole_match(fetch).then(|| "string".to_string()),
+            // a set match is a string
+            Node::ExprBinaryCoalesce(node) => {
+                let Some(Node::ExprArrayDimFetch(fetch)) = &node.left else {
+                    return None;
+                };
+                (fetch.dim.is_some()
+                    && self.is_matches(fetch.var.as_ref())
+                    && self.classify(node.right.as_ref()?).as_deref() == Some("string"))
+                .then(|| "string".to_string())
+            }
             Node::ExprPropertyFetch(fetch) => self.this_property_type(fetch),
             Node::ExprStaticCall(call) => self.static_call_type(call),
             Node::ExprMethodCall(call) if self.native_methods => self.native_method_call_type(call),
@@ -617,6 +803,18 @@ impl ReturnClassifier<'_, '_> {
             }
             _ => None,
         }
+    }
+
+    /// `$matches[0]`, the whole match `preg_replace_callback()` passes.
+    fn whole_match(&self, fetch: &php_parser::ast::ExprArrayDimFetch<'_>) -> bool {
+        self.is_matches(fetch.var.as_ref())
+            && matches!(&fetch.dim, Some(Node::ScalarLnumber(number)) if text(number.value) == "0")
+    }
+
+    fn is_matches(&self, node: Option<&Node<'_>>) -> bool {
+        self.matches_parameter
+            .as_deref()
+            .is_some_and(|name| is_variable_named(node, name))
     }
 
     /// An untyped parameter, or a key fetch on one, typed mixed.
@@ -2909,6 +3107,79 @@ class Asset
                 "$e = function($value, int $count): float|int {",
             );
         check(source, &expected);
+    }
+
+    #[test]
+    fn types_the_matches_of_a_replace_callback() {
+        let source = r#"<?php
+class Elements
+{
+    private function elementType(string $handle): ?string { return null; }
+
+    public function parseRefs(string $str, ?int $defaultSiteId = null): string
+    {
+        $allRefTagTokens = [];
+        $str = preg_replace_callback(
+            '/\{(?<elementType>\w+):(?<ref>[^:}]+)(?:\|\|(?<fallback>[^}]+))?\}/',
+            function(array $matches) use ($defaultSiteId, &$allRefTagTokens) {
+                $fullMatch = $matches[0];
+                $fallback = $matches['fallback'] ?? $fullMatch;
+                if ($this->elementType($matches['elementType']) === null) {
+                    return $fallback;
+                }
+                $token = '{' . $matches['ref'] . '}';
+                $allRefTagTokens[$defaultSiteId][] = [$token, $fallback, $fullMatch];
+                return $token;
+            },
+            $str,
+            -1,
+            $count
+        );
+        return preg_replace_callback('/\[\[(\w+)]]/', function($match) {
+            return $match[0];
+        }, $str);
+    }
+}"#;
+        let expected = source
+            .replace(
+                "use ($defaultSiteId, &$allRefTagTokens) {",
+                "use ($defaultSiteId, &$allRefTagTokens): string {",
+            )
+            .replace("function($match) {", "function($match): string {");
+        check(source, &expected);
+    }
+
+    #[test]
+    fn leaves_matches_that_may_not_be_strings_untouched() {
+        let source = r#"<?php
+$a = preg_replace_callback('/(a)/', function (array $match) {
+    return $match[0];
+}, $subject, -1, $count, PREG_OFFSET_CAPTURE);
+$b = preg_replace_callback('/(a)/', function (array $match) {
+    $match[0] = 1;
+    return $match[0];
+}, $subject);
+$c = preg_replace_callback('/(a)/', function (array $match) {
+    return $match[1];
+}, $subject);
+$d = preg_replace_callback('/(a)/', function (array $match) {
+    rewrite($match);
+    return $match[0];
+}, $subject);
+$e = preg_replace_callback('/(a)/', function (array $match) {
+    preg_match('/b/', 'b', $match[0]);
+    return $match[0];
+}, $subject);
+$f = preg_replace_callback('/(a)/', function (string $match) {
+    return $match[0];
+}, $subject);
+$g = preg_replace_callback(pattern: '/(a)/', callback: function (array $match) {
+    return $match[0];
+}, subject: $subject);
+$h = preg_replace_callback('/(a)/', function (array $match) {
+    return $match['x'] ?? null;
+}, $subject);"#;
+        check(source, source);
     }
 
     #[test]
