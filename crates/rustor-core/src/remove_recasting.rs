@@ -299,6 +299,12 @@ impl Rule for RemoveRecasting {
             return false;
         }
         let arena = context.arena;
+        // `$value = (string) $value;` would become a self-assignment, drop the whole statement
+        nodewalk::rewrite_statements(root, &mut |statements| {
+            nodewalk::remove_statements(arena, statements, &mut |statement| {
+                is_self_recast(statement, &redundant)
+            });
+        });
         // whether each picked cast, by address, may drop the parentheses around its operand
         let unbracketed: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());
         nodewalk::replace_with_parent(
@@ -328,6 +334,30 @@ impl Rule for RemoveRecasting {
 
 fn address(node: &Node<'_>) -> usize {
     std::ptr::from_ref(node.attributes()) as usize
+}
+
+/// Whether the statement assigns a redundant cast of a plain variable back to the same variable.
+fn is_self_recast(statement: &Node<'_>, redundant: &HashSet<usize>) -> bool {
+    let Node::StmtExpression(expression) = statement else {
+        return false;
+    };
+    let Some(Node::ExprAssign(assign)) = &expression.expr else {
+        return false;
+    };
+    let Some(right) = assign.expr.as_ref() else {
+        return false;
+    };
+    if !redundant.contains(&address(right)) || !comment_text(statement).is_empty() {
+        return false;
+    }
+    let Some((_, Some(operand), _)) = cast(right) else {
+        return false;
+    };
+    let (Some(Node::ExprVariable(left)), Node::ExprVariable(operand)) = (assign.var.as_ref(), operand) else {
+        return false;
+    };
+    let left = identifier_name(left.name.as_ref());
+    left.is_some() && left == identifier_name(operand.name.as_ref())
 }
 
 /// The operand of the cast, taking over the cast's trivia, without parentheses when unbracket allows it.
@@ -577,6 +607,14 @@ mod tests {
     }
 
     #[test]
+    fn removes_a_statement_assigning_a_redundant_cast_back_to_the_same_variable() {
+        check(
+            "<?php\nfunction run(string $value, string $name)\n{\n    $value = (string) $value;\n    // keep\n    $name = (string) $name;\n    $name = (string) $value;\n}",
+            "<?php\nfunction run(string $value, string $name)\n{\n    // keep\n    $name = $name;\n    $name = $value;\n}",
+        );
+    }
+
+    #[test]
     fn removes_casts_of_a_shift_and_a_ternary_of_ints_keeping_their_brackets() {
         check(
             "<?php\nfunction run(int $bits, int $a, int $b, bool $flag)\n{\n    $filter = (int) (1 << $bits) - 1;\n    $value = (int) ($flag ? $a : $b) + 1;\n    $short = (int) ($a ?: $b);\n}",
@@ -612,7 +650,7 @@ mod tests {
     fn removes_a_cast_of_a_local_reassigned_to_another_type_afterwards() {
         check(
             "<?php\nfunction run()\n{\n    $object = new \\stdClass();\n    $object = (object) $object;\n    $object = (array) $object;\n}",
-            "<?php\nfunction run()\n{\n    $object = new \\stdClass();\n    $object = $object;\n    $object = (array) $object;\n}",
+            "<?php\nfunction run()\n{\n    $object = new \\stdClass();\n    $object = (array) $object;\n}",
         );
     }
 
@@ -982,7 +1020,8 @@ mod tests {
                 "<?php\nfunction run(array $array): array\n{{\n    $parameters = [];\n    foreach ($array as $key => $value) {{\n        if (\\is_null($value)) {{\n            $parameters[$key] = 'null';\n        }} elseif (\\is_bool($value)) {{\n            $parameters[$key] = $value ? 'true' : 'false';\n        }} elseif (\\is_numeric($value)) {{\n            $parameters[$key] = $value;\n        }} elseif (\\is_scalar($value)) {{\n            $value = {cast}$value;\n            $parameters[$key] = $value;\n        }}\n    }}\n    return $parameters;\n}}"
             )
         };
-        check(&source("(string) "), &source(""));
+        let expected = source("(string) ").replace("            $value = (string) $value;\n", "");
+        check(&source("(string) "), &expected);
     }
 
     #[test]
