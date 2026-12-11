@@ -1,8 +1,8 @@
 //! Makes an implicit check of a nullable object explicit with instanceof: `if ($item)`, `!$item`, `$item
 //! === null`, `empty($item)`, a loop condition or a `&&`/`||` operand. The object's class must be proven
-//! from a typed parameter, a single assignment, a typed `$this->property` or `self::$property`, or the return
-//! type of a method on `$this` or on an object of a known project class; the checks the rule rewrites mean the
-//! same once the value is that object or null.
+//! from a typed parameter, a single assignment, a typed `$this->property`, declared in a parent class too, or
+//! `self::$property`, or the return type of a method on `$this` or on an object of a known project class; the
+//! checks the rule rewrites mean the same once the value is that object or null.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -552,6 +552,36 @@ mod tests {
             source,
             expected,
         );
+    }
+
+    /// Checks the child source with a registry of both the parent and the child source.
+    fn check_with_parent(parent: &str, source: &str, expected: &str) {
+        let mut registry = Registry::new();
+        for collected in [parent, source] {
+            with_root(collected, |_, root| registry.collect(root));
+        }
+        assert_rule(
+            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry)),
+            source,
+            expected,
+        );
+    }
+
+    const PARENT: &str = "<?php\nnamespace App;\nuse App\\Model\\User;\nabstract class Base {\n    public readonly ?User $originator;\n    protected \\stdClass|null $other = null;\n    private ?User $hidden = null;\n    protected $untyped;\n}";
+
+    #[test]
+    fn rewrites_a_typed_property_a_parent_class_declares() {
+        check_with_parent(
+            PARENT,
+            "<?php\nnamespace App;\nclass Child extends Base {\n    public function run() {\n        if ($this->originator === null) {}\n        if ($this->other !== null) {}\n    }\n}",
+            "<?php\nnamespace App;\nclass Child extends Base {\n    public function run() {\n        if (!$this->originator instanceof \\App\\Model\\User) {}\n        if ($this->other instanceof \\stdClass) {}\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_private_or_untyped_property_of_a_parent_class() {
+        let source = "<?php\nnamespace App;\nclass Child extends Base {\n    public function run() {\n        if ($this->hidden === null) {}\n        if ($this->untyped === null) {}\n    }\n}";
+        check_with_parent(PARENT, source, source);
     }
 
     const TABLE: &str = "<?php\nnamespace App;\nuse App\\Action\\RowAction;\nclass BaseTable {\n    public function getAction(string $id): ?RowAction { return null; }\n    public function getName(): ?string { return null; }\n    public function getSelf(): ?static { return null; }\n}\nclass DataTable extends BaseTable {}";
