@@ -1061,25 +1061,30 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ),
         ),
         Box::new(
-            add_private_method_inferred_array_param_type::AddPrivateMethodInferredArrayParamType::new(data.php_version),
+            add_private_method_inferred_array_param_type::AddPrivateMethodInferredArrayParamType::new(data.php_version)
+                .with_signatures(Arc::clone(&data.signatures)),
         ),
         Box::new(
-            add_private_method_inferred_bool_param_type::AddPrivateMethodInferredBoolParamType::new(data.php_version),
+            add_private_method_inferred_bool_param_type::AddPrivateMethodInferredBoolParamType::new(data.php_version)
+                .with_signatures(Arc::clone(&data.signatures)),
         ),
         Box::new(
             add_private_method_inferred_int_float_param_type::AddPrivateMethodInferredIntFloatParamType::new(
                 data.php_version,
-            ),
+            )
+            .with_signatures(Arc::clone(&data.signatures)),
         ),
         Box::new(
             add_private_method_inferred_object_param_type::AddPrivateMethodInferredObjectParamType::new(
                 data.php_version,
-            ),
+            )
+            .with_signatures(Arc::clone(&data.signatures)),
         ),
         Box::new(
             add_private_method_inferred_string_param_type::AddPrivateMethodInferredStringParamType::new(
                 data.php_version,
-            ),
+            )
+            .with_signatures(Arc::clone(&data.signatures)),
         ),
         Box::new(add_private_method_int_float_param_type::AddPrivateMethodIntFloatParamType::new(data.php_version)),
         Box::new(add_private_method_never_return_type::AddPrivateMethodNeverReturnType::new(data.php_version)),

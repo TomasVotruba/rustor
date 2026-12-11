@@ -13,6 +13,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass;
+use rustor_base::rule::internal::inferparam::nullable_call_result_check;
 use rustor_base::rule::internal::methodparam::{Call, type_parameters};
 use rustor_base::rule::internal::nodeutil::text;
 
@@ -58,10 +59,11 @@ impl Rule for AddPrivateMethodExactClassParamType {
         let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
             let scopes = typescope::collect(class);
+            let may_be_null = nullable_call_result_check(class);
             let imports = imports.clone();
             let inferred = Rc::clone(&inferred);
             Box::new(move |calls, index| {
-                let type_name = infer_exact_class(calls, index, &scopes, union_allowed)
+                let type_name = infer_exact_class(calls, index, &scopes, &may_be_null, union_allowed)
                     .map(|type_name| imports.qualify_type(&type_name));
                 inferred.set(inferred.get() || type_name.is_some());
                 type_name
@@ -77,6 +79,7 @@ fn infer_exact_class(
     calls: &[Call<'_, '_>],
     index: usize,
     scopes: &Scopes<'_, '_>,
+    may_be_null: &dyn Fn(&Node<'_>, Option<&php_parser::position::Position>) -> bool,
     union_allowed: bool,
 ) -> Option<String> {
     let mut class_names: Vec<String> = Vec::new();
@@ -85,7 +88,11 @@ fn infer_exact_class(
         let Some(Node::Argument(argument)) = call.args.get(index) else {
             return None;
         };
-        let resolved = scopes.resolve_class(argument.expr.as_ref()?, call.position)?;
+        let expr = argument.expr.as_ref()?;
+        if may_be_null(expr, call.position) {
+            return None;
+        }
+        let resolved = scopes.resolve_class(expr, call.position)?;
         let Some(first) = class_names.first() else {
             seen.insert(resolved.to_lowercase());
             class_names.push(resolved);
@@ -250,5 +257,29 @@ class Repository
             &source,
             &source,
         );
+    }
+
+    #[test]
+    fn skips_an_argument_from_a_nullable_method_return() {
+        let source = r"<?php
+class NordbayernBridge
+{
+    private function findMostReadSection($main): ?simple_html_dom_node
+    {
+        return null;
+    }
+
+    private function isInsideSection($article, $section): bool
+    {
+        return $section === null;
+    }
+
+    public function handleNewsblock($main)
+    {
+        $mostRead = $this->findMostReadSection($main);
+        return $this->isInsideSection($main, $mostRead);
+    }
+}";
+        check(source, source);
     }
 }

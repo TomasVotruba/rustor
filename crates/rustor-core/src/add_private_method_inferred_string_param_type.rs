@@ -4,10 +4,12 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::inferparam;
 use rustor_base::rule::internal::methodparam::type_parameters;
@@ -18,6 +20,7 @@ use rustor_base::rule::internal::nodeutil::text;
 pub struct AddPrivateMethodInferredStringParamType {
     php_version: Option<Version>,
     treat_classes_as_final: bool,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddPrivateMethodInferredStringParamType {
@@ -25,7 +28,14 @@ impl AddPrivateMethodInferredStringParamType {
         AddPrivateMethodInferredStringParamType {
             php_version,
             treat_classes_as_final: false,
+            signatures: None,
         }
+    }
+
+    /// Reads the native return types of project functions from the signatures.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 
     /// Honours Rector's treatClassesAsFinal(): every class that is not
@@ -56,7 +66,7 @@ impl Rule for AddPrivateMethodInferredStringParamType {
         }
         let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
-            let infer = inferparam::inferrer(class, |type_name| type_name == "string");
+            let infer = inferparam::inferrer(class, self.signatures.clone(), |type_name| type_name == "string");
             let inferred = Rc::clone(&inferred);
             Box::new(move |calls, index| {
                 let type_name = infer(calls, index);
@@ -151,5 +161,100 @@ class Repository
             source,
             source,
         );
+    }
+
+    #[test]
+    fn types_a_string_parameter_from_interpolated_strings() {
+        check(
+            r#"<?php
+class ComickBridge
+{
+    public function collectData($slug, $hid)
+    {
+        $this->getComick("comic/$slug");
+        $this->getComick("chapter/{$hid}");
+    }
+
+    private function getComick($url)
+    {
+        return $url;
+    }
+}"#,
+            r#"<?php
+class ComickBridge
+{
+    public function collectData($slug, $hid)
+    {
+        $this->getComick("comic/$slug");
+        $this->getComick("chapter/{$hid}");
+    }
+
+    private function getComick(string $url)
+    {
+        return $url;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_string_parameter_from_own_class_constants() {
+        check(
+            r"<?php
+class MediaLibraryBridge
+{
+    const BAYERN2_ROOT_URI = 'https://example.com/bayern2';
+    private const SWR1_ROOT_URI = 'https://example.com/swr1';
+
+    public function collectData()
+    {
+        $this->collectFrom(self::BAYERN2_ROOT_URI);
+        $this->collectFrom(MediaLibraryBridge::SWR1_ROOT_URI);
+    }
+
+    private function collectFrom($rootURI)
+    {
+        return $rootURI;
+    }
+}",
+            r"<?php
+class MediaLibraryBridge
+{
+    const BAYERN2_ROOT_URI = 'https://example.com/bayern2';
+    private const SWR1_ROOT_URI = 'https://example.com/swr1';
+
+    public function collectData()
+    {
+        $this->collectFrom(self::BAYERN2_ROOT_URI);
+        $this->collectFrom(MediaLibraryBridge::SWR1_ROOT_URI);
+    }
+
+    private function collectFrom(string $rootURI)
+    {
+        return $rootURI;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_a_late_static_or_foreign_constant() {
+        let source = r"<?php
+class MediaLibraryBridge
+{
+    const ROOT_URI = 'https://example.com';
+
+    public function collectData()
+    {
+        $this->collectFrom(static::ROOT_URI);
+        $this->collectFrom(Other::ROOT_URI);
+    }
+
+    private function collectFrom($rootURI)
+    {
+        return $rootURI;
+    }
+}";
+        check(source, source);
     }
 }

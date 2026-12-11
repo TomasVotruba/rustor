@@ -2,12 +2,16 @@
 //! each traces every call argument through its scope to the one type all calls
 //! agree on, and keeps only the types its accept predicate claims.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{ExprArray, ExprArrayDimFetch, ExprFunctionCall, Node};
 use php_parser::position::Position;
 use php_parser::typescope::{self, Scopes};
+use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
+
+use crate::classsignature::Collector;
 
 use super::docblock;
 use super::funccall::single_name_part;
@@ -18,10 +22,25 @@ use super::nodewalk::inspect;
 use super::variablescope::has_hidden_access;
 
 /// An inferrer resolving each call argument through the class's scopes to one
-/// agreed type, reported only when accept claims it.
-pub fn inferrer<'t, 'a: 't>(class: &'t Node<'a>, accept: impl Fn(&str) -> bool + 't) -> Inferrer<'t, 'a> {
-    let resolver = Flow::new(class, typescope::collect(class));
+/// agreed type, reported only when accept claims it. The signatures, when
+/// given, supply the native return types of project functions.
+pub fn inferrer<'t, 'a: 't>(
+    class: &'t Node<'a>,
+    signatures: Option<Arc<Collector>>,
+    accept: impl Fn(&str) -> bool + 't,
+) -> Inferrer<'t, 'a> {
+    let resolver = Flow::new(class, typescope::collect(class), signatures);
     Box::new(move |calls, index| infer_parameter_type(calls, index, &resolver).filter(|type_name| accept(type_name)))
+}
+
+/// A check whether a call argument may hold what a `$this->method()` call with
+/// a nullable or union return type gave, which typescope reads as its inner
+/// class name.
+pub fn nullable_call_result_check<'t, 'a: 't>(
+    class: &'t Node<'a>,
+) -> impl Fn(&Node<'_>, Option<&Position>) -> bool + 't {
+    let flow = Flow::new(class, typescope::collect(class), None);
+    move |expr, call_position| flow.may_hold_nullable_call_result(expr, call_position)
 }
 
 /// The single type all calls resolve the argument at index to. A call set
@@ -57,6 +76,12 @@ fn infer_call_argument_type(
     call_position: Option<&Position>,
     resolver: &Flow<'_, '_>,
 ) -> Option<String> {
+    if let Some(type_name) = resolver.nullable_class_call_result(expr, call_position) {
+        return Some(type_name);
+    }
+    if resolver.may_hold_nullable_call_result(expr, call_position) {
+        return None;
+    }
     if matches!(
         expr,
         Node::ScalarString(_)
@@ -74,6 +99,9 @@ fn infer_call_argument_type(
     }
     match expr {
         Node::ExprVariable(_) | Node::ExprArrayDimFetch(_) => resolver.resolve(expr, call_position),
+        Node::ExprFunctionCall(call) => resolver.project_function_return_type(call),
+        Node::ExprClassConstFetch(_) => resolver.own_constant_type(expr),
+        Node::ScalarEncapsed(_) => Some("string".to_string()),
         _ => None,
     }
 }
@@ -84,6 +112,16 @@ fn infer_call_argument_type(
 struct Flow<'t, 'a> {
     functions: Vec<Function<'t, 'a>>,
     scopes: Scopes<'t, 'a>,
+    /// lowercased method name -> whether a declaration returns a nullable,
+    /// union or intersection type, which typescope reads as its inner name
+    widened_returns: HashMap<String, bool>,
+    /// lowercased method name -> `?\Class` for a method declared once with a
+    /// nullable class return type; None for any other declaration
+    nullable_class_returns: HashMap<String, Option<String>>,
+    class_name: String,
+    signatures: Option<Arc<Collector>>,
+    /// constant name -> value, for the constants the class itself declares
+    constants: HashMap<&'a str, &'t Node<'a>>,
 }
 
 /// One function-like body of the class with its parameters and docblock.
@@ -92,6 +130,62 @@ struct Function<'t, 'a> {
     params: &'t [Node<'a>],
     body: &'t [Node<'a>],
     comment: &'a str,
+}
+
+/// The constants a class declares in its own body, a name declared twice
+/// dropped.
+fn own_constants<'t, 'a>(class: &'t Node<'a>) -> HashMap<&'a str, &'t Node<'a>> {
+    let mut constants = HashMap::new();
+    let mut duplicated = HashSet::new();
+    let Node::StmtClass(class) = class else {
+        return constants;
+    };
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtClassConstList(list) = statement else {
+            continue;
+        };
+        for constant in list.consts.iter().flatten() {
+            if let Node::StmtConstant(constant) = constant
+                && let (Some(name), Some(value)) = (identifier_name(constant.name.as_ref()), constant.expr.as_ref())
+                && constants.insert(name, value).is_some()
+            {
+                duplicated.insert(name);
+            }
+        }
+    }
+    for name in duplicated {
+        constants.remove(name);
+    }
+    constants
+}
+
+/// `?\Class` for a nullable type of one class name.
+fn nullable_class_type(type_node: Option<&Node<'_>>) -> Option<String> {
+    let Some(Node::Nullable(nullable)) = type_node else {
+        return None;
+    };
+    let inner = nullable.expr.as_ref()?;
+    if !matches!(inner, Node::Name(_) | Node::NameFullyQualified(_)) {
+        return None;
+    }
+    let resolved = resolved_name(inner)?;
+    let resolved = resolved.strip_prefix('\\').unwrap_or(resolved);
+    if typescope::is_builtin_type(&resolved.to_lowercase()) {
+        return None;
+    }
+    Some(format!("?\\{resolved}"))
+}
+
+/// Whether a class reference is `self` or the class's own short name.
+fn is_self_reference(class: Option<&Node<'_>>, class_name: &str) -> bool {
+    let Some(Node::Name(name)) = class else {
+        return false;
+    };
+    let [Node::NamePart(part)] = name.parts.as_deref().unwrap_or_default() else {
+        return false;
+    };
+    let written = text(part.value);
+    written.eq_ignore_ascii_case("self") || (!class_name.is_empty() && written.eq_ignore_ascii_case(class_name))
 }
 
 /// The type a value passing the negated type-check function holds.
@@ -117,11 +211,25 @@ fn shape_key_type(function: &str, key: &str) -> Option<&'static str> {
 }
 
 impl<'t, 'a> Flow<'t, 'a> {
-    fn new(class: &'t Node<'a>, scopes: Scopes<'t, 'a>) -> Self {
+    fn new(class: &'t Node<'a>, scopes: Scopes<'t, 'a>, signatures: Option<Arc<Collector>>) -> Self {
         let mut functions = Vec::new();
+        let mut widened_returns: HashMap<String, bool> = HashMap::new();
+        let mut nullable_class_returns: HashMap<String, Option<String>> = HashMap::new();
         inspect(class, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
+                    if let Some(name) = identifier_name(method.name.as_ref()) {
+                        let nullable_class = nullable_class_type(method.return_type.as_ref());
+                        nullable_class_returns
+                            .entry(name.to_lowercase())
+                            .and_modify(|declared| *declared = None)
+                            .or_insert(nullable_class);
+                        let widened = matches!(
+                            method.return_type,
+                            Some(Node::Nullable(_) | Node::Union(_) | Node::Intersection(_))
+                        );
+                        *widened_returns.entry(name.to_lowercase()).or_default() |= widened;
+                    }
                     if let (Some(Node::StmtStmtList(list)), Some(position)) = (&method.stmt, method.position) {
                         let comment = docblock::doc_comment(docblock::method_leading_token(method))
                             .map(|(_, comment)| comment)
@@ -158,7 +266,121 @@ impl<'t, 'a> Flow<'t, 'a> {
             }
             true
         });
-        Flow { functions, scopes }
+        Flow {
+            functions,
+            scopes,
+            widened_returns,
+            nullable_class_returns,
+            signatures,
+            constants: own_constants(class),
+            class_name: match class {
+                Node::StmtClass(declared) => identifier_name(declared.name.as_ref()).unwrap_or_default().to_string(),
+                _ => String::new(),
+            },
+        }
+    }
+
+    /// The type of a `self::NAME` or own-class constant fetch whose value is
+    /// a literal; `static::` may reach an override of another type.
+    fn own_constant_type(&self, expr: &Node<'_>) -> Option<String> {
+        let Node::ExprClassConstFetch(fetch) = expr else {
+            return None;
+        };
+        if !is_self_reference(fetch.class.as_ref(), &self.class_name) {
+            return None;
+        }
+        let value = self.constants.get(identifier_name(fetch.r#const.as_ref())?)?;
+        self.scopes.resolve_value(value, value.position().as_ref())
+    }
+
+    /// The native return type a project function declares, when it is one
+    /// plain type: `\simple_html_dom` for `getSimpleHTMLDOM()`. An unqualified
+    /// name falls back to the global function, as PHP does.
+    fn project_function_return_type(&self, call: &ExprFunctionCall<'_>) -> Option<String> {
+        let signatures = self.signatures.as_deref()?;
+        let function = call.function.as_ref()?;
+        let declared = match signatures.function(resolved_name(function)?) {
+            Some(declared) => declared,
+            None => match function {
+                Node::Name(_) => signatures.function(single_name_part(Some(function)).map(|part| text(part.value))?)?,
+                _ => return None,
+            },
+        };
+        let source = &declared.return_type.source;
+        let plain = !source.is_empty()
+            && !source.contains(['?', '|', '&', '('])
+            && !matches!(
+                source.to_lowercase().as_str(),
+                "static" | "mixed" | "void" | "never" | "null" | "false" | "true"
+            );
+        plain.then(|| source.clone())
+    }
+
+    /// `?\Class` for a local whose only write is a `$this->method()` call
+    /// declaring that nullable class return type.
+    fn nullable_class_call_result(&self, expr: &Node<'_>, call_position: Option<&Position>) -> Option<String> {
+        let Node::ExprVariable(variable) = expr else {
+            return None;
+        };
+        let enclosing = self.enclosing(call_position?)?;
+        if enclosing.body.iter().any(has_hidden_access) {
+            return None;
+        }
+        let value = sole_write_value(enclosing, variable_name(expr)?, variable.position.as_ref())?;
+        let Node::ExprMethodCall(call) = unwrap_brackets(value) else {
+            return None;
+        };
+        if !is_this_variable(call.var.as_ref()) {
+            return None;
+        }
+        let method = identifier_name(call.method.as_ref())?;
+        self.nullable_class_returns.get(&method.to_lowercase())?.clone()
+    }
+
+    /// Whether a variable argument may hold what a `$this->method()` call with
+    /// a nullable or union return type gave, directly or through another local.
+    fn may_hold_nullable_call_result(&self, expr: &Node<'_>, call_position: Option<&Position>) -> bool {
+        let (Some(name), Some(position)) = (variable_name(expr), call_position) else {
+            return false;
+        };
+        let Some(enclosing) = self.enclosing(position) else {
+            return false;
+        };
+        let mut pending = vec![name.to_string()];
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let mut widened = false;
+            for statement in enclosing.body {
+                inspect(statement, &mut |node| {
+                    if let Node::ExprAssign(assign) = node
+                        && is_variable_named(assign.var.as_ref(), &name)
+                        && let Some(value) = assign.expr.as_ref()
+                    {
+                        let value = unwrap_brackets(value);
+                        match value {
+                            Node::ExprMethodCall(call) if is_this_variable(call.var.as_ref()) => {
+                                widened |= identifier_name(call.method.as_ref()).is_none_or(|method| {
+                                    self.widened_returns
+                                        .get(&method.to_lowercase())
+                                        .copied()
+                                        .unwrap_or(false)
+                                });
+                            }
+                            Node::ExprVariable(_) => pending.extend(variable_name(value).map(str::to_string)),
+                            _ => {}
+                        }
+                    }
+                    !widened
+                });
+            }
+            if widened {
+                return true;
+            }
+        }
+        false
     }
 
     /// The type of a call argument, or none.
@@ -174,7 +396,14 @@ impl<'t, 'a> Flow<'t, 'a> {
                     return Some(type_name.to_string());
                 }
                 let value = sole_write_value(enclosing, name, variable.position.as_ref())?;
-                nativefunction::return_type(value).map(str::to_string)
+                if let Some(type_name) = nativefunction::return_type(value) {
+                    return Some(type_name.to_string());
+                }
+                match value {
+                    Node::ExprFunctionCall(call) => self.project_function_return_type(call),
+                    Node::ExprClassConstFetch(_) => self.own_constant_type(value),
+                    _ => None,
+                }
             }
             Node::ExprArrayDimFetch(fetch) => self.dim_fetch_type(enclosing, fetch),
             _ => None,
@@ -503,8 +732,8 @@ struct Written {
     loop_position: Option<Position>,
 }
 
-/// The value of a local's only write, a top-level `$name = value` statement
-/// that runs before the read.
+/// The value of a local's only write, a `$name = value` statement that runs
+/// before the read in a statement list enclosing it, as in a loop body.
 fn sole_write_value<'t, 'a>(enclosing: &Function<'t, 'a>, name: &str, read: Option<&Position>) -> Option<&'t Node<'a>> {
     let read = read?;
     if is_parameter(enclosing, name) {
@@ -514,23 +743,40 @@ fn sole_write_value<'t, 'a>(enclosing: &Function<'t, 'a>, name: &str, read: Opti
     let [only] = found.as_slice() else {
         return None;
     };
-    for statement in enclosing.body {
-        let Node::StmtExpression(expression) = statement else {
+    let only = only.position?;
+    dominating_assign_value(enclosing.body, name, &only, read)
+}
+
+/// Walks the statement lists down to the read and returns the value of the
+/// `$name = value` statement at the given position preceding it.
+fn dominating_assign_value<'t, 'a>(
+    statements: &'t [Node<'a>],
+    name: &str,
+    assign_position: &Position,
+    read: &Position,
+) -> Option<&'t Node<'a>> {
+    for statement in statements {
+        let Some(position) = statement.position() else {
             continue;
         };
-        let Some(Node::ExprAssign(assign)) = &expression.expr else {
-            continue;
-        };
-        let Some(position) = assign.position else {
-            continue;
-        };
-        if !is_variable_named(assign.var.as_ref(), name) {
+        if position.end_pos <= read.start_pos {
+            let Node::StmtExpression(expression) = statement else {
+                continue;
+            };
+            let Some(Node::ExprAssign(assign)) = &expression.expr else {
+                continue;
+            };
+            if assign.position.as_ref() == Some(assign_position) && is_variable_named(assign.var.as_ref(), name) {
+                return assign.expr.as_ref();
+            }
             continue;
         }
-        if only.position != Some(position) || position.end_pos > read.start_pos {
+        if position.start_pos > read.start_pos || position.end_pos < read.end_pos {
             return None;
         }
-        return assign.expr.as_ref();
+        return nested_statement_lists(statement)
+            .into_iter()
+            .find_map(|nested| dominating_assign_value(nested, name, assign_position, read));
     }
     None
 }
@@ -670,6 +916,10 @@ fn root_variable_named(mut target: Option<&Node<'_>>, name: &str) -> bool {
     }
 }
 
+fn is_this_variable(node: Option<&Node<'_>>) -> bool {
+    is_variable_named(node, "this")
+}
+
 fn is_variable_named(node: Option<&Node<'_>>, name: &str) -> bool {
     node.and_then(variable_name) == Some(name)
 }
@@ -708,7 +958,7 @@ mod tests {
 
     fn apply_and_print(source: &str) -> String {
         with_root(source, |arena, root| {
-            type_parameters(arena, root, &|_| false, &|class| inferrer(class, |_| true));
+            type_parameters(arena, root, &|_| false, &|class| inferrer(class, None, |_| true));
             print(root)
         })
     }
