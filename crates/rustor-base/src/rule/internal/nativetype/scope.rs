@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{ExprAssign, ExprFunctionCall, Node};
+use php_parser::ast::{ExprAssign, ExprFunctionCall, ExprVariable, Node, ScalarString};
 
 use super::{
     BY_VALUE_FUNCTIONS, Kind, Resolver, Scope, address, arithmetic, division, is_function_call,
@@ -11,7 +11,11 @@ use super::{
 use crate::rule::internal::nodeutil::text;
 use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::variablescope::has_hidden_access;
-use crate::rule::internal::{funccall, nativefunction};
+use crate::rule::internal::{funccall, nativefunction, phpstring};
+
+/// Native functions, lowercased, that take an array by reference only to move
+/// its internal pointer, so passing a variable to one keeps its kind and value.
+const POINTER_FUNCTIONS: &[&str] = &["end", "next", "prev", "reset"];
 
 /// How a write affects a variable's kind.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,8 +35,8 @@ struct Write<'t, 'a> {
     name: String,
     kind: WriteKind,
     value: Option<&'t Node<'a>>,
-    /// The index of the top-level statement making the write
-    statement: usize,
+    /// Where the written variable starts, to find the statement making the write
+    position: Option<i32>,
 }
 
 struct Seed<'t, 'a> {
@@ -69,7 +73,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
             }
         }
         let seeds = local_seeds(body, &parameter_names);
-        if kinds.is_empty() && nullable.is_empty() && seeds.is_empty() {
+        if kinds.is_empty() && nullable.is_empty() && seeds.is_empty() && !body.iter().any(has_assignment) {
             return;
         }
         if body.iter().any(has_hidden_access) {
@@ -85,8 +89,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
         let mut safe_arguments = HashSet::new();
         let mut opaque = false;
 
-        for (statement_index, statement) in body.iter().enumerate() {
-            let writes_before = writes.len();
+        for statement in body {
             let variable_scopes = &mut self.variable_scopes;
             inspect(statement, &mut |node| {
                 match node {
@@ -162,7 +165,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     }
                     Node::StmtCatch(catch) => writes.extend(invalidate_all(catch.var.as_ref())),
                     Node::ExprFunctionCall(call) => {
-                        if is_function_call(call, BY_VALUE_FUNCTIONS) {
+                        if is_function_call(call, BY_VALUE_FUNCTIONS) || is_function_call(call, POINTER_FUNCTIONS) {
                             mark_arguments(slice(&call.args), &mut safe_arguments);
                         } else {
                             mark_by_value_native_arguments(call, &mut safe_arguments);
@@ -193,25 +196,27 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 }
                 true
             });
-            for write in &mut writes[writes_before..] {
-                write.statement = statement_index;
-            }
         }
         if opaque {
             self.scopes[index].kinds.clear();
             return;
         }
+        if self.options.native_functions {
+            self.scopes[index].callees = callees(&writes, &parameter_names);
+        }
 
         // a local holds its seed value only once the seed statement has run
         for seed in &seeds {
             self.scopes[index].defined_from.insert(seed.name.to_string(), seed.end);
+        }
+        // the seed values come first: the kind of a seed may read an earlier one
+        self.analyse_sole_writes(nullable, &seeds, &writes, index);
+        for seed in &seeds {
             let kind = self.kind(seed.value);
             if kind != Kind::Unknown {
                 self.scopes[index].kinds.insert(seed.name.to_string(), kind);
             }
         }
-
-        self.analyse_sole_writes(nullable, &seeds, &writes, index);
 
         // a write that only keeps the type given the other variables' types may
         // fall once one of those variables drops out, so repeat until stable
@@ -261,24 +266,33 @@ impl<'t, 'a> Resolver<'t, 'a> {
         self.scopes[index].nullable = nullable;
     }
 
-    /// Types the reads of a local that is reassigned to another type: a read
-    /// takes the kind of the last top-level assignment before it, when no
-    /// other write to the local runs in between. A local written any other way
-    /// (by reference, unset, foreach, ...) may be retyped through an alias, so
-    /// it is left out, as is a by-reference parameter.
+    /// Types the reads of a local that is reassigned, in the body or in any
+    /// block, case or catch inside it: a read takes the kind and the value of
+    /// the last assignment statement before it in the same statement list,
+    /// when no other write to the local runs in between. A local written any
+    /// other way (by reference, unset, foreach, ...) may be retyped through an
+    /// alias, so it is left out, as is a by-reference parameter. A goto may
+    /// jump past an assignment, so none count then.
     fn analyse_flow(&mut self, params: &'t [Node<'a>], body: &'t [Node<'a>], writes: &[Write<'t, 'a>], index: usize) {
-        let mut candidates: HashSet<&str> = HashSet::new();
+        if body.iter().any(has_goto) {
+            return;
+        }
+        let mut candidates: HashSet<&'a str> = HashSet::new();
         for statement in body {
-            let Some((name, assign)) = top_level_assign(statement) else {
-                continue;
-            };
-            if name.is_empty() || name == "$this" || name.starts_with("$_") || name == "$GLOBALS" {
-                continue;
-            }
-            if self.scopes[index].kinds.contains_key(name) || self.kind_of(assign.expr.as_ref()) == Kind::Unknown {
-                continue;
-            }
-            candidates.insert(name);
+            inspect(statement, &mut |node| match node {
+                Node::StmtFunction(_) | Node::ExprArrowFunction(_) | Node::ExprClosure(_) | Node::StmtClass(_) => false,
+                _ => {
+                    if let Some((name, _)) = top_level_assign(node)
+                        && !name.is_empty()
+                        && name != "$this"
+                        && !name.starts_with("$_")
+                        && name != "$GLOBALS"
+                    {
+                        candidates.insert(name);
+                    }
+                    true
+                }
+            });
         }
         if candidates.is_empty() {
             return;
@@ -291,32 +305,49 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 candidates.remove(variable_name(variable));
             }
         }
-        let mut write_counts: HashMap<(&str, usize), usize> = HashMap::new();
         for write in writes {
-            if !candidates.contains(write.name.as_str()) {
-                continue;
-            }
-            if write.kind == WriteKind::Invalidate || write.kind == WriteKind::Dim {
+            if write.kind == WriteKind::Invalidate || write.kind == WriteKind::Dim || write.position.is_none() {
                 candidates.remove(write.name.as_str());
-                continue;
             }
-            *write_counts.entry((write.name.as_str(), write.statement)).or_default() += 1;
         }
         if candidates.is_empty() {
             return;
         }
+        let mut positions: Vec<(i32, &str)> = writes
+            .iter()
+            .filter(|write| candidates.contains(write.name.as_str()))
+            .filter_map(|write| Some((write.position?, write.name.as_str())))
+            .collect();
+        positions.sort_unstable();
+        self.analyse_list_flow(body, &candidates, &positions, index);
+    }
 
-        let mut current: HashMap<&str, Kind> = HashMap::new();
-        for (statement_index, statement) in body.iter().enumerate() {
-            let assigned = top_level_assign(statement);
+    /// Types the reads of one statement list, then of the lists nested in its statements.
+    fn analyse_list_flow(
+        &mut self,
+        list: &'t [Node<'a>],
+        candidates: &HashSet<&'a str>,
+        positions: &[(i32, &str)],
+        index: usize,
+    ) {
+        let mut kinds: HashMap<&str, Kind> = HashMap::new();
+        let mut values: HashMap<&str, &'t Node<'a>> = HashMap::new();
+        for statement in list {
+            let Some(counts) = write_counts(statement, positions) else {
+                kinds.clear();
+                values.clear();
+                continue;
+            };
+            let assigned = top_level_assign(statement).filter(|(name, _)| candidates.contains(name));
             let name = assigned.map(|(name, _)| name).unwrap_or_default();
-            if !current.is_empty() {
+            if !kinds.is_empty() || !values.is_empty() {
                 let assigned_variable = match assigned.and_then(|(_, assign)| assign.var.as_ref()) {
                     Some(Node::ExprVariable(variable)) => Some(address(&**variable)),
                     _ => None,
                 };
                 let variable_scopes = &self.variable_scopes;
                 let flow_kinds = &mut self.flow_kinds;
+                let flow_values = &mut self.flow_values;
                 inspect(statement, &mut |node| match node {
                     Node::StmtFunction(_) | Node::ExprArrowFunction(_) | Node::ExprClosure(_) | Node::StmtClass(_) => {
                         false
@@ -324,36 +355,45 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     Node::ExprVariable(variable) => {
                         let read_name = variable_name(variable);
                         let id = address(&**variable);
-                        if let Some(&kind) = current.get(read_name)
-                            && variable_scopes.get(&id) == Some(&index)
+                        if variable_scopes.get(&id) == Some(&index)
                             && assigned_variable != Some(id)
-                            && only_own_assignment(&write_counts, read_name, statement_index, name)
+                            && only_own_assignment(&counts, read_name, name)
                         {
-                            flow_kinds.insert(id, kind);
+                            if let Some(&kind) = kinds.get(read_name) {
+                                flow_kinds.insert(id, kind);
+                            }
+                            if let Some(&value) = values.get(read_name) {
+                                flow_values.insert(id, value);
+                            }
                         }
                         true
                     }
                     _ => true,
                 });
             }
-            for &candidate in &candidates {
-                if write_counts
-                    .get(&(candidate, statement_index))
-                    .is_none_or(|&count| count == 0)
-                {
+            for nested in nested_lists(statement) {
+                self.analyse_list_flow(nested, candidates, positions, index);
+            }
+            for (&written, &count) in &counts {
+                if count == 0 {
                     continue;
                 }
-                if candidate == name
-                    && only_own_assignment(&write_counts, candidate, statement_index, name)
+                if written == name
+                    && count == 1
                     && let Some((_, assign)) = assigned
+                    && let Some(value) = assign.expr.as_ref()
                 {
-                    let kind = self.kind_of(assign.expr.as_ref());
-                    if kind != Kind::Unknown {
-                        current.insert(candidate, kind);
-                        continue;
+                    let kind = self.kind(value);
+                    if kind == Kind::Unknown {
+                        kinds.remove(written);
+                    } else {
+                        kinds.insert(written, kind);
                     }
+                    values.insert(written, value);
+                    continue;
                 }
-                current.remove(candidate);
+                kinds.remove(written);
+                values.remove(written);
             }
         }
     }
@@ -370,6 +410,41 @@ impl<'t, 'a> Resolver<'t, 'a> {
             WriteKind::Invalidate => false,
         }
     }
+}
+
+/// The lowercased function names each local holds, when every write to it
+/// assigns a plain function name literal; parameters left out.
+fn callees(writes: &[Write<'_, '_>], parameter_names: &HashSet<&str>) -> HashMap<String, std::vec::Vec<String>> {
+    let mut callees: HashMap<String, std::vec::Vec<String>> = HashMap::new();
+    let mut rejected: HashSet<&str> = HashSet::new();
+    for write in writes {
+        let literal = match (write.kind, write.value) {
+            (WriteKind::Assign, Some(Node::ScalarString(string))) => function_name_literal(string),
+            _ => None,
+        };
+        match literal {
+            Some(name) if !parameter_names.contains(write.name.as_str()) => {
+                callees.entry(write.name.clone()).or_default().push(name)
+            }
+            _ => {
+                rejected.insert(write.name.as_str());
+            }
+        }
+    }
+    callees.retain(|name, _| !rejected.contains(name.as_str()));
+    callees
+}
+
+/// The lowercased function name a string literal holds, when it is a plain identifier.
+fn function_name_literal(string: &ScalarString<'_>) -> Option<String> {
+    let (value, _) = phpstring::decode(string.value.unwrap_or_default())?;
+    let name = std::str::from_utf8(&value).ok()?;
+    let mut bytes = name.bytes();
+    let plain = bytes
+        .next()
+        .is_some_and(|first| first == b'_' || first.is_ascii_alphabetic())
+        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
+    plain.then(|| name.to_ascii_lowercase())
 }
 
 /// Marks the leading positional arguments of a native function call bound to a by-value parameter.
@@ -409,14 +484,59 @@ fn mark_arguments(arguments: &[Node<'_>], safe_arguments: &mut HashSet<usize>) {
 
 /// Whether a statement writes a local at most by its own top-level
 /// assignment, which runs after every read in it.
-fn only_own_assignment(
-    write_counts: &HashMap<(&str, usize), usize>,
-    name: &str,
-    statement: usize,
-    assigned: &str,
-) -> bool {
-    let count = write_counts.get(&(name, statement)).copied().unwrap_or_default();
+fn only_own_assignment(write_counts: &HashMap<&str, usize>, name: &str, assigned: &str) -> bool {
+    let count = write_counts.get(name).copied().unwrap_or_default();
     count == 0 || (count == 1 && name == assigned)
+}
+
+/// How many times a statement writes each tracked local, from the sorted
+/// positions of the writes; none for a statement without a position.
+fn write_counts<'p>(statement: &Node<'_>, positions: &[(i32, &'p str)]) -> Option<HashMap<&'p str, usize>> {
+    let span = statement.position()?;
+    let first = positions.partition_point(|&(position, _)| position < span.start_pos);
+    let mut counts = HashMap::new();
+    for &(position, name) in &positions[first..] {
+        if position >= span.end_pos {
+            break;
+        }
+        *counts.entry(name).or_default() += 1;
+    }
+    Some(counts)
+}
+
+/// The statement lists right inside a statement - a block, a case, a try, a
+/// catch or a finally - leaving out function, closure and class bodies and the
+/// lists nested deeper inside those found.
+fn nested_lists<'t, 'a>(statement: &'t Node<'a>) -> std::vec::Vec<&'t [Node<'a>]> {
+    let mut lists = std::vec::Vec::new();
+    inspect(statement, &mut |node| {
+        let list = match node {
+            Node::StmtFunction(_) | Node::ExprArrowFunction(_) | Node::ExprClosure(_) | Node::StmtClass(_) => {
+                return false;
+            }
+            Node::StmtStmtList(block) => &block.stmts,
+            Node::StmtCase(case) => &case.stmts,
+            Node::StmtDefault(default) => &default.stmts,
+            Node::StmtCatch(catch) => &catch.stmts,
+            Node::StmtFinally(finally) => &finally.stmts,
+            Node::StmtTry(statement) => {
+                lists.push(slice(&statement.stmts));
+                for catch in slice(&statement.catches) {
+                    if let Node::StmtCatch(catch) = catch {
+                        lists.push(slice(&catch.stmts));
+                    }
+                }
+                if let Some(Node::StmtFinally(finally)) = &statement.finally {
+                    lists.push(slice(&finally.stmts));
+                }
+                return false;
+            }
+            _ => return true,
+        };
+        lists.push(slice(list));
+        false
+    });
+    lists
 }
 
 /// The variable a statement plainly assigns, with the assignment.
@@ -473,6 +593,15 @@ fn local_seeds<'t, 'a>(body: &'t [Node<'a>], parameter_names: &HashSet<&str>) ->
     seeds
 }
 
+fn has_assignment(statement: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(statement, &mut |node| {
+        found |= matches!(node, Node::ExprAssign(_));
+        !found
+    });
+    found
+}
+
 fn has_goto(statement: &Node<'_>) -> bool {
     let mut found = false;
     inspect(statement, &mut |node| {
@@ -506,15 +635,15 @@ fn target_write<'t, 'a>(
         if name.is_empty() {
             return Vec::new();
         }
-        return vec![write(name, kind, value)];
+        return vec![write(variable, kind, value)];
     }
     let Some(variable) = root_variable(target) else {
         return invalidate_all(Some(target));
     };
     if matches!(target, Node::ExprArrayDimFetch(_)) && kind != WriteKind::Invalidate {
-        return vec![write(variable_name(variable), WriteKind::Dim, None)];
+        return vec![write(variable, WriteKind::Dim, None)];
     }
-    vec![write(variable_name(variable), WriteKind::Invalidate, None)]
+    vec![write(variable, WriteKind::Invalidate, None)]
 }
 
 fn invalidate_target<'t, 'a>(target: Option<&'t Node<'a>>) -> Vec<Write<'t, 'a>> {
@@ -528,23 +657,22 @@ fn invalidate_all<'t, 'a>(node: Option<&Node<'a>>) -> Vec<Write<'t, 'a>> {
         return writes;
     };
     inspect(node, &mut |child| {
-        if let Node::ExprVariable(variable) = child {
-            let name = variable_name(variable);
-            if !name.is_empty() {
-                writes.push(write(name, WriteKind::Invalidate, None));
-            }
+        if let Node::ExprVariable(variable) = child
+            && !variable_name(variable).is_empty()
+        {
+            writes.push(write(variable, WriteKind::Invalidate, None));
         }
         true
     });
     writes
 }
 
-fn write<'t, 'a>(name: &str, kind: WriteKind, value: Option<&'t Node<'a>>) -> Write<'t, 'a> {
+fn write<'t, 'a>(variable: &ExprVariable<'_>, kind: WriteKind, value: Option<&'t Node<'a>>) -> Write<'t, 'a> {
     Write {
-        name: name.to_string(),
+        name: variable_name(variable).to_string(),
         kind,
         value,
-        statement: 0,
+        position: variable.position.map(|position| position.start_pos),
     }
 }
 

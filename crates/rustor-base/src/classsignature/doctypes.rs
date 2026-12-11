@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use php_parser::ast::{Node, StmtClassMethod, StmtPropertyList, StmtTrait};
+use php_parser::ast::{Node, StmtClassMethod, StmtFunction, StmtPropertyList, StmtTrait};
 use php_parser::token::{Token, TokenId};
 
 use super::{Collector, Method, method, normalize};
@@ -36,6 +36,31 @@ fn item_doc_type(type_text: &str, imports: &Imports) -> Option<String> {
     }
     let resolved = resolve_doc_type(item, imports)?;
     (!resolved.contains('|')).then_some(resolved)
+}
+
+/// The return type a function's docblock gives, as written, from its `@phpstan-return`, `@psalm-return` or
+/// `@return` tag in that order; empty when absent.
+pub(super) fn function_raw_doc_return_type(node: &StmtFunction<'_>) -> String {
+    let carrier = first_carrier(node.attr_groups.as_deref(), None).or(node.function_tkn);
+    let doc = last_doc_comment(carrier);
+    ["@phpstan-return", "@psalm-return", "@return"]
+        .iter()
+        .find_map(|tag| raw_tag_type(doc, tag))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The type of the first tag of the name as written, generics and shapes kept.
+fn raw_tag_type<'d>(doc: &'d str, tag: &str) -> Option<&'d str> {
+    let mut rest = doc;
+    loop {
+        let index = rest.find(tag)?;
+        rest = &rest[index + tag.len()..];
+        if rest.starts_with([' ', '\t']) {
+            let (type_text, _) = cut_doc_type(rest.trim_start_matches([' ', '\t']));
+            return (!type_text.is_empty()).then_some(type_text);
+        }
+    }
 }
 
 /// Records the `@var` type of each property of the list declared without a native type.

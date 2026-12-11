@@ -3,8 +3,8 @@
 //! return type, arithmetic over such operands, a concatenation, a `new`, a
 //! typed parameter (a class type counts as an object), or a local first
 //! assigned by a top-level statement that every write keeps at its type. A
-//! local reassigned to another type keeps the type of its last top-level
-//! assignment until the next write.
+//! local reassigned to another type keeps the type of its last assignment
+//! statement until the next write, in the body or in a block inside it.
 //!
 //! A variable counts only when nothing can retype it behind the parser's back:
 //! no by-reference passing, list or foreach target, unset, global/static,
@@ -16,10 +16,13 @@ use php_parser::ast::{ExprClassConstFetch, ExprFunctionCall, ExprVariable, Node,
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::boolexpr;
+use super::callarg;
 use super::funccall;
 use super::nativeclass;
+use super::nativefunction;
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
+use super::phpstring;
 
 mod scope;
 
@@ -41,6 +44,22 @@ impl Kind {
     pub fn is_number(self) -> bool {
         self == Kind::Int || self == Kind::Float
     }
+}
+
+/// What a resolver reads beyond the syntax, for the rules that mirror the
+/// native types PHPStan gives Rector.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// Types the calls of native functions by their PHP 8.0+ return types,
+    /// also the call of a local every write assigns a native function name.
+    pub native_functions: bool,
+    /// Types a `$this->name` read in a method by the native type the class
+    /// declares for the property.
+    pub typed_properties: bool,
+    /// Types what PHPStan gives beyond the native types, with the docblocks
+    /// read: `max()` and `min()` of values of one kind, or of an array a native
+    /// function maps.
+    pub full_types: bool,
 }
 
 /// Native functions, lowercased, that always return int.
@@ -96,14 +115,19 @@ const BY_VALUE_FUNCTIONS: &[&str] = &[
 /// identity, so the tree must not change while the resolver is in use.
 #[derive(Default)]
 pub struct Resolver<'t, 'a> {
+    options: Options,
     scopes: Vec<Scope<'t, 'a>>,
     /// The scope index of each variable inside an analysed body
     variable_scopes: HashMap<usize, usize>,
     method_calls: HashMap<usize, Kind>,
+    /// The `$this->name` reads of a natively typed property, by address
+    property_fetches: HashMap<usize, Kind>,
     /// The `$this->name()` calls declaring `?T`
     nullable_method_calls: HashMap<usize, Kind>,
-    /// The kind of a read that follows a top-level assignment
+    /// The kind of a read that follows an assignment statement
     flow_kinds: HashMap<usize, Kind>,
+    /// The value of a read that follows an assignment statement
+    flow_values: HashMap<usize, &'t Node<'a>>,
 }
 
 #[derive(Default)]
@@ -116,23 +140,34 @@ struct Scope<'t, 'a> {
     nullable: HashMap<String, Kind>,
     /// The seed value of each local written only by its seed
     values: HashMap<String, &'t Node<'a>>,
+    /// The lowercased native function names of each local every write
+    /// assigns a plain function name
+    callees: HashMap<String, std::vec::Vec<String>>,
 }
 
 impl<'t, 'a> Resolver<'t, 'a> {
     /// Analyses every function, method, closure and arrow function of the tree.
     pub fn new(root: &'t Node<'a>) -> Self {
-        Self::build(root, None)
+        Self::build(root, None, Options::default())
     }
 
     /// Like [`Resolver::new`], reading a variable passed to a method or static
     /// call that by_value_call approves as not written by that call. The call
     /// node is handed over as it sits in the tree.
     pub fn with_by_value_calls(root: &'t Node<'a>, by_value_call: &dyn Fn(&Node<'a>) -> bool) -> Self {
-        Self::build(root, Some(by_value_call))
+        Self::build(root, Some(by_value_call), Options::default())
     }
 
-    fn build(root: &'t Node<'a>, by_value_call: Option<&dyn Fn(&Node<'a>) -> bool>) -> Self {
-        let mut resolver = Resolver::default();
+    /// Like [`Resolver::with_by_value_calls`], reading what the options allow.
+    pub fn with_options(root: &'t Node<'a>, by_value_call: &dyn Fn(&Node<'a>) -> bool, options: Options) -> Self {
+        Self::build(root, Some(by_value_call), options)
+    }
+
+    fn build(root: &'t Node<'a>, by_value_call: Option<&dyn Fn(&Node<'a>) -> bool>, options: Options) -> Self {
+        let mut resolver = Resolver {
+            options,
+            ..Resolver::default()
+        };
         inspect(root, &mut |node| {
             match node {
                 Node::StmtClass(class) => resolver.analyse_class(class),
@@ -232,9 +267,26 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     return kind;
                 }
             }
+            Node::ExprPropertyFetch(fetch) => {
+                if let Some(&kind) = self.property_fetches.get(&address(&**fetch)) {
+                    return kind;
+                }
+            }
             Node::ExprFunctionCall(call) if is_function_call(call, INT_FUNCTIONS) => return Kind::Int,
             Node::ExprClassConstFetch(fetch) => {
                 let kind = native_constant_kind(fetch);
+                if kind != Kind::Unknown {
+                    return kind;
+                }
+            }
+            Node::ExprFunctionCall(call) if self.options.native_functions => {
+                if let Some(type_name) = nativefunction::return_type(expr) {
+                    return named_kind(type_name);
+                }
+                let mut kind = self.callee_kind(call);
+                if kind == Kind::Unknown && self.options.full_types {
+                    kind = self.min_max_kind(call);
+                }
                 if kind != Kind::Unknown {
                     return kind;
                 }
@@ -257,6 +309,20 @@ impl<'t, 'a> Resolver<'t, 'a> {
             .unwrap_or_default()
     }
 
+    /// Like [`Resolver::value`], also reading a local whose last write before
+    /// this read is an assignment statement of the same statement list.
+    pub fn last_value(&self, mut expr: &Node<'_>) -> Option<&'t Node<'a>> {
+        while let Node::ExprBrackets(brackets) = expr {
+            expr = brackets.expr.as_ref()?;
+        }
+        if let Node::ExprVariable(variable) = expr
+            && let Some(&value) = self.flow_values.get(&address(&**variable))
+        {
+            return Some(value);
+        }
+        self.value(expr)
+    }
+
     /// The value a local holds when the only write to it is its seed, a
     /// top-level assignment that ran before this read.
     pub fn value(&self, expr: &Node<'_>) -> Option<&'t Node<'a>> {
@@ -264,6 +330,107 @@ impl<'t, 'a> Resolver<'t, 'a> {
             .and_then(|(scope, name)| scope.values.get(name).copied())
     }
 
+    /// The kind a call of a local returns when every write assigns it the name
+    /// of a native function returning that kind.
+    fn callee_kind(&self, call: &ExprFunctionCall<'_>) -> Kind {
+        let arguments = slice(&call.args);
+        let closure = arguments.iter().any(|argument| {
+            matches!(argument, Node::Argument(argument)
+                if argument.placeholder_tkn.is_some() || (argument.variadic_tkn.is_some() && argument.expr.is_none()))
+        });
+        let Some(function @ Node::ExprVariable(_)) = call.function.as_ref() else {
+            return Kind::Unknown;
+        };
+        if closure {
+            return Kind::Unknown;
+        }
+        let Some(names) = self
+            .read_scope(function)
+            .and_then(|(scope, name)| scope.callees.get(name))
+        else {
+            return Kind::Unknown;
+        };
+        let mut kinds = names
+            .iter()
+            .map(|name| nativefunction::named_return_type(name).map_or(Kind::Unknown, named_kind));
+        let first = kinds.next().unwrap_or_default();
+        if kinds.all(|kind| kind == first) {
+            first
+        } else {
+            Kind::Unknown
+        }
+    }
+
+    /// The kind `max()` or `min()` returns, as PHPStan types it: the kind all
+    /// its arguments share, or the item kind of the one array it gets. PHP 8
+    /// throws on an empty array rather than returning false.
+    fn min_max_kind(&self, call: &ExprFunctionCall<'_>) -> Kind {
+        if !is_function_call(call, &["max", "min"]) {
+            return Kind::Unknown;
+        }
+        let Some(arguments) = callarg::positional_arguments(slice(&call.args)) else {
+            return Kind::Unknown;
+        };
+        let kinds = arguments.iter().map(|argument| self.kind_of(argument.expr.as_ref()));
+        match arguments.as_slice() {
+            [] => Kind::Unknown,
+            [array] => array
+                .expr
+                .as_ref()
+                .map_or(Kind::Unknown, |array| self.mapped_item_kind(array)),
+            _ => {
+                let kinds: std::vec::Vec<Kind> = kinds.collect();
+                let first = kinds[0];
+                let comparable = matches!(first, Kind::Int | Kind::Float | Kind::String);
+                if comparable && kinds.iter().all(|&kind| kind == first) {
+                    first
+                } else {
+                    Kind::Unknown
+                }
+            }
+        }
+    }
+
+    /// The item kind of an array `array_map()` builds with a native function,
+    /// named by a first-class callable or a string, from the PHP 8.0+ return
+    /// type of that function.
+    fn mapped_item_kind(&self, array: &Node<'_>) -> Kind {
+        match array {
+            Node::ExprVariable(_) | Node::ExprBrackets(_) => self.last_value(array).map_or(Kind::Unknown, mapped_kind),
+            _ => mapped_kind(array),
+        }
+    }
+}
+
+/// Like [`Resolver::mapped_item_kind`], for the `array_map()` call itself.
+fn mapped_kind(array: &Node<'_>) -> Kind {
+    let Node::ExprFunctionCall(call) = array else {
+        return Kind::Unknown;
+    };
+    if !is_function_call(call, &["array_map"]) {
+        return Kind::Unknown;
+    }
+    let Some(arguments) = callarg::positional_arguments(slice(&call.args)) else {
+        return Kind::Unknown;
+    };
+    if arguments.len() < 2 {
+        return Kind::Unknown;
+    }
+    let function_name = match arguments[0].expr.as_ref() {
+        Some(Node::ExprFunctionCall(callback)) if is_first_class_callable(slice(&callback.args)) => {
+            funccall::single_name_part(callback.function.as_ref()).map(|part| text(part.value).to_string())
+        }
+        Some(Node::ScalarString(string)) => {
+            phpstring::decode(string.value.unwrap_or_default()).and_then(|(value, _)| String::from_utf8(value).ok())
+        }
+        _ => None,
+    };
+    function_name
+        .and_then(|name| nativefunction::named_return_type(&name))
+        .map_or(Kind::Unknown, named_kind)
+}
+
+impl<'t, 'a> Resolver<'t, 'a> {
     fn kind_of(&self, expr: Option<&Node<'_>>) -> Kind {
         expr.map(|expr| self.kind(expr)).unwrap_or_default()
     }
@@ -320,6 +487,137 @@ fn parses_as_int(literal: &str) -> bool {
     !digits.is_empty()
         && digits.bytes().all(|byte| byte.is_ascii_alphanumeric())
         && i64::from_str_radix(digits, radix).is_ok()
+}
+
+/// The kind every item of a non-empty array holds, read from a docblock type:
+/// an `array{...}` or `list{...}` shape with a required key, a
+/// `non-empty-list<T>` or a `non-empty-array<K, T>`. As PHPStan's `end()`,
+/// `reset()` and `current()` on such an array return an item, not false.
+pub fn non_empty_item_kind(doc_type: &str) -> Kind {
+    let doc_type = doc_type.trim();
+    let lower = doc_type.to_ascii_lowercase();
+    for generic in ["non-empty-list<", "non-empty-array<"] {
+        if lower.starts_with(generic) && lower.ends_with('>') {
+            let inner = &doc_type[generic.len()..doc_type.len() - 1];
+            return split_top_level(inner, ',')
+                .last()
+                .map_or(Kind::Unknown, |item| doc_kind(item));
+        }
+    }
+    let Some(inner) = ["array{", "list{"]
+        .iter()
+        .find(|shape| lower.starts_with(*shape) && lower.ends_with('}'))
+        .map(|shape| &doc_type[shape.len()..doc_type.len() - 1])
+    else {
+        return Kind::Unknown;
+    };
+    // an unsealed shape may hold other items, a quoted key may hide a colon,
+    // and `array{...}|array{...}` is a union rather than one shape
+    if inner.contains("...") || inner.contains(['\'', '"']) || !is_balanced(inner) {
+        return Kind::Unknown;
+    }
+    let mut required = false;
+    let mut kind = None;
+    for item in split_top_level(inner, ',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let value = match split_top_level(item, ':').as_slice() {
+            [value] => {
+                required = true;
+                *value
+            }
+            [key, value] => {
+                required |= !key.trim_end().ends_with('?');
+                *value
+            }
+            _ => return Kind::Unknown,
+        };
+        let item_kind = doc_kind(value);
+        if item_kind == Kind::Unknown || kind.is_some_and(|kind| kind != item_kind) {
+            return Kind::Unknown;
+        }
+        kind = Some(item_kind);
+    }
+    if required {
+        kind.unwrap_or_default()
+    } else {
+        Kind::Unknown
+    }
+}
+
+/// Whether every bracket of a docblock type closes after it opens.
+fn is_balanced(text: &str) -> bool {
+    let mut depth = 0;
+    for character in text.chars() {
+        match character {
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+/// Splits a docblock type on a separator outside brackets.
+fn split_top_level(text: &str, separator: char) -> std::vec::Vec<&str> {
+    let mut parts = std::vec::Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for (index, character) in text.char_indices() {
+        match character {
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => depth -= 1,
+            _ if character == separator && depth == 0 => {
+                parts.push(&text[start..index]);
+                start = index + character.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+/// The kind a docblock type of a scalar or an array guarantees, or unknown.
+fn doc_kind(doc_type: &str) -> Kind {
+    let doc_type = doc_type.trim().to_ascii_lowercase();
+    let base = doc_type.split(['<', '{']).next().unwrap_or_default();
+    match base {
+        "string"
+        | "non-empty-string"
+        | "non-falsy-string"
+        | "truthy-string"
+        | "numeric-string"
+        | "literal-string"
+        | "lowercase-string"
+        | "non-empty-lowercase-string"
+        | "uppercase-string"
+        | "class-string" => Kind::String,
+        "int" | "integer" | "positive-int" | "negative-int" | "non-negative-int" | "non-positive-int"
+        | "non-zero-int" => Kind::Int,
+        "float" | "double" => Kind::Float,
+        "bool" | "boolean" | "true" | "false" => Kind::Bool,
+        "array" | "list" | "non-empty-array" | "non-empty-list" => Kind::Array,
+        _ => Kind::Unknown,
+    }
+}
+
+/// The kind a native return type names, or unknown.
+fn named_kind(type_name: &str) -> Kind {
+    match type_name {
+        "int" => Kind::Int,
+        "float" => Kind::Float,
+        "string" => Kind::String,
+        "array" => Kind::Array,
+        _ => Kind::Unknown,
+    }
 }
 
 fn number_only(kind: Kind) -> Kind {
@@ -494,6 +792,11 @@ impl<'t, 'a> Resolver<'t, 'a> {
     fn analyse_class(&mut self, class: &'t StmtClass<'a>) {
         let mut kinds = HashMap::new();
         let mut nullable_kinds = HashMap::new();
+        let property_kinds = if self.options.typed_properties {
+            property_kinds(class)
+        } else {
+            HashMap::new()
+        };
         for statement in slice(&class.stmts) {
             if let Node::StmtClassMethod(method) = statement
                 && let Some(name) = identifier_name(method.name.as_ref())
@@ -508,7 +811,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 }
             }
         }
-        if kinds.is_empty() && nullable_kinds.is_empty() {
+        if kinds.is_empty() && nullable_kinds.is_empty() && property_kinds.is_empty() {
             return;
         }
 
@@ -530,10 +833,62 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     }
                     true
                 }
+                Node::ExprPropertyFetch(fetch) => {
+                    if let Some(Node::ExprVariable(variable)) = &fetch.var
+                        && variable_name(variable) == "$this"
+                        && let Some(name) = identifier_name(fetch.prop.as_ref())
+                        && let Some(&kind) = property_kinds.get(name)
+                    {
+                        self.property_fetches.insert(address(&**fetch), kind);
+                    }
+                    true
+                }
                 _ => true,
             });
         }
     }
+}
+
+/// The kind of each non-static property a class declares with a native type,
+/// promoted ones included, by name without the `$`. A typed property can only
+/// hold its type, and a subclass may not change it.
+fn property_kinds<'a>(class: &StmtClass<'a>) -> HashMap<&'a str, Kind> {
+    let mut kinds = HashMap::new();
+    for statement in slice(&class.stmts) {
+        match statement {
+            Node::StmtPropertyList(list) => {
+                let is_static = slice(&list.modifiers).iter().any(|modifier| {
+                    identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static"))
+                });
+                let kind = type_kind(list.r#type.as_ref());
+                if is_static || kind == Kind::Unknown {
+                    continue;
+                }
+                for property in slice(&list.props) {
+                    if let Node::StmtProperty(property) = property
+                        && let Some(Node::ExprVariable(variable)) = &property.var
+                    {
+                        kinds.insert(variable_name(variable).trim_start_matches('$'), kind);
+                    }
+                }
+            }
+            Node::StmtClassMethod(method)
+                if identifier_name(method.name.as_ref())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("__construct")) =>
+            {
+                for parameter in slice(&method.params) {
+                    if let Node::Parameter(parameter) = parameter
+                        && !slice(&parameter.modifiers).is_empty()
+                        && let Some((name, kind)) = parameter_kind(parameter)
+                    {
+                        kinds.insert(name.trim_start_matches('$'), kind);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    kinds
 }
 
 fn this_call_kind(call: &php_parser::ast::ExprMethodCall<'_>, kinds: &HashMap<String, Kind>) -> Option<Kind> {
@@ -581,7 +936,7 @@ fn native_constant_kind(fetch: &ExprClassConstFetch<'_>) -> Kind {
 mod tests {
     use php_parser::ast::Node;
 
-    use super::{Kind, Resolver};
+    use super::{Kind, Options, Resolver};
     use crate::rule::internal::nodewalk::inspect;
     use crate::testing::with_root;
 
@@ -667,6 +1022,174 @@ mod tests {
         ];
         for (call, expected) in cases {
             let source = format!("<?php\nfunction run(string $text) {{\n    {call};\n    return $text;\n}}\n");
+            assert_eq!(returned_kind(&source, false), expected, "{call}");
+        }
+    }
+
+    #[test]
+    fn types_a_local_assigned_inside_a_block() {
+        let cases = [
+            (
+                "<?php\nfunction run($items) {\n    if ($items) {\n        $count = 1;\n        return $count;\n    }\n}\n",
+                Kind::Int,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    foreach ($items as $item) {\n        $length = strlen($item);\n        return $length;\n    }\n}\n",
+                Kind::Int,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    try {\n        $name = 'a';\n    } catch (Exception $e) {\n        $name = 'b';\n        return $name;\n    }\n}\n",
+                Kind::String,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    foreach ($items as $item) {\n        return $count;\n        $count = 1;\n    }\n}\n",
+                Kind::Unknown,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    if ($items) {\n        $count = 1;\n        if ($items) {\n            $count = 'a';\n        }\n        return $count;\n    }\n}\n",
+                Kind::Unknown,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    if ($items) {\n        $count = 1;\n        foo($count);\n        return $count;\n    }\n}\n",
+                Kind::Unknown,
+            ),
+            (
+                "<?php\nfunction run($items) {\n    if ($items) {\n        $count = 1;\n        a:\n        return $count;\n    }\n    goto a;\n}\n",
+                Kind::Unknown,
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(returned_kind(source, false), expected, "{source}");
+        }
+    }
+
+    fn returned_kind_with(source: &str, options: Options) -> Kind {
+        with_root(source, |_, root| {
+            let root: &Node<'_> = root;
+            let mut returned = None;
+            inspect(root, &mut |node| {
+                if let Node::StmtReturn(statement) = node {
+                    returned = statement.expr.as_ref();
+                }
+                true
+            });
+            Resolver::with_options(root, &|_| false, options).kind(returned.expect("return expression"))
+        })
+    }
+
+    #[test]
+    fn options_type_native_calls_typed_properties_and_min_max() {
+        let native = Options {
+            native_functions: true,
+            ..Options::default()
+        };
+        let properties = Options {
+            typed_properties: true,
+            ..native
+        };
+        let full = Options {
+            full_types: true,
+            ..properties
+        };
+        let cases = [
+            (
+                "function run(string $a) {\n    return mb_strlen($a);\n}",
+                native,
+                Kind::Int,
+            ),
+            (
+                "function run(string $a) {\n    return mb_strlen($a);\n}",
+                Options::default(),
+                Kind::Unknown,
+            ),
+            ("function run() {\n    return max(1, 2);\n}", native, Kind::Unknown),
+            ("function run() {\n    return max(1, 2);\n}", full, Kind::Int),
+            ("function run() {\n    return min(1.5, 2.5);\n}", full, Kind::Float),
+            ("function run() {\n    return max(1, 2.5);\n}", full, Kind::Unknown),
+            ("function run() {\n    return max(true, false);\n}", full, Kind::Unknown),
+            (
+                "function run(array $items) {\n    $lengths = array_map('strlen', $items);\n    return max($lengths);\n}",
+                full,
+                Kind::Int,
+            ),
+            (
+                "function run(array $items) {\n    return max(array_map(fn($item) => 1, $items));\n}",
+                full,
+                Kind::Unknown,
+            ),
+            (
+                "class A {\n    private int $a = 1;\n    function run() {\n        return $this->a;\n    }\n}",
+                properties,
+                Kind::Int,
+            ),
+            (
+                "class A {\n    private int $a = 1;\n    function run() {\n        return $this->a;\n    }\n}",
+                native,
+                Kind::Unknown,
+            ),
+            (
+                "class A {\n    function __construct(private string $a) {}\n    function run() {\n        return $this->a;\n    }\n}",
+                properties,
+                Kind::String,
+            ),
+            (
+                "class A {\n    private ?int $a = 1;\n    function run() {\n        return $this->a;\n    }\n}",
+                properties,
+                Kind::Unknown,
+            ),
+            (
+                "class A {\n    private static int $a = 1;\n    function run() {\n        return $this->a;\n    }\n}",
+                properties,
+                Kind::Unknown,
+            ),
+            (
+                "class A {\n    private int $a = 1;\n    function run() {\n        return function () {\n            return $this->a;\n        };\n    }\n}",
+                properties,
+                Kind::Unknown,
+            ),
+        ];
+        for (body, options, expected) in cases {
+            let source = format!("<?php\n{body}\n");
+            assert_eq!(returned_kind_with(&source, options), expected, "{body} {options:?}");
+        }
+    }
+
+    #[test]
+    fn reads_the_item_kind_of_a_non_empty_array_doc_type() {
+        let cases = [
+            ("array{0: string, 1: string}", Kind::String),
+            ("array{string, non-empty-string}", Kind::String),
+            ("list{int<0, max>, positive-int}", Kind::Int),
+            ("array{a?: int, b: int}", Kind::Int),
+            ("non-empty-list<string>", Kind::String),
+            ("non-empty-array<string, array<int>>", Kind::Array),
+            ("array{a?: int}", Kind::Unknown),
+            ("array{}", Kind::Unknown),
+            ("array{0: string, 1: int}", Kind::Unknown),
+            ("array{0: string, ...}", Kind::Unknown),
+            ("array{'a:b': string}", Kind::Unknown),
+            ("array{0: string|int}", Kind::Unknown),
+            ("array{0: callable(): string}", Kind::Unknown),
+            ("list<string>", Kind::Unknown),
+            ("array<string>", Kind::Unknown),
+            ("array{0: string}|null", Kind::Unknown),
+            ("array{0: string}|array{1: string}", Kind::Unknown),
+        ];
+        for (doc_type, expected) in cases {
+            assert_eq!(super::non_empty_item_kind(doc_type), expected, "{doc_type}");
+        }
+    }
+
+    #[test]
+    fn pointer_function_argument_keeps_kind() {
+        let cases = [
+            ("end($items)", Kind::Array),
+            ("reset($items)", Kind::Array),
+            ("sort($items)", Kind::Unknown),
+        ];
+        for (call, expected) in cases {
+            let source =
+                format!("<?php\nfunction run() {{\n    $items = [1, 2];\n    {call};\n    return $items;\n}}\n");
             assert_eq!(returned_kind(&source, false), expected, "{call}");
         }
     }

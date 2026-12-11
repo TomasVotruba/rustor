@@ -22,6 +22,7 @@ fn return_type_of(name: &str) -> Option<&'static str> {
         | "intval"
         | "iterator_count"
         | "levenshtein"
+        | "mb_strlen"
         | "memory_get_peak_usage"
         | "memory_get_usage"
         | "mt_getrandmax"
@@ -70,6 +71,8 @@ fn return_type_of(name: &str) -> Option<&'static str> {
         | "join"
         | "lcfirst"
         | "ltrim"
+        | "mb_strimwidth"
+        | "mb_substr"
         | "md5"
         | "nl2br"
         | "number_format"
@@ -142,6 +145,12 @@ fn return_type_of(name: &str) -> Option<&'static str> {
         _ => return None,
     };
     Some(type_name)
+}
+
+/// The return type a known native function declares in its PHP 8.0+
+/// signature, by name, case ignored.
+pub fn named_return_type(name: &str) -> Option<&'static str> {
+    return_type_of(&name.to_ascii_lowercase())
 }
 
 /// The return type a call to a known native function declares in its PHP 8.0+
