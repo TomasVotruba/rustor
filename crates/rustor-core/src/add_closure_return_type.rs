@@ -10,8 +10,9 @@
 //! class, an array variable, a call to a static method of a named class the
 //! project declares with a scalar, class or `self` return type, or on PHP 8.0+
 //! a method of a known native class called on a local assigned a `new` of it.
-//! Inside a PHPUnit test case, a variable `assertInstanceOf(Foo::class,
-//! $value)` checks before every return is typed `Foo`. Otherwise the returns
+//! A returned variable narrowed first by `assert($value instanceof Foo)`, an
+//! `if (!$value instanceof Foo)` that throws, or inside a PHPUnit test case
+//! `assertInstanceOf(Foo::class, $value)`, is typed `Foo`. Otherwise the returns
 //! are typed as the arrow function rule types its expression - typed
 //! parameters, a local assigned a `new` once, method calls by their declared
 //! return types, `null`, a property of a variable a ternary narrows with
@@ -75,6 +76,7 @@ struct ClosureScopes {
     in_class_like: HashSet<usize>,
     this_properties: HashMap<usize, Rc<PropertyTypes>>,
     in_test_case: HashSet<usize>,
+    in_trait: HashSet<usize>,
 }
 
 fn closure_address(closure: &ExprClosure<'_>) -> usize {
@@ -142,27 +144,29 @@ impl Rule for AddClosureReturnType {
                 collector: self.collector.as_deref(),
                 native_methods: static_allowed,
             };
-            let type_name = classifier
-                .resolve_returns(&returns)
-                .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
-                .or_else(|| {
-                    scopes
-                        .in_test_case
-                        .contains(&address)
-                        .then(|| asserted_instance_type(closure, &returns))
-                        .flatten()
-                })
-                .or_else(|| {
-                    let scope = class_scopes.get(&address).unwrap_or(&no_scope);
-                    resolved_type(
-                        closure,
-                        &returns,
-                        scope,
-                        relative_allowed,
-                        php,
-                        self.collector.as_deref(),
-                    )
-                });
+            let scope = class_scopes.get(&address).unwrap_or(&no_scope);
+            let resolver = closure_resolver(
+                closure,
+                &returns,
+                scope,
+                relative_allowed,
+                php,
+                self.collector.as_deref(),
+            );
+            let narrowed = narrowed_instance_type(
+                closure,
+                &returns,
+                scopes.in_test_case.contains(&address),
+                scopes.in_trait.contains(&address),
+                &resolver,
+            );
+            let type_name = match narrowed {
+                Some(narrowed) => narrowed,
+                None => classifier
+                    .resolve_returns(&returns)
+                    .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
+                    .or_else(|| resolved_type(&returns, &resolver, php)),
+            };
             let Some(type_name) = type_name else {
                 return true;
             };
@@ -670,17 +674,17 @@ fn single_new_local<'t, 'a>(statements: &'t [Node<'a>], name: &str, before: Posi
     only_called.then_some(created)
 }
 
-/// Types the returns the way the arrow function rule types its expression:
-/// typed parameters, calls by the return types their methods declare, a
-/// ternary over typed branches or `null`, joined into one declaration.
-fn resolved_type(
+/// The resolver typing a closure's expressions the way the arrow function
+/// rule does: typed parameters, locals assigned a `new` once, and calls by
+/// the return types their methods declare.
+fn closure_resolver<'c>(
     closure: &ExprClosure<'_>,
     returns: &[&StmtReturn<'_>],
     scope: &Scope,
     relative_allowed: bool,
     php: Php,
-    collector: Option<&Collector>,
-) -> Option<String> {
+    collector: Option<&'c Collector>,
+) -> TypeResolver<'c> {
     let statements = closure.stmts.as_deref().unwrap_or_default();
     let written = |name: &str| {
         statements
@@ -692,7 +696,7 @@ fn resolved_type(
     for (name, class) in new_locals(closure, returns) {
         object_parameters.entry(name).or_insert(class);
     }
-    let resolver = TypeResolver {
+    TypeResolver {
         parameter_types: parameter_types(params, &written),
         untyped_parameters: untyped_parameters(params, &written),
         object_parameters,
@@ -705,11 +709,17 @@ fn resolved_type(
             .then(|| scope.class.clone())
             .flatten(),
         collector,
-    };
+    }
+}
+
+/// Types the returns the way the arrow function rule types its expression:
+/// typed parameters, calls by the return types their methods declare, a
+/// ternary over typed branches or `null`, joined into one declaration.
+fn resolved_type(returns: &[&StmtReturn<'_>], resolver: &TypeResolver<'_>, php: Php) -> Option<String> {
     // PHPStan joins the returned types in the order they appear, as Rector prints them
     let mut members = Members::default();
     for return_node in returns {
-        members.extend(return_members(return_node.expr.as_ref()?, &resolver)?);
+        members.extend(return_members(return_node.expr.as_ref()?, resolver)?);
     }
     // `true` beside other types and `false` beside `bool` fold into `bool`, as
     // does a `false` only null joins before PHP 8.2
@@ -869,12 +879,17 @@ fn closure_scopes(root: &Node<'_>) -> ClosureScopes {
             Node::StmtEnum(declaration) => declaration.stmts.as_deref(),
             _ => return true,
         };
+        let in_trait = matches!(node, Node::StmtTrait(_));
         for statement in statements.unwrap_or_default() {
             inspect(statement, &mut |inner| {
                 if let Node::ExprClosure(closure) = inner {
                     scopes.in_class_like.insert(closure_address(closure));
+                    if in_trait {
+                        scopes.in_trait.insert(closure_address(closure));
+                    }
                 }
-                true
+                // a class declared in the trait binds `$this` itself
+                !(in_trait && matches!(inner, Node::StmtClass(_)))
             });
         }
         if let Node::StmtClass(class) = node {
@@ -1020,9 +1035,19 @@ fn join_qualified_types(types: Option<&[Node<'_>]>, separator: &str, prefix: &st
 }
 
 /// The class a closure returns when every return yields one variable that a
-/// top-level `assertInstanceOf(Foo::class, $value)` checks first, and nothing
-/// rebinds the variable afterwards.
-fn asserted_instance_type(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> Option<String> {
+/// top-level statement narrows first - `assert($value instanceof Foo)`, an
+/// `if (!$value instanceof Foo)` that throws, or in a PHPUnit test case
+/// `assertInstanceOf(Foo::class, $value)` - and nothing rebinds it afterwards.
+/// A type the variable is known to have before must be Foo or an ancestor of
+/// it, as PHPStan intersects the two. `$this` is narrowed only in a trait.
+/// Some(None) when the variable is narrowed but not to a type to declare.
+fn narrowed_instance_type(
+    closure: &ExprClosure<'_>,
+    returns: &[&StmtReturn<'_>],
+    in_test_case: bool,
+    in_trait: bool,
+    resolver: &TypeResolver<'_>,
+) -> Option<Option<String>> {
     let mut name: Option<&str> = None;
     for return_node in returns {
         let Some(Node::ExprVariable(variable)) = &return_node.expr else {
@@ -1034,20 +1059,39 @@ fn asserted_instance_type(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]
         }
         name = Some(variable_name);
     }
-    let name = name.filter(|name| *name != "$this")?;
+    let name = name?;
+    if name == "$this" && (!in_trait || closure.static_tkn.is_some()) {
+        return None;
+    }
     let statements = closure.stmts.as_deref().unwrap_or_default();
     if statements
         .iter()
-        .any(|statement| methodreturn::is_written(statement, name) || has_hidden_access(statement))
+        .any(|statement| has_hidden_access(statement) || binds_by_reference(statement, name))
         || uses_by_reference(closure, name)
     {
         return None;
     }
-    for statement in statements {
-        if let Some(class_name) = asserted_class(statement, name) {
-            return Some(class_name);
+    for (index, statement) in statements.iter().enumerate() {
+        let narrowed = if in_test_case {
+            asserted_class(statement, name)
+        } else {
+            None
+        };
+        let narrowed = narrowed.or_else(|| {
+            let class = narrowing_class(statement, name)?;
+            Some((class.clone(), class))
+        });
+        if let Some((printed, class)) = narrowed {
+            let after = &statements[index + 1..];
+            if after
+                .iter()
+                .any(|statement| methodreturn::is_written(statement, name) || passes_as_argument(statement, name))
+            {
+                return Some(None);
+            }
+            return Some(prior_allows(closure, &statements[..index], name, &class, resolver).then_some(printed));
         }
-        // a return ahead of the assertion would skip it
+        // a return ahead of the narrowing would skip it
         if !methodreturn::collect_returns(statement).is_empty() {
             return None;
         }
@@ -1055,9 +1099,175 @@ fn asserted_instance_type(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]
     None
 }
 
+/// The class, fully qualified, a `assert($name instanceof Foo);` statement or
+/// an `if (!$name instanceof Foo) { ... throw ...; }` without other branches
+/// narrows the variable to.
+fn narrowing_class(statement: &Node<'_>, name: &str) -> Option<String> {
+    let instance_of = match statement {
+        Node::StmtExpression(expression) => {
+            let call = funccall::named(expression.expr.as_ref()?, "assert", 1)?;
+            match call.args.as_deref()?.first()? {
+                Node::Argument(argument) => argument.expr.as_ref()?,
+                _ => return None,
+            }
+        }
+        Node::StmtIf(node) => {
+            if node.else_if.as_ref().is_some_and(|branches| !branches.is_empty()) || node.r#else.is_some() {
+                return None;
+            }
+            let body = node.stmt.as_ref()?;
+            let last = match body {
+                Node::StmtStmtList(list) => list.stmts.as_deref().unwrap_or_default().last()?,
+                other => other,
+            };
+            let throws = match last {
+                Node::StmtThrow(_) => true,
+                Node::StmtExpression(expression) => matches!(expression.expr, Some(Node::ExprThrow(_))),
+                _ => false,
+            };
+            if !throws || !methodreturn::collect_returns(body).is_empty() {
+                return None;
+            }
+            let Some(Node::ExprBooleanNot(not)) = &node.cond else {
+                return None;
+            };
+            unbracketed(not.expr.as_ref()?)
+        }
+        _ => return None,
+    };
+    let Node::ExprInstanceOf(instance_of) = unbracketed(instance_of) else {
+        return None;
+    };
+    if !is_variable_named(instance_of.expr.as_ref(), name) {
+        return None;
+    }
+    class_name(instance_of.class.as_ref()?)
+}
+
+fn unbracketed<'t, 'a>(node: &'t Node<'a>) -> &'t Node<'a> {
+    match node {
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().map_or(node, unbracketed),
+        _ => node,
+    }
+}
+
+/// Whether the type the variable holds before the narrowing statements is
+/// unknown, or known as the class or an ancestor of it, possibly null: an
+/// untyped or class typed parameter, or the value of its one assignment.
+fn prior_allows(
+    closure: &ExprClosure<'_>,
+    before: &[Node<'_>],
+    name: &str,
+    class: &str,
+    resolver: &TypeResolver<'_>,
+) -> bool {
+    if name == "$this" {
+        return true;
+    }
+    let writes: usize = before
+        .iter()
+        .map(|statement| methodreturn::write_count_in(statement, name))
+        .sum();
+    let members = match writes {
+        0 => match parameter_named(closure, name) {
+            Some(parameter) => match &parameter.r#type {
+                None => return true,
+                Some(type_node) => {
+                    let (inner, nullable) = match type_node {
+                        Node::Nullable(nullable) => (nullable.expr.as_ref(), true),
+                        other => (Some(other), false),
+                    };
+                    if inner.and_then(methodreturn::type_text).is_some_and(|type_name| {
+                        type_name.eq_ignore_ascii_case("object") || type_name.eq_ignore_ascii_case("mixed")
+                    }) {
+                        return true;
+                    }
+                    let Some(declared) = inner.and_then(class_name) else {
+                        return false;
+                    };
+                    let mut members = Members::from([declared]);
+                    if nullable {
+                        members.insert("null".to_string());
+                    }
+                    members
+                }
+            },
+            None => return true,
+        },
+        1 => {
+            let assigned = before.iter().find_map(|statement| match statement {
+                Node::StmtExpression(expression) => match &expression.expr {
+                    Some(Node::ExprAssign(assign)) if is_variable_named(assign.var.as_ref(), name) => {
+                        assign.expr.as_ref()
+                    }
+                    _ => None,
+                },
+                _ => None,
+            });
+            match assigned.and_then(|value| resolver.resolve(value)) {
+                Some(members) => members,
+                None => return true,
+            }
+        }
+        _ => return true,
+    };
+    members.iter().all(|member| {
+        member == "null"
+            || member == "mixed"
+            || (member.starts_with('\\')
+                && (member.eq_ignore_ascii_case(class)
+                    || resolver
+                        .collector
+                        .is_some_and(|collector| collector.is_subtype_of(class, member))))
+    })
+}
+
+fn parameter_named<'t, 'a>(closure: &'t ExprClosure<'a>, name: &str) -> Option<&'t php_parser::ast::Parameter<'a>> {
+    closure.params.iter().flatten().find_map(|parameter| match parameter {
+        Node::Parameter(parameter) if is_variable_named(parameter.var.as_ref(), name) => Some(&**parameter),
+        _ => None,
+    })
+}
+
+/// Whether the variable is bound by reference: `$a = &$name`, `&$name` in an
+/// array or foreach, or a closure `use (&$name)`.
+fn binds_by_reference(statement: &Node<'_>, name: &str) -> bool {
+    let mut found = false;
+    inspect(statement, &mut |node| {
+        found |= match node {
+            Node::ExprAssignReference(assign) => {
+                is_variable_named(assign.var.as_ref(), name) || is_variable_named(assign.expr.as_ref(), name)
+            }
+            Node::ExprArrayItem(item) => item.ampersand_tkn.is_some() && is_variable_named(item.val.as_ref(), name),
+            Node::ExprClosureUse(closure_use) => {
+                closure_use.ampersand_tkn.is_some() && is_variable_named(closure_use.var.as_ref(), name)
+            }
+            Node::StmtForeach(foreach) => {
+                foreach.ampersand_tkn.is_some() && is_variable_named(foreach.var.as_ref(), name)
+            }
+            _ => false,
+        };
+        !found
+    });
+    found
+}
+
+/// Whether a call takes the variable as an argument, which could rebind it
+/// by reference.
+fn passes_as_argument(statement: &Node<'_>, name: &str) -> bool {
+    let mut passed = false;
+    inspect(statement, &mut |node| {
+        if let Node::Argument(argument) = node {
+            passed |= is_variable_named(argument.expr.as_ref(), name);
+        }
+        !passed
+    });
+    passed
+}
+
 /// The class of a `$this->assertInstanceOf(Foo::class, $name)` statement, or
-/// its `self::`/`static::` form.
-fn asserted_class(statement: &Node<'_>, name: &str) -> Option<String> {
+/// its `self::`/`static::` form, as written and fully qualified.
+fn asserted_class(statement: &Node<'_>, name: &str) -> Option<(String, String)> {
     let Node::StmtExpression(expression) = statement else {
         return None;
     };
@@ -1087,14 +1297,10 @@ fn asserted_class(statement: &Node<'_>, name: &str) -> Option<String> {
     if !identifier_name(class_fetch.r#const.as_ref()).is_some_and(|constant| constant.eq_ignore_ascii_case("class")) {
         return None;
     }
-    match class_fetch.class.as_ref()? {
-        class @ Node::Name(_) => {
-            if is_self_or_static(Some(class)) || is_named(class, "parent") {
-                return None;
-            }
-            methodreturn::type_text(class)
-        }
-        class @ Node::NameFullyQualified(_) => methodreturn::type_text(class),
+    let class = class_fetch.class.as_ref()?;
+    match class {
+        Node::Name(_) if is_self_or_static(Some(class)) || is_named(class, "parent") => None,
+        Node::Name(_) | Node::NameFullyQualified(_) => Some((methodreturn::type_text(class)?, class_name(class)?)),
         _ => None,
     }
 }
@@ -1912,6 +2118,127 @@ $callback = function () { return new static(); };"#,
                 "$this->assertInstanceOf('DateTime', $object);\n            return $object;",
             ),
         );
+    }
+
+    #[test]
+    fn types_this_a_trait_closure_asserts() {
+        let source = r#"<?php
+namespace craft\base;
+
+use Illuminate\Support\Collection;
+
+trait ApplicationTrait
+{
+    public function init(): void
+    {
+        Collection::macro('set', function(mixed $values) {
+            assert($this instanceof Collection);
+            $this->put($values, $values);
+            return $this;
+        });
+    }
+}
+
+class Application
+{
+    public function init(): void
+    {
+        Collection::macro('set', function(mixed $values) {
+            assert($this instanceof Collection);
+            return $this;
+        });
+    }
+}"#;
+        let expected = source.replacen(
+            "function(mixed $values) {",
+            "function(mixed $values): \\Illuminate\\Support\\Collection {",
+            1,
+        );
+        check(source, &expected);
+    }
+
+    #[test]
+    fn types_a_variable_a_throwing_guard_narrows() {
+        let source = r#"<?php
+use craft\base\MergeableFieldInterface;
+
+$fields = array_map(function(string $handle) use ($fieldsService) {
+    $field = $fieldsService->getFieldByHandle($handle);
+    if (!$field instanceof MergeableFieldInterface) {
+        $message = $field ? sprintf("%s fields don't support merging.\n", $field::displayName()) : null;
+        throw new InvalidFieldException($handle, $message);
+    }
+    return $field;
+}, $handles);"#;
+        let expected = source.replace(
+            "use ($fieldsService) {",
+            "use ($fieldsService): \\craft\\base\\MergeableFieldInterface {",
+        );
+        check(source, &expected);
+    }
+
+    #[test]
+    fn types_a_parameter_narrowed_to_a_descendant() {
+        let source = r#"<?php
+interface Shape {}
+interface Round extends Shape {}
+interface Boxed {}
+$a = function (?Shape $shape) {
+    assert($shape instanceof Round);
+    return $shape;
+};
+$b = function (Shape $shape) {
+    assert($shape instanceof Boxed);
+    return $shape;
+};
+$c = function (int $shape) {
+    assert($shape instanceof Round);
+    return $shape;
+};"#;
+        let expected = source.replacen("function (?Shape $shape) {", "function (?Shape $shape): \\Round {", 1);
+        check(source, &expected);
+    }
+
+    #[test]
+    fn leaves_a_narrowed_variable_rebound_afterwards_untouched() {
+        let source = r#"<?php
+$a = function ($field) {
+    if (!$field instanceof Field) {
+        throw new Exception();
+    }
+    $field = load();
+    return $field;
+};
+$b = function ($field) {
+    $alias = &$field;
+    assert($field instanceof Field);
+    $alias = null;
+    return $field;
+};
+$c = function ($field) {
+    assert($field instanceof Field);
+    reload($field);
+    return $field;
+};
+$d = function ($field) {
+    if (!$field instanceof Field) {
+        throw new Exception();
+    } else {
+        log($field);
+    }
+    return $field;
+};
+$e = function ($field) {
+    if (!$field instanceof Field) {
+        log($field);
+    }
+    return $field;
+};
+$f = function () {
+    assert($this instanceof Field);
+    return $this;
+};"#;
+        check(source, source);
     }
 
     #[test]
