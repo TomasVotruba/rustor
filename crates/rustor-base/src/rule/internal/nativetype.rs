@@ -1073,6 +1073,22 @@ mod tests {
     }
 
     #[test]
+    fn element_write_keeps_an_array() {
+        let cases = [
+            ("$item['content'] ??= '';", Kind::Array),
+            ("$item['content'] .= 'x';", Kind::Array),
+            ("$item['count'] += 1;", Kind::Array),
+            ("fetch($item['uri']);", Kind::Array),
+            ("$item->content = 'x';", Kind::Unknown),
+            ("$item ??= [];", Kind::Unknown),
+        ];
+        for (statement, expected) in cases {
+            let source = format!("<?php\nfunction run(array $item) {{\n    {statement}\n    return $item;\n}}\n");
+            assert_eq!(returned_kind(&source, false), expected, "{statement}");
+        }
+    }
+
+    #[test]
     fn resolves_kinds_of_native_class_constants() {
         let cases = [
             ("Memcached::HAVE_JSON", Kind::Bool),

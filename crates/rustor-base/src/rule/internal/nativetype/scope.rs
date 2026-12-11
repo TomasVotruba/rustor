@@ -685,7 +685,7 @@ fn mentions(expr: &Node<'_>, name: &str) -> bool {
 }
 
 /// The write an assignment target takes: a plain variable takes the given
-/// write, an array dim or property of one keeps only an array.
+/// write, an array dim of one keeps only an array, a property drops it.
 fn target_write<'t, 'a>(
     target: Option<&'t Node<'a>>,
     kind: WriteKind,
@@ -704,7 +704,8 @@ fn target_write<'t, 'a>(
     let Some(variable) = root_variable(target) else {
         return invalidate_all(Some(target));
     };
-    if matches!(target, Node::ExprArrayDimFetch(_)) && kind != WriteKind::Invalidate {
+    // any write into an element, compound or by reference, keeps an array an array
+    if matches!(target, Node::ExprArrayDimFetch(_)) {
         return vec![write(variable, WriteKind::Dim, None)];
     }
     vec![write(variable, WriteKind::Invalidate, None)]
