@@ -624,7 +624,7 @@ pub(crate) fn render(members: &Members, php: Php) -> Option<String> {
 /// Splits a declared return type, written with class names fully qualified,
 /// into its members; none for an intersection, `void`, a class-relative name or
 /// an empty source.
-fn declared_members(source: &str) -> Option<Members> {
+pub(crate) fn declared_members(source: &str) -> Option<Members> {
     if source.is_empty() || source.contains(['&', '(']) {
         return None;
     }
