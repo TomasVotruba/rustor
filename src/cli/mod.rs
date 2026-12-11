@@ -158,7 +158,7 @@ fn run_sets(
             },
         );
     let project_root = paths.first().and_then(|path| importnames::project_root(path));
-    let php_version = project_root.as_deref().and_then(composer::min_php_version);
+    let php_version = php_version_root(paths).and_then(|root| composer::min_php_version(&root));
     match php_version {
         Some(version) => eprintln!("php version: {version} - from require.php in composer.json"),
         None => eprintln!("php version: unrestricted - no require.php in composer.json"),
@@ -310,10 +310,7 @@ fn type_coverage(paths: &[PathBuf]) -> Result<(), String> {
     }
 
     // typed properties are PHP 7.4+, typed constants 8.3+, below that the rows only show what cannot be typed
-    let php_version = paths
-        .first()
-        .and_then(|path| importnames::project_root(path))
-        .and_then(|root| composer::min_php_version(&root));
+    let php_version = php_version_root(paths).and_then(|root| composer::min_php_version(&root));
     let reaches = |major, minor| php_version.is_none_or(|version| version >= Version::new(major, minor));
 
     print!("{}", coverage_report(&counts, reaches(7, 4), reaches(8, 3)));
@@ -356,6 +353,18 @@ fn coverage_report(counts: &Counts, show_property: bool, show_constant: bool) ->
         report += &position("constant", &counts.constant);
     }
     report
+}
+
+/// The working directory when it holds a composer.json, as in Rector, else the project root of the first path.
+fn php_version_root(paths: &[PathBuf]) -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    php_version_root_from(cwd.as_deref(), paths)
+}
+
+fn php_version_root_from(cwd: Option<&Path>, paths: &[PathBuf]) -> Option<PathBuf> {
+    cwd.filter(|directory| directory.join("composer.json").is_file())
+        .map(Path::to_path_buf)
+        .or_else(|| paths.first().and_then(|path| importnames::project_root(path)))
 }
 
 /// The flag when given, else the coding standard of the project root, else the convention of the files.
@@ -559,6 +568,25 @@ mod tests {
 +---------------------+-------+
 "
         );
+    }
+
+    #[test]
+    fn reads_php_version_root_from_working_directory_first() {
+        let root = std::env::temp_dir().join(format!("rustor-php-version-root-{}", std::process::id()));
+        let nested = root.join("docs/app");
+        fs::create_dir_all(&nested).expect("create directories");
+        fs::write(root.join("composer.json"), "{}").expect("write composer.json");
+        fs::write(nested.join("composer.json"), "{}").expect("write composer.json");
+        let paths = vec![nested.clone()];
+
+        assert_eq!(php_version_root_from(Some(&root), &paths), Some(root.clone()));
+        assert_eq!(
+            php_version_root_from(Some(&nested.join("..")), &paths),
+            fs::canonicalize(&nested).ok()
+        );
+        assert_eq!(php_version_root_from(None, &paths), fs::canonicalize(&nested).ok());
+
+        fs::remove_dir_all(&root).expect("remove directories");
     }
 
     #[test]
