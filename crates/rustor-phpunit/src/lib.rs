@@ -21,7 +21,6 @@ pub mod assert_compare_on_countable_with_method_to_assert_count;
 pub mod assert_comparison_to_specific_method;
 pub mod assert_contains_only_method_call;
 pub mod assert_empty_nullable_object_to_assert_instanceof;
-pub mod assert_equals_float_to_equals_with_delta;
 pub mod assert_equals_parameter_to_specific_methods_type;
 pub mod assert_equals_to_same;
 pub mod assert_false_strpos_to_contains;

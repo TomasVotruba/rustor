@@ -146,7 +146,6 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(assert_comparison_to_specific_method::AssertComparisonToSpecificMethod),
         Box::new(assert_contains_only_method_call::AssertContainsOnlyMethodCall),
         Box::new(assert_empty_nullable_object_to_assert_instanceof::AssertEmptyNullableObjectToAssertInstanceof),
-        Box::new(assert_equals_float_to_equals_with_delta::AssertEqualsFloatToEqualsWithDelta { php_version: None }),
         Box::new(assert_equals_parameter_to_specific_methods_type::AssertEqualsParameterToSpecificMethodsType),
         Box::new(assert_equals_to_same::AssertEqualsToSame::with_constants(Arc::clone(&data.constants))),
         Box::new(assert_false_strpos_to_contains::AssertFalseStrposToContains),

@@ -158,7 +158,6 @@ assert-compare-on-countable-with-method-to-assert-count Rector\PHPUnit\CodeQuali
 assert-comparison-to-specific-method Rector\PHPUnit\CodeQuality\Rector\MethodCall\AssertComparisonToSpecificMethodRector
 assert-contains-only-method-call Rector\PHPUnit\PHPUnit110\Rector\CallLike\AssertContainsOnlyMethodCallRector
 assert-empty-nullable-object-to-assert-instanceof Rector\PHPUnit\CodeQuality\Rector\MethodCall\AssertEmptyNullableObjectToAssertInstanceofRector
-assert-equals-float-to-equals-with-delta Rector\PHPUnit\CodeQuality\Rector\MethodCall\AssertEqualsOrAssertSameFloatParameterToSpecificMethodsTypeRector
 assert-equals-parameter-to-specific-methods-type Rector\PHPUnit\PHPUnit80\Rector\MethodCall\AssertEqualsParameterToSpecificMethodsTypeRector
 assert-equals-to-same Rector\PHPUnit\CodeQuality\Rector\MethodCall\AssertEqualsToSameRector
 assert-false-strpos-to-contains Rector\PHPUnit\CodeQuality\Rector\MethodCall\AssertFalseStrposToContainsRector

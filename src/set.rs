@@ -778,7 +778,6 @@ const PHPUNIT_CODE_QUALITY: &[&str] = &[
     "remove-empty-test-method",
     "replace-test-annotation-with-prefixed-function",
     "test-with-to-data-provider",
-    "assert-equals-float-to-equals-with-delta",
     "data-provider-array-items-newlined",
     "flip-assert",
     "narrow-identical-with-consecutive",
