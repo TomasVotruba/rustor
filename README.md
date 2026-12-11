@@ -75,7 +75,9 @@ Names the rules add, like `#[\PHPUnit\Framework\Attributes\DataProvider('items')
 project prefers imports: its coding standard enforces them (PHP-CS-Fixer or Pint `fully_qualified_strict_types` with
 `import_symbols`, Slevomat `ReferenceUsedNamesOnly`), or its files import classes of that namespace more often than
 they write them fully qualified. A clashing short name keeps the name fully qualified. `--import-names` and
-`--no-import-names` override the detection.
+`--no-import-names` override the detection. Whatever the preference, an added name the file already imports is
+written with its imported short name or alias, and a class of the file's own namespace with its short name, unless
+an import clashes. This covers names in code, in added types like `function (): ?Photo` and in new docblocks.
 
 The skips of the project's `rector.php` apply too, as Rector reads them: `withSkip()`, `skip()` and `withSkipPath()`
 with rule classes, rules scoped to paths, and paths or `*` patterns. The config is not run, only literals, `__DIR__`,
