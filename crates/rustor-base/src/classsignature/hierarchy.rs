@@ -76,7 +76,7 @@ impl Collector {
             if !seen.insert(name.clone()) {
                 return None;
             }
-            let Some(declaration) = self.classes.get(&name) else {
+            let Some(declaration) = self.class(&name) else {
                 return builtin_method(&name, &method_key);
             };
             if declaration.ambiguous {

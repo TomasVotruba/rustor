@@ -162,6 +162,8 @@ struct Class {
     /// Declared type of each property without hooks, keyed by name without
     /// `$`, a static one prefixed with `::`.
     properties: HashMap<String, Type>,
+    /// Declared type of each non-static property with hooks, keyed by name without `$`
+    hooked_properties: HashMap<String, Type>,
     /// The properties set from the start: by a default value or by constructor promotion
     initialized: HashSet<String>,
     /// The names of the constants declared final here
@@ -1578,6 +1580,32 @@ impl Collector {
         None
     }
 
+    /// The declared type a read of a non-static property of a class or its parents sees, a property with hooks
+    /// included. None when a class on the way is unknown, declared twice, an interface or uses a trait, or when
+    /// no class declares it.
+    pub fn read_property_type(&self, class_fqn: &str, property_name: &str) -> Option<&Type> {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let current = self.class(&name)?;
+            if current.ambiguous || current.is_interface {
+                return None;
+            }
+            if let Some(declared_type) = current
+                .properties
+                .get(property_name)
+                .or_else(|| current.hooked_properties.get(property_name))
+            {
+                return Some(declared_type);
+            }
+            if current.uses_traits {
+                return None;
+            }
+            name = current.parent.clone();
+        }
+        None
+    }
+
     /// Whether a non-static property of a class or its parents is set from the
     /// start, by a default value or by constructor promotion. False when a class
     /// on the way is unknown, declared twice, an interface or uses a trait.
@@ -1763,6 +1791,7 @@ impl Collector {
 /// Records the declared type of each property of a list without hooks.
 fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyList<'_>) {
     if list.hooks.is_some() {
+        record_hooked_properties(declared, list);
         return;
     }
     let is_static = list
@@ -1781,6 +1810,19 @@ fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyL
             if property.expr.is_some() {
                 declared.initialized.insert(format!("{prefix}{name}"));
             }
+        }
+    }
+}
+
+/// Records the declared type of each property of a list with hooks.
+fn record_hooked_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyList<'_>) {
+    for property in list.props.iter().flatten() {
+        if let Node::StmtProperty(property) = property
+            && let Some(name) = property_name(property.var.as_ref())
+        {
+            declared
+                .hooked_properties
+                .insert(name.to_string(), type_of(list.r#type.as_ref()));
         }
     }
 }

@@ -28,8 +28,10 @@ impl Vendor {
     /// The autoload maps of root/vendor/composer, none when Composer did not write them.
     pub(super) fn read(root: &Path) -> Option<Vendor> {
         let composer = root.join("vendor").join("composer");
-        let classmap_source = fs::read_to_string(composer.join("autoload_classmap.php")).ok()?;
-        let psr4_source = fs::read_to_string(composer.join("autoload_psr4.php")).ok()?;
+        // a class name may hold bytes that are no UTF-8, as Symfony's `\xA9` value wrapper
+        let read = |file: &str| Some(String::from_utf8_lossy(&fs::read(composer.join(file)).ok()?).into_owned());
+        let classmap_source = read("autoload_classmap.php")?;
+        let psr4_source = read("autoload_psr4.php")?;
         let vendor_dir = root.join("vendor");
         let classmap = entries(&classmap_source, root, &vendor_dir)
             .into_iter()
@@ -276,5 +278,26 @@ mod tests {
         assert!(collector.declared_method("YII\\Helpers\\basejson", "decode").is_some());
         assert!(!collector.is_class("yii\\helpers\\Missing"));
         assert!(collector.method("Craft", "missing").is_none());
+    }
+
+    #[test]
+    fn reads_a_class_map_holding_a_class_name_that_is_no_utf8() {
+        let project = Project::new(
+            "no-utf8",
+            &[
+                ("vendor/composer/autoload_psr4.php", PSR4),
+                (
+                    "vendor/yiisoft/yii2/Yii.php",
+                    "<?php class Yii { public function all(?string $key = null): array {} }",
+                ),
+            ],
+        );
+        let mut classmap = CLASSMAP.replace(");\n", "").into_bytes();
+        classmap.extend_from_slice(b"    '\xA9' => $vendorDir . '/symfony/cache/Traits/ValueWrapper.php',\n);\n");
+        fs::write(project.0.join("vendor/composer/autoload_classmap.php"), classmap).expect("write");
+        let mut collector = Collector::new();
+        collector.autoload_vendor(&project.0);
+        let method = collector.method("Yii", "all").expect("all");
+        assert_eq!(method.return_type.text, "array");
     }
 }
