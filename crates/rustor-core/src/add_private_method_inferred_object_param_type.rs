@@ -4,11 +4,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::typescope::is_builtin_type;
 use php_parser::version::Version;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::inferparam;
 use rustor_base::rule::internal::methodparam::type_parameters;
@@ -19,6 +21,7 @@ use rustor_base::rule::internal::nodeutil::text;
 pub struct AddPrivateMethodInferredObjectParamType {
     php_version: Option<Version>,
     treat_classes_as_final: bool,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddPrivateMethodInferredObjectParamType {
@@ -26,7 +29,14 @@ impl AddPrivateMethodInferredObjectParamType {
         AddPrivateMethodInferredObjectParamType {
             php_version,
             treat_classes_as_final: false,
+            signatures: None,
         }
+    }
+
+    /// Reads the native return types of project functions from the signatures.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 
     /// Honours Rector's treatClassesAsFinal(): every class that is not
@@ -54,7 +64,7 @@ impl Rule for AddPrivateMethodInferredObjectParamType {
             .is_none_or(|version| !version.less(&Version::new(7, 2)));
         let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
-            let infer = inferparam::inferrer(class, move |type_name| {
+            let infer = inferparam::inferrer(class, self.signatures.clone(), move |type_name| {
                 !is_builtin_type(type_name) || (type_name == "object" && allows_object)
             });
             let inferred = Rc::clone(&inferred);
@@ -71,7 +81,9 @@ impl Rule for AddPrivateMethodInferredObjectParamType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustor_base::classsignature::Collector;
     use rustor_base::testing::assert_rule;
+    use std::sync::Arc;
 
     fn check(source: &str, expected: &str) {
         assert_rule(&AddPrivateMethodInferredObjectParamType::default(), source, expected);
@@ -254,5 +266,106 @@ class Repository
     }
 }",
         );
+    }
+
+    fn check_with_functions(functions: &str, source: &str, expected: &str) {
+        let mut signatures = Collector::new();
+        rustor_base::testing::with_root(functions, |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodInferredObjectParamType::new(None).with_signatures(Arc::new(signatures));
+        assert_rule(&rule, source, expected);
+    }
+
+    const FUNCTIONS: &str = r"<?php
+function getSimpleHTMLDOM($url): \simple_html_dom
+{
+    return new simple_html_dom();
+}
+
+function findSection($dom): ?\simple_html_dom_node
+{
+    return null;
+}";
+
+    #[test]
+    fn types_an_argument_from_a_project_function_return_type() {
+        check_with_functions(
+            FUNCTIONS,
+            r"<?php
+class AcademiaBridge
+{
+    public function collectData()
+    {
+        $this->extractSummaries(getSimpleHTMLDOM('https://example.com'));
+        foreach ([1, 2] as $page) {
+            $dom = getSimpleHTMLDOM('https://example.com/' . $page);
+            $this->extractSummaries($dom);
+        }
+    }
+
+    private function extractSummaries($dom): array
+    {
+        return $dom->find('.card');
+    }
+}",
+            r"<?php
+class AcademiaBridge
+{
+    public function collectData()
+    {
+        $this->extractSummaries(getSimpleHTMLDOM('https://example.com'));
+        foreach ([1, 2] as $page) {
+            $dom = getSimpleHTMLDOM('https://example.com/' . $page);
+            $this->extractSummaries($dom);
+        }
+    }
+
+    private function extractSummaries(\simple_html_dom $dom): array
+    {
+        return $dom->find('.card');
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_an_argument_from_a_nullable_project_function_return_type() {
+        let source = r"<?php
+class NordbayernBridge
+{
+    public function collectData($dom)
+    {
+        $section = findSection($dom);
+        $this->isInsideSection($section);
+    }
+
+    private function isInsideSection($section): bool
+    {
+        return $section === null;
+    }
+}";
+        check_with_functions(FUNCTIONS, source, source);
+    }
+
+    #[test]
+    fn skips_a_local_assigned_after_the_read_in_a_loop() {
+        let source = r"<?php
+class AcademiaBridge
+{
+    public function collectData()
+    {
+        foreach ([1, 2] as $page) {
+            if ($page > 1) {
+                $this->extractSummaries($dom);
+            }
+            $dom = getSimpleHTMLDOM('https://example.com/' . $page);
+        }
+    }
+
+    private function extractSummaries($dom): array
+    {
+        return $dom->find('.card');
+    }
+}";
+        check_with_functions(FUNCTIONS, source, source);
     }
 }

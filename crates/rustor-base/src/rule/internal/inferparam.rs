@@ -3,11 +3,15 @@
 //! agree on, and keeps only the types its accept predicate claims.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{ExprArray, ExprArrayDimFetch, ExprFunctionCall, Node};
 use php_parser::position::Position;
 use php_parser::typescope::{self, Scopes};
+use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
+
+use crate::classsignature::Collector;
 
 use super::docblock;
 use super::funccall::single_name_part;
@@ -18,9 +22,14 @@ use super::nodewalk::inspect;
 use super::variablescope::has_hidden_access;
 
 /// An inferrer resolving each call argument through the class's scopes to one
-/// agreed type, reported only when accept claims it.
-pub fn inferrer<'t, 'a: 't>(class: &'t Node<'a>, accept: impl Fn(&str) -> bool + 't) -> Inferrer<'t, 'a> {
-    let resolver = Flow::new(class, typescope::collect(class));
+/// agreed type, reported only when accept claims it. The signatures, when
+/// given, supply the native return types of project functions.
+pub fn inferrer<'t, 'a: 't>(
+    class: &'t Node<'a>,
+    signatures: Option<Arc<Collector>>,
+    accept: impl Fn(&str) -> bool + 't,
+) -> Inferrer<'t, 'a> {
+    let resolver = Flow::new(class, typescope::collect(class), signatures);
     Box::new(move |calls, index| infer_parameter_type(calls, index, &resolver).filter(|type_name| accept(type_name)))
 }
 
@@ -30,7 +39,7 @@ pub fn inferrer<'t, 'a: 't>(class: &'t Node<'a>, accept: impl Fn(&str) -> bool +
 pub fn nullable_call_result_check<'t, 'a: 't>(
     class: &'t Node<'a>,
 ) -> impl Fn(&Node<'_>, Option<&Position>) -> bool + 't {
-    let flow = Flow::new(class, typescope::collect(class));
+    let flow = Flow::new(class, typescope::collect(class), None);
     move |expr, call_position| flow.may_hold_nullable_call_result(expr, call_position)
 }
 
@@ -87,6 +96,7 @@ fn infer_call_argument_type(
     }
     match expr {
         Node::ExprVariable(_) | Node::ExprArrayDimFetch(_) => resolver.resolve(expr, call_position),
+        Node::ExprFunctionCall(call) => resolver.project_function_return_type(call),
         _ => None,
     }
 }
@@ -100,6 +110,7 @@ struct Flow<'t, 'a> {
     /// lowercased method name -> whether a declaration returns a nullable,
     /// union or intersection type, which typescope reads as its inner name
     widened_returns: HashMap<String, bool>,
+    signatures: Option<Arc<Collector>>,
 }
 
 /// One function-like body of the class with its parameters and docblock.
@@ -133,7 +144,7 @@ fn shape_key_type(function: &str, key: &str) -> Option<&'static str> {
 }
 
 impl<'t, 'a> Flow<'t, 'a> {
-    fn new(class: &'t Node<'a>, scopes: Scopes<'t, 'a>) -> Self {
+    fn new(class: &'t Node<'a>, scopes: Scopes<'t, 'a>, signatures: Option<Arc<Collector>>) -> Self {
         let mut functions = Vec::new();
         let mut widened_returns: HashMap<String, bool> = HashMap::new();
         inspect(class, &mut |node| {
@@ -186,7 +197,31 @@ impl<'t, 'a> Flow<'t, 'a> {
             functions,
             scopes,
             widened_returns,
+            signatures,
         }
+    }
+
+    /// The native return type a project function declares, when it is one
+    /// plain type: `\simple_html_dom` for `getSimpleHTMLDOM()`. An unqualified
+    /// name falls back to the global function, as PHP does.
+    fn project_function_return_type(&self, call: &ExprFunctionCall<'_>) -> Option<String> {
+        let signatures = self.signatures.as_deref()?;
+        let function = call.function.as_ref()?;
+        let declared = match signatures.function(resolved_name(function)?) {
+            Some(declared) => declared,
+            None => match function {
+                Node::Name(_) => signatures.function(single_name_part(Some(function)).map(|part| text(part.value))?)?,
+                _ => return None,
+            },
+        };
+        let source = &declared.return_type.source;
+        let plain = !source.is_empty()
+            && !source.contains(['?', '|', '&', '('])
+            && !matches!(
+                source.to_lowercase().as_str(),
+                "static" | "mixed" | "void" | "never" | "null" | "false" | "true"
+            );
+        plain.then(|| source.clone())
     }
 
     /// Whether a variable argument may hold what a `$this->method()` call with
@@ -248,7 +283,13 @@ impl<'t, 'a> Flow<'t, 'a> {
                     return Some(type_name.to_string());
                 }
                 let value = sole_write_value(enclosing, name, variable.position.as_ref())?;
-                nativefunction::return_type(value).map(str::to_string)
+                if let Some(type_name) = nativefunction::return_type(value) {
+                    return Some(type_name.to_string());
+                }
+                match value {
+                    Node::ExprFunctionCall(call) => self.project_function_return_type(call),
+                    _ => None,
+                }
             }
             Node::ExprArrayDimFetch(fetch) => self.dim_fetch_type(enclosing, fetch),
             _ => None,
@@ -577,8 +618,8 @@ struct Written {
     loop_position: Option<Position>,
 }
 
-/// The value of a local's only write, a top-level `$name = value` statement
-/// that runs before the read.
+/// The value of a local's only write, a `$name = value` statement that runs
+/// before the read in a statement list enclosing it, as in a loop body.
 fn sole_write_value<'t, 'a>(enclosing: &Function<'t, 'a>, name: &str, read: Option<&Position>) -> Option<&'t Node<'a>> {
     let read = read?;
     if is_parameter(enclosing, name) {
@@ -588,23 +629,40 @@ fn sole_write_value<'t, 'a>(enclosing: &Function<'t, 'a>, name: &str, read: Opti
     let [only] = found.as_slice() else {
         return None;
     };
-    for statement in enclosing.body {
-        let Node::StmtExpression(expression) = statement else {
+    let only = only.position?;
+    dominating_assign_value(enclosing.body, name, &only, read)
+}
+
+/// Walks the statement lists down to the read and returns the value of the
+/// `$name = value` statement at the given position preceding it.
+fn dominating_assign_value<'t, 'a>(
+    statements: &'t [Node<'a>],
+    name: &str,
+    assign_position: &Position,
+    read: &Position,
+) -> Option<&'t Node<'a>> {
+    for statement in statements {
+        let Some(position) = statement.position() else {
             continue;
         };
-        let Some(Node::ExprAssign(assign)) = &expression.expr else {
-            continue;
-        };
-        let Some(position) = assign.position else {
-            continue;
-        };
-        if !is_variable_named(assign.var.as_ref(), name) {
+        if position.end_pos <= read.start_pos {
+            let Node::StmtExpression(expression) = statement else {
+                continue;
+            };
+            let Some(Node::ExprAssign(assign)) = &expression.expr else {
+                continue;
+            };
+            if assign.position.as_ref() == Some(assign_position) && is_variable_named(assign.var.as_ref(), name) {
+                return assign.expr.as_ref();
+            }
             continue;
         }
-        if only.position != Some(position) || position.end_pos > read.start_pos {
+        if position.start_pos > read.start_pos || position.end_pos < read.end_pos {
             return None;
         }
-        return assign.expr.as_ref();
+        return nested_statement_lists(statement)
+            .into_iter()
+            .find_map(|nested| dominating_assign_value(nested, name, assign_position, read));
     }
     None
 }
@@ -786,7 +844,7 @@ mod tests {
 
     fn apply_and_print(source: &str) -> String {
         with_root(source, |arena, root| {
-            type_parameters(arena, root, &|_| false, &|class| inferrer(class, |_| true));
+            type_parameters(arena, root, &|_| false, &|class| inferrer(class, None, |_| true));
             print(root)
         })
     }

@@ -4,10 +4,12 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::inferparam;
 use rustor_base::rule::internal::methodparam::type_parameters;
@@ -18,6 +20,7 @@ use rustor_base::rule::internal::nodeutil::text;
 pub struct AddPrivateMethodInferredArrayParamType {
     php_version: Option<Version>,
     treat_classes_as_final: bool,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddPrivateMethodInferredArrayParamType {
@@ -25,7 +28,14 @@ impl AddPrivateMethodInferredArrayParamType {
         AddPrivateMethodInferredArrayParamType {
             php_version,
             treat_classes_as_final: false,
+            signatures: None,
         }
+    }
+
+    /// Reads the native return types of project functions from the signatures.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 
     /// Honours Rector's treatClassesAsFinal(): every class that is not
@@ -56,7 +66,9 @@ impl Rule for AddPrivateMethodInferredArrayParamType {
         }
         let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
-            let infer = inferparam::inferrer(class, |type_name| type_name == "array" || type_name == "iterable");
+            let infer = inferparam::inferrer(class, self.signatures.clone(), |type_name| {
+                type_name == "array" || type_name == "iterable"
+            });
             let inferred = Rc::clone(&inferred);
             Box::new(move |calls, index| {
                 let type_name = infer(calls, index);
