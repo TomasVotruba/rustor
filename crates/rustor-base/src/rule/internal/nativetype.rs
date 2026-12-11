@@ -46,6 +46,7 @@ impl Options {
     /// constants and locals written in branches.
     pub const STRICT_RETURNS: Options = Options {
         native_functions: true,
+        before_php80: false,
         typed_properties: true,
         full_types: false,
         class_constants: true,
@@ -67,6 +68,9 @@ pub struct Options {
     /// Types the calls of native functions by their PHP 8.0+ return types,
     /// also the call of a local every write assigns a native function name.
     pub native_functions: bool,
+    /// With [`Options::native_functions`], leaves untyped the calls of native functions whose return type
+    /// PHP 8.0 changed, e.g. `substr()` that returned false before.
+    pub before_php80: bool,
     /// Types a `$this->name` read in a method by the native type the class
     /// declares for the property.
     pub typed_properties: bool,
@@ -321,7 +325,10 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     return kind;
                 }
             }
-            Node::ExprFunctionCall(call) if self.options.native_functions => {
+            Node::ExprFunctionCall(call)
+                if self.options.native_functions
+                    && !(self.options.before_php80 && nativefunction::call_return_changed_in_php80(expr)) =>
+            {
                 if let Some(type_name) = nativefunction::return_type(expr) {
                     return named_kind(type_name);
                 }
@@ -392,9 +399,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
         else {
             return Kind::Unknown;
         };
-        let mut kinds = names
-            .iter()
-            .map(|name| nativefunction::named_return_type(name).map_or(Kind::Unknown, named_kind));
+        let mut kinds = names.iter().map(|name| {
+            if self.options.before_php80 && nativefunction::return_changed_in_php80(name) {
+                return Kind::Unknown;
+            }
+            nativefunction::named_return_type(name).map_or(Kind::Unknown, named_kind)
+        });
         let first = kinds.next().unwrap_or_default();
         if kinds.all(|kind| kind == first) {
             first

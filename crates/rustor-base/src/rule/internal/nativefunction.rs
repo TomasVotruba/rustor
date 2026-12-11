@@ -7,6 +7,7 @@ use super::funccall::{is_constant, single_name_part};
 use super::nodeutil::text;
 
 mod parameters;
+mod php80;
 mod signatures;
 
 /// The single non-bool return type a known native function's PHP 8.0+
@@ -298,6 +299,23 @@ pub struct Function {
     /// Set when a parameter is a plain callable, which PHPStan reads as one
     /// taking any number of arguments.
     pub takes_variadic_callable: bool,
+}
+
+/// Whether PHP 8.0 changed the return type of the native function of a name, case ignored, e.g. `substr()`
+/// that returned false before.
+pub fn return_changed_in_php80(name: &str) -> bool {
+    let name = name.strip_prefix('\\').unwrap_or(name).to_lowercase();
+    php80::PHP80_CHANGED_RETURNS
+        .binary_search_by(|known| known.as_bytes().cmp(name.as_bytes()))
+        .is_ok()
+}
+
+/// Whether the node is a call to a native function whose return type PHP 8.0 changed.
+pub fn call_return_changed_in_php80(expr: &Node<'_>) -> bool {
+    let Node::ExprFunctionCall(call) = expr else {
+        return false;
+    };
+    single_name_part(call.function.as_ref()).is_some_and(|part| return_changed_in_php80(text(part.value)))
 }
 
 /// The native function of a name, matched case-insensitively with any leading
