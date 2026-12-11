@@ -722,9 +722,15 @@ fn resolved_type(
         resolver.object_parameters.entry(name).or_insert(class);
     }
     // PHPStan joins the returned types in the order they appear, as Rector prints them
+    let branched = branch_locals(closure, returns, &resolver);
     let mut members = Members::default();
     for return_node in returns {
-        members.extend(returned_members(return_node.expr.as_ref()?, &resolver)?);
+        let expr = return_node.expr.as_ref()?;
+        if let Some(merged) = variable_name(Some(expr)).and_then(|name| branched.get(&format!("${name}"))) {
+            members.extend(merged.clone());
+            continue;
+        }
+        members.extend(returned_members(expr, &resolver)?);
     }
     declaration(&members, returns, php)
 }
@@ -950,6 +956,166 @@ fn new_locals(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> HashMap
         locals.insert(name.to_string(), class);
     }
     locals
+}
+
+/// Each local a return yields that a top-level `if` with an `else`, before
+/// the return, assigns once at the end of every branch, to the union of the
+/// branch values in the order PHPStan merges the branch scopes: the `else`
+/// first, then the earlier branches from the last one up. Nothing else may
+/// write the local, pass it to a call or give it a `@var` tag.
+fn branch_locals(
+    closure: &ExprClosure<'_>,
+    returns: &[&StmtReturn<'_>],
+    resolver: &TypeResolver<'_>,
+) -> HashMap<String, Members> {
+    let statements = closure.stmts.as_deref().unwrap_or_default();
+    let mut locals = HashMap::new();
+    if statements.iter().any(contains_goto) {
+        return locals;
+    }
+    for return_node in returns {
+        let Some(Node::ExprVariable(variable)) = &return_node.expr else {
+            continue;
+        };
+        let Some(name) = identifier_name(variable.name.as_ref()) else {
+            continue;
+        };
+        if name == "$this" || locals.contains_key(name) || is_bound(closure, name) {
+            continue;
+        }
+        let Some(return_position) = return_node.position else {
+            continue;
+        };
+        if let Some(members) = branch_merged(statements, name, return_position, resolver) {
+            locals.insert(name.to_string(), members);
+        }
+    }
+    locals
+}
+
+/// Whether a parameter or `use` binds the name.
+fn is_bound(closure: &ExprClosure<'_>, name: &str) -> bool {
+    let mut bound = false;
+    for node in closure.params.iter().flatten().chain(closure.uses.iter().flatten()) {
+        inspect(node, &mut |inner| {
+            bound |= is_variable_named(Some(inner), name);
+            !bound
+        });
+    }
+    bound
+}
+
+fn branch_merged(
+    statements: &[Node<'_>],
+    name: &str,
+    before: Position,
+    resolver: &TypeResolver<'_>,
+) -> Option<Members> {
+    let index = statements.iter().position(|statement| {
+        statement
+            .position()
+            .is_some_and(|position| position.start_pos <= before.start_pos && before.end_pos <= position.end_pos)
+    })?;
+    // the return itself is at the top level of the body
+    if !matches!(&statements[index], Node::StmtReturn(_)) {
+        return None;
+    }
+    let mut branch_if = None;
+    for statement in &statements[..index] {
+        if methodreturn::body_write_count(statement, name) == 0 {
+            continue;
+        }
+        let Node::StmtIf(node) = statement else {
+            return None;
+        };
+        branch_if = Some(node);
+    }
+    let branch_if = branch_if?;
+    let writes: usize = statements
+        .iter()
+        .map(|statement| methodreturn::body_write_count(statement, name))
+        .sum();
+    // the local is not passed on, nor tagged, where PHPStan could read it otherwise
+    let mut mentioned_elsewhere = false;
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            if let Node::Argument(argument) = node {
+                mentioned_elsewhere |= is_variable_named(argument.expr.as_ref(), name);
+            }
+            !mentioned_elsewhere
+        });
+        let comments = comment_text(statement);
+        mentioned_elsewhere |= comments.contains("@var") && comments.contains(name);
+    }
+    if mentioned_elsewhere {
+        return None;
+    }
+
+    let mut branches: Vec<&Node<'_>> = vec![branch_if.stmt.as_ref()?];
+    for else_if in branch_if.else_if.iter().flatten() {
+        let Node::StmtElseIf(else_if) = else_if else {
+            return None;
+        };
+        branches.push(else_if.stmt.as_ref()?);
+    }
+    let Some(Node::StmtElse(else_node)) = &branch_if.r#else else {
+        return None;
+    };
+    branches.push(else_node.stmt.as_ref()?);
+    if writes != branches.len() {
+        return None;
+    }
+
+    let mut values = Vec::new();
+    for branch in &branches {
+        let body = match branch {
+            Node::StmtStmtList(list) => list.stmts.as_deref().unwrap_or_default(),
+            single => std::slice::from_ref(*single),
+        };
+        // a top-level statement assigns the local, its only write in the branch, and nothing in the branch
+        // leaves early
+        let assign = body.iter().find_map(|statement| match statement {
+            Node::StmtExpression(expression) => match &expression.expr {
+                Some(Node::ExprAssign(assign)) if is_variable_named(assign.var.as_ref(), name) => Some(assign),
+                _ => None,
+            },
+            _ => None,
+        })?;
+        if body
+            .iter()
+            .map(|statement| methodreturn::body_write_count(statement, name))
+            .sum::<usize>()
+            != 1
+        {
+            return None;
+        }
+        let mut leaves = false;
+        for statement in body {
+            inspect(statement, &mut |node| {
+                leaves |= matches!(
+                    node,
+                    Node::StmtReturn(_)
+                        | Node::StmtThrow(_)
+                        | Node::ExprThrow(_)
+                        | Node::StmtBreak(_)
+                        | Node::StmtContinue(_)
+                        | Node::ExprExit(_)
+                );
+                !leaves && !matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_))
+            });
+        }
+        if leaves {
+            return None;
+        }
+        values.push(assign.expr.as_ref()?);
+    }
+
+    // the else scope merges with the scopes before it, each later branch with the earlier ones
+    let mut members = Members::default();
+    for value in values.iter().rev() {
+        members.extend(return_members(value, resolver)?);
+    }
+    Some(members)
 }
 
 /// A variable's name without its `$`.
@@ -1423,6 +1589,20 @@ class Behavior
             "        $a = function () {\n            $loader = new Loader();\n            reset($loader);\n\n            return $loader;\n        };\n        $b = function ($package) {\n            $package = $package ? new \\App\\Package() : null;\n            if ($package === null) {\n                throw new \\Exception();\n            }\n\n            return $package;\n        };\n        $c = function (CollectionInterface $results) {\n            if ($results instanceof TreeIterator) {\n                return $results->printer();\n            }\n\n            return $results;\n        };\n        $e = function () {\n            $loader = new Loader();\n            $alias = &$loader;\n            $alias = null;\n\n            return $loader;\n        };",
         );
         check(&source, &source);
+    }
+
+    #[test]
+    fn types_a_local_every_branch_assigns_in_the_order_php_stan_merges_them() {
+        check(
+            "<?php\n$load = function ($input, $options, $flags) {\n    if ($options['return'] === 'simplexml') {\n        $flags |= LIBXML_NOCDATA;\n        $xml = new SimpleXMLElement($input, $flags);\n    } else {\n        $xml = new DOMDocument();\n        $xml->loadXML($input, $flags);\n    }\n\n    return $xml;\n};\n$pick = function ($kind) {\n    if ($kind === 1) {\n        $value = new \\App\\One();\n    } elseif ($kind === 2) {\n        $value = new \\App\\Two();\n    } else {\n        $value = new \\App\\Three();\n    }\n\n    return $value;\n};",
+            "<?php\n$load = function ($input, $options, $flags): \\DOMDocument|\\SimpleXMLElement {\n    if ($options['return'] === 'simplexml') {\n        $flags |= LIBXML_NOCDATA;\n        $xml = new SimpleXMLElement($input, $flags);\n    } else {\n        $xml = new DOMDocument();\n        $xml->loadXML($input, $flags);\n    }\n\n    return $xml;\n};\n$pick = function ($kind): \\App\\Three|\\App\\Two|\\App\\One {\n    if ($kind === 1) {\n        $value = new \\App\\One();\n    } elseif ($kind === 2) {\n        $value = new \\App\\Two();\n    } else {\n        $value = new \\App\\Three();\n    }\n\n    return $value;\n};",
+        );
+    }
+
+    #[test]
+    fn keeps_a_local_a_branch_leaves_unassigned_or_passes_on() {
+        let source = "<?php\n$noElse = function ($c) {\n    if ($c) {\n        $xml = new SimpleXMLElement('');\n    }\n\n    return $xml;\n};\n$early = function ($c) {\n    if ($c) {\n        $xml = new SimpleXMLElement('');\n        return null;\n    } else {\n        $xml = new DOMDocument();\n    }\n\n    return $xml;\n};\n$passed = function ($c) {\n    if ($c) {\n        $xml = new SimpleXMLElement('');\n    } else {\n        $xml = new DOMDocument();\n    }\n    change($xml);\n\n    return $xml;\n};\n$twice = function ($c) {\n    if ($c) {\n        $xml = new SimpleXMLElement('');\n        $xml = new DOMDocument();\n    } else {\n        $xml = new DOMDocument();\n    }\n\n    return $xml;\n};";
+        check(source, source);
     }
 
     #[test]
