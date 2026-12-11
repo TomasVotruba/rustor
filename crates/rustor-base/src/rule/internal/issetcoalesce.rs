@@ -65,7 +65,8 @@ fn right_operand<'a>(arena: &'a Arena, if_false: Node<'a>, accept: &dyn Fn(&Node
 }
 
 /// Whether [`convert`], given the same accept predicate, would collapse the node.
-fn convertible(node: &Node<'_>, accept: &dyn Fn(&Node<'_>) -> bool) -> bool {
+/// Whether node is an `isset()` ternary convert collapses.
+pub fn convertible(node: &Node<'_>, accept: &dyn Fn(&Node<'_>) -> bool) -> bool {
     let Node::ExprTernary(ternary) = node else {
         return false;
     };
