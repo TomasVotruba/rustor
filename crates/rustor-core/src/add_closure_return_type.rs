@@ -2,8 +2,10 @@
 //! type its syntax fixes: a literal, a cast, `+`, `-`, `*` or `%` over numbers
 //! or untyped parameters, a bool expression, a native function call by the
 //! return type PHPStan knows, a returned closure, a concatenation, `new` of a
-//! plainly named class, `new self`/`new parent` (and `new static` on PHP 8.0+)
+//! named class, printed fully qualified, `new self`/`new parent` (and `new static` on PHP 8.0+)
 //! inside a class-like, a scalar typed parameter the body never writes, a
+//! local variable by its last `=` or `.=` statement in a block enclosing the
+//! read, a ternary whose branches share a type, a
 //! `$this->name` read of a natively typed property in a closure bound to the
 //! class, an array variable, a call to a static method of a named class the
 //! project declares with a scalar, class or `self` return type, or on PHP 8.0+
@@ -12,7 +14,8 @@
 //! $value)` checks before every return is typed `Foo`. Otherwise the returns
 //! are typed as the arrow function rule types its expression - typed
 //! parameters, a local assigned a `new` once, method calls by their declared
-//! return types, `null` - joined in the order they appear, as Rector does;
+//! return types, `null`, a property of a variable a ternary narrows with
+//! instanceof - joined in the order they appear, as Rector does;
 //! never `mixed`. Every path must return. Requires PHP 7.0+; the `object` type
 //! needs 7.2+.
 
@@ -35,7 +38,7 @@ use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
-use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
@@ -127,6 +130,8 @@ impl Rule for AddClosureReturnType {
                         .iter()
                         .any(|statement| methodreturn::is_written(statement, name))
                 }),
+                hidden_access: statements.iter().any(has_hidden_access) || statements.iter().any(contains_goto),
+                references: reference_names(closure),
                 statements,
                 relative_allowed,
                 this_properties: scopes
@@ -179,6 +184,11 @@ struct ReturnClassifier<'t, 'a> {
     parameter_types: HashMap<String, String>,
     /// Untyped parameters the body never writes, of PHPStan's native type mixed.
     untyped_parameters: HashSet<String>,
+    /// Whether the body may reach variables unseen, like `$$name` or
+    /// extract(), or jump with goto.
+    hidden_access: bool,
+    /// Parameters and uses bound by reference, named with their `$`.
+    references: HashSet<String>,
     statements: &'t [Node<'a>],
     relative_allowed: bool,
     this_properties: &'t PropertyTypes,
@@ -203,15 +213,26 @@ impl ReturnClassifier<'_, '_> {
     }
 
     fn classify(&self, expr: &Node<'_>) -> Option<String> {
+        if let Node::ExprNew(node) = expr {
+            return self.new_class(node);
+        }
         if let Some(type_name) = methodreturn::expression_type(expr) {
             return Some(type_name.to_string());
         }
         match expr {
-            Node::ExprNew(node) => return fully_qualified_class(node).or_else(|| self.class_relative_new(node)),
             Node::ExprVariable(variable) => {
                 let name = identifier_name(variable.name.as_ref())?;
-                let type_name = self.parameter_types.get(name)?;
-                return (!self.is_written(name)).then(|| type_name.clone());
+                if let Some(type_name) = self.parameter_types.get(name)
+                    && !self.is_written(name)
+                {
+                    return Some(type_name.clone());
+                }
+                return self.local_type(name, expr.position()?);
+            }
+            // the short `?:` yields its condition, whose type is not known
+            Node::ExprTernary(node) => {
+                let if_true = self.classify(node.if_true.as_ref()?)?;
+                return (self.classify(node.if_false.as_ref()?)? == if_true).then_some(if_true);
             }
             _ => {}
         }
@@ -260,6 +281,78 @@ impl ReturnClassifier<'_, '_> {
             Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(|inner| self.is_mixed(inner)),
             _ => false,
         }
+    }
+
+    /// Types a local variable read at target from the last statement that
+    /// assigns it, `$name = value;` or `$name .= value;`, in a statement list
+    /// enclosing the read, so it runs on every path there. Every write after it
+    /// must give the same type, and nothing may bind the variable by reference,
+    /// pass it to a call that might take it so, or give it a `@var` tag.
+    fn local_type(&self, name: &str, target: Position) -> Option<String> {
+        if name == "$this" || self.hidden_access || self.references.contains(name) || self.passed_as_argument(name) {
+            return None;
+        }
+        // PHPStan reads a `@var` tag over the assignment instead
+        if self.statements.iter().any(|statement| {
+            let comments = comment_text(statement);
+            comments.contains("@var") && comments.contains(name)
+        }) {
+            return None;
+        }
+        let mut writes: Vec<(i32, Option<&Node<'_>>)> = Vec::new();
+        for statement in self.statements {
+            inspect(statement, &mut |node| {
+                match node {
+                    Node::ExprAssign(assign) if is_variable_named(assign.var.as_ref(), name) => {
+                        if let (Some(position), Some(value)) = (assign.position, assign.expr.as_ref()) {
+                            writes.push((position.start_pos, Some(value)));
+                        }
+                    }
+                    Node::ExprAssignConcat(assign) if is_variable_named(assign.var.as_ref(), name) => {
+                        if let Some(position) = assign.position {
+                            writes.push((position.start_pos, None));
+                        }
+                    }
+                    _ => {}
+                }
+                true
+            });
+        }
+        let write_count: usize = self
+            .statements
+            .iter()
+            .map(|statement| methodreturn::body_write_count(statement, name))
+            .sum();
+        if writes.len() != write_count {
+            return None;
+        }
+
+        // `.=` always yields a string
+        let type_of = |value: Option<&Node<'_>>| match value {
+            Some(value) => self.classify(value),
+            None => Some("string".to_string()),
+        };
+        let (start, value) = last_assignment(self.statements, name, target)?;
+        let type_name = type_of(value)?;
+        for (position, value) in writes {
+            if position > start && type_of(value)? != type_name {
+                return None;
+            }
+        }
+        Some(type_name)
+    }
+
+    fn passed_as_argument(&self, name: &str) -> bool {
+        let mut passed = false;
+        for statement in self.statements {
+            inspect(statement, &mut |node| {
+                if let Node::Argument(argument) = node {
+                    passed |= is_variable_named(argument.expr.as_ref(), name);
+                }
+                !passed
+            });
+        }
+        passed
     }
 
     fn is_written(&self, name: &str) -> bool {
@@ -389,6 +482,16 @@ impl ReturnClassifier<'_, '_> {
         None
     }
 
+    /// Resolves `new Foo()` to the class fully qualified, as Rector prints it,
+    /// and `new self`, `new parent` or `new static` to that keyword.
+    fn new_class(&self, node: &ExprNew<'_>) -> Option<String> {
+        let class = node.class.as_ref()?;
+        if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+            return self.class_relative_new(node);
+        }
+        class_name(class).or_else(|| self.class_relative_new(node))
+    }
+
     /// Resolves `new self`/`new parent`, and `new static` where the version
     /// allows the type, to that keyword. Outside a class-like the keywords
     /// name no class.
@@ -408,6 +511,96 @@ impl ReturnClassifier<'_, '_> {
             _ => None,
         }
     }
+}
+
+/// The start and assigned value, none for `.=`, of the last assignment
+/// statement before target in a statement list enclosing it.
+fn last_assignment<'t, 'a>(body: &'t [Node<'a>], name: &str, target: Position) -> Option<(i32, Option<&'t Node<'a>>)> {
+    let mut found: Option<(i32, Option<&'t Node<'a>>)> = None;
+    let mut scan = |statements: &'t [Node<'a>]| {
+        let encloses = statements.iter().any(|statement| {
+            statement
+                .position()
+                .is_some_and(|position| position.start_pos <= target.start_pos && target.end_pos <= position.end_pos)
+        });
+        if !encloses {
+            return;
+        }
+        for statement in statements {
+            let Some(position) = statement.position() else {
+                continue;
+            };
+            if position.end_pos > target.start_pos {
+                break;
+            }
+            let Node::StmtExpression(expression) = statement else {
+                continue;
+            };
+            let assigned = match &expression.expr {
+                Some(Node::ExprAssign(assign)) if is_variable_named(assign.var.as_ref(), name) => {
+                    assign.expr.as_ref().map(Some)
+                }
+                Some(Node::ExprAssignConcat(assign)) if is_variable_named(assign.var.as_ref(), name) => Some(None),
+                _ => None,
+            };
+            if let Some(value) = assigned
+                && found.is_none_or(|(start, _)| start < position.start_pos)
+            {
+                found = Some((position.start_pos, value));
+            }
+        }
+    };
+    scan(body);
+    for statement in body {
+        inspect(statement, &mut |node| {
+            let statements = match node {
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                    return false;
+                }
+                Node::StmtStmtList(node) => node.stmts.as_deref(),
+                Node::StmtCase(node) => node.stmts.as_deref(),
+                Node::StmtDefault(node) => node.stmts.as_deref(),
+                Node::StmtCatch(node) => node.stmts.as_deref(),
+                Node::StmtFinally(node) => node.stmts.as_deref(),
+                Node::StmtTry(node) => node.stmts.as_deref(),
+                _ => return true,
+            };
+            scan(statements.unwrap_or_default());
+            true
+        });
+    }
+    found
+}
+
+/// The parameters and uses a closure binds by reference, named with their `$`.
+fn reference_names(closure: &ExprClosure<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for parameter in closure.params.iter().flatten() {
+        if let Node::Parameter(parameter) = parameter
+            && parameter.ampersand_tkn.is_some()
+            && let Some(name) = variable_name(parameter.var.as_ref())
+        {
+            names.insert(format!("${name}"));
+        }
+    }
+    for closure_use in closure.uses.iter().flatten() {
+        if let Node::ExprClosureUse(closure_use) = closure_use
+            && closure_use.ampersand_tkn.is_some()
+            && let Some(name) = variable_name(closure_use.var.as_ref())
+        {
+            names.insert(format!("${name}"));
+        }
+    }
+    names
+}
+
+fn contains_goto(statement: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(statement, &mut |node| {
+        found |= matches!(node, Node::StmtGoto(_));
+        !found
+    });
+    found
 }
 
 /// The `new` a local is assigned once, at the top level of the body and
@@ -516,8 +709,21 @@ fn resolved_type(
     // PHPStan joins the returned types in the order they appear, as Rector prints them
     let mut members = Members::default();
     for return_node in returns {
-        members.extend(resolver.resolve(return_node.expr.as_ref()?)?);
+        members.extend(return_members(return_node.expr.as_ref()?, &resolver)?);
     }
+    // `true` beside other types and `false` beside `bool` fold into `bool`, as
+    // does a `false` only null joins before PHP 8.2
+    let false_alone = members.iter().all(|member| member == "false" || member == "null");
+    let has_bool = members.iter().any(|member| member == "bool" || member == "true") || (false_alone && !php.php82);
+    let mut folded = Members::default();
+    for member in members.iter() {
+        folded.insert(match member.as_str() {
+            "true" => "bool".to_string(),
+            "false" if has_bool => "bool".to_string(),
+            _ => member.clone(),
+        });
+    }
+    let members = folded;
     // an inferred mixed is never declared, and Rector names the interface of an anonymous class
     if members.contains("mixed") || members.contains("object") {
         return None;
@@ -526,6 +732,77 @@ fn resolved_type(
         return None;
     }
     render(&members, php)
+}
+
+/// The types a returned expression may evaluate to: a ternary yields its
+/// branches in order, its `$name instanceof Foo` condition narrowing the
+/// variable, a `false` literal stays `false`, and `new` of a named class is
+/// printed fully qualified, as Rector does.
+fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Members> {
+    match expr {
+        Node::ExprBrackets(node) => return return_members(node.expr.as_ref()?, resolver),
+        // Rector keeps a returned `false` beside other types
+        Node::ExprConstFetch(_) if boolexpr::is_false(expr) || boolexpr::is_true(expr) => {
+            return Some(Members::from([
+                if boolexpr::is_false(expr) { "false" } else { "true" }.to_string()
+            ]));
+        }
+        // the branches in their order; the short `?:` yields its unknown condition
+        Node::ExprTernary(node) => {
+            let if_true = node.if_true.as_ref()?;
+            let mut members = match node.cond.as_ref().and_then(|cond| instanceof_narrowing(cond, if_true)) {
+                Some((name, class)) => return_members(if_true, &narrowed(resolver, name, class))?,
+                None => return_members(if_true, resolver)?,
+            };
+            members.extend(return_members(node.if_false.as_ref()?, resolver)?);
+            return Some(members);
+        }
+        _ => {}
+    }
+    if let Node::ExprNew(node) = expr
+        && let Some(class) = node.class.as_ref().and_then(class_name)
+    {
+        return Some(Members::from([class]));
+    }
+    resolver.resolve(expr)
+}
+
+/// The variable and class of a `$name instanceof Foo` condition, when the
+/// branch it guards never writes the variable.
+fn instanceof_narrowing(condition: &Node<'_>, branch: &Node<'_>) -> Option<(String, String)> {
+    let Node::ExprInstanceOf(instance_of) = condition else {
+        return None;
+    };
+    let Some(Node::ExprVariable(variable)) = &instance_of.expr else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    if name == "$this" || methodreturn::is_written(branch, name) {
+        return None;
+    }
+    Some((name.to_string(), class_name(instance_of.class.as_ref()?)?))
+}
+
+/// A copy of the resolver that knows the variable is an instance of the class.
+fn narrowed<'c>(resolver: &TypeResolver<'c>, name: String, class: String) -> TypeResolver<'c> {
+    let mut object_parameters = resolver.object_parameters.clone();
+    object_parameters.insert(name.clone(), class);
+    let mut parameter_types = resolver.parameter_types.clone();
+    parameter_types.remove(&name);
+    let mut untyped_parameters = resolver.untyped_parameters.clone();
+    untyped_parameters.remove(&name);
+    TypeResolver {
+        parameter_types,
+        untyped_parameters,
+        object_parameters,
+        relative_allowed: resolver.relative_allowed,
+        static_allowed: resolver.static_allowed,
+        shape_parameter: resolver.shape_parameter.clone(),
+        shape: resolver.shape.clone(),
+        class: resolver.class.clone(),
+        this_class: resolver.this_class.clone(),
+        collector: resolver.collector,
+    }
 }
 
 /// Each local a return yields that the body assigns once a `new` of a named
@@ -567,15 +844,6 @@ fn new_locals(closure: &ExprClosure<'_>, returns: &[&StmtReturn<'_>]) -> HashMap
         locals.insert(name.to_string(), class);
     }
     locals
-}
-
-/// Resolves `new \Foo\Bar()` to `\Foo\Bar`, which reads the same in a return
-/// type.
-fn fully_qualified_class(node: &ExprNew<'_>) -> Option<String> {
-    match node.class.as_ref()? {
-        class @ Node::NameFullyQualified(_) => methodreturn::type_text(class),
-        _ => None,
-    }
 }
 
 /// A variable's name without its `$`.
@@ -1123,8 +1391,147 @@ class Tree
     fn types_a_plainly_named_class_from_new() {
         check(
             &closure("", "return new DateTime();"),
-            &closure(": DateTime", "return new DateTime();"),
+            &closure(": \\DateTime", "return new DateTime();"),
         );
+    }
+
+    #[test]
+    fn types_an_imported_class_from_new_fully_qualified() {
+        // craftcms/cms src/services/OAuth.php
+        check(
+            "<?php\nnamespace App;\nuse craft\\oauth\\Scope;\n$callback = function () {\n    return new Scope();\n};",
+            "<?php\nnamespace App;\nuse craft\\oauth\\Scope;\n$callback = function (): \\craft\\oauth\\Scope {\n    return new Scope();\n};",
+        );
+    }
+
+    #[test]
+    fn types_a_nullable_new_fully_qualified() {
+        // craftcms/cms src/services/PersonalAccessTokens.php
+        let body = "if (!$item) {\n        return null;\n    }\n    return new ScopeGroup(handle: 'mcp');";
+        check(
+            &format!(
+                "<?php\nnamespace App;\nuse craft\\oauth\\ScopeGroup;\n$callback = function ($item) {{\n    {body}\n}};"
+            ),
+            &format!(
+                "<?php\nnamespace App;\nuse craft\\oauth\\ScopeGroup;\n$callback = function ($item): ?\\craft\\oauth\\ScopeGroup {{\n    {body}\n}};"
+            ),
+        );
+    }
+
+    #[test]
+    fn joins_false_and_a_string_in_order_of_appearance() {
+        // craftcms/cms src/base/Element.php
+        let body = "if (!$item) {\n        return false;\n    }\n    return $item . 'label';";
+        check(&closure("", body), &closure(": false|string", body));
+        // craftcms/cms src/elements/Asset.php
+        let body = "return $item ? 'chip' . $item : false;";
+        check(&closure("", body), &closure(": string|false", body));
+    }
+
+    #[test]
+    fn folds_false_beside_null_into_bool_before_php_82() {
+        let body = "return $item ? false : null;";
+        check_on(Some(Version::new(8, 1)), &closure("", body), &closure(": ?bool", body));
+        check_on(
+            Some(Version::new(8, 2)),
+            &closure("", body),
+            &closure(": false|null", body),
+        );
+    }
+
+    #[test]
+    fn folds_true_and_false_beside_bool_into_bool() {
+        let body = "if ($item) {\n        return true;\n    }\n    return 'one';";
+        check(&closure("", body), &closure(": bool|string", body));
+        let body = "if ($item) {\n        return is_string($item);\n    }\n    return $item ? false : 'one';";
+        check(&closure("", body), &closure(": bool|string", body));
+    }
+
+    #[test]
+    fn types_a_local_variable_by_its_last_assignment() {
+        // craftcms/cms src/web/View.php
+        let body =
+            "$token = 'tok_' . StringHelper::randomString(10);\n    $tokens[$token] = $matches[0];\n    return $token;";
+        check(
+            &format!("<?php\n$callback = function (array $matches) use (&$tokens) {{\n    {body}\n}};"),
+            &format!("<?php\n$callback = function (array $matches) use (&$tokens): string {{\n    {body}\n}};"),
+        );
+        // craftcms/cms src/services/Entries.php
+        let body = "$section = new Section($result);\n    $remove($settings, $section->id);\n    return $section;";
+        check(
+            &format!("<?php\nuse craft\\models\\Section;\n$callback = function (array $result) {{\n    {body}\n}};"),
+            &format!(
+                "<?php\nuse craft\\models\\Section;\n$callback = function (array $result): \\craft\\models\\Section {{\n    {body}\n}};"
+            ),
+        );
+    }
+
+    #[test]
+    fn types_a_local_variable_appended_to_before_the_return() {
+        // craftcms/cms src/base/conditions/BaseCondition.php
+        let body = "$html = Html::beginTag('li');\n    if ($item) {\n        $html .= Html::tag('span', $item);\n    }\n    $html .= Html::endTag('li');\n    return $html;";
+        check(&closure("", body), &closure(": string", body));
+        let body = "$html = 'x' . Html::beginTag('div');\n    if ($item) {\n        $html .= Html::tag('span', $item);\n    }\n    return $html;";
+        check(&closure("", body), &closure(": string", body));
+    }
+
+    #[test]
+    fn types_a_local_variable_assigned_in_the_enclosing_block() {
+        // craftcms/cms src/services/ProjectConfig.php
+        let body = "foreach ($item as $i => $segment) {\n        $result = $segment <=> $i;\n        if ($result !== 0) {\n            return $result;\n        }\n    }\n    return 0;";
+        check(&closure("", body), &closure(": int", body));
+        // craftcms/cms src/controllers/ElementSelectorModalsController.php
+        let body = "$inValues = in_array($item, [1, 2]);\n    return $item ? $inValues : !$inValues;";
+        check(&closure("", body), &closure(": bool", body));
+    }
+
+    #[test]
+    fn leaves_a_local_variable_that_may_be_unassigned_or_changed_untouched() {
+        for body in [
+            // assigned on one path only
+            "if ($item) {\n        $html = 'a';\n    }\n    return $html;",
+            // assigned after the read
+            "foreach ($item as $value) {\n        if ($value) {\n            return $html;\n        }\n        $html = 'a';\n    }\n    return 'b';",
+            // a later write of another type
+            "$html = 'a';\n    while ($item) {\n        if ($item > 1) {\n            return $html;\n        }\n        $html = 1;\n    }\n    return 'b';",
+            // unknown value
+            "$html = Html::beginTag('li');\n    return $html;",
+            // passed to a call that may take it by reference
+            "$html = 'a';\n    change($html);\n    return $html;",
+            // bound by reference
+            "$html = 'a';\n    $other = &$html;\n    $other = 1;\n    return $html;",
+            "$html = 'a';\n    foreach ($item as $html) {\n    }\n    return $html;",
+            // rebound unseen
+            "$html = 'a';\n    extract($item);\n    return $html;",
+            "$html = 'a';\n    goto end;\n    end:\n    return $html;",
+            // craftcms/cms tests/unit/helpers/ComponentHelperTest.php: PHPStan reads the tag
+            "/** @var Item $html */\n    $html = 'a';\n    return $html;",
+        ] {
+            check(&closure("", body), &closure("", body));
+        }
+        let source =
+            "<?php\n$callback = function () use (&$html) {\n    $html = 'a';\n    run();\n    return $html;\n};";
+        check(source, source);
+    }
+
+    #[test]
+    fn types_a_property_of_a_variable_narrowed_by_instanceof() {
+        // craftcms/cms src/elements/db/AssetQuery.php
+        let volume = "<?php\nnamespace craft\\models;\n\nclass Volume\n{\n    public ?int $id = null;\n}\n";
+        let body = "if (is_string($item)) {\n        $item = find($item);\n    }\n    return $item instanceof Volume ? $item->id : null;";
+        check(
+            &format!("{volume}$callback = function ($item) {{\n    {body}\n}};"),
+            &format!("{volume}$callback = function ($item): ?int {{\n    {body}\n}};"),
+        );
+        // not narrowed outside the ternary, nor when the branch rebinds the variable
+        for body in [
+            "return $item->id;",
+            "return $item instanceof Volume ? ($item = $item->id) : null;",
+            "return !$item instanceof Volume ? $item->id : null;",
+        ] {
+            let source = format!("{volume}$callback = function ($item) {{\n    {body}\n}};");
+            check(&source, &source);
+        }
     }
 
     #[test]
@@ -1288,12 +1695,16 @@ $callback = function () {
         check(
             r#"<?php
 $callback = function (int $number) {
-    $number = 'one';
+    if ($number > 1) {
+        $number = 'one';
+    }
     return $number;
 };"#,
             r#"<?php
 $callback = function (int $number) {
-    $number = 'one';
+    if ($number > 1) {
+        $number = 'one';
+    }
     return $number;
 };"#,
         );
