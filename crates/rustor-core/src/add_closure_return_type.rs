@@ -42,8 +42,9 @@ use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
-    Captured, Members, Php, Scope, TypeResolver, arrow_function_scopes, captured_variables, flow_returns,
-    function_call_type, object_parameter_types, parameter_types, render, untyped_parameters,
+    Captured, Members, Php, Scope, TypeResolver, arrow_function_scopes, captured_variables, flow_captured,
+    flow_returns, function_call_type, merge_captured, object_parameter_types, parameter_types, render,
+    untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -94,13 +95,16 @@ impl Rule for AddClosureReturnType {
         let static_allowed = self.allows(8, 0);
         let scopes = closure_scopes(root);
         let class_scopes = arrow_function_scopes(root);
-        let captured = captured_variables(root);
         let no_scope = Scope::default();
         let php = Php {
             php80: static_allowed,
             php81: self.allows(8, 1),
             php82: self.allows(8, 2),
         };
+        let captured = merge_captured(
+            captured_variables(root),
+            flow_captured(root, php, self.collector.as_deref()),
+        );
         let no_properties = PropertyTypes::new();
         let mut changed = false;
 
@@ -1493,11 +1497,19 @@ class Behavior
     }
 
     #[test]
-    fn keeps_a_variable_use_binds_by_reference_or_written_after() {
+    fn keeps_a_variable_use_binds_by_reference() {
         let source = tree(
-            "        $count = 0;\n        $action = function () use (&$count) {\n            return $count;\n        };\n        $instance = new Tree();\n        $config = function () use ($instance) {\n            return $instance;\n        };\n        $instance = null;",
+            "        $count = 0;\n        $action = function () use (&$count) {\n            return $count;\n        };",
         );
         check(&source, &source);
+        check(
+            &tree(
+                "        $instance = new Tree();\n        $config = function () use ($instance) {\n            return $instance;\n        };\n        $instance = null;",
+            ),
+            &tree(
+                "        $instance = new Tree();\n        $config = function () use ($instance): \\App\\Tree {\n            return $instance;\n        };\n        $instance = null;",
+            ),
+        );
     }
 
     #[test]

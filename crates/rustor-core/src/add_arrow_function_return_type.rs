@@ -106,7 +106,10 @@ impl Rule for AddArrowFunctionReturnType {
         let in_class_like = class_like_arrow_functions(root);
         let scopes = arrow_function_scopes(root);
         let shapes = callback_shapes(root);
-        let captured = captured_variables(root);
+        let captured = merge_captured(
+            captured_variables(root),
+            flow_captured(root, php, self.collector.as_deref()),
+        );
         let no_scope = Scope::default();
 
         let mut types = HashMap::new();
@@ -612,8 +615,43 @@ pub(crate) fn flow_returns(
     bound_by_reference: &HashSet<String>,
     in_test_case: bool,
 ) -> Option<Members> {
-    if statements.iter().any(has_hidden_access) {
+    let mut members = Some(Members::default());
+    let walked = flow_walk(
+        base,
+        statements,
+        bound_by_reference,
+        in_test_case,
+        &mut |statement, resolver| {
+            for return_node in collect_returns(statement) {
+                let returned = return_node
+                    .expr
+                    .as_ref()
+                    .and_then(|expr| resolver.resolve_returned(expr));
+                match (&mut members, returned) {
+                    (Some(known), Some(returned)) => known.extend(returned),
+                    _ => members = None,
+                }
+            }
+        },
+    );
+    if !walked {
         return None;
+    }
+    members
+}
+
+/// Walks a body's top-level statements as [`flow_returns`] describes, handing
+/// each statement the resolver of what its nested code sees; false when the
+/// body may touch a local without naming it.
+fn flow_walk<'t, 'a, 'c>(
+    base: &TypeResolver<'c>,
+    statements: &'t [Node<'a>],
+    bound_by_reference: &HashSet<String>,
+    in_test_case: bool,
+    visit: &mut dyn FnMut(&'t Node<'a>, &TypeResolver<'c>),
+) -> bool {
+    if statements.iter().any(has_hidden_access) {
+        return false;
     }
     let mut referenced = referenced_variables(statements);
     referenced.extend(bound_by_reference.iter().cloned());
@@ -621,29 +659,24 @@ pub(crate) fn flow_returns(
     for name in &referenced {
         env.forget(name);
     }
-    let mut members = Members::default();
     for statement in statements {
         let written = written_variables(statement);
         let mut current = env.clone();
         for name in &written {
             current.forget(name);
         }
-        let returns = collect_returns(statement);
-        if !returns.is_empty() {
-            let mut nested = current.clone();
-            if !matches!(statement, Node::StmtReturn(_)) {
-                for name in narrowable_variables(statement, &current) {
-                    nested.forget(&name);
-                }
-            }
-            for return_node in returns {
-                members.extend(nested.resolve_returned(return_node.expr.as_ref()?)?);
+        let narrowable = narrowable_variables(statement, &current);
+        let mut nested = current.clone();
+        if !matches!(statement, Node::StmtReturn(_)) {
+            for name in &narrowable {
+                nested.forget(name);
             }
         }
+        visit(statement, &nested);
 
-        let mut next = current.clone();
-        for name in narrowable_variables(statement, &current) {
-            next.forget(&name);
+        let mut next = current;
+        for name in &narrowable {
+            next.forget(name);
         }
         if let Some((name, value)) = top_level_assignment(statement)
             && !referenced.contains(name)
@@ -673,7 +706,115 @@ pub(crate) fn flow_returns(
         }
         env = next;
     }
-    Some(members)
+    true
+}
+
+/// The variables each arrow function and closure, by address, declared
+/// directly in a function, method or closure body captures, typed as
+/// [`flow_walk`] knows them where it is declared. A closure captures only the
+/// variables it binds by value with `use`.
+pub(crate) fn flow_captured(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> HashMap<usize, Captured> {
+    let mut captured = HashMap::new();
+    inspect(root, &mut |node| {
+        let (params, statements, bound_by_reference) = match node {
+            Node::StmtFunction(function) => (function.params.as_deref(), function.stmts.as_deref(), HashSet::new()),
+            Node::StmtClassMethod(method) => match &method.stmt {
+                Some(Node::StmtStmtList(body)) => (method.params.as_deref(), body.stmts.as_deref(), HashSet::new()),
+                _ => return true,
+            },
+            Node::ExprClosure(closure) => {
+                let mut bound = HashSet::new();
+                for node in closure.uses.iter().flatten() {
+                    if let Node::ExprClosureUse(used) = node
+                        && used.ampersand_tkn.is_some()
+                        && let Some(Node::ExprVariable(variable)) = &used.var
+                        && let Some(name) = identifier_name(variable.name.as_ref())
+                    {
+                        bound.insert(name.to_string());
+                    }
+                }
+                (closure.params.as_deref(), closure.stmts.as_deref(), bound)
+            }
+            _ => return true,
+        };
+        let (params, statements) = (params.unwrap_or_default(), statements.unwrap_or_default());
+        let never = |_: &str| false;
+        let base = TypeResolver {
+            parameter_types: parameter_types(params, &never),
+            untyped_parameters: HashSet::new(),
+            object_parameters: object_parameter_types(params, &never),
+            relative_allowed: false,
+            static_allowed: php.php80,
+            php81: php.php81,
+            shape_parameter: String::new(),
+            shape: HashMap::new(),
+            class: None,
+            this_class: None,
+            collector,
+        };
+        flow_walk(
+            &base,
+            statements,
+            &bound_by_reference,
+            false,
+            &mut |statement, resolver| {
+                let known = Captured {
+                    scalars: resolver.parameter_types.clone(),
+                    objects: resolver.object_parameters.clone(),
+                };
+                inspect(statement, &mut |child| match child {
+                    Node::StmtFunction(_) | Node::StmtClass(_) => false,
+                    Node::ExprClosure(closure) => {
+                        let used = by_value_uses(closure);
+                        let mut own = known.clone();
+                        own.scalars.retain(|name, _| used.contains(name.as_str()));
+                        own.objects.retain(|name, _| used.contains(name.as_str()));
+                        captured.insert(std::ptr::from_ref::<ExprClosure<'_>>(closure) as usize, own);
+                        false
+                    }
+                    Node::ExprArrowFunction(arrow_function) => {
+                        captured.insert(
+                            std::ptr::from_ref::<ExprArrowFunction<'_>>(arrow_function) as usize,
+                            known.clone(),
+                        );
+                        false
+                    }
+                    _ => true,
+                });
+            },
+        );
+        true
+    });
+    captured
+}
+
+/// Adds to what the first map knows of each function's captured variables the
+/// variables only the flow knows, and drops the nullable ones the flow forgot,
+/// which the statement declaring the function may narrow.
+pub(crate) fn merge_captured(
+    mut captured: HashMap<usize, Captured>,
+    more: HashMap<usize, Captured>,
+) -> HashMap<usize, Captured> {
+    for (address, variables) in more {
+        let known = captured.entry(address).or_default();
+        known
+            .scalars
+            .retain(|name, type_name| !type_name.starts_with('?') || variables.scalars.contains_key(name));
+        known
+            .objects
+            .retain(|name, type_name| !type_name.starts_with('?') || variables.objects.contains_key(name));
+        for (name, type_name) in variables.scalars {
+            if !known.objects.contains_key(&name) {
+                known.scalars.entry(name).or_insert(type_name);
+            }
+        }
+        for (name, type_name) in variables.objects {
+            if !known.scalars.contains_key(&name) {
+                known.objects.entry(name).or_insert(type_name);
+            }
+        }
+    }
+    captured
 }
 
 impl TypeResolver<'_> {
@@ -931,6 +1072,10 @@ fn narrowable_variables(statement: &Node<'_>, resolver: &TypeResolver<'_>) -> Ve
                 {
                     names.push(name.to_string());
                 }
+            }
+            // a nested function's code narrows nothing outside it
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                return false;
             }
             _ => {}
         }
@@ -1946,10 +2091,20 @@ class Item
                 "$f = fn() => $cte;\n$cte = new Item();",
                 "$f = fn() => $cte;\n$cte = new Item();",
             ),
-            // assigned twice
+            // assigned again later, which the captured value does not see
             (
-                "$cte = new Item();\n$f = fn() => $cte;\n$cte = new Item();",
-                "$cte = new Item();\n$f = fn() => $cte;\n$cte = new Item();",
+                "$cte = new Item();\n$f = fn() => $cte;\n$cte = null;",
+                "$cte = new Item();\n$f = fn(): \\App\\Item => $cte;\n$cte = null;",
+            ),
+            // narrowed by assert() before
+            (
+                "$cte = $item;\nassert($cte instanceof Item);\n$f = fn() => $cte;",
+                "$cte = $item;\nassert($cte instanceof Item);\n$f = fn(): \\App\\Item => $cte;",
+            ),
+            // a nullable local checked in the same statement
+            (
+                "$f = $item !== null ? fn() => $item : null;",
+                "$f = $item !== null ? fn() => $item : null;",
             ),
             // a written parameter
             ("$count++;\n$f = fn() => $count;", "$count++;\n$f = fn() => $count;"),
