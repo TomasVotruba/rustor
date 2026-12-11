@@ -372,7 +372,6 @@ pub mod rounding_mode_enum;
 pub mod safe_declare_strict_types;
 pub mod sensitive_constant_name;
 pub mod sensitive_define;
-pub mod sensitive_here_now_doc;
 pub mod set_cookie_options;
 pub mod set_state_to_static;
 pub mod short_scalar_cast;

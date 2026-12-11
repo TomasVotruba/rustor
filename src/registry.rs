@@ -1624,7 +1624,6 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         )),
         Box::new(sensitive_constant_name::SensitiveConstantName::new(data.php_version)),
         Box::new(sensitive_define::SensitiveDefine::new(data.php_version)),
-        Box::new(sensitive_here_now_doc::SensitiveHereNowDoc::new(data.php_version)),
         Box::new(set_cookie_options::SetCookieOptions::new(data.php_version)),
         Box::new(set_state_to_static::SetStateToStatic::new(data.php_version)),
         Box::new(short_scalar_cast::ShortScalarCast),

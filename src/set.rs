@@ -489,7 +489,6 @@ const PHP_VERSION_BASED: &[&str] = &[
     "array-keys-to-key-first-last",
     "sensitive-define",
     "sensitive-constant-name",
-    "sensitive-here-now-doc",
     "array-key-exists-on-property-to-property-exists",
     "filter-var-to-add-slashes",
     "reflection-export-to-string-cast",
@@ -657,7 +656,6 @@ const PHP73: &[&str] = &[
     "array-keys-to-key-first-last",
     "sensitive-define",
     "sensitive-constant-name",
-    "sensitive-here-now-doc",
 ];
 
 /// Rector set `php74`.
