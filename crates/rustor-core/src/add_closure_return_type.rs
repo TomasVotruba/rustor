@@ -31,7 +31,7 @@ use php_parser::position::Position;
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
-use rustor_base::classsignature::Collector;
+use rustor_base::classsignature::{Collector, Method};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::class_name;
@@ -40,7 +40,6 @@ use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn;
-use rustor_base::rule::internal::nativeclass;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
@@ -137,7 +136,12 @@ impl Rule for AddClosureReturnType {
                     parameter_types.insert(name.clone(), type_name.clone());
                 }
             }
+            let scope = class_scopes.get(&address).unwrap_or(&no_scope);
+            let this_class = (scope.this_bound && closure.static_tkn.is_none())
+                .then(|| scope.class.clone())
+                .flatten();
             let classifier = ReturnClassifier {
+                this_class,
                 parameter_types,
                 untyped_parameters: untyped_parameters(closure.params.as_deref().unwrap_or_default(), &|name| {
                     statements
@@ -156,7 +160,6 @@ impl Rule for AddClosureReturnType {
                 collector: self.collector.as_deref(),
                 native_methods: static_allowed,
             };
-            let scope = class_scopes.get(&address).unwrap_or(&no_scope);
             let mut resolver = closure_resolver(
                 closure,
                 &returns,
@@ -270,7 +273,7 @@ fn captured_types(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> H
                     if statements.iter().any(|inner| binds_by_reference(inner, &name))
                         || statements
                             .iter()
-                            .any(|inner| passes_by_reference(inner, &name, collector))
+                            .any(|inner| passes_by_reference(inner, &name, collector, resolver.this_class.as_deref()))
                     {
                         continue;
                     }
@@ -395,19 +398,31 @@ fn this_trait_call_type(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<
 }
 
 /// Whether a call takes the variable as an argument where it could be bound
-/// by reference: any function, or a method no known class takes by reference
-/// there is safe only for method and static calls.
-fn passes_by_reference(statement: &Node<'_>, name: &str, collector: Option<&Collector>) -> bool {
+/// by reference. Safe are only calls to a method whose signature is known: a
+/// static call naming its class, or a `$this` call inside a known class.
+/// Nested closures and functions are left out, they hold a copy.
+fn passes_by_reference(
+    statement: &Node<'_>,
+    name: &str,
+    collector: Option<&Collector>,
+    this_class: Option<&str>,
+) -> bool {
     let mut passed = false;
     inspect(statement, &mut |node| {
-        let (method_name, arguments) = match node {
-            Node::ExprMethodCall(call) => (identifier_name(call.method.as_ref()), call.args.as_deref()),
-            Node::ExprNullsafeMethodCall(call) => (identifier_name(call.method.as_ref()), call.args.as_deref()),
-            Node::ExprStaticCall(call) => (identifier_name(call.call.as_ref()), call.args.as_deref()),
-            Node::ExprNew(new) => (Some("__construct"), new.args.as_deref()),
-            Node::ExprFunctionCall(call) => (None, call.args.as_deref()),
+        let arguments = match node {
+            Node::ExprMethodCall(call) => call.args.as_deref(),
+            Node::ExprNullsafeMethodCall(call) => call.args.as_deref(),
+            Node::ExprStaticCall(call) => call.args.as_deref(),
+            Node::ExprNew(new) => new.args.as_deref(),
+            Node::ExprFunctionCall(call) => call.args.as_deref(),
+            // a nested scope gets its own copy
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                return false;
+            }
             _ => return !passed,
         };
+        let mut method = None;
+        let mut resolved = false;
         for (position, argument) in arguments.unwrap_or_default().iter().enumerate() {
             let Node::Argument(argument) = argument else {
                 continue;
@@ -415,18 +430,45 @@ fn passes_by_reference(statement: &Node<'_>, name: &str, collector: Option<&Coll
             if !is_variable_named(argument.expr.as_ref(), name) {
                 continue;
             }
-            passed |= match method_name {
-                Some(method_name) if argument.name.is_none() => {
-                    collector
-                        .is_none_or(|collector| collector.any_method_takes_by_reference(method_name, Some(position)))
-                        || nativeclass::any_method_takes_by_reference(method_name, Some(position))
-                }
-                _ => true,
-            };
+            if !resolved {
+                method = known_method(node, collector, this_class);
+                resolved = true;
+            }
+            let safe = argument.name.is_none()
+                && argument.variadic_tkn.is_none()
+                && method.is_some_and(|method: &Method| {
+                    method.params.iter().enumerate().all(|(index, parameter)| {
+                        !parameter.by_reference || (index != position && !(parameter.variadic && index < position))
+                    })
+                });
+            passed |= !safe;
         }
         !passed
     });
     passed
+}
+
+/// The signature of a static call naming its class, or of a `$this` call
+/// inside a known class, own, inherited or from a trait.
+fn known_method<'c>(call: &Node<'_>, collector: Option<&'c Collector>, this_class: Option<&str>) -> Option<&'c Method> {
+    let collector = collector?;
+    match call {
+        Node::ExprStaticCall(call) => {
+            let class = call.class.as_ref()?;
+            if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+                return None;
+            }
+            collector.declared_method(&class_name(class)?, identifier_name(call.call.as_ref())?)
+        }
+        Node::ExprMethodCall(call) if is_variable_named(call.var.as_ref(), "$this") => {
+            let class = this_class?;
+            let method_name = identifier_name(call.method.as_ref())?;
+            collector
+                .declared_method(class, method_name)
+                .or_else(|| collector.trait_method(class, method_name))
+        }
+        _ => None,
+    }
 }
 
 /// Types a closure's returned expressions, knowing its scalar parameters and
@@ -444,6 +486,8 @@ struct ReturnClassifier<'t, 'a> {
     statements: &'t [Node<'a>],
     relative_allowed: bool,
     this_properties: &'t PropertyTypes,
+    /// The class `$this` is bound to, when known.
+    this_class: Option<String>,
     static_allowed: bool,
     collector: Option<&'t Collector>,
     /// Allows native class methods, whose PHP 8.0+ signatures are known.
@@ -594,17 +638,12 @@ impl ReturnClassifier<'_, '_> {
         Some(type_name)
     }
 
+    /// Whether a call takes the variable as an argument where it could be bound
+    /// by reference, as [`passes_by_reference`] judges it.
     fn passed_as_argument(&self, name: &str) -> bool {
-        let mut passed = false;
-        for statement in self.statements {
-            inspect(statement, &mut |node| {
-                if let Node::Argument(argument) = node {
-                    passed |= is_variable_named(argument.expr.as_ref(), name);
-                }
-                !passed
-            });
-        }
-        passed
+        self.statements
+            .iter()
+            .any(|statement| passes_by_reference(statement, name, self.collector, self.this_class.as_deref()))
     }
 
     fn is_written(&self, name: &str) -> bool {
@@ -2502,6 +2541,7 @@ class User
 trait EditUserTrait
 {
     protected function editedUser(?int $userId): User { return new User(); }
+    protected function asEditUserScreen(User $user): object { return $user; }
 }
 
 class UsersController
@@ -2575,6 +2615,38 @@ class UsersController
     }
 }"#;
         check(source, source);
+    }
+
+    #[test]
+    fn types_a_local_passed_to_a_static_method_by_value() {
+        let source = r#"<?php
+class Html
+{
+    public static function a(string $text, ?string $url = null): string { return $text; }
+    public static function fill(string &$text): void {}
+}
+$a = function (?string $url) {
+    $labelHtml = '<span>';
+    $labelHtml .= '</span>';
+    return $url ? Html::a($labelHtml, $url) : $labelHtml;
+};
+$b = function (?string $url) {
+    $labelHtml = '<span>';
+    Html::fill($labelHtml);
+    return $labelHtml;
+};
+$c = function (?string $url) {
+    $labelHtml = '<span>';
+    fill($labelHtml);
+    return $labelHtml;
+};
+$d = function (?string $url) {
+    $labelHtml = '<span>';
+    $url->fill($labelHtml);
+    return $labelHtml;
+};"#;
+        let expected = source.replacen("function (?string $url) {", "function (?string $url): string {", 1);
+        check(source, &expected);
     }
 
     #[test]
