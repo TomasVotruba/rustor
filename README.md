@@ -44,8 +44,9 @@ target/release/rustor run --rule AddVoidReturnTypeWhereNoReturnRector --dry-run 
 target/release/rustor run --rule add-void-return-type-where-no-return --dry-run src
 ```
 
-Directories are walked for `*.php` files, `vendor` directories are skipped. The diff goes to stdout, the summary goes
-to stderr: changed files, per-rule counts and files that do not parse.
+Directories are walked for `*.php` files, `vendor` directories and paths ignored by `.gitignore` files and
+`.git/info/exclude` are skipped, also outside a git repository. A file given directly is always processed. The diff goes
+to stdout, the summary goes to stderr: changed files, per-rule counts and files that do not parse.
 
 When a rule asks for a class the paths do not declare, e.g. a parent from `vendor/`, its file is found through
 Composer's `vendor/composer/autoload_classmap.php` and `autoload_psr4.php`, and only its signatures are read, once per
