@@ -7,8 +7,10 @@ use php_parser::visitor::leading::leading_token_mut;
 use super::nodeutil::identifier;
 use super::tokens::{self, whitespace_only};
 
-/// Puts the declaration right after the file's opening `<?php`, and returns
-/// false, changing nothing, when the file does not open with one. A `?>`
+/// Puts the declaration right after the file's opening `<?php`, below a
+/// file-level block comment separated by a blank line, as PSR-12 orders the
+/// header. Returns false, changing nothing, when the file does not open with
+/// `<?php`. A `?>`
 /// ending the file goes, as Rector's printer drops it once the file statements
 /// change; keep_closing_tag_outside_namespace keeps it in a file without a
 /// namespace.
@@ -27,17 +29,25 @@ pub fn add<'a>(arena: &'a Arena, file: &mut Root<'a>, keep_closing_tag_outside_n
         return false;
     }
 
-    let rest: std::vec::Vec<Token<'a>> = trivia[1..]
+    let mut rest: std::vec::Vec<Token<'a>> = trivia[1..]
         .iter()
         .skip_while(|item| item.id == TokenId::T_WHITESPACE)
         .copied()
         .collect();
+    let header = file_header(&rest);
+    if header.is_some() {
+        rest = rest[2..]
+            .iter()
+            .skip_while(|item| item.id == TokenId::T_WHITESPACE)
+            .copied()
+            .collect();
+    }
     let mut leading = vec![blank_line(arena)];
     leading.extend(rest);
     let leading: &'a [Token<'a>] = arena.alloc_slice_copy(&leading);
     *slot = tokens::with_trivia(arena, slot, Some(leading));
 
-    statements.insert(0, declaration(arena));
+    statements.insert(0, declaration(arena, header));
     let has_namespace = statements
         .iter()
         .any(|statement| matches!(statement, Node::StmtNamespace(_)));
@@ -56,14 +66,29 @@ fn blank_line<'a>(arena: &'a Arena) -> Token<'a> {
     }
 }
 
-fn declaration<'a>(arena: &'a Arena) -> Node<'a> {
+/// The block comment opening the file, when a blank line follows it.
+fn file_header<'a>(trivia: &[Token<'a>]) -> Option<Token<'a>> {
+    let [comment, space, ..] = trivia else {
+        return None;
+    };
+    let block = comment.id == TokenId::T_DOC_COMMENT
+        || (comment.id == TokenId::T_COMMENT && comment.bytes().starts_with(b"/*"));
+    let blank = space.id == TokenId::T_WHITESPACE && space.bytes().iter().filter(|&&byte| byte == b'\n').count() >= 2;
+    (block && blank).then_some(*comment)
+}
+
+fn declaration<'a>(arena: &'a Arena, header: Option<Token<'a>>) -> Node<'a> {
     let open_tag = Token {
         id: TokenId::T_OPEN_TAG,
         value: Some(arena.alloc_str("<?php").as_bytes()),
         position: None,
         free_floating: None,
     };
-    let declare_trivia: &'a [Token<'a>] = arena.alloc_slice_copy(&[open_tag, blank_line(arena)]);
+    let mut trivia = vec![open_tag, blank_line(arena)];
+    if let Some(header) = header {
+        trivia.extend([header, blank_line(arena)]);
+    }
+    let declare_trivia: &'a [Token<'a>] = arena.alloc_slice_copy(&trivia);
     let number = tokens::token(arena, TokenId::T_LNUMBER, "1");
     let mut constants = Vec::new_in(arena);
     constants.push(
@@ -261,6 +286,36 @@ mod tests {
             "<?php\nnamespace App;\n$x = 1;\n?>\n",
             true,
             "<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n$x = 1;\n",
+            true,
+        );
+    }
+
+    #[test]
+    fn declares_below_a_file_docblock() {
+        check(
+            "<?php\n\n/**\n * Copyright (c) LycheeOrg.\n */\n\nnamespace App;\n",
+            false,
+            "<?php\n\n/**\n * Copyright (c) LycheeOrg.\n */\n\ndeclare(strict_types=1);\n\nnamespace App;\n",
+            true,
+        );
+    }
+
+    #[test]
+    fn declares_below_a_file_block_comment() {
+        check(
+            "<?php\n/* license */\n\n$x = 1;\n",
+            false,
+            "<?php\n\n/* license */\n\ndeclare(strict_types=1);\n\n$x = 1;\n",
+            true,
+        );
+    }
+
+    #[test]
+    fn declares_above_a_docblock_attached_to_the_first_statement() {
+        check(
+            "<?php\n/** @var int $x */\n$x = 1;\n",
+            false,
+            "<?php\n\ndeclare(strict_types=1);\n\n/** @var int $x */\n$x = 1;\n",
             true,
         );
     }
