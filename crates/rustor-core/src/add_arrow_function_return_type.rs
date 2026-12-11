@@ -32,11 +32,11 @@ use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn::{
-    expression_type, is_written, type_identifier, type_text, write_count_in,
+    collect_returns, expression_type, is_written, type_identifier, type_text, write_count_in,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
-use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// The shape value types a key fetch is typed with.
@@ -204,6 +204,7 @@ fn arrow_function_type(
 
 /// Resolves an expression to the set of types it may evaluate to, "null" among
 /// them when it may be null.
+#[derive(Clone)]
 pub(crate) struct TypeResolver<'c> {
     pub(crate) parameter_types: HashMap<String, String>,
     /// Untyped by-value parameters, named with their `$`, never written.
@@ -305,6 +306,12 @@ impl TypeResolver<'_> {
                 return self.arithmetic(left, right, false);
             }
             Node::ExprFunctionCall(call) => {
+                // `$object()` calls the object's `__invoke()`
+                if let Some(Node::ExprVariable(_)) = &call.function {
+                    let class = self.object_class(call.function.as_ref()?)?;
+                    let method = self.collector?.declared_method(&class, "__invoke")?;
+                    return self.declared_return_type(method, &class, "__invoke");
+                }
                 if self.replaces_in_string(call) {
                     return Some(Members::from(["string".to_string()]));
                 }
@@ -589,6 +596,347 @@ impl TypeResolver<'_> {
         let key = funccall::plain_string(fetch.dim.as_ref()?)?;
         self.shape.get(key).map(String::as_str)
     }
+}
+
+/// Types the returns of a body as its top-level statements run in order: a
+/// local takes the type of the value a top-level `$name = value;` assigns it,
+/// `assert($name instanceof Foo)` - and in a test case
+/// `$this->assertInstanceOf(Foo::class, $name)` - narrow it to `Foo`, and any
+/// other write, or passing it to a call that may take it by reference, forgets
+/// it. A return nested in a statement does not see a nullable local or one an
+/// `instanceof` checks there, which PHPStan may narrow. The returned types are
+/// joined in the order they appear; none when one cannot be typed.
+pub(crate) fn flow_returns(
+    base: &TypeResolver<'_>,
+    statements: &[Node<'_>],
+    bound_by_reference: &HashSet<String>,
+    in_test_case: bool,
+) -> Option<Members> {
+    if statements.iter().any(has_hidden_access) {
+        return None;
+    }
+    let mut referenced = referenced_variables(statements);
+    referenced.extend(bound_by_reference.iter().cloned());
+    let mut env = base.clone();
+    for name in &referenced {
+        env.forget(name);
+    }
+    let mut members = Members::default();
+    for statement in statements {
+        let written = written_variables(statement);
+        let mut current = env.clone();
+        for name in &written {
+            current.forget(name);
+        }
+        let returns = collect_returns(statement);
+        if !returns.is_empty() {
+            let mut nested = current.clone();
+            if !matches!(statement, Node::StmtReturn(_)) {
+                for name in narrowable_variables(statement, &current) {
+                    nested.forget(&name);
+                }
+            }
+            for return_node in returns {
+                members.extend(nested.resolve_returned(return_node.expr.as_ref()?)?);
+            }
+        }
+
+        let mut next = current.clone();
+        for name in narrowable_variables(statement, &current) {
+            next.forget(&name);
+        }
+        if let Some((name, value)) = top_level_assignment(statement)
+            && !referenced.contains(name)
+        {
+            let mut before = env.clone();
+            for other in written.iter().filter(|other| other.as_str() != name) {
+                before.forget(other);
+            }
+            // a local holding `new Foo()` is an object of the class, fully qualified
+            let created = match value {
+                Node::ExprNew(new) => new
+                    .class
+                    .as_ref()
+                    .and_then(class_name)
+                    .map(|class| Members::from([class])),
+                _ => None,
+            };
+            if let Some(members) = created.or_else(|| before.resolve(value)) {
+                next.remember(name, &members);
+            }
+        }
+        if let Some((name, class)) = narrowed_class(statement, in_test_case)
+            && !referenced.contains(name)
+        {
+            next.forget(name);
+            next.object_parameters.insert(name.to_string(), class);
+        }
+        env = next;
+    }
+    Some(members)
+}
+
+impl TypeResolver<'_> {
+    /// Drops what the resolver knows of a variable.
+    fn forget(&mut self, name: &str) {
+        self.parameter_types.remove(name);
+        self.object_parameters.remove(name);
+        self.untyped_parameters.remove(name);
+    }
+
+    /// Records a variable holding a value of one type, or of one type or null.
+    fn remember(&mut self, name: &str, members: &Members) {
+        let non_null: Vec<_> = members.iter().filter(|member| *member != "null").collect();
+        let [member] = non_null[..] else {
+            return;
+        };
+        let prefix = if members.contains("null") { "?" } else { "" };
+        if member.starts_with('\\') {
+            self.object_parameters
+                .insert(name.to_string(), format!("{prefix}{member}"));
+        } else if matches!(member.as_str(), "int" | "float" | "string" | "bool" | "array") {
+            self.parameter_types
+                .insert(name.to_string(), format!("{prefix}{member}"));
+        }
+    }
+}
+
+/// The local and the value of a top-level `$name = value;` statement.
+fn top_level_assignment<'t, 'a>(statement: &'t Node<'a>) -> Option<(&'a str, &'t Node<'a>)> {
+    // PHPStan reads a `@var` tag over the assignment instead
+    if comment_text(statement).contains("@var") {
+        return None;
+    }
+    let Node::StmtExpression(statement) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(assign)) = &statement.expr else {
+        return None;
+    };
+    let Some(Node::ExprVariable(variable)) = &assign.var else {
+        return None;
+    };
+    Some((identifier_name(variable.name.as_ref())?, assign.expr.as_ref()?))
+}
+
+/// The local and the class, fully qualified, a top-level
+/// `assert($name instanceof Foo);` narrows it to, or in a test case
+/// `$this->assertInstanceOf(Foo::class, $name);`.
+fn narrowed_class<'a>(statement: &Node<'a>, in_test_case: bool) -> Option<(&'a str, String)> {
+    let Node::StmtExpression(statement) = statement else {
+        return None;
+    };
+    let expr = statement.expr.as_ref()?;
+    if let Some(call) = funccall::named(expr, "assert", 1) {
+        let Node::ExprInstanceOf(check) = subject(call, 0)? else {
+            return None;
+        };
+        let Some(Node::ExprVariable(variable)) = &check.expr else {
+            return None;
+        };
+        return Some((
+            identifier_name(variable.name.as_ref())?,
+            class_name(check.class.as_ref()?)?,
+        ));
+    }
+    if !in_test_case {
+        return None;
+    }
+    let (method, arguments) =
+        match expr {
+            Node::ExprMethodCall(call) if call.var.as_ref().is_some_and(is_this) => (call.method.as_ref(), &call.args),
+            Node::ExprStaticCall(call)
+                if call.class.as_ref().and_then(type_text).is_some_and(|class| {
+                    class.eq_ignore_ascii_case("self") || class.eq_ignore_ascii_case("static")
+                }) =>
+            {
+                (call.call.as_ref(), &call.args)
+            }
+            _ => return None,
+        };
+    if !identifier_name(method).is_some_and(|method| method.eq_ignore_ascii_case("assertInstanceOf")) {
+        return None;
+    }
+    let arguments = arguments.as_deref().unwrap_or_default();
+    let (Some(Node::Argument(class)), Some(Node::Argument(value))) = (arguments.first(), arguments.get(1)) else {
+        return None;
+    };
+    if [class, value]
+        .iter()
+        .any(|argument| argument.name.is_some() || argument.variadic_tkn.is_some())
+    {
+        return None;
+    }
+    let Some(Node::ExprClassConstFetch(fetch)) = &class.expr else {
+        return None;
+    };
+    if !identifier_name(fetch.r#const.as_ref()).is_some_and(|constant| constant.eq_ignore_ascii_case("class")) {
+        return None;
+    }
+    let Some(Node::ExprVariable(variable)) = &value.expr else {
+        return None;
+    };
+    Some((
+        identifier_name(variable.name.as_ref())?,
+        class_name(fetch.class.as_ref()?)?,
+    ))
+}
+
+/// The locals a statement may write: assigned, incremented, unset, bound as a
+/// loop or catch variable, or passed to a call other than by value to a native
+/// function. A variable-variable write marks every local the statement names.
+fn written_variables(statement: &Node<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    inspect(statement, &mut |node| {
+        if let Node::ExprVariable(variable) = node
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            names.insert(name.to_string());
+        }
+        true
+    });
+    let mut written: HashSet<String> = names
+        .iter()
+        .filter(|name| write_count_in(statement, name) > 0)
+        .cloned()
+        .collect();
+    // a write to an item, `$items[$key] = ...`, changes the array PHPStan tracks
+    inspect(statement, &mut |node| {
+        let target = match node {
+            Node::ExprAssign(assign) => assign.var.as_ref(),
+            Node::ExprAssignCoalesce(assign) => assign.var.as_ref(),
+            Node::ExprAssignConcat(assign) => assign.var.as_ref(),
+            Node::ExprAssignPlus(assign) => assign.var.as_ref(),
+            Node::ExprAssignMinus(assign) => assign.var.as_ref(),
+            Node::ExprAssignMul(assign) => assign.var.as_ref(),
+            Node::ExprAssignReference(assign) => assign.var.as_ref(),
+            Node::ExprPreInc(node) => node.var.as_ref(),
+            Node::ExprPostInc(node) => node.var.as_ref(),
+            Node::ExprPreDec(node) => node.var.as_ref(),
+            Node::ExprPostDec(node) => node.var.as_ref(),
+            Node::StmtUnset(node) => {
+                for var in node.vars.iter().flatten() {
+                    if let Some(name) = dim_root(var) {
+                        written.insert(name.to_string());
+                    }
+                }
+                return true;
+            }
+            _ => return true,
+        };
+        if let Some(name) = target.and_then(dim_root) {
+            written.insert(name.to_string());
+        }
+        true
+    });
+    inspect(statement, &mut |node| {
+        let (arguments, native) = match node {
+            Node::ExprFunctionCall(call) => (
+                call.args.as_deref(),
+                funccall::single_name_part(call.function.as_ref())
+                    .and_then(|part| nativefunction::parameters(text(part.value))),
+            ),
+            Node::ExprMethodCall(call) => (call.args.as_deref(), None),
+            Node::ExprNullsafeMethodCall(call) => (call.args.as_deref(), None),
+            Node::ExprStaticCall(call) => (call.args.as_deref(), None),
+            Node::ExprNew(new) => (new.args.as_deref(), None),
+            _ => return true,
+        };
+        for (position, argument) in arguments.unwrap_or_default().iter().enumerate() {
+            let Node::Argument(argument) = argument else {
+                continue;
+            };
+            let Some(Node::ExprVariable(variable)) = &argument.expr else {
+                continue;
+            };
+            let by_value = argument.name.is_none()
+                && native.as_ref().is_some_and(|parameters| {
+                    parameters
+                        .get(position)
+                        .or_else(|| parameters.last().filter(|parameter| parameter.variadic))
+                        .is_some_and(|parameter| !parameter.by_reference)
+                });
+            if !by_value && let Some(name) = identifier_name(variable.name.as_ref()) {
+                written.insert(name.to_string());
+            }
+        }
+        true
+    });
+    written
+}
+
+/// The local an item write `$items[$key]...` lands in.
+fn dim_root<'a>(target: &Node<'a>) -> Option<&'a str> {
+    let Node::ExprArrayDimFetch(fetch) = target else {
+        return None;
+    };
+    match fetch.var.as_ref()? {
+        Node::ExprVariable(variable) => identifier_name(variable.name.as_ref()),
+        inner => dim_root(inner),
+    }
+}
+
+/// The locals a body binds by reference anywhere, whose value any write
+/// through the reference may change.
+fn referenced_variables(statements: &[Node<'_>]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mark = |target: Option<&Node<'_>>, names: &mut HashSet<String>| {
+        if let Some(Node::ExprVariable(variable)) = target
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            names.insert(name.to_string());
+        }
+    };
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            match node {
+                Node::ExprAssignReference(assign) => {
+                    mark(assign.var.as_ref(), &mut names);
+                    mark(assign.expr.as_ref(), &mut names);
+                }
+                Node::StmtForeach(foreach) if foreach.ampersand_tkn.is_some() => mark(foreach.var.as_ref(), &mut names),
+                Node::ExprClosureUse(used) if used.ampersand_tkn.is_some() => mark(used.var.as_ref(), &mut names),
+                Node::ExprArrayItem(item) if item.ampersand_tkn.is_some() => mark(item.val.as_ref(), &mut names),
+                Node::StmtGlobal(global) => global.vars.iter().flatten().for_each(|var| mark(Some(var), &mut names)),
+                Node::StmtStaticVar(var) => mark(var.var.as_ref(), &mut names),
+                _ => {}
+            }
+            true
+        });
+    }
+    names
+}
+
+/// The locals a statement may narrow for the code after it, or for a return
+/// it nests: nullable ones it names, and ones an `instanceof` checks.
+fn narrowable_variables(statement: &Node<'_>, resolver: &TypeResolver<'_>) -> Vec<String> {
+    let mut names = Vec::new();
+    inspect(statement, &mut |node| {
+        match node {
+            Node::ExprVariable(variable) => {
+                if let Some(name) = identifier_name(variable.name.as_ref()) {
+                    let nullable = resolver
+                        .parameter_types
+                        .get(name)
+                        .or_else(|| resolver.object_parameters.get(name))
+                        .is_some_and(|type_name| type_name.starts_with('?'));
+                    if nullable {
+                        names.push(name.to_string());
+                    }
+                }
+            }
+            Node::ExprInstanceOf(check) => {
+                if let Some(Node::ExprVariable(variable)) = &check.expr
+                    && let Some(name) = identifier_name(variable.name.as_ref())
+                {
+                    names.push(name.to_string());
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    names
 }
 
 /// The types an expression may evaluate to, "null" among them when it may be

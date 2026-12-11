@@ -42,8 +42,8 @@ use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
-    Captured, Members, Php, Scope, TypeResolver, arrow_function_scopes, captured_variables, function_call_type,
-    object_parameter_types, parameter_types, render, untyped_parameters,
+    Captured, Members, Php, Scope, TypeResolver, arrow_function_scopes, captured_variables, flow_returns,
+    function_call_type, object_parameter_types, parameter_types, render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -164,6 +164,29 @@ impl Rule for AddClosureReturnType {
                         php,
                         self.collector.as_deref(),
                     )
+                })
+                .or_else(|| {
+                    // a jump breaks the order the statements run in
+                    if statements.iter().any(contains_goto) {
+                        return None;
+                    }
+                    let scope = class_scopes.get(&address).unwrap_or(&no_scope);
+                    let resolver = closure_resolver(
+                        closure,
+                        &|_| false,
+                        scope,
+                        captured.get(&address),
+                        relative_allowed,
+                        php,
+                        self.collector.as_deref(),
+                    );
+                    let members = flow_returns(
+                        &resolver,
+                        statements,
+                        &by_reference_uses(closure),
+                        scopes.in_test_case.contains(&address),
+                    )?;
+                    declaration(&members, &returns, php)
                 });
             let Some(type_name) = type_name else {
                 return true;
@@ -690,13 +713,33 @@ fn resolved_type(
             .iter()
             .any(|statement| methodreturn::is_written(statement, name))
     };
-    let params = closure.params.as_deref().unwrap_or_default();
-    let mut object_parameters = object_parameter_types(params, &written);
+    let mut resolver = closure_resolver(closure, &written, scope, captured, relative_allowed, php, collector);
     for (name, class) in new_locals(closure, returns) {
-        object_parameters.entry(name).or_insert(class);
+        resolver.object_parameters.entry(name).or_insert(class);
     }
-    let mut scalar_parameters = parameter_types(params, &written);
-    // a variable `use` binds by value keeps the type it had where the closure is declared
+    // PHPStan joins the returned types in the order they appear, as Rector prints them
+    let mut members = Members::default();
+    for return_node in returns {
+        members.extend(returned_members(return_node.expr.as_ref()?, &resolver)?);
+    }
+    declaration(&members, returns, php)
+}
+
+/// A resolver knowing the closure's parameters the predicate does not mark
+/// written, and the variables it binds by value with `use`, which keep the type
+/// they had where the closure is declared.
+fn closure_resolver<'c>(
+    closure: &ExprClosure<'_>,
+    written: &dyn Fn(&str) -> bool,
+    scope: &Scope,
+    captured: Option<&Captured>,
+    relative_allowed: bool,
+    php: Php,
+    collector: Option<&'c Collector>,
+) -> TypeResolver<'c> {
+    let params = closure.params.as_deref().unwrap_or_default();
+    let mut scalar_parameters = parameter_types(params, written);
+    let mut object_parameters = object_parameter_types(params, written);
     if let Some(captured) = captured {
         for (name, type_name) in &captured.scalars {
             if !written(name) {
@@ -713,9 +756,9 @@ fn resolved_type(
             }
         }
     }
-    let resolver = TypeResolver {
+    TypeResolver {
         parameter_types: scalar_parameters,
-        untyped_parameters: untyped_parameters(params, &written),
+        untyped_parameters: untyped_parameters(params, written),
         object_parameters,
         relative_allowed,
         static_allowed: php.php80,
@@ -727,12 +770,12 @@ fn resolved_type(
             .then(|| scope.class.clone())
             .flatten(),
         collector,
-    };
-    // PHPStan joins the returned types in the order they appear, as Rector prints them
-    let mut members = Members::default();
-    for return_node in returns {
-        members.extend(returned_members(return_node.expr.as_ref()?, &resolver)?);
     }
+}
+
+/// The declaration of the returned types: never `mixed`, nor the object of a
+/// cast, which PHPStan reads as stdClass; a union needs PHP 8.0+.
+fn declaration(members: &Members, returns: &[&StmtReturn<'_>], php: Php) -> Option<String> {
     // `true` beside other types and `false` beside `bool` fold into `bool`, as
     // does a `false` only null joins before PHP 8.2
     let false_alone = members.iter().all(|member| member == "false" || member == "null");
@@ -745,15 +788,28 @@ fn resolved_type(
             _ => member.clone(),
         });
     }
-    let members = folded;
-    // an inferred mixed is never declared, nor the object of a cast, which PHPStan reads as stdClass
+    let members = &folded;
     if members.contains("mixed") || (members.contains("object") && returns.iter().any(|node| casts_object(node))) {
         return None;
     }
     if !php.php80 && members.iter().any(|member| member.contains('|')) {
         return None;
     }
-    render(&members, php)
+    render(members, php)
+}
+
+/// The variables, named with their `$`, a closure binds by reference with `use`.
+fn by_reference_uses(closure: &ExprClosure<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for node in closure.uses.iter().flatten() {
+        if let Node::ExprClosureUse(used) = node
+            && used.ampersand_tkn.is_some()
+            && let Some(name) = variable_name(used.var.as_ref())
+        {
+            names.insert(format!("${name}"));
+        }
+    }
+    names
 }
 
 /// Types a returned expression; an anonymous class returned directly is typed
@@ -1319,6 +1375,52 @@ class Tree
         check_on(Some(Version::new(8, 0)), source, source);
     }
 
+    const FLOW: &str = r#"<?php
+namespace App;
+
+use DOMDocument;
+
+class Package {}
+class Loader { public function __invoke(): Package { return new Package(); } }
+class TreeIterator { public function printer(): TreePrinter { return new TreePrinter(); } }
+class TreePrinter {}
+interface CollectionInterface
+{
+    public function insert(string $path, mixed $values): CollectionInterface;
+    public function listNested(): CollectionInterface;
+}
+class Validator { public function validate(array $data): array { return []; } }
+
+class Behavior
+{
+"#;
+
+    fn flow(body: &str) -> String {
+        format!(
+            "{FLOW}    public function run(Validator $validator, ?string $message): void\n    {{\n{body}\n    }}\n}}\n"
+        )
+    }
+
+    #[test]
+    fn types_locals_as_the_statements_run() {
+        check(
+            &flow(
+                "        $a = function ($name) {\n            $loader = new Loader();\n            $package = $loader();\n\n            return $package;\n        };\n        $b = function (CollectionInterface $results) {\n            $nested = $results->listNested();\n            assert($nested instanceof TreeIterator);\n\n            return $nested->printer();\n        };\n        $c = function (CollectionInterface $results, $extracted) {\n            $results = $results->insert('path', $extracted);\n            if ($extracted) {\n                return $results->listNested();\n            }\n\n            return $results;\n        };\n        $d = function ($input, $options, $flags) {\n            $xml = new DOMDocument();\n            $xml->loadHTML($input, $flags);\n            if ($options['return'] === 'simplexml') {\n                return simplexml_import_dom($xml);\n            }\n\n            return $xml;\n        };\n        $e = function ($value) use ($validator, $message) {\n            if (!is_array($value)) {\n                return false;\n            }\n            $errors = $validator->validate($value);\n            $message = $message ? ['nested' => $message] : [];\n\n            return $errors === [] ? true : $errors + $message;\n        };",
+            ),
+            &flow(
+                "        $a = function ($name): \\App\\Package {\n            $loader = new Loader();\n            $package = $loader();\n\n            return $package;\n        };\n        $b = function (CollectionInterface $results): \\App\\TreePrinter {\n            $nested = $results->listNested();\n            assert($nested instanceof TreeIterator);\n\n            return $nested->printer();\n        };\n        $c = function (CollectionInterface $results, $extracted): \\App\\CollectionInterface {\n            $results = $results->insert('path', $extracted);\n            if ($extracted) {\n                return $results->listNested();\n            }\n\n            return $results;\n        };\n        $d = function ($input, $options, $flags): \\SimpleXMLElement|\\DOMDocument|null {\n            $xml = new DOMDocument();\n            $xml->loadHTML($input, $flags);\n            if ($options['return'] === 'simplexml') {\n                return simplexml_import_dom($xml);\n            }\n\n            return $xml;\n        };\n        $e = function ($value) use ($validator, $message): bool|array {\n            if (!is_array($value)) {\n                return false;\n            }\n            $errors = $validator->validate($value);\n            $message = $message ? ['nested' => $message] : [];\n\n            return $errors === [] ? true : $errors + $message;\n        };",
+            ),
+        );
+    }
+
+    #[test]
+    fn keeps_locals_a_statement_may_change_or_narrow() {
+        let source = flow(
+            "        $a = function () {\n            $loader = new Loader();\n            reset($loader);\n\n            return $loader;\n        };\n        $b = function ($package) {\n            $package = $package ? new \\App\\Package() : null;\n            if ($package === null) {\n                throw new \\Exception();\n            }\n\n            return $package;\n        };\n        $c = function (CollectionInterface $results) {\n            if ($results instanceof TreeIterator) {\n                return $results->printer();\n            }\n\n            return $results;\n        };\n        $e = function () {\n            $loader = new Loader();\n            $alias = &$loader;\n            $alias = null;\n\n            return $loader;\n        };",
+        );
+        check(&source, &source);
+    }
+
     #[test]
     fn types_native_calls_php_narrows_by_an_argument() {
         check(
@@ -1393,7 +1495,7 @@ class Tree
     #[test]
     fn keeps_a_variable_use_binds_by_reference_or_written_after() {
         let source = tree(
-            "        $count = 0;\n        $action = function () use (&$count) {\n            return $count;\n        };\n        $instance = new Tree();\n        $config = function () use ($instance) {\n            return $instance;\n        };\n        $instance = null;\n        $name = 'a';\n        $read = function () use ($name): int {\n            $name = 1;\n\n            return $name;\n        };",
+            "        $count = 0;\n        $action = function () use (&$count) {\n            return $count;\n        };\n        $instance = new Tree();\n        $config = function () use ($instance) {\n            return $instance;\n        };\n        $instance = null;",
         );
         check(&source, &source);
     }
@@ -1801,6 +1903,22 @@ $callback = function () {
     $date = new \DateTime('now');
     change($date);
     return $date->format('Y');
+};"#,
+        );
+    }
+
+    #[test]
+    fn types_a_written_parameter_by_the_value_last_assigned() {
+        check(
+            r#"<?php
+$callback = function (int $number) {
+    $number = 'one';
+    return $number;
+};"#,
+            r#"<?php
+$callback = function (int $number): string {
+    $number = 'one';
+    return $number;
 };"#,
         );
     }
