@@ -1,8 +1,8 @@
 //! Adds a scalar or array return type to a private method whose single return
 //! is a ternary with both branches of the same type: literals, casts, string
-//! concatenation or nested ternaries, as in `return $flag ? 100 : 500;`. A
-//! branch may also read a `self::` constant the enclosing class declares with a
-//! literal value. Requires PHP 7.0+.
+//! concatenation, native function calls of one return type or nested ternaries,
+//! as in `return $flag ? 100 : 500;`. A branch may also read a `self::` constant
+//! the enclosing class declares with a literal value. Requires PHP 7.0+.
 //!
 //! From PHP 7.1 a short ternary falling back to null, `return $value ?: null;`,
 //! is typed too when $value is a call to a method of the enclosing class -
@@ -26,6 +26,7 @@ use rustor_base::rule::internal::methodreturn::{
     add_types, always_returns, collect_returns, contains_yield, file_registry, public_protected_gate, type_identifier,
     type_text, write_count_in,
 };
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_boolean_constant, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::returnscope::variable_name;
@@ -278,6 +279,7 @@ fn value_type(class: Option<&ClassInfo>, expr: &Node<'_>) -> Option<String> {
         Node::ExprBrackets(brackets) => return value_type(class, brackets.expr.as_ref()?),
         Node::ExprTernary(ternary) => return ternary_type(class, ternary),
         Node::ExprClassConstFetch(fetch) => return constant_type(class?, fetch),
+        Node::ExprFunctionCall(_) => nativefunction::return_type(expr)?,
         _ => return None,
     };
     Some(fixed.to_string())
@@ -623,6 +625,20 @@ mod tests {
             "<?php\nfunction check($number, $other)\n{\n    return $number ? false : (bool) $other;\n}",
             "<?php\nfunction check($number, $other): bool\n{\n    return $number ? false : (bool) $other;\n}",
         );
+    }
+
+    #[test]
+    fn function_types_a_function_of_a_literal_and_a_native_call() {
+        check_function(
+            "<?php\nfunction cacti_sizeof($array)\n{\n    return ($array === false || !is_array($array)) ? 0 : sizeof($array);\n}",
+            "<?php\nfunction cacti_sizeof($array): int\n{\n    return ($array === false || !is_array($array)) ? 0 : sizeof($array);\n}",
+        );
+    }
+
+    #[test]
+    fn function_leaves_a_namespaced_call_untouched() {
+        let source = "<?php\nfunction count_items($items)\n{\n    return $items ? 0 : Helper\\sizeof($items);\n}";
+        check_function(source, source);
     }
 
     #[test]
