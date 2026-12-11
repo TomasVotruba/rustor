@@ -1,10 +1,10 @@
-//! Narrows a local to the class an `instanceof` check, an `assert()` of one or a PHPUnit
-//! `assertInstanceOf()` proves, as PHPStan does: within the guarded `if` branch, or in the statements
+//! Narrows a local to the class an `instanceof` check, an `assert()` of one, a PHPUnit
+//! `assertInstanceOf()` or a webmozart `Assert::isInstanceOf()` proves, as PHPStan does: within the guarded `if` branch, or in the statements
 //! following an early exit or the assertion. A region that may write the local is left out.
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{Node, is_reserved_type};
+use php_parser::ast::{Argument, Node, is_reserved_type};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
@@ -168,7 +168,7 @@ fn passes_variable(node: &Node<'_>, name: &str) -> bool {
                 &call.args
             }
             Node::ExprStaticCall(call) => {
-                if is_assert_method(call.call.as_ref()) {
+                if is_assert_method(call.call.as_ref()) || is_webmozart_assert(call.class.as_ref()) {
                     return true;
                 }
                 &call.args
@@ -182,6 +182,13 @@ fn passes_variable(node: &Node<'_>, name: &str) -> bool {
         !found
     });
     found
+}
+
+/// Whether a static call's class is webmozart's `Assert`, whose methods take every argument by value.
+fn is_webmozart_assert(class: Option<&Node<'_>>) -> bool {
+    class
+        .and_then(resolved_name)
+        .is_some_and(|name| normalize(name).eq_ignore_ascii_case("Webmozart\\Assert\\Assert"))
 }
 
 fn is_assert_method(method: Option<&Node<'_>>) -> bool {
@@ -242,6 +249,16 @@ fn asserted_instance<'a>(expr: &Node<'a>) -> Option<(&'a str, String)> {
         Node::ExprMethodCall(call) if variable_name_of(call.var.as_ref()) == "$this" => {
             (call.method.as_ref(), &call.args)
         }
+        Node::ExprStaticCall(call) if is_webmozart_assert(call.class.as_ref()) => {
+            if !identifier_name(call.call.as_ref())?.eq_ignore_ascii_case("isInstanceOf") {
+                return None;
+            }
+            // webmozart takes the value first, then the class
+            let [Node::Argument(actual), Node::Argument(expected), ..] = call.args.as_deref()? else {
+                return None;
+            };
+            return checked_instance(expected, actual);
+        }
         Node::ExprStaticCall(call) => {
             let class = call.class.as_ref()?;
             let receiver = match class {
@@ -261,6 +278,11 @@ fn asserted_instance<'a>(expr: &Node<'a>) -> Option<(&'a str, String)> {
     let [Node::Argument(expected), Node::Argument(actual), ..] = arguments.as_deref()? else {
         return None;
     };
+    checked_instance(expected, actual)
+}
+
+/// The local and class of an instance assertion taking the expected class and the actual value.
+fn checked_instance<'a>(expected: &Argument<'a>, actual: &Argument<'a>) -> Option<(&'a str, String)> {
     if expected.name.is_some() || actual.name.is_some() || expected.variadic_tkn.is_some() {
         return None;
     }

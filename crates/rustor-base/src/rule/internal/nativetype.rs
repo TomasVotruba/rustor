@@ -24,6 +24,7 @@ use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
 use super::phpstring;
 
+mod narrowing;
 mod scope;
 
 /// A native type the resolver can prove.
@@ -128,6 +129,8 @@ pub struct Resolver<'t, 'a> {
     flow_kinds: HashMap<usize, Kind>,
     /// The value of a read that follows an assignment statement
     flow_values: HashMap<usize, &'t Node<'a>>,
+    /// The kind of a read the checks before it narrow the local to
+    narrowed: HashMap<usize, Kind>,
 }
 
 #[derive(Default)]
@@ -161,6 +164,13 @@ impl<'t, 'a> Resolver<'t, 'a> {
     /// Like [`Resolver::with_by_value_calls`], reading what the options allow.
     pub fn with_options(root: &'t Node<'a>, by_value_call: &dyn Fn(&Node<'a>) -> bool, options: Options) -> Self {
         Self::build(root, Some(by_value_call), options)
+    }
+
+    /// Also types a local read where the `is_*()` checks and `null` comparisons before it narrow it to one
+    /// type, as PHPStan does.
+    pub fn with_narrowing(mut self, root: &Node<'_>) -> Self {
+        self.narrowed = narrowing::narrowings(root);
+        self
     }
 
     fn build(root: &'t Node<'a>, by_value_call: Option<&dyn Fn(&Node<'a>) -> bool>, options: Options) -> Self {
@@ -218,15 +228,16 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 if let Some(&kind) = self.flow_kinds.get(&address(variable)) {
                     return kind;
                 }
+                let narrowed = self.narrowed.get(&address(variable)).copied().unwrap_or_default();
                 let Some(&index) = self.variable_scopes.get(&address(variable)) else {
-                    return Kind::Unknown;
+                    return narrowed;
                 };
                 let scope = &self.scopes[index];
                 let name = variable_name(variable);
                 if read_before_seed(scope, name, variable) {
-                    return Kind::Unknown;
+                    return narrowed;
                 }
-                return scope.kinds.get(name).copied().unwrap_or_default();
+                return scope.kinds.get(name).copied().unwrap_or(narrowed);
             }
             Node::ExprUnaryMinus(minus) => return number_only(self.kind_of(minus.expr.as_ref())),
             Node::ExprUnaryPlus(plus) => return number_only(self.kind_of(plus.expr.as_ref())),
