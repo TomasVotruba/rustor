@@ -1,5 +1,6 @@
 //! Folds a self-coalescing assignment like `$x = $x ?? 'y'` into the `??=`
-//! operator. Applies only to a side-effect free left side matched token by
+//! operator, also when written as a null-check or isset() ternary like
+//! `$x = $x === null ? 'y' : $x`. Applies only to a side-effect free left side matched token by
 //! token. It requires PHP 7.4+.
 
 use php_parser::ast::{Arena, ExprAssignCoalesce, IntoNode, Node};
@@ -9,6 +10,8 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::{replace, token_text};
 use rustor_base::rule::internal::{sideeffect, tokens};
+
+use crate::isset_variable_ternary_to_null_coalesce::{kept_operand, to_coalesce};
 
 /// Replaces a self-coalescing assignment with the `??=` operator.
 #[derive(Default)]
@@ -49,6 +52,13 @@ fn as_coalesce_assign<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<
     let Node::ExprAssign(assign) = node else {
         return None;
     };
+    // a ternary keeping the assigned variable collapses to `??` first
+    if let (Some(variable), Some(expr)) = (&assign.var, &mut assign.expr)
+        && sideeffect::free(variable)
+        && kept_operand(expr).is_some_and(|kept| token_text(kept) == token_text(variable))
+    {
+        *expr = to_coalesce(arena, expr)?;
+    }
     let Some(Node::ExprBinaryCoalesce(coalesce)) = &mut assign.expr else {
         return None;
     };
@@ -116,6 +126,50 @@ mod tests {
             "<?php $name = $name ?? call_user_func(\n    $factory\n);",
             "<?php $name ??= call_user_func(\n    $factory\n);",
         );
+    }
+
+    #[test]
+    fn folds_an_identical_null_ternary() {
+        check(
+            "<?php $value = $value === null ? 'null' : $value;",
+            "<?php $value ??= 'null';",
+        );
+    }
+
+    #[test]
+    fn folds_a_null_first_ternary() {
+        check(
+            "<?php $encoding = null === $encoding ? mb_internal_encoding() : $encoding;",
+            "<?php $encoding ??= mb_internal_encoding();",
+        );
+    }
+
+    #[test]
+    fn folds_a_not_null_ternary() {
+        check(
+            "<?php $this->cache = $this->cache !== null ? $this->cache : [];",
+            "<?php $this->cache ??= [];",
+        );
+    }
+
+    #[test]
+    fn folds_an_isset_ternary() {
+        check(
+            "<?php $name = isset($name) ? $name : 'anonymous';",
+            "<?php $name ??= 'anonymous';",
+        );
+    }
+
+    #[test]
+    fn leaves_a_ternary_keeping_another_variable() {
+        let source = "<?php $value = $other === null ? $value : $other;";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_ternary_with_swapped_branches() {
+        let source = "<?php $value = $value === null ? $value : 'null';";
+        check(source, source);
     }
 
     #[test]

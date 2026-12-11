@@ -56,6 +56,27 @@ impl Rule for IssetVariableTernaryToNullCoalesce {
     }
 }
 
+/// The operand a ternary this rule collapses keeps on the left of `??`.
+pub fn kept_operand<'n, 'a>(node: &'n Node<'a>) -> Option<&'n Node<'a>> {
+    let Node::ExprTernary(ternary) = node else {
+        return None;
+    };
+    if issetcoalesce::convertible(node, &is_variable_or_property) {
+        return ternary.if_true.as_ref();
+    }
+    if collapsible(ternary)? {
+        ternary.if_false.as_ref()
+    } else {
+        ternary.if_true.as_ref()
+    }
+}
+
+/// The `??` a ternary this rule collapses becomes, for a caller folding it further.
+pub fn to_coalesce<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
+    issetcoalesce::convert(arena, node, &is_variable_or_property)
+        .or_else(|| null_check_coalesce(arena, node, &HashMap::new()))
+}
+
 /// The indentation of the innermost statement holding each ternary, by
 /// address: the level Rector reprints a moved operand at.
 fn ternary_statement_indents(root: &Node<'_>) -> HashMap<usize, String> {
