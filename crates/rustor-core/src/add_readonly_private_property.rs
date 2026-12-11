@@ -200,6 +200,7 @@ impl Marker<'_> {
             return;
         }
         let constructor_writes = scan_writes(constructor_node, &class_methods, &self.references);
+        let always_assigned = always_assigned_names(constructor);
         let nested_writes = scan_nested_scopes(node, &class_methods, &self.references);
         let uses_trait = class
             .stmts
@@ -230,6 +231,7 @@ impl Marker<'_> {
                     !nested_writes.contains(*name)
                         && count(&class_writes.total, name) == 1
                         && count(&constructor_writes.plain_this_assign, name) == 1
+                        && always_assigned.contains(*name)
                         && !trait_declares(name)
                 });
             if eligible_names {
@@ -284,6 +286,31 @@ fn sole_constructor<'t, 'a>(class: &'t StmtClass<'a>) -> Option<(&'t Node<'a>, &
         }
         _ => None,
     })
+}
+
+/// The properties a top-level constructor statement assigns as `$this->name = …`,
+/// chained assigns included; one written only in a branch may stay uninitialized.
+fn always_assigned_names<'a>(constructor: &StmtClassMethod<'a>) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    let Some(Node::StmtStmtList(body)) = &constructor.stmt else {
+        return names;
+    };
+    for statement in body.stmts.iter().flatten() {
+        let Node::StmtExpression(expression) = statement else {
+            continue;
+        };
+        let mut current = expression.expr.as_ref();
+        while let Some(Node::ExprAssign(assign)) = current {
+            if let Some(Node::ExprPropertyFetch(fetch)) = assign.var.as_ref()
+                && variable_name(fetch.var.as_ref()) == Some("this")
+                && let Some(name) = identifier_name(fetch.prop.as_ref())
+            {
+                names.insert(name);
+            }
+            current = assign.expr.as_ref();
+        }
+    }
+    names
 }
 
 /// The class's methods by lower-cased name.
@@ -473,6 +500,53 @@ class Repository
     public function __construct(string $name)
     {
         $this->name = $name;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_property_assigned_only_in_a_branch() {
+        let source = r#"<?php
+class ThumbAlbumResource
+{
+    private Carbon $created_at_carbon;
+
+    public function __construct(AbstractAlbum $data)
+    {
+        if ($data instanceof BaseSmartAlbum) {
+            $policy = AlbumProtectionPolicy::ofSmartAlbum($data);
+        } else {
+            $this->created_at_carbon = $data->created_at;
+        }
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn marks_properties_of_a_chained_assign() {
+        check(
+            r#"<?php
+class Repository
+{
+    private string $name;
+    private string $alias;
+
+    public function __construct(string $name)
+    {
+        $this->name = $this->alias = $name;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    private readonly string $name;
+    private readonly string $alias;
+
+    public function __construct(string $name)
+    {
+        $this->name = $this->alias = $name;
     }
 }"#,
         );
