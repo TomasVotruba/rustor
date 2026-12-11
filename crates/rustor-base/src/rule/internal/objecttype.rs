@@ -163,6 +163,8 @@ type VariableTypes = Option<Vec<String>>;
 pub struct Resolver<'t, 'a, 'r> {
     root: &'t Node<'a>,
     registry: Option<SubtypeCheck<'r>>,
+    /// The project-wide class hierarchy, for members declared in other files.
+    class_registry: Option<&'r crate::classresolver::Registry>,
     declarations: HashMap<String, Declaration>,
     variables: RefCell<HashMap<(usize, String), VariableTypes>>,
     /// The classes an `instanceof` check or an assertion narrows each variable read to, by node id
@@ -207,6 +209,7 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
             registry: registry.map(|registry| {
                 Box::new(move |name: &str, target: &str| registry.is_subtype_of(name, target)) as SubtypeCheck<'r>
             }),
+            class_registry: None,
             declarations,
             variables: RefCell::new(HashMap::new()),
             narrowed: narrowing::narrowings(root),
@@ -482,7 +485,12 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
                     if receiver_nullable {
                         return None;
                     }
-                    return native_method_class(&receiver_name, method_name).map(|returned| (returned, false));
+                    if let Some(returned) = native_method_class(&receiver_name, method_name) {
+                        return Some((returned, false));
+                    }
+                    // a method of a project class, possibly declared in another file
+                    let declared = self.class_registry?.inherited_override(&receiver_name, method_name)?;
+                    return nullable_class_of(&declared.method.return_type.source);
                 }
                 let return_type = declared_return_type(scope.class_like, method_name)?;
                 self.nullable_type_name(return_type, false, scope)
@@ -769,6 +777,25 @@ fn variable_name_of<'a>(node: Option<&Node<'a>>) -> &'a str {
     }
 }
 
+/// The one class a type source, as the class registry renders it, names, with whether null is allowed:
+/// `\Foo`, `?\Foo`, `\Foo|null` or `null|\Foo`.
+fn nullable_class_of(source: &str) -> Option<(String, bool)> {
+    let (class, nullable) = if let Some(class) = source.strip_prefix('?') {
+        (class, true)
+    } else {
+        match source.split_once('|') {
+            Some((class, null)) | Some((null, class)) if null.eq_ignore_ascii_case("null") && !class.contains('|') => {
+                (class, true)
+            }
+            Some(_) => return None,
+            None => (source, false),
+        }
+    };
+    // class names are fully qualified with a leading backslash, keywords are not
+    let class = class.strip_prefix('\\')?;
+    (!class.is_empty() && !class.contains(['(', '&'])).then(|| (class.to_string(), nullable))
+}
+
 /// Whether the file names a `global` or `$GLOBALS`, so a top-level variable may
 /// be written from inside a function.
 fn reaches_globals(root: &Node<'_>) -> bool {
@@ -951,6 +978,7 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
     /// for the rest of the project.
     pub fn with_class_registry(root: &'t Node<'a>, registry: Option<&'r crate::classresolver::Registry>) -> Self {
         let mut resolver = Resolver::new(root, None);
+        resolver.class_registry = registry;
         resolver.registry = registry.map(|registry| {
             Box::new(move |name: &str, target: &str| registry.is_subtype_of(name, target)) as SubtypeCheck<'r>
         });
