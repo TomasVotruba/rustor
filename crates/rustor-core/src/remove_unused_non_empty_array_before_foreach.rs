@@ -13,7 +13,8 @@ use php_parser::token::{Token, TokenId};
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::{
-    arrayvariable, funccall, nativeclass, nativefunction, nodeutil, nodewalk, sideeffect, tokens, variablescope,
+    arrayvariable, funccall, nativeclass, nativefunction, nodeutil, nodewalk, objecttype, sideeffect, tokens,
+    variablescope,
 };
 
 /// Removes a non-empty array check before a foreach over it.
@@ -37,7 +38,9 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwraps = HashSet::new();
         let mut early_returns = HashSet::new();
-        nodewalk::inspect(root, &mut |node| {
+        let shared: &Node<'a> = root;
+        let resolver = objecttype::Resolver::new(shared, None);
+        nodewalk::inspect(shared, &mut |node| {
             match node {
                 Node::StmtClass(class) => {
                     for member in class.stmts.iter().flatten() {
@@ -51,6 +54,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                                 class: Some(class),
                                 is_static: nodeutil::has_modifier(method, "static"),
                                 collector: &self.collector,
+                                resolver: &resolver,
                             };
                             function.analyze(&mut unwraps, &mut early_returns);
                         }
@@ -63,6 +67,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                     class: None,
                     is_static: false,
                     collector: &self.collector,
+                    resolver: &resolver,
                 }
                 .analyze(&mut unwraps, &mut early_returns),
                 Node::ExprClosure(closure) => Function {
@@ -72,6 +77,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                     class: None,
                     is_static: false,
                     collector: &self.collector,
+                    resolver: &resolver,
                 }
                 .analyze(&mut unwraps, &mut early_returns),
                 _ => {}
@@ -147,6 +153,7 @@ struct Function<'t, 'a> {
     class: Option<&'t StmtClass<'a>>,
     is_static: bool,
     collector: &'t Collector,
+    resolver: &'t objecttype::Resolver<'t, 'a, 't>,
 }
 
 impl<'t, 'a> Function<'t, 'a> {
@@ -293,8 +300,52 @@ impl<'t, 'a> Function<'t, 'a> {
         };
         same(assign.var.as_ref(), Some(expr))
             && assign.expr.as_ref().is_some_and(|value| {
-                matches!(value, Node::ExprArray(_)) || nativefunction::return_type(value) == Some("array")
+                matches!(value, Node::ExprArray(_))
+                    || nativefunction::return_type(value) == Some("array")
+                    || self.returns_array(value)
             })
+    }
+
+    /// Whether the value is a call to a method declaring an `array` return, on an object whose class the
+    /// parameters, property types and method return types fix.
+    fn returns_array(&self, value: &Node<'_>) -> bool {
+        let Node::ExprMethodCall(call) = value else {
+            return false;
+        };
+        let (Some(var), Some(method_name)) = (call.var.as_ref(), nodeutil::identifier_name(call.method.as_ref()))
+        else {
+            return false;
+        };
+        self.object_class(var)
+            .and_then(|class_name| self.collector.reachable_method(&class_name, method_name))
+            .is_some_and(|method| {
+                method.return_type.comparable && method.return_type.text.eq_ignore_ascii_case("array")
+            })
+    }
+
+    /// The one class an object expression holds: a parameter's, or a property's or method's declared type on it.
+    fn object_class(&self, expr: &Node<'_>) -> Option<String> {
+        match expr {
+            Node::ExprVariable(_) => {
+                let scope = objecttype::Scope {
+                    function: Some(self.node),
+                    ..objecttype::Scope::default()
+                };
+                let [class_name] = self.resolver.object_types(expr, &scope)?.try_into().ok()?;
+                Some(class_name)
+            }
+            Node::ExprPropertyFetch(fetch) => {
+                let class_name = self.object_class(fetch.var.as_ref()?)?;
+                let property = nodeutil::identifier_name(fetch.prop.as_ref())?;
+                single_class(self.collector.read_property_type(&class_name, property)?)
+            }
+            Node::ExprMethodCall(call) => {
+                let class_name = self.object_class(call.var.as_ref()?)?;
+                let method_name = nodeutil::identifier_name(call.method.as_ref())?;
+                single_class(&self.collector.reachable_method(&class_name, method_name)?.return_type)
+            }
+            _ => None,
+        }
     }
 
     /// Whether the variable is bound by reference somewhere in the scope, so a
@@ -367,6 +418,36 @@ impl<'t, 'a> Function<'t, 'a> {
         });
         first.is_some_and(|first| top_level.contains(&first))
     }
+}
+
+/// The class a declared type names alone, not nullable.
+fn single_class(declared: &rustor_base::classsignature::Type) -> Option<String> {
+    let text = declared.text.strip_prefix('\\').unwrap_or(&declared.text);
+    if !declared.comparable || text.is_empty() || text.contains(['?', '|', '&', '(']) {
+        return None;
+    }
+    let lowered = text.to_lowercase();
+    let keyword = matches!(
+        lowered.as_str(),
+        "self"
+            | "static"
+            | "parent"
+            | "mixed"
+            | "object"
+            | "iterable"
+            | "callable"
+            | "array"
+            | "string"
+            | "int"
+            | "float"
+            | "bool"
+            | "null"
+            | "void"
+            | "never"
+            | "false"
+            | "true"
+    );
+    (!keyword).then(|| text.to_string())
 }
 
 /// Whether a project or native method of the name may take the argument at
@@ -633,6 +714,86 @@ mod tests {
             source,
             expected,
         );
+    }
+
+    /// Checks with a collector of the declarations too, as a project run does.
+    fn check_with_collector(declarations: &str, source: &str, expected: &str) {
+        let mut collector = Collector::new();
+        with_root(declarations, |_, root| collector.collect(root));
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &RemoveUnusedNonEmptyArrayBeforeForeach::with_collector(Arc::new(collector)),
+            source,
+            expected,
+        );
+    }
+
+    const REQUEST: &str = "<?php namespace Http; class ParameterBag { public function all(?string $key = null): array {} public function get(string $key) {} } final class InputBag extends ParameterBag {} class Request { public InputBag $request { set { $this->request = $value; } } public ?InputBag $files; }";
+
+    #[test]
+    fn unwraps_a_local_last_assigned_a_method_returning_an_array() {
+        check_with_collector(
+            REQUEST,
+            "<?php
+use Http\\Request;
+class RoleController
+{
+    public function put(Request $request)
+    {
+        $permissions = $request->request->all('permissions');
+
+        if (!empty($permissions)) {
+            foreach ($permissions as $permissionData) {
+                $this->addPermission($permissionData);
+            }
+        }
+    }
+}",
+            "<?php
+use Http\\Request;
+class RoleController
+{
+    public function put(Request $request)
+    {
+        $permissions = $request->request->all('permissions');
+
+        foreach ($permissions as $permissionData) {
+            $this->addPermission($permissionData);
+        }
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_local_last_assigned_a_method_of_unsure_return_or_receiver() {
+        let source = "<?php
+use Http\\Request;
+class RoleController
+{
+    public function put(Request $request, $other)
+    {
+        $values = $request->request->get('permissions');
+        if (!empty($values)) {
+            foreach ($values as $value) {
+                echo $value;
+            }
+        }
+        $files = $request->files->all();
+        if (!empty($files)) {
+            foreach ($files as $file) {
+                echo $file;
+            }
+        }
+        $items = $other->request->all();
+        if (!empty($items)) {
+            foreach ($items as $item) {
+                echo $item;
+            }
+        }
+    }
+}";
+        check_with_collector(REQUEST, source, source);
     }
 
     #[test]
