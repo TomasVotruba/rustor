@@ -236,6 +236,52 @@ impl<'t, 'a> Resolver<'t, 'a> {
         }
 
         self.analyse_flow(params, body, &writes, index);
+        if self.options.merged_writes && !body.iter().any(has_goto) {
+            self.analyse_merged_writes(&writes, &parameter_names, index);
+        }
+    }
+
+    /// Types the reads of a local that come after its first write when every
+    /// write assigns it one kind, wherever the writes sit: whichever ran last,
+    /// the local holds that kind.
+    fn analyse_merged_writes(&mut self, writes: &[Write<'t, 'a>], parameter_names: &HashSet<&str>, index: usize) {
+        let mut by_name: HashMap<&str, std::vec::Vec<&Write<'t, 'a>>> = HashMap::new();
+        for write in writes {
+            by_name.entry(write.name.as_str()).or_default().push(write);
+        }
+        by_name.retain(|name, writes| {
+            !parameter_names.contains(name)
+                && *name != "$this"
+                && !self.scopes[index].kinds.contains_key(*name)
+                && writes.iter().all(|write| {
+                    write.position.is_some() && matches!(write.kind, WriteKind::Assign | WriteKind::Concat)
+                })
+        });
+        // a value may read another merged local, so repeat until stable
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (name, writes) in &by_name {
+                if self.scopes[index].merged.contains_key(*name) {
+                    continue;
+                }
+                let mut kinds = writes.iter().map(|write| match write.kind {
+                    WriteKind::Concat => Kind::String,
+                    _ => self.kind_of(write.value),
+                });
+                let first = kinds.next().unwrap_or_default();
+                if first == Kind::Unknown || !kinds.all(|kind| kind == first) {
+                    continue;
+                }
+                let from = writes
+                    .iter()
+                    .filter_map(|write| write.position)
+                    .min()
+                    .unwrap_or_default();
+                self.scopes[index].merged.insert(name.to_string(), (first, from));
+                changed = true;
+            }
+        }
     }
 
     /// Keeps the nullable parameters nothing writes, and records the seed
@@ -392,8 +438,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     values.insert(written, value);
                     continue;
                 }
-                kinds.remove(written);
                 values.remove(written);
+                if self.options.merged_writes && count == 1 && top_level_concat_assign(statement) == Some(written) {
+                    kinds.insert(written, Kind::String);
+                    continue;
+                }
+                kinds.remove(written);
             }
         }
     }
@@ -551,6 +601,20 @@ fn top_level_assign<'t, 'a>(statement: &'t Node<'a>) -> Option<(&'a str, &'t Exp
         return None;
     };
     Some((variable_name(variable), assign))
+}
+
+/// The variable a statement plainly appends to with `.=`, which leaves a string.
+fn top_level_concat_assign<'a>(statement: &Node<'a>) -> Option<&'a str> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssignConcat(assign)) = &expression.expr else {
+        return None;
+    };
+    let Some(Node::ExprVariable(variable)) = &assign.var else {
+        return None;
+    };
+    Some(variable_name(variable))
 }
 
 /// The first write of each non-parameter local when it is a plain assignment
