@@ -62,10 +62,16 @@ impl Rule for AddPrivateMethodInferredObjectParamType {
         let allows_object = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(7, 2)));
+        let allows_nullable = self
+            .php_version
+            .is_none_or(|version| !version.less(&Version::new(7, 1)));
         let inferred = Rc::new(Cell::new(false));
         type_parameters(context.arena, root, &|class| self.treats_as_final(class), &|class| {
             let infer = inferparam::inferrer(class, self.signatures.clone(), move |type_name| {
-                !is_builtin_type(type_name) || (type_name == "object" && allows_object)
+                match type_name.strip_prefix('?') {
+                    Some(class_name) => allows_nullable && !is_builtin_type(class_name),
+                    None => !is_builtin_type(type_name) || (type_name == "object" && allows_object),
+                }
             });
             let inferred = Rc::clone(&inferred);
             Box::new(move |calls, index| {
@@ -176,7 +182,51 @@ class Repository
     }
 
     #[test]
-    fn skips_an_argument_from_a_nullable_method_return() {
+    fn types_a_nullable_class_from_a_nullable_method_return() {
+        check(
+            r"<?php
+class NordbayernBridge
+{
+    private function findMostReadSection($main): ?simple_html_dom_node
+    {
+        return null;
+    }
+
+    private function isInsideSection($article, $section): bool
+    {
+        return $section === null;
+    }
+
+    public function handleNewsblock($main)
+    {
+        $mostRead = $this->findMostReadSection($main);
+        return $this->isInsideSection($main, $mostRead);
+    }
+}",
+            r"<?php
+class NordbayernBridge
+{
+    private function findMostReadSection($main): ?simple_html_dom_node
+    {
+        return null;
+    }
+
+    private function isInsideSection($article, ?\simple_html_dom_node $section): bool
+    {
+        return $section === null;
+    }
+
+    public function handleNewsblock($main)
+    {
+        $mostRead = $this->findMostReadSection($main);
+        return $this->isInsideSection($main, $mostRead);
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_an_argument_copied_from_a_nullable_method_return() {
         let source = r"<?php
 class NordbayernBridge
 {
@@ -194,10 +244,38 @@ class NordbayernBridge
     {
         $mostRead = $this->findMostReadSection($main);
         $section = $mostRead;
-        return $this->isInsideSection($main, $mostRead) && $this->isInsideSection($main, $section);
+        return $this->isInsideSection($main, $section);
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn skips_a_nullable_class_below_php71() {
+        let source = r"<?php
+class NordbayernBridge
+{
+    private function findMostReadSection($main): ?simple_html_dom_node
+    {
+        return null;
+    }
+
+    private function isInsideSection($section): bool
+    {
+        return $section === null;
+    }
+
+    public function handleNewsblock($main)
+    {
+        $mostRead = $this->findMostReadSection($main);
+        return $this->isInsideSection($mostRead);
+    }
+}";
+        assert_rule(
+            &AddPrivateMethodInferredObjectParamType::new(Some(Version::new(7, 0))),
+            source,
+            source,
+        );
     }
 
     #[test]

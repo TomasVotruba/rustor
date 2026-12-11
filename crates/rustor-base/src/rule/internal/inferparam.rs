@@ -76,6 +76,9 @@ fn infer_call_argument_type(
     call_position: Option<&Position>,
     resolver: &Flow<'_, '_>,
 ) -> Option<String> {
+    if let Some(type_name) = resolver.nullable_class_call_result(expr, call_position) {
+        return Some(type_name);
+    }
     if resolver.may_hold_nullable_call_result(expr, call_position) {
         return None;
     }
@@ -112,6 +115,9 @@ struct Flow<'t, 'a> {
     /// lowercased method name -> whether a declaration returns a nullable,
     /// union or intersection type, which typescope reads as its inner name
     widened_returns: HashMap<String, bool>,
+    /// lowercased method name -> `?\Class` for a method declared once with a
+    /// nullable class return type; None for any other declaration
+    nullable_class_returns: HashMap<String, Option<String>>,
     class_name: String,
     signatures: Option<Arc<Collector>>,
     /// constant name -> value, for the constants the class itself declares
@@ -153,6 +159,23 @@ fn own_constants<'t, 'a>(class: &'t Node<'a>) -> HashMap<&'a str, &'t Node<'a>> 
     constants
 }
 
+/// `?\Class` for a nullable type of one class name.
+fn nullable_class_type(type_node: Option<&Node<'_>>) -> Option<String> {
+    let Some(Node::Nullable(nullable)) = type_node else {
+        return None;
+    };
+    let inner = nullable.expr.as_ref()?;
+    if !matches!(inner, Node::Name(_) | Node::NameFullyQualified(_)) {
+        return None;
+    }
+    let resolved = resolved_name(inner)?;
+    let resolved = resolved.strip_prefix('\\').unwrap_or(resolved);
+    if typescope::is_builtin_type(&resolved.to_lowercase()) {
+        return None;
+    }
+    Some(format!("?\\{resolved}"))
+}
+
 /// Whether a class reference is `self` or the class's own short name.
 fn is_self_reference(class: Option<&Node<'_>>, class_name: &str) -> bool {
     let Some(Node::Name(name)) = class else {
@@ -191,10 +214,16 @@ impl<'t, 'a> Flow<'t, 'a> {
     fn new(class: &'t Node<'a>, scopes: Scopes<'t, 'a>, signatures: Option<Arc<Collector>>) -> Self {
         let mut functions = Vec::new();
         let mut widened_returns: HashMap<String, bool> = HashMap::new();
+        let mut nullable_class_returns: HashMap<String, Option<String>> = HashMap::new();
         inspect(class, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
                     if let Some(name) = identifier_name(method.name.as_ref()) {
+                        let nullable_class = nullable_class_type(method.return_type.as_ref());
+                        nullable_class_returns
+                            .entry(name.to_lowercase())
+                            .and_modify(|declared| *declared = None)
+                            .or_insert(nullable_class);
                         let widened = matches!(
                             method.return_type,
                             Some(Node::Nullable(_) | Node::Union(_) | Node::Intersection(_))
@@ -241,6 +270,7 @@ impl<'t, 'a> Flow<'t, 'a> {
             functions,
             scopes,
             widened_returns,
+            nullable_class_returns,
             signatures,
             constants: own_constants(class),
             class_name: match class {
@@ -284,6 +314,27 @@ impl<'t, 'a> Flow<'t, 'a> {
                 "static" | "mixed" | "void" | "never" | "null" | "false" | "true"
             );
         plain.then(|| source.clone())
+    }
+
+    /// `?\Class` for a local whose only write is a `$this->method()` call
+    /// declaring that nullable class return type.
+    fn nullable_class_call_result(&self, expr: &Node<'_>, call_position: Option<&Position>) -> Option<String> {
+        let Node::ExprVariable(variable) = expr else {
+            return None;
+        };
+        let enclosing = self.enclosing(call_position?)?;
+        if enclosing.body.iter().any(has_hidden_access) {
+            return None;
+        }
+        let value = sole_write_value(enclosing, variable_name(expr)?, variable.position.as_ref())?;
+        let Node::ExprMethodCall(call) = unwrap_brackets(value) else {
+            return None;
+        };
+        if !is_this_variable(call.var.as_ref()) {
+            return None;
+        }
+        let method = identifier_name(call.method.as_ref())?;
+        self.nullable_class_returns.get(&method.to_lowercase())?.clone()
     }
 
     /// Whether a variable argument may hold what a `$this->method()` call with
