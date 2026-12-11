@@ -1,8 +1,9 @@
 //! Adds an `int` or `float` return type to a method whose every return is a
 //! number of that type by its syntax: a numeric literal, an int or float cast,
 //! `<=>` or `%`, an `int` or `float` parameter the body never rebinds, its
-//! increment, or `+`, `-` and `*` over such operands. Returns all of one kind a
-//! sibling rule covers are left to it. Requires PHP 7.0+.
+//! increment, or `+`, `-` and `*` over such operands; or any other expression
+//! with that native type, as a local holding one or a native function call.
+//! Returns all of one kind a sibling rule covers are left to it. Requires PHP 7.0+.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,7 +14,9 @@ use php_parser::version::Version;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn;
+use rustor_base::rule::internal::nativetype::{self, Resolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodewalk::inspect;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -67,6 +70,7 @@ impl Rule for AddMethodStrictNumericReturnType {
                 &built
             }
         };
+        let native_numbers = native_numbers(root);
         let empty = HashMap::new();
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
@@ -80,7 +84,10 @@ impl Rule for AddMethodStrictNumericReturnType {
             let mut type_name: Option<&str> = None;
             let mut kinds = HashSet::new();
             for return_node in returns {
-                let (return_type, kind) = resolver.resolve(return_node.expr.as_ref()?)?;
+                let expr = return_node.expr.as_ref()?;
+                let (return_type, kind) = resolver
+                    .resolve(expr)
+                    .or_else(|| Some((*native_numbers.get(&std::ptr::from_ref(expr).addr())?, Kind::Operation)))?;
                 if type_name.is_some_and(|type_name| type_name != return_type) {
                     return None;
                 }
@@ -96,6 +103,26 @@ impl Rule for AddMethodStrictNumericReturnType {
         });
         changed
     }
+}
+
+/// The returned expressions, by address, whose native type is `int` or `float`, as PHPStan reads it.
+fn native_numbers(root: &Node<'_>) -> HashMap<usize, &'static str> {
+    let resolver = Resolver::with_options(root, &|_| false, nativetype::Options::STRICT_RETURNS);
+    let mut numbers = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtReturn(statement) = node
+            && let Some(expr) = &statement.expr
+        {
+            let type_name = match resolver.kind(expr) {
+                nativetype::Kind::Int => "int",
+                nativetype::Kind::Float => "float",
+                _ => return true,
+            };
+            numbers.insert(std::ptr::from_ref(expr).addr(), type_name);
+        }
+        true
+    });
+    numbers
 }
 
 struct NumberResolver<'r, 'a> {
@@ -184,6 +211,25 @@ mod tests {
             &AddMethodStrictNumericReturnType::new(),
             &method("public ", "int $value", "", "return ++$value;"),
             &method("public ", "int $value", ": int", "return ++$value;"),
+        );
+    }
+
+    #[test]
+    fn types_int_when_a_literal_mixes_with_a_local_every_branch_assigns_an_int() {
+        let body = "foreach ($this->elements as $element) {\n            $id = (int) $element->value;\n            if ($id > 10) { return $id; }\n        }\n        return 0;";
+        assert_rule(
+            &AddMethodStrictNumericReturnType::new(),
+            &method("private ", "", "", body),
+            &method("private ", "", ": int", body),
+        );
+    }
+
+    #[test]
+    fn types_int_from_a_native_function_call() {
+        assert_rule(
+            &AddMethodStrictNumericReturnType::new(),
+            &method("private ", "$text", "", "return strlen(trim($text));"),
+            &method("private ", "$text", ": int", "return strlen(trim($text));"),
         );
     }
 
