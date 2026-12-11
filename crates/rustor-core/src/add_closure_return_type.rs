@@ -39,6 +39,7 @@ use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
+use rustor_base::rule::internal::nullargument;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
@@ -128,8 +129,10 @@ impl Rule for AddClosureReturnType {
                 return true;
             }
             let relative_allowed = scopes.in_class_like.contains(&address);
+            let mut parameter_types = methodreturn::scalar_parameter_types(closure.params.as_deref());
+            narrow_null_guarded(&mut parameter_types, statements, false);
             let classifier = ReturnClassifier {
-                parameter_types: methodreturn::scalar_parameter_types(closure.params.as_deref()),
+                parameter_types,
                 untyped_parameters: untyped_parameters(closure.params.as_deref().unwrap_or_default(), &|name| {
                     statements
                         .iter()
@@ -754,6 +757,9 @@ fn closure_resolver<'c>(
     let params = closure.params.as_deref().unwrap_or_default();
     let mut scalar_parameters = parameter_types(params, written);
     let mut object_parameters = object_parameter_types(params, written);
+    let statements = closure.stmts.as_deref().unwrap_or_default();
+    narrow_null_guarded(&mut scalar_parameters, statements, false);
+    narrow_null_guarded(&mut object_parameters, statements, true);
     if let Some(captured) = captured {
         for (name, type_name) in &captured.scalars {
             if !written(name) {
@@ -995,6 +1001,113 @@ fn branch_locals(
         }
     }
     locals
+}
+
+/// Drops the null of each nullable parameter type a top-level `if` without an
+/// `else` rules out before the parameter is read: its condition checks the
+/// parameter is null, `$x === null`, `null === $x` or `is_null($x)`, or for a
+/// class also `!$x` or `!$x instanceof` that class, alone or as a side of `||`, and its body always leaves
+/// with a return or a throw. PHPStan narrows the parameter after it, so every
+/// other read must come after the `if`, and nothing may write the parameter.
+fn narrow_null_guarded(types: &mut HashMap<String, String>, statements: &[Node<'_>], objects: bool) {
+    for (name, type_name) in types.iter_mut() {
+        let Some(non_null) = type_name.strip_prefix('?') else {
+            continue;
+        };
+        if statements
+            .iter()
+            .any(|statement| methodreturn::is_written(statement, name))
+        {
+            continue;
+        }
+        if null_guarded(statements, name, non_null, objects) {
+            *type_name = non_null.to_string();
+        }
+    }
+}
+
+fn null_guarded(statements: &[Node<'_>], name: &str, non_null: &str, objects: bool) -> bool {
+    for statement in statements {
+        let reads = |node: &Node<'_>| {
+            let mut read = false;
+            inspect(node, &mut |inner| {
+                read |= is_variable_named(Some(inner), name);
+                !read
+            });
+            read
+        };
+        let Node::StmtIf(guard) = statement else {
+            if reads(statement) {
+                return false;
+            }
+            continue;
+        };
+        let checks_null = guard
+            .cond
+            .as_ref()
+            .is_some_and(|cond| null_check(cond, name, non_null, objects));
+        let leaves = match &guard.stmt {
+            Some(Node::StmtStmtList(list)) => list.stmts.as_deref().unwrap_or_default().last(),
+            other => other.as_ref(),
+        }
+        .is_some_and(|last| {
+            matches!(last, Node::StmtReturn(_) | Node::StmtThrow(_))
+                || matches!(last, Node::StmtExpression(expression) if matches!(expression.expr, Some(Node::ExprThrow(_))))
+        });
+        let plain = guard.else_if.as_ref().is_none_or(|list| list.is_empty()) && guard.r#else.is_none();
+        if checks_null && leaves && plain && !guard.stmt.as_ref().is_some_and(reads) {
+            return true;
+        }
+        if reads(statement) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether the condition holds exactly when the parameter is null, or for a class also when it is not an instance
+/// of it.
+fn null_check(cond: &Node<'_>, name: &str, non_null: &str, objects: bool) -> bool {
+    match cond {
+        Node::ExprBrackets(node) => node
+            .expr
+            .as_ref()
+            .is_some_and(|inner| null_check(inner, name, non_null, objects)),
+        // past a guard of `a || b` both sides are false
+        Node::ExprBinaryBooleanOr(node) => [node.left.as_ref(), node.right.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|side| null_check(side, name, non_null, objects)),
+        Node::ExprBinaryIdentical(node) => match (node.left.as_ref(), node.right.as_ref()) {
+            (Some(left), Some(right)) => {
+                (is_variable_named(Some(left), name) && nullargument::is_null(right))
+                    || (nullargument::is_null(left) && is_variable_named(Some(right), name))
+            }
+            _ => false,
+        },
+        Node::ExprFunctionCall(_) => nullargument::called(cond, "is_null").is_some_and(|call| {
+            matches!(call.args.as_deref(), Some([Node::Argument(argument)])
+                if argument.name.is_none() && is_variable_named(argument.expr.as_ref(), name))
+        }),
+        Node::ExprBooleanNot(node) if objects => match node.expr.as_ref() {
+            Some(Node::ExprBrackets(inner)) => match inner.expr.as_ref() {
+                Some(Node::ExprInstanceOf(instance_of)) => instance_of_parameter(instance_of, name, non_null),
+                _ => false,
+            },
+            Some(Node::ExprInstanceOf(instance_of)) => instance_of_parameter(instance_of, name, non_null),
+            other => is_variable_named(other, name),
+        },
+        _ => false,
+    }
+}
+
+fn instance_of_parameter(instance_of: &php_parser::ast::ExprInstanceOf<'_>, name: &str, class: &str) -> bool {
+    is_variable_named(instance_of.expr.as_ref(), name)
+        && instance_of.class.as_ref().and_then(class_name).is_some_and(|checked| {
+            checked
+                .trim_start_matches('\\')
+                .eq_ignore_ascii_case(class.trim_start_matches('\\'))
+        })
 }
 
 /// Whether a parameter or `use` binds the name.
@@ -1600,6 +1713,22 @@ class Behavior
         check(
             "<?php\n$a = function () {\n    return (object) ['name' => 'value'];\n};\n$b = function (array $row) {\n    return (object) $row;\n};\n$c = function ($row) {\n    return (object) $row;\n};\n$d = function (\\DateTime $date) {\n    return (object) $date;\n};",
             "<?php\n$a = function (): \\stdClass {\n    return (object) ['name' => 'value'];\n};\n$b = function (array $row): \\stdClass {\n    return (object) $row;\n};\n$c = function ($row) {\n    return (object) $row;\n};\n$d = function (\\DateTime $date) {\n    return (object) $date;\n};",
+        );
+    }
+
+    #[test]
+    fn drops_the_null_of_a_parameter_a_guard_rules_out() {
+        check(
+            "<?php\nnamespace App;\nclass Foo {}\n$a = function (?Foo $x) {\n    if ($x === null) {\n        throw new \\Exception();\n    }\n    return $x;\n};\n$b = function (?string $s) {\n    if (is_null($s)) {\n        return 'none';\n    }\n    return $s;\n};\n$c = function (?Foo $x) {\n    if (!$x instanceof Foo) {\n        throw new \\Exception();\n    }\n    return $x;\n};\n$d = function (?int $i) {\n    if (null === $i) {\n        return 0;\n    }\n    return $i;\n};\n$e = function (?string $email) {\n    if ($email === null || !filter_var($email, FILTER_VALIDATE_EMAIL)) {\n        throw new \\Exception();\n    }\n    return $email;\n};",
+            "<?php\nnamespace App;\nclass Foo {}\n$a = function (?Foo $x): \\App\\Foo {\n    if ($x === null) {\n        throw new \\Exception();\n    }\n    return $x;\n};\n$b = function (?string $s): string {\n    if (is_null($s)) {\n        return 'none';\n    }\n    return $s;\n};\n$c = function (?Foo $x): \\App\\Foo {\n    if (!$x instanceof Foo) {\n        throw new \\Exception();\n    }\n    return $x;\n};\n$d = function (?int $i): int {\n    if (null === $i) {\n        return 0;\n    }\n    return $i;\n};\n$e = function (?string $email): string {\n    if ($email === null || !filter_var($email, FILTER_VALIDATE_EMAIL)) {\n        throw new \\Exception();\n    }\n    return $email;\n};",
+        );
+    }
+
+    #[test]
+    fn keeps_the_null_of_a_parameter_a_guard_lets_through() {
+        check(
+            "<?php\n$a = function (?int $i) {\n    if ($i === null) {\n        log('none');\n    }\n    return $i;\n};",
+            "<?php\n$a = function (?int $i): ?int {\n    if ($i === null) {\n        log('none');\n    }\n    return $i;\n};",
         );
     }
 
