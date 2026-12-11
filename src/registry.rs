@@ -1739,7 +1739,8 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(
             use_identical_over_equal_with_same_type::UseIdenticalOverEqualWithSameType::new(data.php_version)
-                .with_project_constants(project_constants),
+                .with_project_constants(project_constants)
+                .with_collector(signatures()),
         ),
         Box::new(data.php_version.map_or_else(
             utf8_decode_encode_to_mb_convert_encoding::Utf8DecodeEncodeToMbConvertEncoding::new,
