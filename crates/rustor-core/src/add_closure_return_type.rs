@@ -646,6 +646,28 @@ fn passes_offset(call: &Node<'_>, name: &str, collector: Option<&Collector>, thi
     false
 }
 
+/// Whether the statement is an `if ($name === null)` without other branches
+/// whose body always returns or throws.
+fn exits_on_null(statement: &Node<'_>, name: &str) -> bool {
+    let Node::StmtIf(node) = statement else {
+        return false;
+    };
+    if node.else_if.as_ref().is_some_and(|branches| !branches.is_empty()) || node.r#else.is_some() {
+        return false;
+    }
+    let Some(Node::ExprBinaryIdentical(identical)) = node.cond.as_ref().map(unbracketed) else {
+        return false;
+    };
+    let is_null = |side: Option<&Node<'_>>| {
+        matches!(side, Some(Node::ExprConstFetch(fetch)) if fetch.r#const.as_ref().and_then(methodreturn::type_text)
+            .is_some_and(|constant| constant.eq_ignore_ascii_case("null")))
+    };
+    let (left, right) = (identical.left.as_ref(), identical.right.as_ref());
+    let compares =
+        (is_variable_named(left, name) && is_null(right)) || (is_null(left) && is_variable_named(right, name));
+    compares && node.stmt.as_ref().is_some_and(methodreturn::always_returns)
+}
+
 /// A write to a local: `=` of a value, `.=`, or `+=`, `-=` or `*=` of a value.
 #[derive(Clone, Copy)]
 enum Write<'t, 'a> {
@@ -886,7 +908,22 @@ impl ReturnClassifier<'_, '_> {
         let (start, value) = last_assignment(self.statements, name, target)?;
         // `.=` always yields a string
         let type_name = match value {
-            Some(value) => self.classify(value)?,
+            Some(value) => match self.classify(value) {
+                Some(type_name) => type_name,
+                // a nullable value an early exit on null leaves non-null
+                None => {
+                    let nullable = self.this_call_type(value)?;
+                    let non_null = nullable.strip_prefix('?')?;
+                    let guarded = self.statements.iter().any(|statement| {
+                        statement
+                            .position()
+                            .is_some_and(|position| position.start_pos > start && position.end_pos < target.start_pos)
+                            && exits_on_null(statement, name)
+                    });
+                    let written_after = writes.iter().any(|(position, _)| *position > start);
+                    return (guarded && !written_after).then(|| non_null.to_string());
+                }
+            },
             None => "string".to_string(),
         };
         for (position, write) in writes {
@@ -905,6 +942,34 @@ impl ReturnClassifier<'_, '_> {
             }
         }
         Some(type_name)
+    }
+
+    /// Types `$this->name()` inside a known class by the native return type
+    /// the class, a parent or a trait it uses declares: one type, `?`
+    /// prefixed when nullable.
+    fn this_call_type(&self, expr: &Node<'_>) -> Option<String> {
+        let Node::ExprMethodCall(call) = expr else {
+            return None;
+        };
+        if !is_variable_named(call.var.as_ref(), "$this")
+            || is_first_class_callable(call.args.as_deref().unwrap_or_default())
+        {
+            return None;
+        }
+        let method = known_method(expr, self.collector, self.this_class.as_deref())?;
+        if method.returns_self || ["static", "mixed"].contains(&method.return_type.text.to_lowercase().as_str()) {
+            return None;
+        }
+        let members = declared_members(&method.return_type.source)?;
+        let mut values = members.iter().filter(|member| *member != "null");
+        let (Some(value), None) = (values.next(), values.next()) else {
+            return None;
+        };
+        Some(if members.contains("null") {
+            format!("?{value}")
+        } else {
+            value.clone()
+        })
     }
 
     /// Whether a call takes the variable as an argument where it could be bound
@@ -3180,6 +3245,54 @@ $h = preg_replace_callback('/(a)/', function (array $match) {
     return $match['x'] ?? null;
 }, $subject);"#;
         check(source, source);
+    }
+
+    #[test]
+    fn types_a_nullable_local_an_early_return_on_null_narrows() {
+        let source = r#"<?php
+class ElementQuery
+{
+    private function columnMappingSql(string $str): ?string { return null; }
+
+    private function placeholders(string $str): string
+    {
+        return preg_replace_callback('/\[\[(\w+)]]/', function(array $match) {
+            $mapping = $this->columnMappingSql($match[1]);
+            if ($mapping === null) {
+                return $match[0];
+            }
+            if (preg_match('/^\w+$/', $mapping)) {
+                return "[[$mapping]]";
+            }
+            return $mapping;
+        }, $str);
+    }
+
+    private function others(): void
+    {
+        $a = function() {
+            $mapping = $this->columnMappingSql('a');
+            if ($mapping === null) {
+                log($mapping);
+            }
+            return $mapping;
+        };
+        $b = function() {
+            $mapping = $this->columnMappingSql('a');
+            if (null === $mapping) {
+                return '';
+            }
+            $mapping = $this->columnMappingSql('b');
+            return $mapping;
+        };
+        $c = function() {
+            $mapping = $this->columnMappingSql('a');
+            return $mapping;
+        };
+    }
+}"#;
+        let expected = source.replace("function(array $match) {", "function(array $match): string {");
+        check(source, &expected);
     }
 
     #[test]
