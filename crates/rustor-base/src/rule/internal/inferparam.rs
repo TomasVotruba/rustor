@@ -24,6 +24,16 @@ pub fn inferrer<'t, 'a: 't>(class: &'t Node<'a>, accept: impl Fn(&str) -> bool +
     Box::new(move |calls, index| infer_parameter_type(calls, index, &resolver).filter(|type_name| accept(type_name)))
 }
 
+/// A check whether a call argument may hold what a `$this->method()` call with
+/// a nullable or union return type gave, which typescope reads as its inner
+/// class name.
+pub fn nullable_call_result_check<'t, 'a: 't>(
+    class: &'t Node<'a>,
+) -> impl Fn(&Node<'_>, Option<&Position>) -> bool + 't {
+    let flow = Flow::new(class, typescope::collect(class));
+    move |expr, call_position| flow.may_hold_nullable_call_result(expr, call_position)
+}
+
 /// The single type all calls resolve the argument at index to. A call set
 /// passing a string literal at every position is left to the literal rule.
 fn infer_parameter_type(calls: &[Call<'_, '_>], index: usize, resolver: &Flow<'_, '_>) -> Option<String> {
