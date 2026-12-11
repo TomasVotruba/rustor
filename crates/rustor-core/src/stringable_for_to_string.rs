@@ -80,7 +80,12 @@ impl Rule for StringableForToString {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree = &*root;
-            let kinds = nativetype::Resolver::new(tree);
+            // a `$this->name` read of a property typed `string` needs no cast
+            let options = nativetype::Options {
+                typed_properties: true,
+                ..Default::default()
+            };
+            let kinds = nativetype::Resolver::with_options(tree, &|_| false, options);
             inspect(tree, &mut |node| {
                 if let Node::StmtClass(class) = node
                     && class.name.is_some()
@@ -698,6 +703,30 @@ mod tests {
         check(
             r"<?php class A implements \Stringable { public function __toString(): string { return $this->name ?: static::class; } }",
             r"<?php class A implements \Stringable { public function __toString(): string { return (string) ($this->name ?: static::class); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_promoted_string_property_uncast() {
+        check(
+            "<?php\nclass ActionName implements Stringable\n{\n    public function __construct(protected string $name) {}\n\n    public function __toString(): string\n    {\n        return $this->name;\n    }\n}",
+            "<?php\nclass ActionName implements Stringable\n{\n    public function __construct(protected string $name) {}\n\n    public function __toString(): string\n    {\n        return $this->name;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_typed_string_property_uncast() {
+        check(
+            r"<?php class A implements \Stringable { private string $name = 'a'; public function __toString(): string { return $this->name; } }",
+            r"<?php class A implements \Stringable { private string $name = 'a'; public function __toString(): string { return $this->name; } }",
+        );
+    }
+
+    #[test]
+    fn casts_a_nullable_string_property() {
+        check(
+            r"<?php class A implements \Stringable { public function __construct(private ?string $name) {} public function __toString(): string { return $this->name; } }",
+            r"<?php class A implements \Stringable { public function __construct(private ?string $name) {} public function __toString(): string { return (string) $this->name; } }",
         );
     }
 
