@@ -197,6 +197,7 @@ impl AddPrivateMethodCallReturnType {
             }
             let delegated = declarations
                 .external_call_type(expr)
+                .or_else(|| self.function_call_type(expr, declarations))
                 .or_else(|| self.signature_call_type(expr, Some(method)))
                 .or_else(|| self.native_call_type(expr, Some(method)));
             if let Some(type_name) = delegated {
@@ -261,6 +262,7 @@ impl AddPrivateMethodCallReturnType {
             let expr = return_node.expr.as_ref()?;
             let type_name = declarations
                 .external_call_type(expr)
+                .or_else(|| self.function_call_type(expr, declarations))
                 .or_else(|| self.signature_call_type(expr, None))
                 .or_else(|| self.native_call_type(expr, None))?;
             type_names.push(type_name);
@@ -277,6 +279,36 @@ impl AddPrivateMethodCallReturnType {
         abs_of_number_parameter(expr, method)
             .or_else(|| nativefunction::return_type(expr).map(str::to_string))
             .or_else(|| nativefunction::union_return_type(expr).map(str::to_string))
+    }
+
+    /// Types a call to a global function of another scanned file from the
+    /// return type the project-wide signatures declare for it, in a file
+    /// without a namespace, where the call surely reaches that function.
+    fn function_call_type(&self, expr: &Node<'_>, declarations: &Declarations<'_, '_>) -> Option<String> {
+        let signatures = self.signatures.as_ref()?;
+        let Node::ExprFunctionCall(call) = expr else {
+            return None;
+        };
+        if declarations.namespaced || is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
+            return None;
+        }
+        let name = resolved_name(call.function.as_ref()?)?;
+        let name = name.strip_prefix('\\').unwrap_or(name);
+        if name.contains('\\') || nativefunction::lookup(name).is_some() {
+            return None;
+        }
+        let declared = signatures.function(name)?;
+        if declared.by_reference_return {
+            return None;
+        }
+        let type_name = &declared.return_type.source;
+        let blocked = type_name.is_empty()
+            || type_name
+                .strip_prefix('?')
+                .unwrap_or(type_name)
+                .split('|')
+                .any(|member| matches!(member.to_lowercase().as_str(), "static" | "void" | "never"));
+        (!blocked).then(|| type_name.clone())
     }
 
     /// Types a call to a static method of a named class, or to a method of a
@@ -369,6 +401,8 @@ fn is_parent(node: &Node<'_>) -> bool {
 /// file, by lowercased fully qualified name, so a call naming one is known to
 /// reach it.
 struct Declarations<'t, 'a> {
+    /// Set when the file declares a namespace.
+    namespaced: bool,
     functions: HashMap<String, &'t StmtFunction<'a>>,
     classes: HashMap<String, &'t StmtClass<'a>>,
 }
@@ -376,6 +410,7 @@ struct Declarations<'t, 'a> {
 impl<'t, 'a> Declarations<'t, 'a> {
     fn collect(root: &'t Node<'a>) -> Self {
         let mut declarations = Declarations {
+            namespaced: false,
             functions: HashMap::new(),
             classes: HashMap::new(),
         };
@@ -383,6 +418,9 @@ impl<'t, 'a> Declarations<'t, 'a> {
             return declarations;
         };
         let top_level = file.stmts.as_deref().unwrap_or_default();
+        declarations.namespaced = top_level
+            .iter()
+            .any(|statement| matches!(statement, Node::StmtNamespace(_)));
         let namespaced = top_level.iter().flat_map(|statement| match statement {
             Node::StmtNamespace(namespace) => namespace.stmts.as_deref().unwrap_or_default(),
             _ => &[],
@@ -1113,6 +1151,29 @@ class Caller
             let template = |return_type: &str| {
                 format!(
                     "<?php\nnamespace App;\n\nuse Lib\\Caller;\n\nfinal class Runner\n{{\n    private function run(Caller $caller){return_type}\n    {{\n        {body}\n    }}\n}}"
+                )
+            };
+            assert_rule(&rule, &template(""), &template(return_type));
+        }
+    }
+
+    #[test]
+    fn global_functions_of_other_files() {
+        // reduced from AmazonPriceTrackerBridge::getHtml() of RSS-Bridge
+        let library = "<?php\nfunction getSimpleHTMLDOM($url): \\simple_html_dom\n{\n    return str_get_html($url);\n}\nfunction log_it($message): void\n{\n}\nfunction untyped($url)\n{\n}\n";
+        let mut signatures = Collector::new();
+        with_root(library, |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(7, 4)), Arc::new(signatures));
+        let cases = [
+            ("", "return getSimpleHTMLDOM($this->getURI());", ": \\simple_html_dom"),
+            ("", "return untyped($this->getURI());", ""),
+            ("", "return log_it($this->getURI());", ""),
+            ("namespace App;\n\n", "return getSimpleHTMLDOM($this->getURI());", ""),
+        ];
+        for (namespace, body, return_type) in cases {
+            let template = |return_type: &str| {
+                format!(
+                    "<?php\n{namespace}final class Runner\n{{\n    private function getHtml(){return_type}\n    {{\n        {body}\n    }}\n}}"
                 )
             };
             assert_rule(&rule, &template(""), &template(return_type));
