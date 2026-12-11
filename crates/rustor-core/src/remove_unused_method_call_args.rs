@@ -10,7 +10,7 @@ mod native;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Node, Vec as ArenaVec};
+use php_parser::ast::{Arena, Node, Vec as ArenaVec};
 use php_parser::token::Token;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
@@ -51,7 +51,7 @@ impl Rule for RemoveUnusedMethodCallArgs {
         "remove-unused-method-call-args"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_wide_registry;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -77,7 +77,7 @@ impl Rule for RemoveUnusedMethodCallArgs {
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_)) {
-                changed |= trimmer.trim_class(node);
+                changed |= trimmer.trim_class(context.arena, node);
             }
             true
         });
@@ -92,9 +92,9 @@ impl Rule for RemoveUnusedMethodCallArgs {
         if let Some(functions) = functions
             && !functions.is_empty()
         {
-            changed |= trim_function_calls(root, &functions);
+            changed |= trim_function_calls(context.arena, root, &functions);
         }
-        changed |= trim_native_calls(root);
+        changed |= trim_native_calls(context.arena, root);
         changed
     }
 }
@@ -111,7 +111,7 @@ struct Trimmer<'r> {
 impl Trimmer<'_> {
     /// Trims the calls of one class, keyed by its fully qualified name so
     /// lookups reach inherited signatures.
-    fn trim_class(&self, class_node: &mut Node<'_>) -> bool {
+    fn trim_class<'a>(&self, arena: &'a Arena, class_node: &mut Node<'a>) -> bool {
         let plans = self.plan_class(class_node);
         if plans.is_empty() {
             return false;
@@ -121,7 +121,7 @@ impl Trimmer<'_> {
             if let Some(parameter_names) = plans.get(&address(node))
                 && let Some((arguments, separators)) = call_arguments_mut(node)
             {
-                changed |= trim_arguments(arguments, separators, parameter_names);
+                changed |= trim_arguments(arena, arguments, separators, parameter_names);
             }
             true
         });
@@ -196,7 +196,9 @@ impl Trimmer<'_> {
                 continue;
             };
             let arguments = call.args.as_deref().unwrap_or_default();
-            if let Some(parameter_names) = self.named_class_call(call.class.as_ref(), call.call.as_ref(), arguments) {
+            if let Some(parameter_names) =
+                self.named_class_call(class_fqn, true, call.class.as_ref(), call.call.as_ref(), arguments)
+            {
                 plans.entry(address(node)).or_insert(parameter_names);
             }
         }
@@ -207,7 +209,7 @@ impl Trimmer<'_> {
             if let Some(Node::ExprNew(new)) = call.var.as_ref().map(unwrap_brackets) {
                 let arguments = call.args.as_deref().unwrap_or_default();
                 if let Some(parameter_names) =
-                    self.named_class_call(new.class.as_ref(), call.method.as_ref(), arguments)
+                    self.named_class_call(class_fqn, false, new.class.as_ref(), call.method.as_ref(), arguments)
                 {
                     plans.entry(address(node)).or_insert(parameter_names);
                 }
@@ -218,9 +220,13 @@ impl Trimmer<'_> {
 
     /// The parameter names to trim a call against whose method resolves on the
     /// named class itself: `Foo::method()` binds without late static binding
-    /// and `new Foo()` is exactly a Foo.
+    /// and `new Foo()` is exactly a Foo. From another class, only a public
+    /// method (static for `Foo::method()`) is callable; any other is not the
+    /// one PHP runs, e.g. a test stub declaring the same class name.
     fn named_class_call(
         &self,
+        caller_fqn: &str,
+        is_static_call: bool,
         class: Option<&Node<'_>>,
         method: Option<&Node<'_>>,
         arguments: &[Node<'_>],
@@ -246,10 +252,12 @@ impl Trimmer<'_> {
         {
             return None;
         }
-        if self
-            .signatures
-            .method(class_fqn, method_name)
-            .is_some_and(|signature| signature.is_abstract)
+        let signature = self.signatures.method(class_fqn, method_name)?;
+        if signature.is_abstract {
+            return None;
+        }
+        if !class_fqn.eq_ignore_ascii_case(caller_fqn)
+            && (signature.visibility != "public" || (is_static_call && !signature.is_static))
         {
             return None;
         }
@@ -273,7 +281,7 @@ fn call_arguments_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<(&'t mut Argumen
 /// Trims calls to a native function past its parameter count. An unqualified
 /// call whose name the file also declares as a function may resolve to that
 /// one instead.
-fn trim_native_calls(root: &mut Node<'_>) -> bool {
+fn trim_native_calls<'a>(arena: &'a Arena, root: &mut Node<'a>) -> bool {
     let mut declared = std::collections::HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::StmtFunction(function) = node
@@ -307,6 +315,7 @@ fn trim_native_calls(root: &mut Node<'_>) -> bool {
             return true;
         }
         changed |= trim_arguments(
+            arena,
             &mut call.args,
             &mut call.separator_tkns,
             &vec![String::new(); parameter_count],
@@ -317,7 +326,7 @@ fn trim_native_calls(root: &mut Node<'_>) -> bool {
 }
 
 /// Trims unqualified calls to the functions the file declares.
-fn trim_function_calls(root: &mut Node<'_>, functions: &HashMap<String, Vec<String>>) -> bool {
+fn trim_function_calls<'a>(arena: &'a Arena, root: &mut Node<'a>, functions: &HashMap<String, Vec<String>>) -> bool {
     let mut changed = false;
     nodewalk::inspect_mut(root, &mut |node| {
         let Node::ExprFunctionCall(call) = node else {
@@ -336,7 +345,7 @@ fn trim_function_calls(root: &mut Node<'_>, functions: &HashMap<String, Vec<Stri
         {
             return true;
         }
-        changed |= trim_arguments(&mut call.args, &mut call.separator_tkns, parameter_names);
+        changed |= trim_arguments(arena, &mut call.args, &mut call.separator_tkns, parameter_names);
         true
     });
     changed
@@ -441,8 +450,10 @@ fn is_self_name(node: Option<&Node<'_>>) -> bool {
 
 /// Drops surplus arguments, keeping those that best line up with the declared
 /// parameters by name (aligning from the right). With no names it trims
-/// trailing arguments.
+/// trailing arguments. A kept argument moving to the front takes over the
+/// first argument's leading whitespace.
 fn trim_arguments<'a>(
+    arena: &'a Arena,
     arguments: &mut Option<ArenaVec<'a, Node<'a>>>,
     separators: &mut Option<ArenaVec<'a, &'a Token<'a>>>,
     parameter_names: &[String],
@@ -451,6 +462,12 @@ fn trim_arguments<'a>(
         return false;
     };
     let keep = kept_argument_indexes(arguments, parameter_names);
+    if let Some(first_kept) = keep.iter().position(|kept| *kept)
+        && first_kept > 0
+    {
+        let (head, tail) = arguments.split_at_mut(first_kept);
+        nodeutil::move_leading_trivia(arena, &head[0], &mut tail[0]);
+    }
     let argument_count = arguments.len();
     let mut index = 0;
     arguments.retain(|_| {
@@ -1426,6 +1443,100 @@ class TestsColumns
     public function assertCanNotRenderTableColumn(): Closure
     {
         return fn (string $name) => $this->assertTableColumnExists($name);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_static_call_to_a_private_method_of_a_same_named_stub() {
+        let source = r#"<?php
+namespace OCA\DAV\Connector\Sabre {
+    class PublicAuth
+    {
+        private function isShareInSession($share)
+        {
+        }
+    }
+}
+
+namespace OCA\Richdocuments {
+    use OCA\DAV\Connector\Sabre\PublicAuth;
+
+    class Helper
+    {
+        public static function isShareInSession($session, $share)
+        {
+            (new PublicAuth())->isShareInSession($session, $share);
+            return PublicAuth::isShareInSession($session, $share);
+        }
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_static_call_to_an_instance_method_of_another_class() {
+        let source = r#"<?php
+final class Other
+{
+    public function seek($value)
+    {
+    }
+}
+
+class Runner
+{
+    public function run()
+    {
+        Other::seek(1, 2);
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_call_to_an_unknown_class() {
+        let source = r#"<?php
+namespace App;
+
+use Vendor\PublicAuth;
+
+class Helper
+{
+    public function run($session, $share)
+    {
+        return PublicAuth::isShareInSession($session, $share);
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn drops_a_leading_arg_without_leaving_a_space() {
+        check(
+            r#"<?php
+class Helper
+{
+    private function check($share)
+    {
+    }
+
+    public function run($session, $share)
+    {
+        $this->check($session, $share);
+    }
+}"#,
+            r#"<?php
+class Helper
+{
+    private function check($share)
+    {
+    }
+
+    public function run($session, $share)
+    {
+        $this->check($share);
     }
 }"#,
         );
