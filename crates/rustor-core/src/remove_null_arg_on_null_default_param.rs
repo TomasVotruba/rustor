@@ -288,9 +288,10 @@ fn process_typed_method_calls(collector: &Collector, root: &Node<'_>, trim: &mut
     });
 }
 
-/// Symfony `Request::get()` and `ParameterBag::get()` with its subclasses, e.g. `InputBag`: the explicit `null`
+/// Symfony `Request::get()`, `HeaderBag::get()` and `ParameterBag::get()` with its subclasses, e.g. `InputBag`: the explicit `null`
 /// default of a request value reads as intended, so it stays.
-const EXPLICIT_DEFAULT_GETTER_CLASSES: [&str; 2] = [
+const EXPLICIT_DEFAULT_GETTER_CLASSES: [&str; 3] = [
+    "Symfony\\Component\\HttpFoundation\\HeaderBag",
     "Symfony\\Component\\HttpFoundation\\ParameterBag",
     "Symfony\\Component\\HttpFoundation\\Request",
 ];
@@ -1426,9 +1427,9 @@ new Route(
 
     #[test]
     fn keeps_a_null_default_of_a_symfony_request_or_parameter_bag_get() {
-        let source = "<?php use Symfony\\Component\\HttpFoundation\\Request; class A { public function run(Request $request) { $a = $request->query->get('parentId', null); $b = $request->get('v', null); return $request->query->all(null); } }";
+        let source = "<?php use Symfony\\Component\\HttpFoundation\\Request; class A { public function run(Request $request) { $a = $request->query->get('parentId', null); $b = $request->get('v', null); $c = $request->headers->get('h', null); return $request->query->all(null); } }";
         check_with_collector(
-            "<?php namespace Symfony\\Component\\HttpFoundation; class ParameterBag { public function get(string $key, mixed $default = null) {} public function all(?string $key = null) {} } final class InputBag extends ParameterBag { public function get(string $key, mixed $default = null) {} } class Request { public InputBag $query; public function get(string $key, mixed $default = null) {} }",
+            "<?php namespace Symfony\\Component\\HttpFoundation; class ParameterBag { public function get(string $key, mixed $default = null) {} public function all(?string $key = null) {} } final class InputBag extends ParameterBag { public function get(string $key, mixed $default = null) {} } class HeaderBag { public function get(string $key, ?string $default = null) {} } class Request { public InputBag $query; public HeaderBag $headers; public function get(string $key, mixed $default = null) {} }",
             source,
             &source.replace("all(null)", "all()"),
         );
