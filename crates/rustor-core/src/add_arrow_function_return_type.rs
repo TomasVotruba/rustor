@@ -171,6 +171,7 @@ fn arrow_function_type(
         this_class: (scope.this_bound && arrow_function.static_tkn.is_none())
             .then(|| scope.class.clone())
             .flatten(),
+        interface_properties: false,
         collector,
     };
     if let Some(captured) = captured {
@@ -219,6 +220,8 @@ pub(crate) struct TypeResolver<'c> {
     pub(crate) class: Option<String>,
     /// The class `$this` is an instance of, when bound.
     pub(crate) this_class: Option<String>,
+    /// Reads a property of an interface through its require-extends classes, as PHPStan does on PHP 8.2 and later.
+    pub(crate) interface_properties: bool,
     pub(crate) collector: Option<&'c Collector>,
 }
 
@@ -343,7 +346,12 @@ impl TypeResolver<'_> {
             ("\\backedenum" | "\\unitenum", "name") => return Some(Members::from(["string".to_string()])),
             _ => {}
         }
-        let declared_type = self.collector?.property_type(&class, property_name, false)?;
+        let collector = self.collector?;
+        let declared_type = match collector.property_type(&class, property_name, false) {
+            Some(declared_type) => declared_type,
+            None if self.interface_properties => collector.interface_property_type(&class, property_name)?,
+            None => return None,
+        };
         declared_members(&declared_type.source)
     }
 

@@ -16,6 +16,7 @@ use crate::rule::internal::nodewalk::inspect;
 
 mod doctypes;
 mod hierarchy;
+mod requireextends;
 mod vendor;
 
 use doctypes::{function_raw_doc_return_type, record_doc_return, record_property_doc_types};
@@ -155,6 +156,9 @@ struct Class {
     uses_traits: bool,
     /// The traits the class uses, lowercased.
     traits: Vec<String>,
+    /// The classes an interface's `@phpstan-require-extends` tags name, lowercased; empty for a tag that does not
+    /// name one class.
+    require_extends: Vec<String>,
     /// The `@var` type of each property declared without a native type.
     property_doc_types: HashMap<String, String>,
     ambiguous: bool,
@@ -206,6 +210,9 @@ pub struct Collector {
     functions: HashMap<String, Option<Method>>,
     /// trait name -> its methods, None for a trait declared twice
     trait_methods: HashMap<String, Option<HashMap<String, Method>>>,
+    /// trait name -> the declared type of each property, keyed as [`Class::properties`]; None for a trait declared
+    /// twice, using another trait or declaring a property with hooks
+    trait_property_types: HashMap<String, Option<HashMap<String, Type>>>,
     /// The namespaced constants declared with `const`, normalized
     namespaced_constants: HashSet<String>,
     /// The classes Composer autoloads, read on demand when a class is not collected
@@ -278,6 +285,16 @@ impl Collector {
                 }
             }
         }
+        for (name, properties) in other.trait_property_types {
+            match self.trait_property_types.entry(name) {
+                Entry::Occupied(mut declared) => {
+                    declared.insert(None);
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(properties);
+                }
+            }
+        }
         self.namespaced_constants.extend(other.namespaced_constants);
     }
 
@@ -303,6 +320,7 @@ impl Collector {
                         self.trait_properties
                             .insert(normalize(name), trait_touched_properties(declaration));
                         self.record_trait_methods(normalize(name), declaration, &imports);
+                        self.record_trait_property_types(normalize(name), declaration);
                     }
                 }
                 _ => {}
@@ -779,12 +797,21 @@ impl Collector {
             interfaces: resolved_list(node.extends.as_deref()),
             ..Class::default()
         };
+        let doc = crate::rule::internal::docblock::doc_comment(
+            crate::rule::internal::docblock::interface_leading_token(node),
+        )
+        .map(|(_, comment)| comment);
+        declared.require_extends = requireextends::required_classes(doc.unwrap_or_default(), imports);
         for statement in node.stmts.iter().flatten() {
-            if let Node::StmtClassMethod(member) = statement
-                && let Some(mut method) = method(member)
-            {
-                record_doc_return(&mut method, member, imports);
-                declared.methods.insert(method.name.to_lowercase(), method);
+            match statement {
+                Node::StmtClassMethod(member) => {
+                    if let Some(mut method) = method(member) {
+                        record_doc_return(&mut method, member, imports);
+                        declared.methods.insert(method.name.to_lowercase(), method);
+                    }
+                }
+                Node::StmtPropertyList(member) => record_properties(&mut declared, member),
+                _ => {}
             }
         }
         self.add(name, declared);

@@ -21,7 +21,8 @@
 //! are typed as the arrow function rule types its expression - typed
 //! parameters, a local assigned a `new` once, method calls by their declared
 //! return types, `null`, a property of a variable a ternary narrows with
-//! instanceof - joined in the order they appear, as Rector does;
+//! instanceof, on PHP 8.2+ also through an interface's
+//! `@phpstan-require-extends` class - joined in the order they appear, as Rector does;
 //! never `mixed`. Every path must return. Requires PHP 7.0+; the `object` type
 //! needs 7.2+.
 
@@ -248,6 +249,7 @@ fn captured_types(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> H
             shape: HashMap::new(),
             class: class.cloned(),
             this_class: class.filter(|_| this_bound).cloned(),
+            interface_properties: php.php82,
             collector,
         };
         for (index, statement) in statements.iter().enumerate() {
@@ -1437,6 +1439,7 @@ fn closure_resolver<'c>(
         this_class: (scope.this_bound && closure.static_tkn.is_none())
             .then(|| scope.class.clone())
             .flatten(),
+        interface_properties: php.php82,
         collector,
     }
 }
@@ -1540,6 +1543,7 @@ fn narrowed<'c>(resolver: &TypeResolver<'c>, name: String, class: String) -> Typ
         shape: resolver.shape.clone(),
         class: resolver.class.clone(),
         this_class: resolver.this_class.clone(),
+        interface_properties: resolver.interface_properties,
         collector: resolver.collector,
     }
 }
@@ -3009,6 +3013,63 @@ class UsersController
             .replace("function() use ($user) {", "function() use ($user): string {")
             .replace("function() use ($limit) {", "function() use ($limit): int {");
         check(source, &expected);
+    }
+
+    #[test]
+    fn types_an_interface_property_its_required_class_declares() {
+        let source = r#"<?php
+namespace craft\elements\db;
+
+trait SavableComponentTrait
+{
+    public int|string|null $id = null;
+}
+
+class SavableComponent
+{
+    use SavableComponentTrait;
+}
+
+class Field extends SavableComponent
+{
+}
+
+/**
+ * @phpstan-require-extends Field
+ */
+interface FieldInterface
+{
+}
+
+/**
+ * @mixin SavableComponentTrait
+ */
+interface ElementContainerFieldInterface extends FieldInterface
+{
+}
+
+trait NestedElementQueryTrait
+{
+    public function field(mixed $value): static
+    {
+        if (Db::normalizeParam($value, function($item) {
+            if (is_string($item)) {
+                $item = Craft::$app->getFields()->getFieldByHandle($item);
+            }
+            return $item instanceof ElementContainerFieldInterface ? $item->id : null;
+        })) {
+            $this->fieldId = $value;
+        }
+        return $this;
+    }
+}"#;
+        let expected = source.replace("function($item) {", "function($item): int|string|null {");
+        check(source, &expected);
+        // before PHP 8.2 PHPStan reads the mixins and `@property` tags of the interface first
+        check_on(Some(Version::new(8, 1)), source, source);
+        // the interface naming the class itself may allow dynamic properties
+        let own = source.replace("ElementContainerFieldInterface ?", "FieldInterface ?");
+        check(&own, &own);
     }
 
     #[test]
