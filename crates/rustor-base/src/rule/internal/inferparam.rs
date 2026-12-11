@@ -97,6 +97,7 @@ fn infer_call_argument_type(
     match expr {
         Node::ExprVariable(_) | Node::ExprArrayDimFetch(_) => resolver.resolve(expr, call_position),
         Node::ExprFunctionCall(call) => resolver.project_function_return_type(call),
+        Node::ExprClassConstFetch(_) => resolver.own_constant_type(expr),
         _ => None,
     }
 }
@@ -110,7 +111,10 @@ struct Flow<'t, 'a> {
     /// lowercased method name -> whether a declaration returns a nullable,
     /// union or intersection type, which typescope reads as its inner name
     widened_returns: HashMap<String, bool>,
+    class_name: String,
     signatures: Option<Arc<Collector>>,
+    /// constant name -> value, for the constants the class itself declares
+    constants: HashMap<&'a str, &'t Node<'a>>,
 }
 
 /// One function-like body of the class with its parameters and docblock.
@@ -119,6 +123,45 @@ struct Function<'t, 'a> {
     params: &'t [Node<'a>],
     body: &'t [Node<'a>],
     comment: &'a str,
+}
+
+/// The constants a class declares in its own body, a name declared twice
+/// dropped.
+fn own_constants<'t, 'a>(class: &'t Node<'a>) -> HashMap<&'a str, &'t Node<'a>> {
+    let mut constants = HashMap::new();
+    let mut duplicated = HashSet::new();
+    let Node::StmtClass(class) = class else {
+        return constants;
+    };
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtClassConstList(list) = statement else {
+            continue;
+        };
+        for constant in list.consts.iter().flatten() {
+            if let Node::StmtConstant(constant) = constant
+                && let (Some(name), Some(value)) = (identifier_name(constant.name.as_ref()), constant.expr.as_ref())
+                && constants.insert(name, value).is_some()
+            {
+                duplicated.insert(name);
+            }
+        }
+    }
+    for name in duplicated {
+        constants.remove(name);
+    }
+    constants
+}
+
+/// Whether a class reference is `self` or the class's own short name.
+fn is_self_reference(class: Option<&Node<'_>>, class_name: &str) -> bool {
+    let Some(Node::Name(name)) = class else {
+        return false;
+    };
+    let [Node::NamePart(part)] = name.parts.as_deref().unwrap_or_default() else {
+        return false;
+    };
+    let written = text(part.value);
+    written.eq_ignore_ascii_case("self") || (!class_name.is_empty() && written.eq_ignore_ascii_case(class_name))
 }
 
 /// The type a value passing the negated type-check function holds.
@@ -198,7 +241,25 @@ impl<'t, 'a> Flow<'t, 'a> {
             scopes,
             widened_returns,
             signatures,
+            constants: own_constants(class),
+            class_name: match class {
+                Node::StmtClass(declared) => identifier_name(declared.name.as_ref()).unwrap_or_default().to_string(),
+                _ => String::new(),
+            },
         }
+    }
+
+    /// The type of a `self::NAME` or own-class constant fetch whose value is
+    /// a literal; `static::` may reach an override of another type.
+    fn own_constant_type(&self, expr: &Node<'_>) -> Option<String> {
+        let Node::ExprClassConstFetch(fetch) = expr else {
+            return None;
+        };
+        if !is_self_reference(fetch.class.as_ref(), &self.class_name) {
+            return None;
+        }
+        let value = self.constants.get(identifier_name(fetch.r#const.as_ref())?)?;
+        self.scopes.resolve_value(value, value.position().as_ref())
     }
 
     /// The native return type a project function declares, when it is one
@@ -288,6 +349,7 @@ impl<'t, 'a> Flow<'t, 'a> {
                 }
                 match value {
                     Node::ExprFunctionCall(call) => self.project_function_return_type(call),
+                    Node::ExprClassConstFetch(_) => self.own_constant_type(value),
                     _ => None,
                 }
             }

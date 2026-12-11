@@ -141,4 +141,42 @@ class Repository
 }";
         check(source, source);
     }
+
+    #[test]
+    fn types_an_array_parameter_from_a_local_holding_an_own_class_constant() {
+        check(
+            r"<?php
+class AO3Bridge
+{
+    private const HEADERS = ['Accept' => 'text/html'];
+
+    private function collectList($url)
+    {
+        $headers = self::HEADERS;
+        return $this->getContentsWithFallback($url, $headers);
+    }
+
+    private function getContentsWithFallback($url, $headers)
+    {
+        return $headers;
+    }
+}",
+            r"<?php
+class AO3Bridge
+{
+    private const HEADERS = ['Accept' => 'text/html'];
+
+    private function collectList($url)
+    {
+        $headers = self::HEADERS;
+        return $this->getContentsWithFallback($url, $headers);
+    }
+
+    private function getContentsWithFallback($url, array $headers)
+    {
+        return $headers;
+    }
+}",
+        );
+    }
 }

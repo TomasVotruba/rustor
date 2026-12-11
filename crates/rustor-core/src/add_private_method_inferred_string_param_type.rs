@@ -162,4 +162,65 @@ class Repository
             source,
         );
     }
+
+    #[test]
+    fn types_a_string_parameter_from_own_class_constants() {
+        check(
+            r"<?php
+class MediaLibraryBridge
+{
+    const BAYERN2_ROOT_URI = 'https://example.com/bayern2';
+    private const SWR1_ROOT_URI = 'https://example.com/swr1';
+
+    public function collectData()
+    {
+        $this->collectFrom(self::BAYERN2_ROOT_URI);
+        $this->collectFrom(MediaLibraryBridge::SWR1_ROOT_URI);
+    }
+
+    private function collectFrom($rootURI)
+    {
+        return $rootURI;
+    }
+}",
+            r"<?php
+class MediaLibraryBridge
+{
+    const BAYERN2_ROOT_URI = 'https://example.com/bayern2';
+    private const SWR1_ROOT_URI = 'https://example.com/swr1';
+
+    public function collectData()
+    {
+        $this->collectFrom(self::BAYERN2_ROOT_URI);
+        $this->collectFrom(MediaLibraryBridge::SWR1_ROOT_URI);
+    }
+
+    private function collectFrom(string $rootURI)
+    {
+        return $rootURI;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_a_late_static_or_foreign_constant() {
+        let source = r"<?php
+class MediaLibraryBridge
+{
+    const ROOT_URI = 'https://example.com';
+
+    public function collectData()
+    {
+        $this->collectFrom(static::ROOT_URI);
+        $this->collectFrom(Other::ROOT_URI);
+    }
+
+    private function collectFrom($rootURI)
+    {
+        return $rootURI;
+    }
+}";
+        check(source, source);
+    }
 }
