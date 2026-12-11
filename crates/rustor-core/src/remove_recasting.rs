@@ -72,6 +72,8 @@ impl RemoveRecasting {
             native_functions: knows_native_functions,
             typed_properties: true,
             full_types: false,
+            class_constants: false,
+            merged_writes: false,
         };
         let resolver = Resolver::with_options(root, &by_value_call, options).with_narrowing(root);
         // Rector asks PHPStan for the type of a native function call with the docblocks read, not just the native type

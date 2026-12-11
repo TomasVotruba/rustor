@@ -40,6 +40,19 @@ pub enum Kind {
     Object,
 }
 
+impl Options {
+    /// What PHPStan reads for Rector's strict return rules: the PHP 8
+    /// signatures of native functions, typed properties, `self::NAME`
+    /// constants and locals written in branches.
+    pub const STRICT_RETURNS: Options = Options {
+        native_functions: true,
+        typed_properties: true,
+        full_types: false,
+        class_constants: true,
+        merged_writes: true,
+    };
+}
+
 impl Kind {
     /// Whether the kind is int or float.
     pub fn is_number(self) -> bool {
@@ -61,6 +74,12 @@ pub struct Options {
     /// read: `max()` and `min()` of values of one kind, or of an array a native
     /// function maps.
     pub full_types: bool,
+    /// Types a `self::NAME` read in a method by the scalar literal the class
+    /// assigns that constant.
+    pub class_constants: bool,
+    /// Types a local read after its first write when every write, in any
+    /// branch, assigns it one kind.
+    pub merged_writes: bool,
 }
 
 /// Native functions, lowercased, that always return int.
@@ -123,6 +142,8 @@ pub struct Resolver<'t, 'a> {
     method_calls: HashMap<usize, Kind>,
     /// The `$this->name` reads of a natively typed property, by address
     property_fetches: HashMap<usize, Kind>,
+    /// The `self::NAME` reads of a constant the class assigns a scalar literal, by address
+    constant_fetches: HashMap<usize, Kind>,
     /// The `$this->name()` calls declaring `?T`
     nullable_method_calls: HashMap<usize, Kind>,
     /// The kind of a read that follows an assignment statement
@@ -146,6 +167,8 @@ struct Scope<'t, 'a> {
     /// The lowercased native function names of each local every write
     /// assigns a plain function name
     callees: HashMap<String, std::vec::Vec<String>>,
+    /// The kind of each local every write assigns that kind, with the offset of its first write
+    merged: HashMap<String, (Kind, i32)>,
 }
 
 impl<'t, 'a> Resolver<'t, 'a> {
@@ -237,6 +260,11 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 if read_before_seed(scope, name, variable) {
                     return narrowed;
                 }
+                if let Some(&(kind, from)) = scope.merged.get(name)
+                    && variable.position.is_some_and(|position| position.start_pos > from)
+                {
+                    return kind;
+                }
                 return scope.kinds.get(name).copied().unwrap_or(narrowed);
             }
             Node::ExprUnaryMinus(minus) => return number_only(self.kind_of(minus.expr.as_ref())),
@@ -285,6 +313,9 @@ impl<'t, 'a> Resolver<'t, 'a> {
             }
             Node::ExprFunctionCall(call) if is_function_call(call, INT_FUNCTIONS) => return Kind::Int,
             Node::ExprClassConstFetch(fetch) => {
+                if let Some(&kind) = self.constant_fetches.get(&address(&**fetch)) {
+                    return kind;
+                }
                 let kind = native_constant_kind(fetch);
                 if kind != Kind::Unknown {
                     return kind;
@@ -822,7 +853,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 }
             }
         }
-        if kinds.is_empty() && nullable_kinds.is_empty() && property_kinds.is_empty() {
+        let constant_kinds = if self.options.class_constants {
+            constant_kinds(class)
+        } else {
+            HashMap::new()
+        };
+        if kinds.is_empty() && nullable_kinds.is_empty() && property_kinds.is_empty() && constant_kinds.is_empty() {
             return;
         }
 
@@ -854,10 +890,48 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     }
                     true
                 }
+                Node::ExprClassConstFetch(fetch) => {
+                    // a subclass may redeclare a `static::NAME` with another type
+                    if let Some(Node::Name(class_name)) = &fetch.class
+                        && let Some([Node::NamePart(part)]) = class_name.parts.as_deref()
+                        && text(part.value).eq_ignore_ascii_case("self")
+                        && let Some(name) = identifier_name(fetch.r#const.as_ref())
+                        && let Some(&kind) = constant_kinds.get(name)
+                    {
+                        self.constant_fetches.insert(address(&**fetch), kind);
+                    }
+                    true
+                }
                 _ => true,
             });
         }
     }
+}
+
+/// The kind of each class constant whose value is a scalar literal or a
+/// concatenation, by name. Untyped constants hold their value's type.
+fn constant_kinds<'a>(class: &StmtClass<'a>) -> HashMap<&'a str, Kind> {
+    let mut kinds = HashMap::new();
+    for statement in slice(&class.stmts) {
+        let Node::StmtClassConstList(list) = statement else {
+            continue;
+        };
+        for constant in slice(&list.consts) {
+            let Node::StmtConstant(constant) = constant else {
+                continue;
+            };
+            let kind = match &constant.expr {
+                Some(Node::ScalarString(_) | Node::ScalarHeredoc(_) | Node::ExprBinaryConcat(_)) => Kind::String,
+                Some(Node::ScalarLnumber(number)) if parses_as_int(text(number.value)) => Kind::Int,
+                Some(Node::ScalarDnumber(_)) => Kind::Float,
+                _ => continue,
+            };
+            if let Some(name) = identifier_name(constant.name.as_ref()) {
+                kinds.insert(name, kind);
+            }
+        }
+    }
+    kinds
 }
 
 /// The kind of each non-static property a class declares with a native type,

@@ -1,7 +1,10 @@
 //! Adds a `string` return type to a method whose every return is a string by
 //! its syntax: a string literal, an interpolated string, a concatenation, a
-//! `(string)` cast or a `string` parameter the body never rebinds. Returns all
-//! of one kind a sibling rule covers are left to it. Requires PHP 7.0+.
+//! `(string)` cast or a `string` parameter the body never rebinds; or any
+//! other expression with the native `string` type, as a local holding one, a
+//! native function call, a `self::NAME` string constant or a `$this` call
+//! declaring `string`. Returns all of one kind a sibling rule covers are left
+//! to it. Requires PHP 7.0+.
 //!
 //! A public or protected method is held back when a subclass overrides it or
 //! its hierarchy cannot be proven.
@@ -17,7 +20,10 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::{
     contains_yield, file_registry, is_written, method_parameter_types, type_overridable_methods,
 };
-use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nativetype::{self, Resolver};
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::{funccall, nativefunction};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -65,6 +71,7 @@ impl Rule for AddMethodStrictStringReturnType {
             return false;
         }
         let parameter_types = method_parameter_types(root);
+        let (native_strings, array_concats) = native_strings(root);
         let no_types = HashMap::new();
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -84,7 +91,16 @@ impl Rule for AddMethodStrictStringReturnType {
                 .unwrap_or(&no_types);
             let mut kinds = HashSet::new();
             for return_node in returns {
-                kinds.insert(classify(return_node.expr.as_ref()?, types, method_body)?);
+                let expr = return_node.expr.as_ref()?;
+                if array_concats.contains(&std::ptr::from_ref(expr).addr()) {
+                    return None;
+                }
+                let kind = classify(expr, types, method_body).or_else(|| {
+                    native_strings
+                        .contains(&std::ptr::from_ref(expr).addr())
+                        .then_some(Kind::Operation)
+                })?;
+                kinds.insert(kind);
             }
             // returns all of one sibling-covered kind belong to that rule
             if kinds.len() == 1 && !kinds.contains(&Kind::Operation) {
@@ -94,6 +110,81 @@ impl Rule for AddMethodStrictStringReturnType {
             Some("string".to_string())
         });
         changed
+    }
+}
+
+/// Native functions, lowercased, whose PHP 8 return type holds both string and array.
+const STRING_OR_ARRAY_FUNCTIONS: &[&str] = &[
+    "mb_convert_encoding",
+    "parse_url",
+    "preg_replace",
+    "preg_replace_callback",
+    "preg_replace_callback_array",
+    "str_ireplace",
+    "str_replace",
+    "substr_replace",
+];
+
+/// The returned expressions, by address, whose native type is `string`, as
+/// PHPStan reads it with the PHP 8 signatures of native functions; and the
+/// returned concatenations of a value that may be an array, which PHPStan
+/// does not type as string.
+fn native_strings(root: &Node<'_>) -> (HashSet<usize>, HashSet<usize>) {
+    let resolver = Resolver::with_options(root, &|_| false, nativetype::Options::STRICT_RETURNS);
+    let mut strings = HashSet::new();
+    let mut array_concats = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtReturn(statement) = node
+            && let Some(expr) = &statement.expr
+        {
+            if concats_array(expr, &resolver) {
+                array_concats.insert(std::ptr::from_ref(expr).addr());
+            } else if resolver.kind(expr) == nativetype::Kind::String {
+                strings.insert(std::ptr::from_ref(expr).addr());
+            }
+        }
+        true
+    });
+    (strings, array_concats)
+}
+
+/// Whether a concatenation joins a value that may be an array: an array
+/// itself, a call of a native function that may return one, or a local
+/// holding either.
+fn concats_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
+    match expr {
+        Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(|inner| concats_array(inner, resolver)),
+        Node::ExprBinaryConcat(node) => [&node.left, &node.right]
+            .into_iter()
+            .flatten()
+            .any(|operand| may_be_array(operand, resolver, 0)),
+        _ => false,
+    }
+}
+
+fn may_be_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    match expr {
+        Node::ExprBrackets(node) => node
+            .expr
+            .as_ref()
+            .is_some_and(|inner| may_be_array(inner, resolver, depth + 1)),
+        Node::ExprBinaryConcat(_) => concats_array(expr, resolver),
+        Node::ExprArray(_) | Node::ExprCastArray(_) => true,
+        Node::ExprFunctionCall(call) => funccall::single_name_part(call.function.as_ref()).is_some_and(|part| {
+            let name = text(part.value).to_ascii_lowercase();
+            STRING_OR_ARRAY_FUNCTIONS.contains(&name.as_str())
+                || (name == "pathinfo" && nativefunction::return_type(expr).is_none())
+        }),
+        Node::ExprVariable(_) => {
+            resolver.kind(expr) == nativetype::Kind::Array
+                || resolver
+                    .last_value(expr)
+                    .is_some_and(|value| may_be_array(value, resolver, depth + 1))
+        }
+        _ => false,
     }
 }
 
@@ -125,7 +216,7 @@ mod tests {
 
     fn method(visibility: &str, params: &str, return_type: &str, body: &str) -> String {
         format!(
-            "<?php\nclass Repository\n{{\n    {visibility}function handle({params}){return_type}\n    {{\n        {body}\n    }}\n}}"
+            "<?php\nclass Repository extends Base\n{{\n    const NAME = 'Repository';\n\n    {visibility}function handle({params}){return_type}\n    {{\n        {body}\n    }}\n}}"
         )
     }
 
@@ -215,6 +306,126 @@ mod tests {
                     "string $value",
                     "",
                     "$value = 1;\n        if ($value) { return 'x' . $value; }\n        return $value;",
+                ),
+            ),
+            // types string from a local holding a native function call
+            (
+                method("private ", "$text", "", "$name = trim($text);\n        return $name;"),
+                method(
+                    "private ",
+                    "$text",
+                    ": string",
+                    "$name = trim($text);\n        return $name;",
+                ),
+            ),
+            // types string from a native function call
+            (
+                method(
+                    "private ",
+                    "$country, $id",
+                    "",
+                    "return sprintf('https://apps.apple.com/%s/app/id%s', $country, $id);",
+                ),
+                method(
+                    "private ",
+                    "$country, $id",
+                    ": string",
+                    "return sprintf('https://apps.apple.com/%s/app/id%s', $country, $id);",
+                ),
+            ),
+            // types string from a self constant mixed with a concatenation
+            (
+                method(
+                    "public ",
+                    "",
+                    "",
+                    "if ($this->context) { return self::NAME . ' - ' . $this->context; }\n        return self::NAME;",
+                ),
+                method(
+                    "public ",
+                    "",
+                    ": string",
+                    "if ($this->context) { return self::NAME . ' - ' . $this->context; }\n        return self::NAME;",
+                ),
+            ),
+            // types string from a local every branch assigns a string
+            (
+                method(
+                    "public ",
+                    "",
+                    "",
+                    "switch ($this->context) {\n            case 'Tag':\n                $name = self::NAME . ' | Tag';\n                break;\n            default:\n                $name = self::NAME;\n        }\n        return $name;",
+                ),
+                method(
+                    "public ",
+                    "",
+                    ": string",
+                    "switch ($this->context) {\n            case 'Tag':\n                $name = self::NAME . ' | Tag';\n                break;\n            default:\n                $name = self::NAME;\n        }\n        return $name;",
+                ),
+            ),
+            // types string from a local appended to with .=
+            (
+                method(
+                    "public ",
+                    "",
+                    "",
+                    "$name = parent::getName();\n        $name .= $this->type ? ' - ' . $this->type : '';\n        return $name;",
+                ),
+                method(
+                    "public ",
+                    "",
+                    ": string",
+                    "$name = parent::getName();\n        $name .= $this->type ? ' - ' . $this->type : '';\n        return $name;",
+                ),
+            ),
+            // leaves a static constant untouched, a subclass may redeclare it
+            (
+                method("public ", "", "", "return static::NAME;"),
+                method("public ", "", "", "return static::NAME;"),
+            ),
+            // leaves a concatenation of a call that may return an array untouched
+            (
+                method(
+                    "public ",
+                    "$topic",
+                    "",
+                    "if ($topic) { return self::NAME . ' - ' . str_replace('_', ' ', $topic); }\n        return self::NAME;",
+                ),
+                method(
+                    "public ",
+                    "$topic",
+                    "",
+                    "if ($topic) { return self::NAME . ' - ' . str_replace('_', ' ', $topic); }\n        return self::NAME;",
+                ),
+            ),
+            // leaves a concatenation of a local that may hold an array untouched
+            (
+                method(
+                    "private ",
+                    "$url",
+                    "",
+                    "$scheme = parse_url($url, PHP_URL_SCHEME);\n        return $scheme . '://';",
+                ),
+                method(
+                    "private ",
+                    "$url",
+                    "",
+                    "$scheme = parse_url($url, PHP_URL_SCHEME);\n        return $scheme . '://';",
+                ),
+            ),
+            // leaves a local read before its first write untouched
+            (
+                method(
+                    "public ",
+                    "",
+                    "",
+                    "if ($this->context) { return $name; }\n        $name = 'x';\n        return $name;",
+                ),
+                method(
+                    "public ",
+                    "",
+                    "",
+                    "if ($this->context) { return $name; }\n        $name = 'x';\n        return $name;",
                 ),
             ),
             // leaves a generator untouched
