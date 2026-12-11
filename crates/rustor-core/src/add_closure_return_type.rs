@@ -1,6 +1,7 @@
 //! Adds a return type to a closure whose every return yields a value of one
 //! type its syntax fixes: a literal, a cast, `+`, `-`, `*` or `%` over numbers
-//! or untyped parameters, a bool expression, a native function call by the
+//! or untyped parameters with `int` and `float` joined in PHPStan's order, `/`
+//! or `**` that a float makes a float, a bool expression, a native function call by the
 //! return type PHPStan knows, a returned closure, a concatenation, `new` of a
 //! named class, printed fully qualified, `new self`/`new parent` (and `new static` on PHP 8.0+)
 //! inside a class-like, a scalar typed parameter the body never writes, a
@@ -26,7 +27,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use php_parser::ast::{ExprClosure, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall, Node, StmtReturn};
+use php_parser::ast::{
+    ExprClassConstFetch, ExprClosure, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall, Node, StmtReturn,
+};
 use php_parser::position::Position;
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
@@ -471,6 +474,40 @@ fn known_method<'c>(call: &Node<'_>, collector: Option<&'c Collector>, this_clas
     }
 }
 
+/// A write to a local: `=` of a value, `.=`, or `+=`, `-=` or `*=` of a value.
+#[derive(Clone, Copy)]
+enum Write<'t, 'a> {
+    Value(&'t Node<'a>),
+    Concat,
+    Arithmetic(&'t Node<'a>),
+}
+
+fn mentions_variable(node: &Node<'_>, name: &str) -> bool {
+    let mut found = false;
+    inspect(node, &mut |inner| {
+        found |= is_variable_named(Some(inner), name);
+        !found
+    });
+    found
+}
+
+/// An arithmetic operand as PHPStan types it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operand {
+    Mixed,
+    /// An integer literal or class constant.
+    ConstInt,
+    /// A parameter declared `int`.
+    Int,
+    /// Any other integer, possibly a constant.
+    OtherInt,
+    Float,
+    IntFloat,
+    FloatInt,
+    /// An `int` or `float` of unknown kind.
+    Numeric,
+}
+
 /// Types a closure's returned expressions, knowing its scalar parameters and
 /// whether it sits in a class-like, where `self`, `parent` and `static` name a
 /// class.
@@ -551,10 +588,27 @@ impl ReturnClassifier<'_, '_> {
                     // two arrays add up to an array
                     return self.static_allowed.then(|| "float|int|array".to_string());
                 }
-                self.arithmetic_type(left, right)
+                self.arithmetic_type(self.operand(left)?, self.operand(right)?)
             }
-            Node::ExprBinaryMinus(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
-            Node::ExprBinaryMul(node) => self.arithmetic_type(node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryMinus(node) => {
+                self.arithmetic_type(self.operand(node.left.as_ref()?)?, self.operand(node.right.as_ref()?)?)
+            }
+            Node::ExprBinaryMul(node) => {
+                self.arithmetic_type(self.operand(node.left.as_ref()?)?, self.operand(node.right.as_ref()?)?)
+            }
+            // a float on either side makes the quotient a float
+            Node::ExprBinaryDiv(node) => {
+                let (left, right) = (self.operand(node.left.as_ref()?)?, self.operand(node.right.as_ref()?)?);
+                let known = |operand: Operand| operand != Operand::Mixed;
+                ((left == Operand::Float || right == Operand::Float) && known(left) && known(right))
+                    .then(|| "float".to_string())
+            }
+            // a float raised to a number stays a float
+            Node::ExprBinaryPow(node) => {
+                let (base, exponent) = (self.operand(node.left.as_ref()?)?, self.operand(node.right.as_ref()?)?);
+                (base == Operand::Float && matches!(exponent, Operand::ConstInt | Operand::Int | Operand::Float))
+                    .then(|| "float".to_string())
+            }
             Node::ExprBinaryMod(node) => {
                 let is_operand = |operand: &Node<'_>| {
                     self.is_mixed(operand) || matches!(self.classify(operand).as_deref(), Some("int" | "float"))
@@ -595,21 +649,29 @@ impl ReturnClassifier<'_, '_> {
         }) {
             return None;
         }
-        let mut writes: Vec<(i32, Option<&Node<'_>>)> = Vec::new();
+        let mut writes: Vec<(i32, Write<'_, '_>)> = Vec::new();
         for statement in self.statements {
             inspect(statement, &mut |node| {
-                match node {
+                let (position, write) = match node {
                     Node::ExprAssign(assign) if is_variable_named(assign.var.as_ref(), name) => {
-                        if let (Some(position), Some(value)) = (assign.position, assign.expr.as_ref()) {
-                            writes.push((position.start_pos, Some(value)));
-                        }
+                        (assign.position, assign.expr.as_ref().map(Write::Value))
                     }
                     Node::ExprAssignConcat(assign) if is_variable_named(assign.var.as_ref(), name) => {
-                        if let Some(position) = assign.position {
-                            writes.push((position.start_pos, None));
-                        }
+                        (assign.position, Some(Write::Concat))
                     }
-                    _ => {}
+                    Node::ExprAssignPlus(assign) if is_variable_named(assign.var.as_ref(), name) => {
+                        (assign.position, assign.expr.as_ref().map(Write::Arithmetic))
+                    }
+                    Node::ExprAssignMinus(assign) if is_variable_named(assign.var.as_ref(), name) => {
+                        (assign.position, assign.expr.as_ref().map(Write::Arithmetic))
+                    }
+                    Node::ExprAssignMul(assign) if is_variable_named(assign.var.as_ref(), name) => {
+                        (assign.position, assign.expr.as_ref().map(Write::Arithmetic))
+                    }
+                    _ => return true,
+                };
+                if let (Some(position), Some(write)) = (position, write) {
+                    writes.push((position.start_pos, write));
                 }
                 true
             });
@@ -623,15 +685,24 @@ impl ReturnClassifier<'_, '_> {
             return None;
         }
 
-        // `.=` always yields a string
-        let type_of = |value: Option<&Node<'_>>| match value {
-            Some(value) => self.classify(value),
-            None => Some("string".to_string()),
-        };
         let (start, value) = last_assignment(self.statements, name, target)?;
-        let type_name = type_of(value)?;
-        for (position, value) in writes {
-            if position > start && type_of(value)? != type_name {
+        // `.=` always yields a string
+        let type_name = match value {
+            Some(value) => self.classify(value)?,
+            None => "string".to_string(),
+        };
+        for (position, write) in writes {
+            if position <= start {
+                continue;
+            }
+            let written = match write {
+                // a value reading the variable itself would recurse
+                Write::Value(value) | Write::Arithmetic(value) if mentions_variable(value, name) => return None,
+                Write::Value(value) => self.classify(value)?,
+                Write::Concat => "string".to_string(),
+                Write::Arithmetic(value) => self.compound_type(&type_name, value)?,
+            };
+            if written != type_name {
                 return None;
             }
         }
@@ -693,26 +764,134 @@ impl ReturnClassifier<'_, '_> {
             .filter(|type_name| type_name == "int" || type_name == "float")
     }
 
-    /// Types `+`, `-` or `*` over two numbers: float when either side is one.
-    /// With a mixed side PHPStan types it `int|float`.
-    fn arithmetic_type(&self, left: &Node<'_>, right: &Node<'_>) -> Option<String> {
-        let left_type = self.classify(left);
-        let right_type = self.classify(right);
-        let is_number = |type_name: &Option<String>| matches!(type_name.as_deref(), Some("int" | "float"));
-        let (left_mixed, right_mixed) = (self.is_mixed(left), self.is_mixed(right));
-        if (left_mixed || right_mixed)
-            && (left_mixed || is_number(&left_type))
-            && (right_mixed || is_number(&right_type))
-        {
-            return self.static_allowed.then(|| "int|float".to_string());
+    /// What an arithmetic operand is to PHPStan: mixed, a constant or other
+    /// integer, a float, an `int|float` in either order, or a number of
+    /// unknown kind.
+    fn operand(&self, expr: &Node<'_>) -> Option<Operand> {
+        if self.is_mixed(expr) {
+            return Some(Operand::Mixed);
         }
-        if !is_number(&left_type) || !is_number(&right_type) {
+        match expr {
+            Node::ExprBrackets(node) => return self.operand(node.expr.as_ref()?),
+            Node::ScalarLnumber(_) => return Some(Operand::ConstInt),
+            Node::ExprUnaryMinus(node) if matches!(node.expr, Some(Node::ScalarLnumber(_))) => {
+                return Some(Operand::ConstInt);
+            }
+            Node::ExprUnaryPlus(node) if matches!(node.expr, Some(Node::ScalarLnumber(_))) => {
+                return Some(Operand::ConstInt);
+            }
+            Node::ExprClassConstFetch(fetch) => return self.class_constant_operand(fetch),
+            Node::ExprVariable(variable) => {
+                let name = identifier_name(variable.name.as_ref())?;
+                if self.is_written(name) {
+                    if self.is_numeric_parameter(name) {
+                        return Some(Operand::Numeric);
+                    }
+                } else if self
+                    .parameter_types
+                    .get(name)
+                    .is_some_and(|type_name| type_name == "int")
+                {
+                    return Some(Operand::Int);
+                }
+            }
+            _ => {}
+        }
+        match self.classify(expr)?.as_str() {
+            "int" => Some(Operand::OtherInt),
+            "float" => Some(Operand::Float),
+            "int|float" => Some(Operand::IntFloat),
+            "float|int" => Some(Operand::FloatInt),
+            _ => None,
+        }
+    }
+
+    /// A class constant holding an integer literal, read on a named class.
+    fn class_constant_operand(&self, fetch: &ExprClassConstFetch<'_>) -> Option<Operand> {
+        let class = fetch.class.as_ref()?;
+        if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
             return None;
         }
-        if left_type.as_deref() == Some("float") || right_type.as_deref() == Some("float") {
-            return Some("float".to_string());
+        let constant = self
+            .collector?
+            .class_constant(&class_name(class)?, identifier_name(fetch.r#const.as_ref())?)?;
+        let value = constant
+            .value_source
+            .strip_prefix('-')
+            .unwrap_or(&constant.value_source);
+        let integer = value.starts_with(|first: char| first.is_ascii_digit())
+            && (value.starts_with("0x") || value.starts_with("0X") || !value.contains(['.', 'e', 'E']));
+        integer.then_some(Operand::ConstInt)
+    }
+
+    /// A by-value `int` or `float` parameter the body writes only by `+=`,
+    /// `-=`, `*=` or `/=`, which keep it a number.
+    fn is_numeric_parameter(&self, name: &str) -> bool {
+        if self.hidden_access || self.references.contains(name) || self.passed_as_argument(name) {
+            return false;
         }
-        Some("int".to_string())
+        if !self
+            .parameter_types
+            .get(name)
+            .is_some_and(|type_name| type_name == "int" || type_name == "float")
+        {
+            return false;
+        }
+        let mut arithmetic = 0;
+        for statement in self.statements {
+            inspect(statement, &mut |node| {
+                let target = match node {
+                    Node::ExprAssignPlus(assign) => assign.var.as_ref(),
+                    Node::ExprAssignMinus(assign) => assign.var.as_ref(),
+                    Node::ExprAssignMul(assign) => assign.var.as_ref(),
+                    Node::ExprAssignDiv(assign) => assign.var.as_ref(),
+                    _ => None,
+                };
+                if is_variable_named(target, name) {
+                    arithmetic += 1;
+                }
+                true
+            });
+        }
+        let writes: usize = self
+            .statements
+            .iter()
+            .map(|statement| methodreturn::body_write_count(statement, name))
+            .sum();
+        writes == arithmetic
+    }
+
+    /// Types `+`, `-` or `*` as PHPStan does, keeping the order it joins
+    /// `int` and `float` in: a float on either side gives a float, two
+    /// integers an integer, and a mixed side `int|float`, except mixed with a
+    /// non-constant integer on its right, or an `int|float` with an integer,
+    /// which give `float|int`.
+    fn arithmetic_type(&self, left: Operand, right: Operand) -> Option<String> {
+        use Operand::{ConstInt, Float, FloatInt, Int, IntFloat, Mixed, OtherInt};
+        let is_int = |operand: Operand| matches!(operand, ConstInt | Int | OtherInt);
+        let is_union = |operand: Operand| matches!(operand, IntFloat | FloatInt);
+        let type_name = match (left, right) {
+            (Float, _) | (_, Float) => "float",
+            (left, right) if is_int(left) && is_int(right) => "int",
+            (Mixed, Mixed) | (Mixed, ConstInt) | (ConstInt | Int | OtherInt, Mixed) => "int|float",
+            (Mixed, Int) => "float|int",
+            (left, right) if (is_union(left) && is_int(right)) || (is_int(left) && is_union(right)) => "float|int",
+            // a number of unknown kind, or an untested mix
+            _ => return None,
+        };
+        (type_name == "float" || type_name == "int" || self.static_allowed).then(|| type_name.to_string())
+    }
+
+    /// The type a `+=`, `-=` or `*=` leaves in a variable of the type.
+    fn compound_type(&self, current: &str, value: &Node<'_>) -> Option<String> {
+        let current = match current {
+            "int" => Operand::OtherInt,
+            "float" => Operand::Float,
+            "int|float" => Operand::IntFloat,
+            "float|int" => Operand::FloatInt,
+            _ => return None,
+        };
+        self.arithmetic_type(current, self.operand(value)?)
     }
 
     /// Types a call to a method of a known native class on a local the body
@@ -2646,6 +2825,89 @@ $d = function (?string $url) {
     return $labelHtml;
 };"#;
         let expected = source.replacen("function (?string $url) {", "function (?string $url): string {", 1);
+        check(source, &expected);
+    }
+
+    #[test]
+    fn types_arithmetic_in_the_order_phpstan_joins_it() {
+        let source = r#"<?php
+namespace craft\services;
+
+class Gql
+{
+    public const GRAPHQL_COMPLEXITY_SIMPLE_FIELD = 1;
+    public const GRAPHQL_COMPLEXITY_QUERY = 10;
+    public const GRAPHQL_COMPLEXITY_CPU_HEAVY = 200;
+}
+
+class Asset
+{
+    public function fields(): array
+    {
+        return [
+            'complexity' => function($childrenComplexity, $args) {
+                if (empty($args)) {
+                    return $childrenComplexity + Gql::GRAPHQL_COMPLEXITY_SIMPLE_FIELD;
+                }
+                return $childrenComplexity + Gql::GRAPHQL_COMPLEXITY_CPU_HEAVY;
+            },
+        ];
+    }
+
+    public static function relatedArgumentComplexity(int $baseComplexity = Gql::GRAPHQL_COMPLEXITY_QUERY): callable
+    {
+        return static function($childComplexity, $args) use ($baseComplexity) {
+            $complexityScore = $childComplexity + $baseComplexity;
+            foreach (['relatedToAssets', 'relatedToEntries'] as $argumentName) {
+                if (!empty($args[$argumentName])) {
+                    $complexityScore += Gql::GRAPHQL_COMPLEXITY_QUERY * count((array)$args[$argumentName]);
+                }
+            }
+            if (!empty($args['relatedTo'])) {
+                $complexityScore += Gql::GRAPHQL_COMPLEXITY_QUERY;
+            }
+            return $complexityScore;
+        };
+    }
+
+    private function linearRgb(): array
+    {
+        return array_map(function(int $channel) {
+            $channel /= 255;
+            return $channel <= 0.04045 ? $channel / 12.92 : (($channel + 0.055) / 1.055) ** 2.4;
+        }, [1, 2, 3]);
+    }
+
+    private function more(): void
+    {
+        $a = function($value, int $count) { return $value * $count; };
+        $b = function($value, int $count) { return $count * $value; };
+        $c = function($value) { return $value - 1.5; };
+        $d = function($value) { $total = $value * 2; $total += 1; return $total; };
+        $e = function($value, int $count) { $total = $value * $count; $total -= 1; return $total; };
+        $f = function(int $count) { $count = $count / 2; return $count / 1.5; };
+    }
+}"#;
+        let expected = source
+            .replace(
+                "function($childrenComplexity, $args) {",
+                "function($childrenComplexity, $args): int|float {",
+            )
+            .replace("use ($baseComplexity) {", "use ($baseComplexity): float|int {")
+            .replace("function(int $channel) {", "function(int $channel): float {")
+            .replace(
+                "$a = function($value, int $count) {",
+                "$a = function($value, int $count): float|int {",
+            )
+            .replace(
+                "$b = function($value, int $count) {",
+                "$b = function($value, int $count): int|float {",
+            )
+            .replace("$c = function($value) {", "$c = function($value): float {")
+            .replace(
+                "$e = function($value, int $count) {",
+                "$e = function($value, int $count): float|int {",
+            );
         check(source, &expected);
     }
 

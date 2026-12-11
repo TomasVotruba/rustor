@@ -412,20 +412,29 @@ impl TypeResolver<'_> {
 
     /// Types `+`, `-` and `*` over numbers: `int` over two integers, `float`
     /// when a side is a float, else `int|float`. An untyped parameter, which
-    /// PHPStan reads as mixed, beside a number gives `int|float` too, except
-    /// with `+`, which also adds arrays.
-    fn arithmetic(&self, left: &Node<'_>, right: &Node<'_>, mixed_allowed: bool) -> Option<Members> {
-        let (left, right) = match (self.numeric(left), self.numeric(right)) {
+    /// PHPStan reads as mixed, beside a float gives `float`, and `int|float`
+    /// beside an integer on its left or an integer literal on its right; PHPStan
+    /// joins another integer on its right as `float|int`. Not with `+`, which
+    /// also adds arrays.
+    fn arithmetic(&self, left_node: &Node<'_>, right_node: &Node<'_>, mixed_allowed: bool) -> Option<Members> {
+        let only = |members: &Members, type_name: &str| members.len() == 1 && members.contains(type_name);
+        let int_float = || Members::from(["int".to_string(), "float".to_string()]);
+        let (left, right) = match (self.numeric(left_node), self.numeric(right_node)) {
             (Some(left), Some(right)) => (left, right),
-            (Some(_), None) if mixed_allowed && self.is_untyped_parameter(right) => {
-                return Some(Members::from(["int".to_string(), "float".to_string()]));
+            (Some(left), None) if mixed_allowed && self.is_untyped_parameter(right_node) => {
+                if only(&left, "float") {
+                    return Some(left);
+                }
+                return only(&left, "int").then(int_float);
             }
-            (None, Some(_)) if mixed_allowed && self.is_untyped_parameter(left) => {
-                return Some(Members::from(["int".to_string(), "float".to_string()]));
+            (None, Some(right)) if mixed_allowed && self.is_untyped_parameter(left_node) => {
+                if only(&right, "float") {
+                    return Some(right);
+                }
+                return is_integer_literal(right_node).then(int_float);
             }
             _ => return None,
         };
-        let only = |members: &Members, type_name: &str| members.len() == 1 && members.contains(type_name);
         let members = if only(&left, "int") && only(&right, "int") {
             Members::from(["int".to_string()])
         } else if only(&left, "float") || only(&right, "float") {
@@ -881,6 +890,17 @@ fn first_untyped_parameter(arrow_function: &ExprArrowFunction<'_>) -> String {
         return String::new();
     }
     name.to_string()
+}
+
+/// An integer literal, possibly signed or in brackets.
+fn is_integer_literal(node: &Node<'_>) -> bool {
+    match node {
+        Node::ScalarLnumber(_) => true,
+        Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(is_integer_literal),
+        Node::ExprUnaryMinus(node) => matches!(node.expr, Some(Node::ScalarLnumber(_))),
+        Node::ExprUnaryPlus(node) => matches!(node.expr, Some(Node::ScalarLnumber(_))),
+        _ => false,
+    }
 }
 
 fn is_this(node: &Node<'_>) -> bool {
@@ -1538,6 +1558,10 @@ class Item
             ("fn ($v) => $v * 2", "fn ($v): int|float => $v * 2"),
             ("fn ($v) => $v - 1", "fn ($v): int|float => $v - 1"),
             ("fn ($v) => $v + 1", "fn ($v) => $v + 1"),
+            // PHPStan joins a non-constant integer after mixed as float|int
+            ("fn ($v, int $n) => $v * $n", "fn ($v, int $n) => $v * $n"),
+            ("fn ($v, int $n) => $n * $v", "fn ($v, int $n): int|float => $n * $v"),
+            ("fn ($v, float $f) => $v - $f", "fn ($v, float $f): float => $v - $f"),
             ("fn ($v, $w) => $v * $w", "fn ($v, $w) => $v * $w"),
             ("fn (string $v) => $v * 2", "fn (string $v) => $v * 2"),
             ("fn (int $n) => $n / 2", "fn (int $n) => $n / 2"),
