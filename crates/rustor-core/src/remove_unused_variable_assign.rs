@@ -1474,4 +1474,79 @@ function run()
 }"#,
         );
     }
+
+    #[test]
+    fn keeps_the_blank_line_before_a_dropped_assignment() {
+        check(
+            "<?php
+function run(array $values)
+{
+    foo($values);
+
+    $tree = [];
+    $i = 0;
+
+    return bar($values, $i);
+}",
+            "<?php
+function run(array $values)
+{
+    foo($values);
+
+    $i = 0;
+
+    return bar($values, $i);
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_one_blank_line_around_a_dropped_assignment() {
+        check(
+            "<?php
+function run(array $values)
+{
+    foo($values);
+
+    $count = 0;
+
+    bar($values);
+}",
+            "<?php
+function run(array $values)
+{
+    foo($values);
+
+    bar($values);
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_the_open_tag_of_a_dropped_assignment_after_inline_html() {
+        check(
+            "<?php
+function run()
+{
+    ?>
+    <b></b>
+    <?php
+
+    $denied = false;
+    $parameters = [];
+    $id = 0;
+    foo($id);
+}",
+            "<?php
+function run()
+{
+    ?>
+    <b></b>
+    <?php
+
+    $id = 0;
+    foo($id);
+}",
+        );
+    }
 }

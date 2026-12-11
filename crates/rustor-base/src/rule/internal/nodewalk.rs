@@ -222,25 +222,81 @@ fn reindent_text(text: &[u8], from_indent: &[u8], to_indent: &[u8], at_line_star
 /// Drops the statements remove picks. A removed statement takes its comments
 /// with it; when the removed run opens the list, the first survivor inherits
 /// the leading whitespace of the run's first statement, so no stray blank
-/// line is left behind.
+/// line is left behind. Elsewhere the survivor keeps the blank lines before the
+/// run when it has fewer of its own, and an open tag the run starts with.
 pub fn remove_statements<'a>(
     arena: &'a Arena,
     statements: &mut Vec<'a, Node<'a>>,
     remove: &mut dyn FnMut(&Node<'a>) -> bool,
 ) {
     let all = std::mem::replace(statements, Vec::new_in(arena));
-    let mut pending_whitespace: Option<&'a Token<'a>> = None;
+    let mut pending: Option<RemovedRun<'a>> = None;
     for mut statement in all {
         if remove(&statement) {
-            if pending_whitespace.is_none() && opens_list(statements) {
-                pending_whitespace = leading_whitespace(&statement);
-            }
+            let (open_tag, whitespace) = leading_trivia_parts(&statement);
+            pending = Some(match pending {
+                None => RemovedRun {
+                    opens_list: opens_list(statements),
+                    open_tag,
+                    whitespace,
+                },
+                Some(run) => run.extend(open_tag, whitespace),
+            });
             continue;
         }
-        if let Some(pending) = pending_whitespace.take() {
-            inherit_whitespace(arena, &mut statement, pending);
+        if let Some(run) = pending.take() {
+            run.hand_to(arena, &mut statement);
         }
         statements.push(statement);
+    }
+}
+
+/// The trivia a run of removed statements leaves to the statement after it.
+struct RemovedRun<'a> {
+    opens_list: bool,
+    open_tag: Option<&'a Token<'a>>,
+    whitespace: Option<&'a Token<'a>>,
+}
+
+impl<'a> RemovedRun<'a> {
+    fn extend(self, open_tag: Option<&'a Token<'a>>, whitespace: Option<&'a Token<'a>>) -> Self {
+        let whitespace = match (self.whitespace, whitespace) {
+            (Some(own), Some(next)) if !self.opens_list && line_breaks(next.bytes()) > line_breaks(own.bytes()) => {
+                Some(next)
+            }
+            (own, next) => own.or(next),
+        };
+        Self {
+            opens_list: self.opens_list,
+            open_tag: self.open_tag.or(open_tag),
+            whitespace,
+        }
+    }
+
+    fn hand_to(self, arena: &'a Arena, statement: &mut Node<'a>) {
+        let Some(slot) = leading_token_mut(statement) else {
+            return;
+        };
+        let mut rewritten = slot.free_floating.unwrap_or_default().to_vec();
+        let mut changed = false;
+        if let Some(pending) = self.whitespace
+            && let Some(first) = rewritten.first_mut()
+            && first.id == TokenId::T_WHITESPACE
+            && (self.opens_list || line_breaks(pending.bytes()) > line_breaks(first.bytes()))
+        {
+            let value = own_indentation(pending.bytes(), first.bytes());
+            first.value = Some(arena.alloc_slice_copy(&value));
+            changed = true;
+        }
+        if let Some(open_tag) = self.open_tag {
+            rewritten.insert(0, *open_tag);
+            changed = true;
+        }
+        if !changed {
+            return;
+        }
+        let rewritten: &'a [Token<'a>] = arena.alloc_slice_copy(&rewritten);
+        *slot = tokens::with_trivia(arena, slot, Some(rewritten));
     }
 }
 
@@ -254,27 +310,20 @@ fn opens_list(kept: &[Node<'_>]) -> bool {
     }
 }
 
-/// The whitespace token opening a statement's leading trivia.
-fn leading_whitespace<'a>(statement: &Node<'a>) -> Option<&'a Token<'a>> {
-    let first = leading_token(statement)?.free_floating?.first()?;
-    (first.id == TokenId::T_WHITESPACE).then_some(first)
+/// The open tag a statement's leading trivia starts with, and the whitespace
+/// opening the trivia, after that tag.
+fn leading_trivia_parts<'a>(statement: &Node<'a>) -> (Option<&'a Token<'a>>, Option<&'a Token<'a>>) {
+    let trivia = leading_token(statement)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default();
+    let open_tag = trivia.first().filter(|first| first.id == TokenId::T_OPEN_TAG);
+    let rest = if open_tag.is_some() { &trivia[1..] } else { trivia };
+    let whitespace = rest.first().filter(|first| first.id == TokenId::T_WHITESPACE);
+    (open_tag, whitespace)
 }
 
-fn inherit_whitespace<'a>(arena: &'a Arena, statement: &mut Node<'a>, pending: &Token<'a>) {
-    let Some(slot) = leading_token_mut(statement) else {
-        return;
-    };
-    let Some(trivia) = slot.free_floating else {
-        return;
-    };
-    if trivia.first().is_none_or(|first| first.id != TokenId::T_WHITESPACE) {
-        return;
-    }
-    let mut rewritten = trivia.to_vec();
-    let value = own_indentation(pending.bytes(), rewritten[0].bytes());
-    rewritten[0].value = Some(arena.alloc_slice_copy(&value));
-    let rewritten: &'a [Token<'a>] = arena.alloc_slice_copy(&rewritten);
-    *slot = tokens::with_trivia(arena, slot, Some(rewritten));
+fn line_breaks(text: &[u8]) -> usize {
+    text.iter().filter(|&&byte| byte == b'\n').count()
 }
 
 /// The line breaks of the removed run's whitespace with the survivor's own indentation, so a removed
