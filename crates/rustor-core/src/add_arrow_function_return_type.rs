@@ -368,7 +368,18 @@ impl TypeResolver<'_> {
         if let Some(type_name) = nativefunction::method_return_type(&class, method_name) {
             return Some(Members::from([type_name.to_string()]));
         }
-        let method = self.collector?.declared_method(&class, method_name)?;
+        let collector = self.collector?;
+        let method = match collector.declared_method(&class, method_name) {
+            Some(method) => method,
+            None => {
+                // a method a trait brings in, as PHP copies it into the class using the trait
+                let (method, own) = collector.method_through_traits(&class, method_name)?;
+                if !own && (method.returns_self || method.return_type.text.eq_ignore_ascii_case("static")) {
+                    return None;
+                }
+                method
+            }
+        };
         // a `static` return on `$this` stays `static`, as PHPStan types it
         if method.return_type.text.eq_ignore_ascii_case("static") && is_this(object) {
             return self.static_allowed.then(|| Members::from(["static".to_string()]));

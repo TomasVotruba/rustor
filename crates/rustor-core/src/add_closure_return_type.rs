@@ -1592,6 +1592,19 @@ class Behavior
     }
 
     #[test]
+    fn types_a_method_a_trait_brings_in() {
+        let classes = "<?php\nnamespace App;\n\ninterface CollectionInterface {}\ntrait CollectionTrait { public function indexBy(string $path): CollectionInterface {} public function fluent(): static {} public function same(): self {} }\nclass Collection { use CollectionTrait; }\nclass ResultSet extends Collection {}\n\nclass FormatterTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function testFormatter(): void\n    {\n";
+        check(
+            &format!(
+                "{classes}        $a = function ($results) {{\n            $this->assertInstanceOf(ResultSet::class, $results);\n\n            return $results->indexBy('id');\n        }};\n        $b = function ($results) {{\n            $this->assertInstanceOf(ResultSet::class, $results);\n\n            return $results->same();\n        }};\n    }}\n}}\n"
+            ),
+            &format!(
+                "{classes}        $a = function ($results): \\App\\CollectionInterface {{\n            $this->assertInstanceOf(ResultSet::class, $results);\n\n            return $results->indexBy('id');\n        }};\n        $b = function ($results) {{\n            $this->assertInstanceOf(ResultSet::class, $results);\n\n            return $results->same();\n        }};\n    }}\n}}\n"
+            ),
+        );
+    }
+
+    #[test]
     fn types_a_local_every_branch_assigns_in_the_order_php_stan_merges_them() {
         check(
             "<?php\n$load = function ($input, $options, $flags) {\n    if ($options['return'] === 'simplexml') {\n        $flags |= LIBXML_NOCDATA;\n        $xml = new SimpleXMLElement($input, $flags);\n    } else {\n        $xml = new DOMDocument();\n        $xml->loadXML($input, $flags);\n    }\n\n    return $xml;\n};\n$pick = function ($kind) {\n    if ($kind === 1) {\n        $value = new \\App\\One();\n    } elseif ($kind === 2) {\n        $value = new \\App\\Two();\n    } else {\n        $value = new \\App\\Three();\n    }\n\n    return $value;\n};",

@@ -11,7 +11,7 @@ use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolve_names;
 use php_parser::{Config, parse};
 
-use super::{Class, Collector};
+use super::{Class, Collector, Method};
 
 /// Composer's class map and PSR-4 prefixes, with the classes read so far.
 #[derive(Debug)]
@@ -22,7 +22,12 @@ pub(super) struct Vendor {
     psr4: Vec<(String, Vec<PathBuf>)>,
     /// Lowercased class name -> its declaration, none when no autoloaded file declares it
     classes: FrozenMap<String, Box<Option<Class>>>,
+    /// Lowercased trait name -> its methods and the traits it uses, none when no autoloaded file declares it
+    traits: FrozenMap<String, Box<Option<VendorTrait>>>,
 }
+
+/// The methods a trait declares, and the traits it uses, None when a use adapts their methods.
+pub(super) type VendorTrait = (HashMap<String, Method>, Option<Vec<String>>);
 
 impl Vendor {
     /// The autoload maps of root/vendor/composer, none when Composer did not write them.
@@ -44,6 +49,7 @@ impl Vendor {
             classmap,
             psr4,
             classes: FrozenMap::new(),
+            traits: FrozenMap::new(),
         })
     }
 
@@ -60,6 +66,22 @@ impl Vendor {
             }
         }
         self.classes.insert(key.to_string(), Box::new(None)).as_ref()
+    }
+
+    /// The trait by lowercased name, reading the file that autoloads it on the first lookup.
+    pub(super) fn trait_declaration(&self, key: &str) -> Option<&VendorTrait> {
+        if let Some(known) = self.traits.get(key) {
+            return known.as_ref();
+        }
+        if let Some(mut collector) = self.file(key).and_then(|file| collect(&file)) {
+            for (name, methods) in collector.trait_methods {
+                if let Some(methods) = methods {
+                    let uses = collector.trait_uses.remove(&name).flatten();
+                    self.traits.insert(name, Box::new(Some((methods, uses))));
+                }
+            }
+        }
+        self.traits.insert(key.to_string(), Box::new(None)).as_ref()
     }
 
     /// The file that autoloads the class: from the class map, else under the longest matching PSR-4 prefix.
@@ -276,5 +298,33 @@ mod tests {
         assert!(collector.declared_method("YII\\Helpers\\basejson", "decode").is_some());
         assert!(!collector.is_class("yii\\helpers\\Missing"));
         assert!(collector.method("Craft", "missing").is_none());
+    }
+
+    #[test]
+    fn resolves_a_method_an_autoloaded_trait_brings_in() {
+        let project = Project::new(
+            "trait",
+            &[
+                ("vendor/composer/autoload_classmap.php", CLASSMAP),
+                ("vendor/composer/autoload_psr4.php", PSR4),
+                (
+                    "vendor/yiisoft/yii2/MessageTrait.php",
+                    "<?php namespace yii; trait MessageTrait { public function withHeader(string $name, $value): MessageInterface {} }",
+                ),
+            ],
+        );
+        let mut collector = Collector::new();
+        with_root(
+            "<?php namespace app; class Response { use \\yii\\MessageTrait; }",
+            |_, root| collector.collect(root),
+        );
+        assert!(collector.method_through_traits("app\\Response", "withHeader").is_none());
+
+        collector.autoload_vendor(&project.0);
+        let (method, own) = collector
+            .method_through_traits("app\\Response", "withHeader")
+            .expect("withHeader");
+        assert!(own);
+        assert_eq!(method.return_type.text, "yii\\messageinterface");
     }
 }

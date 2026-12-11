@@ -155,6 +155,8 @@ struct Class {
     uses_traits: bool,
     /// The traits the class uses, lowercased.
     traits: Vec<String>,
+    /// Set when a trait use renames or excludes a method with `as` or `insteadof`.
+    trait_adaptations: bool,
     /// The `@var` type of each property declared without a native type.
     property_doc_types: HashMap<String, String>,
     ambiguous: bool,
@@ -204,6 +206,8 @@ pub struct Collector {
     functions: HashMap<String, Option<Method>>,
     /// trait name -> its methods, None for a trait declared twice
     trait_methods: HashMap<String, Option<HashMap<String, Method>>>,
+    /// trait name -> the traits it uses, lowercased, None when a use adapts their methods
+    trait_uses: HashMap<String, Option<Vec<String>>>,
     /// The namespaced constants declared with `const`, normalized
     namespaced_constants: HashSet<String>,
     /// The classes Composer autoloads, read on demand when a class is not collected
@@ -276,6 +280,7 @@ impl Collector {
                 }
             }
         }
+        self.trait_uses.extend(other.trait_uses);
         self.namespaced_constants.extend(other.namespaced_constants);
     }
 
@@ -740,6 +745,7 @@ impl Collector {
                 Node::StmtTraitUse(trait_use) => {
                     declared.uses_traits = true;
                     declared.traits.extend(resolved_list(trait_use.traits.as_deref()));
+                    declared.trait_adaptations |= trait_use.adaptations.as_ref().is_some_and(|list| !list.is_empty());
                 }
                 Node::StmtClassConstList(member) => {
                     record_final_constants(&mut declared, member);
@@ -2463,6 +2469,41 @@ class Child extends Base {}"#]);
         for (parameter, expected) in method.params.iter().zip(expected_types) {
             assert_eq!(parameter.r#type.source, expected, "param {}", parameter.name);
         }
+    }
+
+    #[test]
+    fn method_through_traits() {
+        let collector = collect(&[r#"<?php
+namespace App;
+trait Extracts { public function extract(): array {} }
+trait Collects { use Extracts; public function indexBy(): CollectionInterface {} public function first(): mixed {} }
+trait Firsts { public function first(): string {} }
+trait Renames { public function first(): int {} }
+class Collection { use Collects; public function own(): int {} }
+class ResultSet extends Collection {}
+class Overrides { use Collects; public function indexBy(): array {} }
+class Conflicts { use Collects, Firsts; }
+class Adapts { use Collects, Renames { Renames::first insteadof Collects; } }"#]);
+        let found = |class: &str, method: &str| {
+            collector
+                .method_through_traits(class, method)
+                .map(|(method, own)| (method.return_type.text.clone(), own))
+        };
+
+        assert_eq!(
+            found(r"App\Collection", "indexBy"),
+            Some((r"app\collectioninterface".to_string(), true))
+        );
+        assert_eq!(found(r"App\Collection", "extract"), Some(("array".to_string(), true)));
+        assert_eq!(
+            found(r"App\ResultSet", "INDEXBY"),
+            Some((r"app\collectioninterface".to_string(), false))
+        );
+        assert_eq!(found(r"App\ResultSet", "own"), Some(("int".to_string(), false)));
+        assert_eq!(found(r"App\Overrides", "indexBy"), Some(("array".to_string(), true)));
+        assert_eq!(found(r"App\Conflicts", "first"), None, "two traits bring it in");
+        assert_eq!(found(r"App\Adapts", "first"), None, "an adaptation picks one");
+        assert_eq!(found(r"App\Collection", "missing"), None);
     }
 
     #[test]

@@ -205,6 +205,9 @@ fn is_doc_class_name(name: &str) -> bool {
         })
 }
 
+/// The methods a trait declares, and the traits it uses, None when a use adapts their methods.
+type TraitDeclaration<'c> = (&'c HashMap<String, Method>, Option<&'c [String]>);
+
 impl Collector {
     /// Records the methods a trait declares.
     pub(super) fn record_trait_methods(&mut self, trait_key: String, node: &StmtTrait<'_>, imports: &Imports) {
@@ -213,6 +216,7 @@ impl Collector {
             return;
         }
         let mut methods = HashMap::new();
+        let mut uses = Some(Vec::new());
         for statement in node.stmts.iter().flatten() {
             if let Node::StmtClassMethod(member) = statement
                 && let Some(mut declared) = method(member)
@@ -220,7 +224,15 @@ impl Collector {
                 record_doc_return(&mut declared, member, imports);
                 methods.insert(declared.name.to_lowercase(), declared);
             }
+            if let Node::StmtTraitUse(trait_use) = statement {
+                if trait_use.adaptations.as_ref().is_some_and(|list| !list.is_empty()) {
+                    uses = None;
+                } else if let Some(uses) = uses.as_mut() {
+                    uses.extend(super::resolved_list(trait_use.traits.as_deref()));
+                }
+            }
         }
+        self.trait_uses.insert(trait_key.clone(), uses);
         self.trait_methods.insert(trait_key, Some(methods));
     }
 
@@ -246,6 +258,81 @@ impl Collector {
             }
         }
         found
+    }
+
+    /// The methods a trait declares and the traits it uses, collected or else autoloaded; the uses are None when one
+    /// adapts their methods. None for a trait unknown or declared twice.
+    fn trait_declaration(&self, key: &str) -> Option<TraitDeclaration<'_>> {
+        if let Some(methods) = self.trait_methods.get(key) {
+            let uses = self.trait_uses.get(key).and_then(|uses| uses.as_deref());
+            return Some((methods.as_ref()?, uses));
+        }
+        let (methods, uses) = self.vendor.as_ref()?.trait_declaration(key)?;
+        Some((methods, uses.as_deref()))
+    }
+
+    /// The method the trait brings in: its own, else the one exactly one of the traits it uses brings in. Err when
+    /// a trait on the way is unknown, declared twice or adapts the methods it uses.
+    fn trait_brings(&self, key: &str, method_key: &str, depth: usize) -> Result<Option<&Method>, ()> {
+        if depth > 8 {
+            return Err(());
+        }
+        let (methods, uses) = self.trait_declaration(key).ok_or(())?;
+        if let Some(declared) = methods.get(method_key) {
+            return Ok(Some(declared));
+        }
+        self.traits_bring(uses.ok_or(())?, method_key, depth + 1)
+    }
+
+    fn traits_bring(&self, traits: &[String], method_key: &str, depth: usize) -> Result<Option<&Method>, ()> {
+        let mut found = None;
+        for trait_name in traits {
+            if let Some(declared) = self.trait_brings(trait_name, method_key, depth)? {
+                // two traits bringing the method in conflict, PHP needs an adaptation to pick one
+                if found.is_some() {
+                    return Err(());
+                }
+                found = Some(declared);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The method a call on an instance of the class reaches, as [`Collector::declared_method`] finds it, also
+    /// through the traits the class and its parents use: a class's own method comes first, then the one its traits
+    /// bring in, then its parent's. The flag tells whether the class itself or its own traits declare it. None
+    /// when a class or trait on the way is unknown or declared twice, or a trait use adapts methods.
+    pub fn method_through_traits(&self, class_fqn: &str, method_name: &str) -> Option<(&Method, bool)> {
+        let method_key = method_name.to_lowercase();
+        let mut seen = std::collections::HashSet::new();
+        let mut name = normalize(class_fqn);
+        let mut own = true;
+        while !name.is_empty() {
+            if !seen.insert(name.clone()) {
+                return None;
+            }
+            let current = self.class(&name)?;
+            if current.ambiguous {
+                return None;
+            }
+            if let Some(declared) = current.methods.get(&method_key) {
+                return Some((declared, own));
+            }
+            if current.is_interface {
+                return None;
+            }
+            if current.uses_traits {
+                if current.trait_adaptations {
+                    return None;
+                }
+                if let Some(declared) = self.traits_bring(&current.traits, &method_key, 0).ok()? {
+                    return Some((declared, own));
+                }
+            }
+            name.clone_from(&current.parent);
+            own = false;
+        }
+        None
     }
 
     /// The `@var` type of a non-static property declared without a native type, found as
