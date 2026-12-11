@@ -2,7 +2,7 @@
 //! each traces every call argument through its scope to the one type all calls
 //! agree on, and keeps only the types its accept predicate claims.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{ExprArray, ExprArrayDimFetch, ExprFunctionCall, Node};
 use php_parser::position::Position;
@@ -57,6 +57,9 @@ fn infer_call_argument_type(
     call_position: Option<&Position>,
     resolver: &Flow<'_, '_>,
 ) -> Option<String> {
+    if resolver.may_hold_nullable_call_result(expr, call_position) {
+        return None;
+    }
     if matches!(
         expr,
         Node::ScalarString(_)
@@ -84,6 +87,9 @@ fn infer_call_argument_type(
 struct Flow<'t, 'a> {
     functions: Vec<Function<'t, 'a>>,
     scopes: Scopes<'t, 'a>,
+    /// lowercased method name -> whether a declaration returns a nullable,
+    /// union or intersection type, which typescope reads as its inner name
+    widened_returns: HashMap<String, bool>,
 }
 
 /// One function-like body of the class with its parameters and docblock.
@@ -119,9 +125,17 @@ fn shape_key_type(function: &str, key: &str) -> Option<&'static str> {
 impl<'t, 'a> Flow<'t, 'a> {
     fn new(class: &'t Node<'a>, scopes: Scopes<'t, 'a>) -> Self {
         let mut functions = Vec::new();
+        let mut widened_returns: HashMap<String, bool> = HashMap::new();
         inspect(class, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
+                    if let Some(name) = identifier_name(method.name.as_ref()) {
+                        let widened = matches!(
+                            method.return_type,
+                            Some(Node::Nullable(_) | Node::Union(_) | Node::Intersection(_))
+                        );
+                        *widened_returns.entry(name.to_lowercase()).or_default() |= widened;
+                    }
                     if let (Some(Node::StmtStmtList(list)), Some(position)) = (&method.stmt, method.position) {
                         let comment = docblock::doc_comment(docblock::method_leading_token(method))
                             .map(|(_, comment)| comment)
@@ -158,7 +172,57 @@ impl<'t, 'a> Flow<'t, 'a> {
             }
             true
         });
-        Flow { functions, scopes }
+        Flow {
+            functions,
+            scopes,
+            widened_returns,
+        }
+    }
+
+    /// Whether a variable argument may hold what a `$this->method()` call with
+    /// a nullable or union return type gave, directly or through another local.
+    fn may_hold_nullable_call_result(&self, expr: &Node<'_>, call_position: Option<&Position>) -> bool {
+        let (Some(name), Some(position)) = (variable_name(expr), call_position) else {
+            return false;
+        };
+        let Some(enclosing) = self.enclosing(position) else {
+            return false;
+        };
+        let mut pending = vec![name.to_string()];
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let mut widened = false;
+            for statement in enclosing.body {
+                inspect(statement, &mut |node| {
+                    if let Node::ExprAssign(assign) = node
+                        && is_variable_named(assign.var.as_ref(), &name)
+                        && let Some(value) = assign.expr.as_ref()
+                    {
+                        let value = unwrap_brackets(value);
+                        match value {
+                            Node::ExprMethodCall(call) if is_this_variable(call.var.as_ref()) => {
+                                widened |= identifier_name(call.method.as_ref()).is_none_or(|method| {
+                                    self.widened_returns
+                                        .get(&method.to_lowercase())
+                                        .copied()
+                                        .unwrap_or(false)
+                                });
+                            }
+                            Node::ExprVariable(_) => pending.extend(variable_name(value).map(str::to_string)),
+                            _ => {}
+                        }
+                    }
+                    !widened
+                });
+            }
+            if widened {
+                return true;
+            }
+        }
+        false
     }
 
     /// The type of a call argument, or none.
@@ -668,6 +732,10 @@ fn root_variable_named(mut target: Option<&Node<'_>>, name: &str) -> bool {
             _ => return is_variable_named(target, name),
         }
     }
+}
+
+fn is_this_variable(node: Option<&Node<'_>>) -> bool {
+    is_variable_named(node, "this")
 }
 
 fn is_variable_named(node: Option<&Node<'_>>, name: &str) -> bool {

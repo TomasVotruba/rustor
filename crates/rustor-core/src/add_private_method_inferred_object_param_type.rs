@@ -162,4 +162,97 @@ class Repository
             &source,
         );
     }
+
+    #[test]
+    fn skips_an_argument_from_a_nullable_method_return() {
+        let source = r"<?php
+class NordbayernBridge
+{
+    private function findMostReadSection($main): ?simple_html_dom_node
+    {
+        return null;
+    }
+
+    private function isInsideSection($article, $section): bool
+    {
+        return $section === null;
+    }
+
+    public function handleNewsblock($main)
+    {
+        $mostRead = $this->findMostReadSection($main);
+        $section = $mostRead;
+        return $this->isInsideSection($main, $mostRead) && $this->isInsideSection($main, $section);
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_an_argument_from_a_union_method_return() {
+        let source = r"<?php
+class Repository
+{
+    private function find(): Money|false
+    {
+        return false;
+    }
+
+    private function handle($value)
+    {
+        return $value;
+    }
+
+    public function run()
+    {
+        $money = $this->find();
+        $this->handle($money);
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn types_an_argument_from_a_method_returning_a_class() {
+        check(
+            r"<?php
+class Repository
+{
+    private function find(): Money
+    {
+        return new Money(1);
+    }
+
+    private function handle($value)
+    {
+        return $value;
+    }
+
+    public function run()
+    {
+        $money = $this->find();
+        $this->handle($money);
+    }
+}",
+            r"<?php
+class Repository
+{
+    private function find(): Money
+    {
+        return new Money(1);
+    }
+
+    private function handle(Money $value)
+    {
+        return $value;
+    }
+
+    public function run()
+    {
+        $money = $this->find();
+        $this->handle($money);
+    }
+}",
+        );
+    }
 }
