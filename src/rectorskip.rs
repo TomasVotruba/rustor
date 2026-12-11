@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use php_parser::ast::{Arena, Node};
+use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{resolve_names, resolved_name};
 use php_parser::{Config, parse};
 
@@ -104,7 +105,11 @@ pub fn read(root: &Path) -> Option<Skips> {
 
 fn parse_skips(source: &[u8], root: &Path) -> Option<Skips> {
     let arena = Arena::new();
-    let result = parse(&arena, source, Config::default()).ok()?;
+    // the PHP 8 grammar, so named arguments like withPreparedSets(deadCode: true) parse
+    let config = Config {
+        version: Some(Version::new(8, 4)),
+    };
+    let result = parse(&arena, source, config).ok()?;
     let mut root_node = result.root?;
     resolve_names(&arena, &mut root_node);
     let mut reader = Reader {
@@ -466,6 +471,20 @@ return $config;
                 ],
             }
         );
+    }
+
+    #[test]
+    fn reads_skips_next_to_named_arguments() {
+        let source = br#"<?php
+use Rector\Config\RectorConfig;
+
+return RectorConfig::configure()
+    ->withSkip([__DIR__ . '/lib/vendor'])
+    ->withPreparedSets(typeDeclarations: true)
+    ->withRules([]);
+"#;
+        let skips = parse_skips(source, Path::new("/project")).expect("parses");
+        assert_eq!(skips.paths, vec!["/project/lib/vendor".to_string()]);
     }
 
     #[test]
