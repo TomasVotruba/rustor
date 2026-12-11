@@ -1,4 +1,4 @@
-//! Adds a `bool` return type to a method when every return yields a call to a
+//! Adds a `bool` return type to a method or function when every return yields a call to a
 //! native function that always returns bool, another expression that is bool
 //! by its syntax or a true/false literal, with at least one return that is not
 //! a literal. A `@return bool` tag the native type now restates is removed.
@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Node, StmtClassMethod, StmtReturn};
+use php_parser::ast::{Arena, Node, StmtClassMethod, StmtFunction, StmtReturn};
 use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
@@ -81,10 +81,30 @@ impl Rule for AddMethodNativeBoolCallReturnType {
             {
                 remove_return_bool_tag(context.arena, method);
             }
+            if let Node::StmtFunction(function) = node
+                && function.return_type.is_none()
+                && is_bool_function(function)
+            {
+                function.return_type = Some(methodreturn::type_identifier(context.arena, "bool"));
+                changed = true;
+            }
             true
         });
         changed
     }
+}
+
+/// Whether every return of a function yields bool, at least one not as a
+/// literal, and it never falls off the end, as for a method.
+fn is_bool_function(function: &StmtFunction<'_>) -> bool {
+    let Some(statements) = function.stmts.as_deref() else {
+        return false;
+    };
+    if !statements.last().is_some_and(methodreturn::always_returns) {
+        return false;
+    }
+    let returns: Vec<_> = statements.iter().flat_map(methodreturn::collect_returns).collect();
+    are_bool_returns(&returns)
 }
 
 /// Every method without a return type, so the ones this rule types can be
@@ -135,18 +155,19 @@ fn is_bool_type(type_text: &str) -> bool {
 
 /// Requires every return to be bool and at least one not to be a literal;
 /// literal-only methods are left to add-private-method-bool-return-type.
-fn resolve_bool_return<'a>(returns: &[&StmtReturn<'a>], body: &Node<'a>) -> Option<String> {
-    let type_name = methodreturn::every_return(|expr| classify_bool_return(expr?))(returns, body)?;
+fn resolve_bool_return(returns: &[&StmtReturn<'_>], _body: &Node<'_>) -> Option<String> {
+    are_bool_returns(returns).then(|| "bool".to_string())
+}
+
+fn are_bool_returns(returns: &[&StmtReturn<'_>]) -> bool {
+    let is_bool = |return_node: &&StmtReturn<'_>| return_node.expr.as_ref().and_then(classify_bool_return).is_some();
     let is_literal = |return_node: &&StmtReturn<'_>| {
         return_node
             .expr
             .as_ref()
             .is_some_and(|expr| boolexpr::is_true(expr) || boolexpr::is_false(expr))
     };
-    if returns.iter().all(is_literal) {
-        return None;
-    }
-    Some(type_name)
+    !returns.is_empty() && returns.iter().all(is_bool) && !returns.iter().all(is_literal)
 }
 
 /// Maps a native bool function call, a syntactically bool expression or a
@@ -1133,5 +1154,20 @@ trait HasTrait
     #[test]
     fn bool_functions_are_sorted() {
         assert!(BOOL_FUNCTIONS.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+    #[test]
+    fn types_conditionally_declared_polyfill_functions() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nif (!function_exists('str_ends_with')) {{\n    function str_ends_with($haystack, $needle){return_type}\n    {{\n        return $needle !== '' && substr($haystack, -strlen($needle)) === (string)$needle;\n    }}\n}}\n\nfunction array_is_list(array $arr){return_type}\n{{\n    if ($arr === []) {{\n        return true;\n    }}\n    return array_keys($arr) === range(0, count($arr) - 1);\n}}"
+            )
+        };
+        check(&source(""), &source(": bool"));
+    }
+
+    #[test]
+    fn leaves_functions_falling_off_the_end_or_returning_only_literals_untouched() {
+        let source = "<?php\nfunction maybe($a)\n{\n    if ($a) {\n        return $a === 1;\n    }\n}\n\nfunction always()\n{\n    return true;\n}\n\nfunction mixed($a)\n{\n    if ($a) {\n        return $a === 1;\n    }\n    return $a;\n}";
+        check(source, source);
     }
 }
