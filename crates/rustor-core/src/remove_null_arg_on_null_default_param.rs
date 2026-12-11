@@ -264,6 +264,9 @@ fn process_typed_method_calls(collector: &Collector, root: &Node<'_>, trim: &mut
             return;
         };
         if is_this(call.var.as_ref()) {
+            if let Some(target) = inherited_callee(collector, name, scope) {
+                trim(node, &target);
+            }
             return;
         }
         let Some(types) = call
@@ -280,6 +283,25 @@ fn process_typed_method_calls(collector: &Collector, root: &Node<'_>, trim: &mut
             trim(node, &target);
         }
     });
+}
+
+/// The parameters of the method a `$this->name()` call in a method of a named class reaches when the class does
+/// not declare it, as its parents do.
+fn inherited_callee(collector: &Collector, name: &str, scope: &Scope<'_, '_>) -> Option<Callee> {
+    let Some(Node::StmtClass(declaration)) = scope.class_like else {
+        return None;
+    };
+    if !matches!(scope.function, Some(Node::StmtClassMethod(_))) || declaration.name.is_none() {
+        return None;
+    }
+    let declares = declaration.stmts.iter().flatten().any(|member| {
+        matches!(member, Node::StmtClassMethod(method)
+            if identifier_name(method.name.as_ref()).is_some_and(|own| own.eq_ignore_ascii_case(name)))
+    });
+    if declares {
+        return None;
+    }
+    method_callee(collector, &scope.class_name, name)
 }
 
 /// Resolves the object classes an expression holds, null and scalars aside, as
@@ -318,7 +340,7 @@ impl<'t, 'a> Receivers<'t, 'a, '_> {
                     let [class_name] = self.types(fetch.var.as_ref()?, scope, seen)?.try_into().ok()?;
                     class_name
                 };
-                if let Some(declared) = self.collector.property_type(&class_name, property, false)
+                if let Some(declared) = self.collector.read_property_type(&class_name, property)
                     && !(declared.text.is_empty() && declared.comparable)
                 {
                     return native_classes(&declared.text, declared.comparable, &class_name);
@@ -1373,6 +1395,34 @@ new Route(
             &RemoveNullArgOnNullDefaultParam::with_collector(Arc::new(collector)),
             source,
             expected,
+        );
+    }
+
+    #[test]
+    fn trims_a_call_on_a_property_with_hooks() {
+        check_with_collector(
+            "<?php namespace Http; class InputBag { public function get(string $key, mixed $default = null) {} } class Request { public InputBag $query { set { $this->query = $value; } } }",
+            "<?php use Http\\Request; class A { public function run(Request $request) { return $request->query->get('locale', null); } }",
+            "<?php use Http\\Request; class A { public function run(Request $request) { return $request->query->get('locale'); } }",
+        );
+    }
+
+    #[test]
+    fn trims_a_call_to_a_method_the_parent_declares() {
+        check_with_collector(
+            "<?php namespace Loader; class FileLoader { public function import(mixed $resource, ?string $type = null, bool $ignoreErrors = false) {} }",
+            "<?php use Loader\\FileLoader; class PortalLoader extends FileLoader { private function run($resource) { return $this->import($resource, null); } }",
+            "<?php use Loader\\FileLoader; class PortalLoader extends FileLoader { private function run($resource) { return $this->import($resource); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_to_an_abstract_parent_method_and_in_a_closure() {
+        let source = "<?php use Loader\\FileLoader; class PortalLoader extends FileLoader { private function run($resource) { $this->load($resource, null); return function () use ($resource) { return $this->import($resource, null); }; } }";
+        check_with_collector(
+            "<?php namespace Loader; abstract class FileLoader { public function import(mixed $resource, ?string $type = null) {} abstract public function load(mixed $resource, ?string $type = null); }",
+            source,
+            source,
         );
     }
 
