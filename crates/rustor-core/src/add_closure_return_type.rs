@@ -42,8 +42,8 @@ use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
-    Captured, Members, Php, Scope, TypeResolver, arrow_function_scopes, captured_variables, flow_captured,
-    flow_returns, function_call_type, merge_captured, object_parameter_types, parameter_types, render,
+    Captured, Members, Php, Scope, TypeResolver, arrow_function_scopes, captured_variables, cast_to_std_class,
+    flow_captured, flow_returns, function_call_type, merge_captured, object_parameter_types, parameter_types, render,
     untyped_parameters,
 };
 
@@ -244,6 +244,10 @@ impl ReturnClassifier<'_, '_> {
     fn classify(&self, expr: &Node<'_>) -> Option<String> {
         if let Node::ExprNew(node) = expr {
             return self.new_class(node);
+        }
+        // PHPStan casts what is not an object to stdClass; anything else the resolver types
+        if let Node::ExprCastObject(cast) = expr {
+            return cast_to_std_class(cast.expr.as_ref()?).then(|| "\\stdClass".to_string());
         }
         if let Some(type_name) = methodreturn::expression_type(expr) {
             return Some(type_name.to_string());
@@ -1589,6 +1593,14 @@ class Behavior
             "        $a = function () {\n            $loader = new Loader();\n            reset($loader);\n\n            return $loader;\n        };\n        $b = function ($package) {\n            $package = $package ? new \\App\\Package() : null;\n            if ($package === null) {\n                throw new \\Exception();\n            }\n\n            return $package;\n        };\n        $c = function (CollectionInterface $results) {\n            if ($results instanceof TreeIterator) {\n                return $results->printer();\n            }\n\n            return $results;\n        };\n        $e = function () {\n            $loader = new Loader();\n            $alias = &$loader;\n            $alias = null;\n\n            return $loader;\n        };",
         );
         check(&source, &source);
+    }
+
+    #[test]
+    fn types_an_object_cast_of_what_is_not_an_object_as_std_class() {
+        check(
+            "<?php\n$a = function () {\n    return (object) ['name' => 'value'];\n};\n$b = function (array $row) {\n    return (object) $row;\n};\n$c = function ($row) {\n    return (object) $row;\n};\n$d = function (\\DateTime $date) {\n    return (object) $date;\n};",
+            "<?php\n$a = function (): \\stdClass {\n    return (object) ['name' => 'value'];\n};\n$b = function (array $row): \\stdClass {\n    return (object) $row;\n};\n$c = function ($row) {\n    return (object) $row;\n};\n$d = function (\\DateTime $date) {\n    return (object) $date;\n};",
+        );
     }
 
     #[test]

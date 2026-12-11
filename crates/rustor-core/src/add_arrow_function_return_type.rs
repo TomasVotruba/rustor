@@ -287,6 +287,17 @@ impl TypeResolver<'_> {
             }
             Node::ExprNew(node) => return Some(Members::from([self.classify_new(expr, node)?])),
             Node::ExprThrow(_) => return Some(Members::from(["never".to_string()])),
+            // PHPStan casts what is not an object to stdClass, and Rector prints the class
+            Node::ExprCastObject(cast) => {
+                let operand = cast.expr.as_ref()?;
+                let not_object = cast_to_std_class(operand)
+                    || self.resolve(operand).is_some_and(|members| {
+                        members
+                            .iter()
+                            .all(|member| NOT_OBJECTS.contains(&member.to_lowercase().as_str()))
+                    });
+                return not_object.then(|| Members::from(["\\stdClass".to_string()]));
+            }
             Node::ExprMethodCall(call) => return self.method_call_type(call),
             Node::ExprPropertyFetch(fetch) => return self.property_fetch_type(fetch),
             Node::ExprStaticCall(call) => return self.static_call_type(call),
@@ -1093,6 +1104,21 @@ fn narrowable_variables(statement: &Node<'_>, resolver: &TypeResolver<'_>) -> Ve
         true
     });
     names
+}
+
+/// The types PHPStan never reads as an object, so an `(object)` cast of them gives stdClass.
+const NOT_OBJECTS: [&str; 9] = [
+    "int", "float", "string", "bool", "true", "false", "array", "null", "iterable",
+];
+
+/// Whether the syntax alone makes `(object)` of the expression a stdClass: a literal, an array or a cast to a
+/// scalar or array.
+pub(crate) fn cast_to_std_class(operand: &Node<'_>) -> bool {
+    match operand {
+        Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(cast_to_std_class),
+        Node::ExprCastObject(_) | Node::ExprNew(_) => false,
+        _ => expression_type(operand).is_some(),
+    }
 }
 
 /// The types an expression may evaluate to, "null" among them when it may be
@@ -2270,10 +2296,20 @@ class Item
             ),
             // int cast
             ("fn ($value) => (int) $value", "fn ($value): int => (int) $value"),
-            // object cast
+            // an object cast of what is not an object gives stdClass, as PHPStan types it
             (
-                "fn ($value) => (object) $value",
-                "fn ($value): object => (object) $value",
+                "fn (array $value) => (object) $value",
+                "fn (array $value): \\stdClass => (object) $value",
+            ),
+            (
+                "fn () => (object) ['a' => 1]",
+                "fn (): \\stdClass => (object) ['a' => 1]",
+            ),
+            // the cast of a mixed or an object value may give another object
+            ("fn ($value) => (object) $value", "fn ($value) => (object) $value"),
+            (
+                "fn (\\DateTime $value) => (object) $value",
+                "fn (\\DateTime $value) => (object) $value",
             ),
             // new of a plain class
             (
