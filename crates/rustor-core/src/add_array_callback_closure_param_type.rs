@@ -2,10 +2,12 @@
 //! array_map(), array_filter(), array_walk(), usort(), array_reduce(),
 //! array_any() or array_all() from the array's item type. The array is a
 //! literal whose items share one type, a local assigned such a literal once, a
-//! variable typed by a `@param` or `@var` docblock, or array_keys() or
-//! array_values() of one. The carry of an array_reduce() closure is typed as the
-//! union of the initial literal's type and the closure's return type. Requires
-//! PHP 7.0+, and 8.0+ for a union.
+//! `self::` constant holding such a literal, a range() of ints, a variable typed
+//! by a `@param` or `@var` docblock, or array_keys() or array_values() of one.
+//! The carry of an array_reduce() closure - no arrow function - is typed as the
+//! union of the initial literal's type and the closure's return type; without
+//! an initial value, a carry only appended to and returned is `?array`.
+//! Requires PHP 7.0+, and 8.0+ for a union.
 //!
 //! [`AddArrayCallbackClosureParamType::narrow_nullable`] narrows a nullable
 //! `?T $item` of an array_any(), array_all(), array_find() or array_find_key()
@@ -16,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{Arena, ExprArray, ExprFunctionCall, ExprVariable, Node, Parameter, StmtExpression};
+use php_parser::ast::{Arena, ExprArray, ExprClosure, ExprFunctionCall, ExprVariable, Node, Parameter, StmtExpression};
 use php_parser::token::Token;
 use php_parser::version::Version;
 
@@ -178,6 +180,7 @@ impl Rule for AddArrayCallbackClosureParamType {
         loop {
             let typer = ClosureTyper {
                 declared_functions: declared_functions(root),
+                constant_items: constant_items(root),
                 mode: self.mode,
                 php_version: self.php_version,
                 imports: docclass::collect(root),
@@ -236,6 +239,9 @@ struct Scope<'t, 'a> {
 struct ClosureTyper {
     /// The functions the file declares itself, which may shadow a native one.
     declared_functions: HashSet<String>,
+    /// The item type of each class constant holding an array literal, by
+    /// name, for names only one class of the file declares.
+    constant_items: HashMap<String, Option<String>>,
     mode: Mode,
     php_version: Option<Version>,
     imports: Imports,
@@ -340,8 +346,10 @@ impl ClosureTyper {
         let Some(parameters) = callback_parameters(callback) else {
             return;
         };
-        if self.mode == Mode::Fill && function_name == "array_reduce" && arguments.len() > 2 {
-            self.type_carry(callback, parameters, arguments[2], decisions);
+        if self.mode == Mode::Fill && function_name == "array_reduce" {
+            let items = self.resolve_items(arguments[definition.array_index], current);
+            let item_type = (items.1 == Resolution::Typed).then_some(items.0.as_str());
+            self.type_carry(callback, parameters, arguments.get(2).copied(), item_type, decisions);
         }
         // Rector types the callback of array_filter(), usort() or array_walk()
         // only when it takes one parameter
@@ -436,15 +444,39 @@ impl ClosureTyper {
         }
     }
 
-    /// Types the carry as the union of the initial literal's type and the
-    /// builtin return type the callback declares or returns.
-    fn type_carry(&self, callback: &Node<'_>, parameters: &[Node<'_>], initial: &Node<'_>, decisions: &mut Decisions) {
+    /// Types the carry of a closure as the union of the initial literal's type
+    /// and the builtin return type the callback declares or returns. Without
+    /// an initial value, a carry the closure only appends to and returns is
+    /// `?array`. Rector reads only closures here, no arrow function.
+    fn type_carry(
+        &self,
+        callback: &Node<'_>,
+        parameters: &[Node<'_>],
+        initial: Option<&Node<'_>>,
+        item_type: Option<&str>,
+        decisions: &mut Decisions,
+    ) {
+        let Node::ExprClosure(closure) = callback else {
+            return;
+        };
         let Some(Node::Parameter(carry)) = parameters.first() else {
             return;
         };
         if !methodparam::is_typeable(carry) {
             return;
         }
+        let Some(initial) = initial else {
+            let nullable = self
+                .php_version
+                .is_none_or(|version| !version.less(&Version::new(7, 1)));
+            if nullable
+                && closure.return_type.is_none()
+                && parameter_name(carry).is_some_and(|name| only_appends_and_returns(callback_body(callback), name))
+            {
+                decisions.insert(address(carry), Change::Type("?array".to_string()));
+            }
+            return;
+        };
         let initial_type = match initial {
             Node::ScalarLnumber(_) => "int",
             Node::ScalarDnumber(_) => "float",
@@ -459,7 +491,7 @@ impl ClosureTyper {
             _ => None,
         };
         let return_name = match return_type {
-            None => inferred_return_type(callback),
+            None => inferred_return_type(callback).or_else(|| carry_passing_return_type(closure, item_type)),
             Some(return_type) => type_text(return_type),
         };
         let Some(return_name) = return_name else {
@@ -526,6 +558,13 @@ impl ClosureTyper {
                 }
             }
             Node::ExprFunctionCall(call) => self.resolve_call_items(call, current),
+            Node::ExprClassConstFetch(fetch) => {
+                let is_self = matches!(&fetch.class, Some(class @ Node::Name(_)) if name_text(class).eq_ignore_ascii_case("self"));
+                match identifier_name(fetch.r#const.as_ref()).and_then(|name| self.constant_items.get(name)) {
+                    Some(Some(type_name)) if is_self => (type_name.clone(), Resolution::Typed),
+                    _ => unresolved(Resolution::Unknown),
+                }
+            }
             Node::ExprTernary(ternary) => {
                 // `$items ?: []` keeps the truthy value, else an empty array
                 if ternary.if_true.is_some() || !is_empty_array_literal(ternary.if_false.as_ref()) {
@@ -556,6 +595,13 @@ impl ClosureTyper {
             return ("string".to_string(), Resolution::Typed);
         }
         let arguments = call.args.as_deref().unwrap_or_default();
+        if name == "range" {
+            return if is_int_range(arguments) {
+                ("int".to_string(), Resolution::Typed)
+            } else {
+                unresolved(Resolution::Unknown)
+            };
+        }
         if (name != "array_keys" && name != "array_values") || arguments.len() != 1 || !current.resolves_variables {
             return unresolved(Resolution::Unknown);
         }
@@ -920,6 +966,62 @@ fn callback_parameters<'t, 'a>(callback: &'t Node<'a>) -> Option<&'t [Node<'a>]>
     }
 }
 
+/// The item type of each class constant of the file assigned an array
+/// literal; a name several classes declare maps to None.
+fn constant_items(root: &Node<'_>) -> HashMap<String, Option<String>> {
+    let mut items: HashMap<String, Option<String>> = HashMap::new();
+    let mut declared = HashSet::new();
+    inspect(root, &mut |node| {
+        let Node::StmtClass(class) = node else {
+            return true;
+        };
+        for statement in class.stmts.iter().flatten() {
+            let Node::StmtClassConstList(list) = statement else {
+                continue;
+            };
+            for constant in list.consts.iter().flatten() {
+                let Node::StmtConstant(constant) = constant else {
+                    continue;
+                };
+                let Some(name) = identifier_name(constant.name.as_ref()) else {
+                    continue;
+                };
+                let item = match &constant.expr {
+                    Some(Node::ExprArray(array)) => item_type(array).map(str::to_string),
+                    _ => None,
+                };
+                if declared.insert(name.to_string()) {
+                    items.insert(name.to_string(), item);
+                } else {
+                    items.insert(name.to_string(), None);
+                }
+            }
+        }
+        true
+    });
+    items
+}
+
+/// Whether a range() call takes two int bounds - integer literals or
+/// count() calls - and no step, so it lists ints.
+fn is_int_range(arguments: &[Node<'_>]) -> bool {
+    arguments.len() == 2
+        && arguments.iter().all(|argument| {
+            let Node::Argument(argument) = argument else {
+                return false;
+            };
+            if argument.name.is_some() || argument.variadic_tkn.is_some() {
+                return false;
+            }
+            match &argument.expr {
+                Some(Node::ScalarLnumber(number)) => integer_type(text(number.value)).is_some(),
+                Some(Node::ExprFunctionCall(call)) => single_name_part(call.function.as_ref())
+                    .is_some_and(|part| text(part.value).eq_ignore_ascii_case("count")),
+                _ => false,
+            }
+        })
+}
+
 /// The one type every item of a non-empty array literal has.
 fn item_type<'a>(array: &ExprArray<'a>) -> Option<&'a str> {
     let mut type_name = None;
@@ -1045,6 +1147,83 @@ fn inferred_return_type(callback: &Node<'_>) -> Option<String> {
         type_name = Some(returned);
     }
     type_name.map(str::to_string)
+}
+
+/// Whether a carry is only appended to, never otherwise written, and every
+/// return hands it back: it stays null or an array.
+fn only_appends_and_returns(body: &[Node<'_>], name: &str) -> bool {
+    if body
+        .iter()
+        .any(|statement| is_written(statement, name) || has_hidden_access(statement))
+    {
+        return false;
+    }
+    let returns: Vec<_> = body.iter().flat_map(|statement| collect_returns(statement)).collect();
+    let mut appended = false;
+    for statement in body {
+        inspect(statement, &mut |node| {
+            if let Node::ExprAssign(assign) = node
+                && let Some(Node::ExprArrayDimFetch(fetch)) = &assign.var
+                && fetch.dim.is_none()
+                && matches!(&fetch.var, Some(Node::ExprVariable(variable)) if is_named(variable, name))
+            {
+                appended = true;
+            }
+            !matches!(
+                node,
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_)
+            )
+        });
+    }
+    appended
+        && !returns.is_empty()
+        && returns
+            .iter()
+            .all(|statement| matches!(&statement.expr, Some(Node::ExprVariable(variable)) if is_named(variable, name)))
+        && ends_with_return(body)
+}
+
+fn ends_with_return(body: &[Node<'_>]) -> bool {
+    matches!(body.last(), Some(Node::StmtReturn(_)))
+}
+
+/// The type a closure returns when each return hands back its carry, its
+/// value parameter holding items of item_type, or a literal, with neither
+/// parameter written. Handing back the carry adds no type of its own.
+fn carry_passing_return_type(closure: &ExprClosure<'_>, item_type: Option<&str>) -> Option<String> {
+    let parameters = closure.params.as_deref().unwrap_or_default();
+    let names: Vec<&str> = parameters
+        .iter()
+        .take(2)
+        .filter_map(|parameter| match parameter {
+            Node::Parameter(parameter) => parameter_name(parameter),
+            _ => None,
+        })
+        .collect();
+    let [carry, value] = names[..] else {
+        return None;
+    };
+    let body = closure.stmts.as_deref().unwrap_or_default();
+    if !ends_with_return(body)
+        || body.iter().any(|statement| {
+            is_written(statement, carry) || is_written(statement, value) || has_hidden_access(statement)
+        })
+    {
+        return None;
+    }
+    let mut type_name: Option<String> = None;
+    for statement in body.iter().flat_map(|statement| collect_returns(statement)) {
+        let returned = match statement.expr.as_ref()? {
+            Node::ExprVariable(variable) if is_named(variable, carry) => continue,
+            Node::ExprVariable(variable) if is_named(variable, value) => item_type?.to_string(),
+            expr => expression_type(expr)?.to_string(),
+        };
+        if type_name.as_ref().is_some_and(|type_name| *type_name != returned) {
+            return None;
+        }
+        type_name = Some(returned);
+    }
+    type_name
 }
 
 /// The type of the tag naming the variable in the doc comment on carrier - a
@@ -1480,5 +1659,93 @@ mod tests {
             ),
         ];
         check_all(&AddArrayCallbackClosureParamType::dim_fetch(None), &cases);
+    }
+    #[test]
+    fn types_array_reduce_carries_from_rss_bridge() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let olx = "$query = array_reduce($paths, function ($q, $p) {\n        if (preg_match('/^q-(.+)$/i', $p, $matches)) {\n            $q[] = urldecode($matches[1]);\n        }\n\n        return $q;\n    });";
+        let vk = "return array_reduce(['/impf/', '/impg/'], function ($a, $c) use ($src) {\n        if ($a) {\n            return $a;\n        }\n        if (str_starts_with($src, $c)) {\n            return $c;\n        }\n        return $a;\n    }, '');";
+        check_all(
+            &rule,
+            &[
+                (
+                    "types a carry only appended to without an initial value as ?array",
+                    function(olx),
+                    function(&olx.replace("function ($q, $p)", "function (?array $q, $p)")),
+                ),
+                (
+                    "types a carry passing back itself or the value parameter",
+                    function(vk),
+                    function(&vk.replace("function ($a, $c)", "function (string $a, string $c)")),
+                ),
+            ],
+        );
+        let unchanged = [
+            (
+                "keeps the carry of an arrow function with a declared return",
+                function("return array_reduce($items, static fn ($carry, $item): string => $carry . $item, '');"),
+            ),
+            (
+                "keeps a carry also assigned without an initial value",
+                function(
+                    "return array_reduce($items, function ($q, $p) {\n        $q[] = $p;\n        $q = array_unique($q);\n        return $q;\n    });",
+                ),
+            ),
+            (
+                "keeps a carry returned alongside another value without an initial value",
+                function(
+                    "return array_reduce($items, function ($q, $p) {\n        $q[] = $p;\n        if ($p) {\n            return [];\n        }\n        return $q;\n    });",
+                ),
+            ),
+        ];
+        for (name, source) in unchanged {
+            assert_eq!(rustor_base::testing::apply_and_print(&rule, &source), source, "{name}");
+        }
+    }
+
+    #[test]
+    fn types_items_of_own_constants_and_int_ranges() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let class = |body: &str| {
+            format!(
+                "<?php\nclass DiarioDoAlentejoBridge\n{{\n    const PT_MONTH_NAMES = ['janeiro', 'fevereiro'];\n    public function run()\n    {{\n        {body}\n    }}\n}}"
+            )
+        };
+        check_all(
+            &rule,
+            &[
+                (
+                    "types items of an own array constant",
+                    class("return array_map(fn($name): string => ' ' . $name . ' ', self::PT_MONTH_NAMES);"),
+                    class("return array_map(fn(string $name): string => ' ' . $name . ' ', self::PT_MONTH_NAMES);"),
+                ),
+                (
+                    "types items of a range of ints",
+                    class(
+                        "return array_map(fn($num): string => sprintf('-%02d-', $num), range(1, count(self::PT_MONTH_NAMES)));",
+                    ),
+                    class(
+                        "return array_map(fn(int $num): string => sprintf('-%02d-', $num), range(1, count(self::PT_MONTH_NAMES)));",
+                    ),
+                ),
+            ],
+        );
+        let unchanged = [
+            (
+                "keeps items of another class constant",
+                class("return array_map(fn($name) => $name, Other::PT_MONTH_NAMES);"),
+            ),
+            (
+                "keeps items of a range with a step",
+                class("return array_map(fn($num) => $num, range(1, 10, 2));"),
+            ),
+            (
+                "keeps items of a range with a float bound",
+                class("return array_map(fn($num) => $num, range(1, 2.5));"),
+            ),
+        ];
+        for (name, source) in unchanged {
+            assert_eq!(rustor_base::testing::apply_and_print(&rule, &source), source, "{name}");
+        }
     }
 }

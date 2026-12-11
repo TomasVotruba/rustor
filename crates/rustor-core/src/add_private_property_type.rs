@@ -1,7 +1,10 @@
 //! Adds a type to an untyped private property whose type can be read from its
 //! literal default and every assignment made to it within the class: a
+//! literal, an interpolated or concatenated string, a `self::` constant of a
 //! literal, a `new` of a named class (or of an anonymous class extending one),
-//! a typed parameter the method never rebinds, a typed property of such a
+//! a `new` of a class named by an expression (as `object`), a `$this` method
+//! declaring its return type, a local of one native type, a ternary of such
+//! branches, a typed parameter the method never rebinds, a typed property of such a
 //! parameter, a closure, a native function call, `$this` (as `self`) or, in a
 //! PHPUnit test case, `$this->createMock()`. An append counts as an array
 //! write. A `null` or missing default makes the type nullable - a missing one
@@ -35,6 +38,7 @@ use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::jmspropertytype::null_default;
 use rustor_base::rule::internal::methodreturn::{file_registry, is_written, merge_types, type_text};
 use rustor_base::rule::internal::nativefunction;
+use rustor_base::rule::internal::nativetype;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::propertyinit;
@@ -204,7 +208,8 @@ impl Typer<'_> {
             return typings;
         }
 
-        let usage = collect_property_usage(class_node, &parameter_writes(class, self.signatures));
+        let constant_types = own_constant_types(class);
+        let usage = collect_property_usage(class_node, &parameter_writes(class, self.signatures), &constant_types);
         let mut assigned_up_front = constructor_assigned(class_node);
         if self.set_up_always_runs(class) {
             for name in set_up_assigned(class).unwrap_or_default() {
@@ -217,7 +222,8 @@ impl Typer<'_> {
             let Node::StmtPropertyList(list) = statement else {
                 continue;
             };
-            let Some((name, default_type)) = typeable_property_default(list, self.inline_public) else {
+            let Some((name, default_type)) = typeable_property_default(list, self.inline_public, &constant_types)
+            else {
                 continue;
             };
             if is_doctrine_mapped_property(list) {
@@ -386,7 +392,11 @@ fn constructor_assigned(class_node: &Node<'_>) -> Option<HashSet<String>> {
 /// `null` for a null or missing default - only for a private (or with
 /// inline_public any), untyped property declared alone with a literal default
 /// or none.
-fn typeable_property_default<'a>(list: &StmtPropertyList<'a>, inline_public: bool) -> Option<(&'a str, &'static str)> {
+fn typeable_property_default<'a>(
+    list: &StmtPropertyList<'a>,
+    inline_public: bool,
+    constant_types: &HashMap<String, &'static str>,
+) -> Option<(&'a str, &'static str)> {
     if list.r#type.is_some() {
         return None;
     }
@@ -398,7 +408,7 @@ fn typeable_property_default<'a>(list: &StmtPropertyList<'a>, inline_public: boo
     }
     let type_name = match &property.expr {
         Some(expr) if is_null(expr) => "null",
-        Some(expr) => classify_literal(expr)?,
+        Some(expr) => classify_literal(expr).or_else(|| self_constant_type(expr, constant_types))?,
         None => "null",
     };
     Some((property_name(property.var.as_ref())?, type_name))
@@ -469,6 +479,86 @@ fn new_class_name(expr: &Node<'_>) -> Option<String> {
         Node::StmtClass(anonymous) => class_name(anonymous.extends.as_ref()?),
         class => class_name(class),
     }
+}
+
+/// A `?T` type spelled as the `T|null` union.
+fn as_union(type_name: &str) -> String {
+    match type_name.strip_prefix('?') {
+        Some(rest) => format!("{rest}|null"),
+        None => type_name.to_string(),
+    }
+}
+
+/// Whether a `new` instantiates a class named by an expression, which PHPStan
+/// types as `object`.
+fn is_dynamic_new(expr: &Node<'_>) -> bool {
+    let Node::ExprNew(new) = expr else {
+        return false;
+    };
+    matches!(
+        new.class,
+        Some(Node::ExprVariable(_) | Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))
+    )
+}
+
+/// The literal type of each constant the class declares, by name.
+fn own_constant_types(class: &StmtClass<'_>) -> HashMap<String, &'static str> {
+    let mut types = HashMap::new();
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtClassConstList(list) = statement else {
+            continue;
+        };
+        for constant in list.consts.iter().flatten() {
+            if let Node::StmtConstant(constant) = constant
+                && let Some(name) = identifier_name(constant.name.as_ref())
+                && let Some(type_name) = constant.expr.as_ref().and_then(classify_literal)
+            {
+                types.insert(name.to_string(), type_name);
+            }
+        }
+    }
+    types
+}
+
+/// The literal type of a `self::NAME` constant this class declares.
+fn self_constant_type(expr: &Node<'_>, constant_types: &HashMap<String, &'static str>) -> Option<&'static str> {
+    let Node::ExprClassConstFetch(fetch) = expr else {
+        return None;
+    };
+    let Some(class @ Node::Name(_)) = fetch.class.as_ref() else {
+        return None;
+    };
+    if !name_text(class).eq_ignore_ascii_case("self") {
+        return None;
+    }
+    constant_types.get(identifier_name(fetch.r#const.as_ref())?).copied()
+}
+
+/// The single, optionally nullable, return type each method of the class
+/// declares, by lowercased name.
+fn own_method_types(class: &StmtClass<'_>) -> HashMap<String, String> {
+    let mut types = HashMap::new();
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtClassMethod(method) = statement else {
+            continue;
+        };
+        let Some(name) = identifier_name(method.name.as_ref()) else {
+            continue;
+        };
+        let type_name = match method.return_type.as_ref() {
+            Some(Node::Nullable(wrapped)) => wrapped
+                .expr
+                .as_ref()
+                .and_then(parameter_type_name)
+                .map(|type_name| format!("?{type_name}")),
+            Some(type_node) => parameter_type_name(type_node),
+            None => None,
+        };
+        if let Some(type_name) = type_name {
+            types.insert(name.to_lowercase(), type_name);
+        }
+    }
+    types
 }
 
 /// Writes out the `= null` an untyped property without a default implicitly
@@ -610,12 +700,19 @@ fn without_null(doc_type: &str) -> &str {
     doc_type
 }
 
-fn collect_property_usage(class_node: &Node<'_>, parameter_writes: &HashMap<usize, String>) -> PropertyUsage {
+fn collect_property_usage(
+    class_node: &Node<'_>,
+    parameter_writes: &HashMap<usize, String>,
+    constant_types: &HashMap<String, &'static str>,
+) -> PropertyUsage {
     let Node::StmtClass(class) = class_node else {
         return PropertyUsage::default();
     };
     let collector = UsageCollector {
         parameter_writes,
+        constant_types,
+        method_types: own_method_types(class),
+        locals: nativetype::Resolver::new(class_node),
         this_writes: this_writes(class),
         class_fqn: attributes_resolved_name(&class.attributes)
             .unwrap_or_default()
@@ -630,14 +727,18 @@ fn collect_property_usage(class_node: &Node<'_>, parameter_writes: &HashMap<usiz
     usage
 }
 
-struct UsageCollector<'w> {
+struct UsageCollector<'w, 't, 'a> {
     parameter_writes: &'w HashMap<usize, String>,
+    constant_types: &'w HashMap<String, &'static str>,
+    /// The declared return type of each method of the class, by lowercased name
+    method_types: HashMap<String, String>,
+    locals: nativetype::Resolver<'t, 'a>,
     this_writes: HashSet<usize>,
     class_fqn: &'w str,
     mocking: bool,
 }
 
-impl UsageCollector<'_> {
+impl UsageCollector<'_, '_, '_> {
     fn visit(&self, node: &Node<'_>, usage: &mut PropertyUsage) {
         match node {
             Node::ExprAssign(assign) => self.assign(node, assign.var.as_ref(), assign.expr.as_ref(), usage),
@@ -697,15 +798,10 @@ impl UsageCollector<'_> {
         };
         let key = std::ptr::from_ref(node) as usize;
         let type_name = value.and_then(|value| {
-            classify_literal(value)
-                .map(str::to_string)
-                .or_else(|| is_null(value).then(|| "null".to_string()))
-                // a concatenation always gives a string
-                .or_else(|| matches!(value, Node::ExprBinaryConcat(_)).then(|| "string".to_string()))
-                .or_else(|| self.parameter_writes.get(&key).cloned())
-                .or_else(|| new_class_name(value))
-                .or_else(|| closure_or_call_type(value))
-                .or_else(|| (self.mocking && is_this_create_mock(value)).then(|| MOCK_OBJECT_TYPE.to_string()))
+            self.parameter_writes
+                .get(&key)
+                .cloned()
+                .or_else(|| self.value_type(value))
         });
         let type_name = type_name.or_else(|| self.this_writes.contains(&key).then(|| "self".to_string()));
         match type_name {
@@ -714,6 +810,73 @@ impl UsageCollector<'_> {
                 usage.disqualified.insert(name.to_string());
             }
         }
+    }
+
+    /// The type of an assigned value: a literal, a string built by
+    /// concatenation or interpolation, a constant of this class, a `new`, a
+    /// closure, a native function call, a `$this` method declaring its return
+    /// type, a local holding one native type, or a ternary of such branches.
+    fn value_type(&self, value: &Node<'_>) -> Option<String> {
+        classify_literal(value)
+            .map(str::to_string)
+            .or_else(|| is_null(value).then(|| "null".to_string()))
+            .or_else(|| {
+                matches!(
+                    value,
+                    Node::ExprBinaryConcat(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_)
+                )
+                .then(|| "string".to_string())
+            })
+            .or_else(|| self_constant_type(value, self.constant_types).map(str::to_string))
+            .or_else(|| new_class_name(value))
+            .or_else(|| is_dynamic_new(value).then(|| "object".to_string()))
+            .or_else(|| closure_or_call_type(value))
+            .or_else(|| (self.mocking && is_this_create_mock(value)).then(|| MOCK_OBJECT_TYPE.to_string()))
+            .or_else(|| self.this_call_type(value))
+            .or_else(|| self.ternary_type(value))
+            .or_else(|| {
+                matches!(value, Node::ExprVariable(_))
+                    .then(|| self.local_type(value))
+                    .flatten()
+            })
+    }
+
+    /// The return type a `$this->name()` call to a method of this class declares.
+    fn this_call_type(&self, value: &Node<'_>) -> Option<String> {
+        let Node::ExprMethodCall(call) = value else {
+            return None;
+        };
+        let Some(Node::ExprVariable(object)) = &call.var else {
+            return None;
+        };
+        if identifier_name(object.name.as_ref()) != Some("$this") {
+            return None;
+        }
+        let name = identifier_name(call.method.as_ref())?;
+        self.method_types.get(&name.to_lowercase()).cloned()
+    }
+
+    /// Both branches of a full ternary joined, when each has a type.
+    fn ternary_type(&self, value: &Node<'_>) -> Option<String> {
+        let Node::ExprTernary(ternary) = value else {
+            return None;
+        };
+        let if_true = self.value_type(ternary.if_true.as_ref()?)?;
+        let if_false = self.value_type(ternary.if_false.as_ref()?)?;
+        Some(format!("{}|{}", as_union(&if_true), as_union(&if_false)))
+    }
+
+    /// The native scalar or array type a local variable provably holds.
+    fn local_type(&self, value: &Node<'_>) -> Option<String> {
+        let type_name = match self.locals.kind(value) {
+            nativetype::Kind::Bool => "bool",
+            nativetype::Kind::Int => "int",
+            nativetype::Kind::Float => "float",
+            nativetype::Kind::String => "string",
+            nativetype::Kind::Array => "array",
+            nativetype::Kind::Object | nativetype::Kind::Unknown => return None,
+        };
+        Some(type_name.to_string())
     }
 
     /// The bare name of a property of this class a write target names:
@@ -3436,5 +3599,166 @@ final class ServiceTest extends TestCase
             "if (! is_string($loader)) {\n            echo 1;\n        }",
             "private $loader;",
         );
+    }
+    #[test]
+    fn types_a_property_assigned_an_interpolated_string() {
+        check(
+            r#"<?php
+class FiderBridge
+{
+    private $posturi;
+    public function collect($num)
+    {
+        $this->posturi = "$this->instance/posts/$num";
+    }
+}"#,
+            r#"<?php
+class FiderBridge
+{
+    private ?string $posturi = null;
+    public function collect($num)
+    {
+        $this->posturi = "$this->instance/posts/$num";
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_property_from_own_class_constants() {
+        check(
+            r#"<?php
+class ReutersBridge
+{
+    const NAME = 'Reuters';
+    const VERSION = '1.0';
+    private $feedName = self::NAME;
+    private $version;
+    public function collect($section)
+    {
+        $this->feedName = $section . ' | Reuters';
+        $this->version = self::VERSION;
+    }
+}"#,
+            r#"<?php
+class ReutersBridge
+{
+    const NAME = 'Reuters';
+    const VERSION = '1.0';
+    private string $feedName = self::NAME;
+    private ?string $version = null;
+    public function collect($section)
+    {
+        $this->feedName = $section . ' | Reuters';
+        $this->version = self::VERSION;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_property_assigned_a_local_string() {
+        check(
+            r#"<?php
+class IKWYDBridge
+{
+    private $uri;
+    public function collect($ip)
+    {
+        $root = self::URI . 'en/peer/?ip=' . $ip;
+        $this->uri = $root;
+    }
+}"#,
+            r#"<?php
+class IKWYDBridge
+{
+    private ?string $uri = null;
+    public function collect($ip)
+    {
+        $root = self::URI . 'en/peer/?ip=' . $ip;
+        $this->uri = $root;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_property_assigned_a_ternary_and_a_this_method_call() {
+        check(
+            r#"<?php
+class VkVideoBridge
+{
+    private $feedName;
+    public function collect(array $gallery, string $html)
+    {
+        if ($gallery) {
+            $this->feedName = isset($gallery['name']) ? html_entity_decode($gallery['name']) : null;
+        } else {
+            $this->feedName = $this->extractPageTitle($html);
+        }
+    }
+    private function extractPageTitle(string $html): ?string
+    {
+        return null;
+    }
+}"#,
+            r#"<?php
+class VkVideoBridge
+{
+    private ?string $feedName = null;
+    public function collect(array $gallery, string $html)
+    {
+        if ($gallery) {
+            $this->feedName = isset($gallery['name']) ? html_entity_decode($gallery['name']) : null;
+        } else {
+            $this->feedName = $this->extractPageTitle($html);
+        }
+    }
+    private function extractPageTitle(string $html): ?string
+    {
+        return null;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_property_assigned_a_dynamic_new_as_object() {
+        check(
+            r#"<?php
+class FormatImplementationTest
+{
+    private $obj;
+    private function setFormat($path): void
+    {
+        $this->obj = new $this->class();
+    }
+}"#,
+            r#"<?php
+class FormatImplementationTest
+{
+    private ?object $obj = null;
+    private function setFormat($path): void
+    {
+        $this->obj = new $this->class();
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_property_assigned_a_parent_constant_or_an_undeclared_method_untouched() {
+        let source = r#"<?php
+class Bridge extends BaseBridge
+{
+    private $name;
+    private $uri;
+    public function collect()
+    {
+        $this->name = self::PARENT_NAME;
+        $this->uri = $this->inherited();
+    }
+}"#;
+        check(source, source);
     }
 }

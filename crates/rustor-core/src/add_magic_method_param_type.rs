@@ -13,11 +13,13 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::localcallee::strict_types;
 use rustor_base::rule::internal::methodparam::{add_type, is_typeable};
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::parentmethod::method_address;
+use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// The type PHP passes at each parameter position of a lowercased magic method.
 fn magic_parameter_types(name: &str) -> Option<&'static [&'static str]> {
@@ -192,22 +194,94 @@ fn is_final(class: &StmtClass<'_>) -> bool {
 }
 
 /// The lowercased names of the methods the file calls by name, like
-/// `parent::__call()` or `$object->__get()`.
+/// `parent::__call()` or `$object->__get()`, with a first argument the added
+/// `string` might reject. Without strict_types an int or float literal, or the
+/// key of an enclosing foreach, coerces to string; a string literal always fits.
 fn directly_called_methods(root: &Node<'_>) -> HashSet<String> {
+    let strict = strict_types(root);
+    let coercible_keys = if strict {
+        HashSet::new()
+    } else {
+        foreach_key_calls(root)
+    };
     let mut called = HashSet::new();
     inspect(root, &mut |node| {
-        let name = match node {
-            Node::ExprMethodCall(call) => call.method.as_ref(),
-            Node::ExprNullsafeMethodCall(call) => call.method.as_ref(),
-            Node::ExprStaticCall(call) => call.call.as_ref(),
+        let (name, arguments) = match node {
+            Node::ExprMethodCall(call) => (call.method.as_ref(), call.args.as_deref()),
+            Node::ExprNullsafeMethodCall(call) => (call.method.as_ref(), call.args.as_deref()),
+            Node::ExprStaticCall(call) => (call.call.as_ref(), call.args.as_deref()),
             _ => return true,
         };
-        if let Some(name) = identifier_name(name) {
+        let first = first_argument(arguments);
+        let fits = first.is_some_and(|first| {
+            is_string_value(first)
+                || (!strict
+                    && (matches!(first, Node::ScalarLnumber(_) | Node::ScalarDnumber(_))
+                        || coercible_keys.contains(&(std::ptr::from_ref(node) as usize))))
+        });
+        if !fits && let Some(name) = identifier_name(name) {
             called.insert(name.to_lowercase());
         }
         true
     });
     called
+}
+
+/// The plain positional first argument of a call.
+fn first_argument<'t, 'a>(arguments: Option<&'t [Node<'a>]>) -> Option<&'t Node<'a>> {
+    let Some(Node::Argument(argument)) = arguments?.first() else {
+        return None;
+    };
+    if argument.name.is_some() || argument.variadic_tkn.is_some() {
+        return None;
+    }
+    argument.expr.as_ref()
+}
+
+fn is_string_value(expr: &Node<'_>) -> bool {
+    matches!(
+        expr,
+        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) | Node::ExprBinaryConcat(_)
+    )
+}
+
+/// The calls, by address, inside a foreach body whose first argument is the
+/// foreach key, an int or string, when the body never writes the key.
+fn foreach_key_calls(root: &Node<'_>) -> HashSet<usize> {
+    let mut calls = HashSet::new();
+    inspect(root, &mut |node| {
+        let Node::StmtForeach(foreach) = node else {
+            return true;
+        };
+        let Some(Node::ExprVariable(key)) = &foreach.key else {
+            return true;
+        };
+        let Some(key_name) = identifier_name(key.name.as_ref()) else {
+            return true;
+        };
+        let Some(body) = &foreach.stmt else {
+            return true;
+        };
+        if methodreturn::is_written(body, key_name) || has_hidden_access(body) {
+            return true;
+        }
+        inspect(body, &mut |inner| {
+            let arguments = match inner {
+                Node::ExprMethodCall(call) => call.args.as_deref(),
+                Node::ExprNullsafeMethodCall(call) => call.args.as_deref(),
+                Node::ExprStaticCall(call) => call.args.as_deref(),
+                _ => return true,
+            };
+            if let Some(Node::ExprVariable(variable)) = first_argument(arguments)
+                && identifier_name(variable.name.as_ref()) == Some(key_name)
+            {
+                calls.insert(std::ptr::from_ref(inner) as usize);
+            }
+            true
+        });
+        true
+    });
+    calls
 }
 
 #[cfg(test)]
@@ -339,9 +413,35 @@ mod tests {
     fn leaves_a_method_called_by_name_untouched() {
         let source = &class(
             "",
-            "public function __get($name)\n    {\n    }\n\n    public function run()\n    {\n        return $this->__get(1);\n    }",
+            "public function __get($name)\n    {\n    }\n\n    public function run($id)\n    {\n        return $this->__get($id);\n    }",
         );
         check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_method_called_by_name_with_an_int_under_strict_types_untouched() {
+        let source = "<?php\ndeclare(strict_types=1);\n\nfinal class SomeClass\n{\n    public function __get($name)\n    {\n    }\n\n    public function run()\n    {\n        return $this->__get(1);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn types_a_method_called_by_name_with_a_foreach_key_without_strict_types() {
+        let source = |name: &str| {
+            format!(
+                "<?php\nclass FeedItem\n{{\n    public static function fromArray(array $itemArray)\n    {{\n        $item = new self();\n        foreach ($itemArray as $key => $value) {{\n            $item->__set($key, $value);\n        }}\n        return $item;\n    }}\n\n    public function __set({name}, $value)\n    {{\n    }}\n}}"
+            )
+        };
+        assert_rule(
+            &AddMagicMethodParamType::new(Some(Version::new(7, 4))),
+            &source("$name"),
+            &source("string $name"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_method_called_by_name_with_a_rewritten_foreach_key_untouched() {
+        let source = "<?php\nclass FeedItem\n{\n    public function fill(array $items)\n    {\n        foreach ($items as $key => $value) {\n            $key = null;\n            $this->__set($key, $value);\n        }\n    }\n\n    public function __set($name, $value)\n    {\n    }\n}";
+        assert_rule(&AddMagicMethodParamType::new(Some(Version::new(7, 4))), source, source);
     }
 
     #[test]
