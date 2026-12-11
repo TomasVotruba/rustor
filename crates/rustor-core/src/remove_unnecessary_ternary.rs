@@ -3,8 +3,9 @@
 //! `... ? false : true` its negation. A condition nativetype cannot prove bool
 //! is cast with `(bool)`. A negated ordering comparison flips its operator only
 //! when both operands are proven int; anything else gains a `!` instead.
+//! Brackets around the ternary go when the result is a `!`, cast or call.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{
     Arena, ExprBinaryGreater, ExprBinaryGreaterOrEqual, ExprBinarySmaller, ExprBinarySmallerOrEqual, IntoNode, Node,
@@ -52,23 +53,76 @@ impl Rule for RemoveUnnecessaryTernary {
         if plans.is_empty() {
             return false;
         }
+        let unwrappable = unwrappable_brackets(root, &plans);
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
-            let plan = *plans.get(&address(node))?;
-            let Node::ExprTernary(ternary) = node else {
+            if unwrappable.contains(&address(node))
+                && let Node::ExprBrackets(brackets) = node
+            {
+                let leading_trivia = brackets.open_parenthesis_tkn?.free_floating;
+                let inner = brackets.expr.as_mut()?;
+                let plan = *plans.get(&address(inner))?;
+                let mut result = replace_ternary(arena, inner, plan)?;
+                if matches!(
+                    result,
+                    Node::ExprBooleanNot(_) | Node::ExprCastBool(_) | Node::ExprFunctionCall(_)
+                ) {
+                    nodewalk::set_leading_trivia(arena, &mut result, leading_trivia);
+                    return Some(result);
+                }
+                brackets.expr = Some(result);
                 return None;
-            };
-            let condition = ternary.cond.take()?;
-            Some(match plan {
-                Plan::Keep => condition,
-                Plan::Cast => boolexpr::cast(arena, condition),
-                Plan::InvertOrdering => invert_ordering(arena, condition),
-                Plan::DropNot => drop_not(arena, condition),
-                Plan::Negate => boolexpr::negate(arena, condition),
-            })
+            }
+            let plan = *plans.get(&address(node))?;
+            replace_ternary(arena, node, plan)
         });
         true
     }
+}
+
+fn replace_ternary<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) -> Option<Node<'a>> {
+    let Node::ExprTernary(ternary) = node else {
+        return None;
+    };
+    let condition = ternary.cond.take()?;
+    Some(match plan {
+        Plan::Keep => condition,
+        Plan::Cast => boolexpr::cast(arena, condition),
+        Plan::InvertOrdering => invert_ordering(arena, condition),
+        Plan::DropNot => drop_not(arena, condition),
+        Plan::Negate => boolexpr::negate(arena, condition),
+    })
+}
+
+/// Brackets around a planned ternary, with no comment past the opening one,
+/// in a slot where a `!`, cast or call needs none: an argument, an assigned
+/// value, a return, an array value or an operand of `&&` and `||`.
+fn unwrappable_brackets(root: &Node<'_>, plans: &HashMap<usize, Plan>) -> HashSet<usize> {
+    let mut unwrappable = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        let slots = match node {
+            Node::Argument(n) => [n.expr.as_ref(), None],
+            Node::ExprAssign(n) => [n.expr.as_ref(), None],
+            Node::StmtReturn(n) => [n.expr.as_ref(), None],
+            Node::ExprArrayItem(n) => [n.val.as_ref(), None],
+            Node::ExprBinaryBooleanAnd(n) => [n.left.as_ref(), n.right.as_ref()],
+            Node::ExprBinaryBooleanOr(n) => [n.left.as_ref(), n.right.as_ref()],
+            _ => [None, None],
+        };
+        for slot in slots.into_iter().flatten() {
+            if let Node::ExprBrackets(brackets) = slot
+                && brackets
+                    .expr
+                    .as_ref()
+                    .is_some_and(|inner| plans.contains_key(&address(inner)))
+                && nodewalk::comment_text(slot) == nodewalk::token_comments(brackets.open_parenthesis_tkn)
+            {
+                unwrappable.insert(address(slot));
+            }
+        }
+        true
+    });
+    unwrappable
 }
 
 fn address(node: &Node<'_>) -> usize {
@@ -266,6 +320,46 @@ mod tests {
         check(
             "<?php\nfunction run(int $foo, $bar) {\n    return $foo <= $bar ? false : true;\n}",
             "<?php\nfunction run(int $foo, $bar) {\n    return !($foo <= $bar);\n}",
+        );
+    }
+
+    #[test]
+    fn drops_the_brackets_of_a_negated_argument() {
+        check(
+            "<?php\nrun((empty($a) || empty($b) ? false : true));",
+            "<?php\nrun(!(empty($a) || empty($b)));",
+        );
+    }
+
+    #[test]
+    fn drops_the_brackets_of_an_assigned_cast() {
+        check(
+            "<?php\n$result = ($this->getValue() ? true : false);",
+            "<?php\n$result = (bool) $this->getValue();",
+        );
+    }
+
+    #[test]
+    fn drops_the_brackets_of_a_returned_bool_call() {
+        check(
+            "<?php\nreturn (is_array($items) ? true : false);",
+            "<?php\nreturn is_array($items);",
+        );
+    }
+
+    #[test]
+    fn keeps_the_brackets_of_a_kept_comparison() {
+        check(
+            "<?php\n$result = ($foo === $bar ? true : false);",
+            "<?php\n$result = ($foo === $bar);",
+        );
+    }
+
+    #[test]
+    fn keeps_the_brackets_of_a_negation_before_instanceof() {
+        check(
+            "<?php\n$result = ($value ? false : true) instanceof Foo;",
+            "<?php\n$result = (!$value) instanceof Foo;",
         );
     }
 
