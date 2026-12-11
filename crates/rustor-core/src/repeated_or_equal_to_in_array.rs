@@ -1,13 +1,16 @@
 //! Folds `$value === 'a' || $value === 'b' || $value === 'c'` into
 //! `in_array($value, ['a', 'b', 'c'], true)`, keeping `==` loose. The subject
 //! must be side-effect free, as it is now evaluated once, and each value safe
-//! to evaluate up front, as the array no longer short-circuits.
+//! to evaluate up front, as the array no longer short-circuits. Brackets
+//! around the chain are dropped, as the call needs none.
+
+use std::collections::HashSet;
 
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::inarraychain::{self, node_id};
-use rustor_base::rule::internal::nodewalk::{self, set_leading_trivia};
+use rustor_base::rule::internal::nodewalk::{self, comment_text, set_leading_trivia, token_comments};
 
 /// Replaces a repeated `||` of equal comparisons with in_array().
 #[derive(Default)]
@@ -27,10 +30,20 @@ impl Rule for RepeatedOrEqualToInArray {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let constant_expressions = inarraychain::constant_expressions(root);
+        let new_classes = new_classes(root);
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if constant_expressions.contains(&node_id(node)) {
                 return None;
+            }
+            if is_unwrappable(node, &new_classes)
+                && let Node::ExprBrackets(brackets) = node
+            {
+                let leading_trivia = brackets.open_parenthesis_tkn?.free_floating;
+                let (mut call, _) = inarraychain::fold(arena, brackets.expr.as_mut()?, join, compare)?;
+                set_leading_trivia(arena, &mut call, leading_trivia);
+                changed = true;
+                return Some(call);
             }
             let (mut call, leading_trivia) = inarraychain::fold(arena, node, join, compare)?;
             set_leading_trivia(arena, &mut call, leading_trivia);
@@ -39,6 +52,30 @@ impl Rule for RepeatedOrEqualToInArray {
         });
         changed
     }
+}
+
+/// Brackets outside `new`, with no comment past the opening one.
+fn is_unwrappable(node: &Node<'_>, new_classes: &HashSet<usize>) -> bool {
+    match node {
+        Node::ExprBrackets(brackets) => {
+            !new_classes.contains(&node_id(node)) && comment_text(node) == token_comments(brackets.open_parenthesis_tkn)
+        }
+        _ => false,
+    }
+}
+
+/// The class expressions of `new`, where `new (...)` needs its brackets.
+fn new_classes(root: &Node<'_>) -> HashSet<usize> {
+    let mut classes = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::ExprNew(new) = node
+            && let Some(class) = new.class.as_ref()
+        {
+            classes.insert(node_id(class));
+        }
+        true
+    });
+    classes
 }
 
 fn join<'t, 'a>(
@@ -96,6 +133,38 @@ mod tests {
         check(
             "<?php\n$is = $value === 1 || $value === 2 || $value === 3 || $other === 4;",
             "<?php\n$is = in_array($value, [1, 2, 3], true) || $other === 4;",
+        );
+    }
+
+    #[test]
+    fn drops_the_brackets_of_a_chain_inside_and() {
+        check(
+            "<?php\nif (($value === 1 || $value === 2 || $value === 3) && $other) {}",
+            "<?php\nif (in_array($value, [1, 2, 3], true) && $other) {}",
+        );
+    }
+
+    #[test]
+    fn drops_the_brackets_of_a_negated_chain() {
+        check(
+            "<?php\n$is = !($value === 1 || $value === 2 || $value === 3);",
+            "<?php\n$is = !in_array($value, [1, 2, 3], true);",
+        );
+    }
+
+    #[test]
+    fn keeps_the_brackets_of_a_chain_that_is_not_folded() {
+        check(
+            "<?php\n$is = ($value === 1 || $value === 2) && $other;",
+            "<?php\n$is = ($value === 1 || $value === 2) && $other;",
+        );
+    }
+
+    #[test]
+    fn keeps_the_brackets_of_a_new_class_expression() {
+        check(
+            "<?php\n$object = new ($value === 1 || $value === 2 || $value === 3);",
+            "<?php\n$object = new (in_array($value, [1, 2, 3], true));",
         );
     }
 
