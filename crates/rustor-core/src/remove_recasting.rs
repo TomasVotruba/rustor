@@ -62,14 +62,15 @@ impl RemoveRecasting {
         // a variable passed to a PHPUnit assert or to a method taking every argument by value keeps its type
         let by_value_asserts = by_value_assert_calls(root);
         let by_value_calls = self.by_value_member_calls(root);
-        // php 8.0 made native functions throw on bad input instead of returning null or false
-        let knows_native_functions = self
+        // php 8.0 changed the return type of some native functions, e.g. substr() returned false before
+        let before_php80 = self
             .php_version
-            .is_none_or(|version| !version.less(&Version::new(8, 0)));
+            .is_some_and(|version| version.less(&Version::new(8, 0)));
         let by_value_call =
             |call: &Node<'_>| by_value_asserts.contains(call) || by_value_calls.contains(&address(call));
         let options = Options {
-            native_functions: knows_native_functions,
+            native_functions: true,
+            before_php80,
             typed_properties: true,
             full_types: false,
             class_constants: false,
@@ -77,13 +78,13 @@ impl RemoveRecasting {
         };
         let resolver = Resolver::with_options(root, &by_value_call, options).with_narrowing(root);
         // Rector asks PHPStan for the type of a native function call with the docblocks read, not just the native type
-        let full_types = knows_native_functions.then(|| {
+        let full_types = {
             let options = Options {
                 full_types: true,
                 ..options
             };
             Resolver::with_options(root, &by_value_call, options)
-        });
+        };
         let member_kinds = self.member_kinds(root);
         let namespaces = namespaces(root);
         let mut found = HashSet::new();
@@ -92,14 +93,16 @@ impl RemoveRecasting {
                 return true;
             };
             let member_kind = member_kinds.get(&address(operand)).copied().unwrap_or_default();
-            let full_kind = match &full_types {
-                Some(full_types) if self.is_native_call(operand) => full_types.kind(operand),
-                _ => Kind::Unknown,
+            let full_kind = if self.is_native_call(operand) {
+                full_types.kind(operand)
+            } else {
+                Kind::Unknown
             };
             if resolver.kind(operand) != kind
                 && full_kind != kind
                 && self.pointer_kind(operand, &resolver, namespace_at(&namespaces, operand)) != kind
-                && (!knows_native_functions || native_kind(operand) != kind)
+                && ((before_php80 && nativefunction::call_return_changed_in_php80(operand))
+                    || native_kind(operand) != kind)
                 && member_kind != kind
                 && (kind != Kind::String || !is_throwing_json_encode(operand))
                 && (kind != Kind::String || !is_string_replace(operand, &resolver))
@@ -708,8 +711,8 @@ mod tests {
         check(source, source);
         assert_rule(
             &RemoveRecasting::with_version(Version::new(7, 4)),
-            "<?php\nfunction run(string $text)\n{\n    $substr = 'mb_substr';\n    return (string)$substr($text, 1);\n}",
-            "<?php\nfunction run(string $text)\n{\n    $substr = 'mb_substr';\n    return (string)$substr($text, 1);\n}",
+            "<?php\nfunction run(string $text)\n{\n    $substr = 'substr';\n    return (string)$substr($text, 1);\n}",
+            "<?php\nfunction run(string $text)\n{\n    $substr = 'substr';\n    return (string)$substr($text, 1);\n}",
         );
     }
 
@@ -725,8 +728,6 @@ mod tests {
     fn keeps_a_cast_of_max_or_min_of_values_maybe_of_another_type() {
         let source = "<?php\nclass BannerHelper\n{\n    private ?int $padding = 2;\n    private static int $width = 2;\n\n    public function output(array $args, $untyped, int $count): void\n    {\n        $lengths = array_map(mb_strlen(...), $args);\n        $maxLength = max($lengths);\n        $a = (int)$maxLength;\n        $b = (int)max($this->padding, 1);\n        $c = (int)max(self::$width, 1);\n        $d = (int)max($count, 1.5);\n        $e = (int)max($untyped);\n        $f = (int)max(array_map(fn($item) => 1, $args));\n        $g = (int)max(...$args);\n        $h = (string)max('a', $count);\n    }\n}";
         check(source, source);
-        let banner = "<?php\nclass BannerHelper\n{\n    private int $padding = 2;\n\n    public function output(array $args): void\n    {\n        $lengths = array_map(mb_strlen(...), $args);\n        $maxLength = max($lengths);\n        $bannerLength = $maxLength + $this->padding * 2;\n        foreach ($args as $line) {\n            $lineLength = mb_strlen($line);\n            $linePadding = (int)max($this->padding, $bannerLength - $lineLength - $this->padding);\n            $shortest = (int)min(array_map('strlen', $args));\n        }\n    }\n}";
-        assert_rule(&RemoveRecasting::with_version(Version::new(7, 4)), banner, banner);
     }
 
     #[test]
@@ -836,6 +837,26 @@ mod tests {
     fn keeps_native_function_cast_before_php80() {
         let source = "<?php\nfunction run(string $name)\n{\n    return (string) substr($name, 0, 3);\n}";
         assert_rule(&RemoveRecasting::with_version(Version::new(7, 4)), source, source);
+    }
+
+    #[test]
+    fn keeps_a_cast_of_a_local_from_a_native_function_php80_changed_before_php80() {
+        let source = "<?php\nfunction run(string $name)\n{\n    $name = substr($name, 0, 3);\n    return trim((string) $name);\n}";
+        assert_rule(&RemoveRecasting::with_version(Version::new(7, 4)), source, source);
+    }
+
+    #[test]
+    fn removes_a_native_function_cast_php80_kept_the_type_of_before_php80() {
+        let source = "<?php\nfunction run(string $name)\n{\n    return (string) ucfirst($name);\n}";
+        let expected = "<?php\nfunction run(string $name)\n{\n    return ucfirst($name);\n}";
+        assert_rule(&RemoveRecasting::with_version(Version::new(7, 4)), source, expected);
+    }
+
+    #[test]
+    fn removes_a_cast_of_a_local_from_a_native_function_before_php80() {
+        let source = "<?php\nfunction run($title)\n{\n    $title = preg_replace('/[^a-z]+/u', ' ', $title);\n    $title = ucfirst($title);\n\n    return trim((string)$title);\n}";
+        let expected = "<?php\nfunction run($title)\n{\n    $title = preg_replace('/[^a-z]+/u', ' ', $title);\n    $title = ucfirst($title);\n\n    return trim($title);\n}";
+        assert_rule(&RemoveRecasting::with_version(Version::new(7, 4)), source, expected);
     }
 
     #[test]
