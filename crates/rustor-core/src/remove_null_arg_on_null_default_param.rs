@@ -279,10 +279,28 @@ fn process_typed_method_calls(collector: &Collector, root: &Node<'_>, trim: &mut
         let [class_name] = types.as_slice() else {
             return;
         };
+        if is_explicit_default_getter(collector, class_name, name) {
+            return;
+        }
         if let Some(target) = collector.reachable_method(class_name, name).and_then(callee_of) {
             trim(node, &target);
         }
     });
+}
+
+/// Symfony `Request::get()`, `HeaderBag::get()` and `ParameterBag::get()` with its subclasses, e.g. `InputBag`: the explicit `null`
+/// default of a request value reads as intended, so it stays.
+const EXPLICIT_DEFAULT_GETTER_CLASSES: [&str; 3] = [
+    "Symfony\\Component\\HttpFoundation\\HeaderBag",
+    "Symfony\\Component\\HttpFoundation\\ParameterBag",
+    "Symfony\\Component\\HttpFoundation\\Request",
+];
+
+fn is_explicit_default_getter(collector: &Collector, class_name: &str, method_name: &str) -> bool {
+    method_name.eq_ignore_ascii_case("get")
+        && EXPLICIT_DEFAULT_GETTER_CLASSES
+            .iter()
+            .any(|ancestor| collector.is_subtype_of(class_name, ancestor))
 }
 
 /// The parameters of the method a `$this->name()` call in a method of a named class reaches when the class does
@@ -1404,6 +1422,16 @@ new Route(
             "<?php namespace Http; class InputBag { public function get(string $key, mixed $default = null) {} } class Request { public InputBag $query { set { $this->query = $value; } } }",
             "<?php use Http\\Request; class A { public function run(Request $request) { return $request->query->get('locale', null); } }",
             "<?php use Http\\Request; class A { public function run(Request $request) { return $request->query->get('locale'); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_null_default_of_a_symfony_request_or_parameter_bag_get() {
+        let source = "<?php use Symfony\\Component\\HttpFoundation\\Request; class A { public function run(Request $request) { $a = $request->query->get('parentId', null); $b = $request->get('v', null); $c = $request->headers->get('h', null); return $request->query->all(null); } }";
+        check_with_collector(
+            "<?php namespace Symfony\\Component\\HttpFoundation; class ParameterBag { public function get(string $key, mixed $default = null) {} public function all(?string $key = null) {} } final class InputBag extends ParameterBag { public function get(string $key, mixed $default = null) {} } class HeaderBag { public function get(string $key, ?string $default = null) {} } class Request { public InputBag $query; public HeaderBag $headers; public function get(string $key, mixed $default = null) {} }",
+            source,
+            &source.replace("all(null)", "all()"),
         );
     }
 
