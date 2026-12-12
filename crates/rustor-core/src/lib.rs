@@ -240,7 +240,6 @@ pub mod nested_annotation_to_attribute;
 pub mod new_array_item_concat_assign_to_assign;
 pub mod new_static_to_new_self;
 pub mod new_without_parens;
-pub mod newline_before_new_assign_set;
 pub mod newline_between_class_like_stmts;
 pub mod no_leading_import_slash;
 pub mod null_coalesce_to_coalesce_assign;
