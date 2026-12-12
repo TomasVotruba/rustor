@@ -5,13 +5,14 @@
 //! matching types. An enum case expected value qualifies whatever it meets; a
 //! class constant, of this file or another, is typed by its literal value. A
 //! bool or null literal, a numeric string, and a nullable or unknown value are
-//! declined.
+//! declined, as are calls in a class that is no test case, like an anonymous one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{Attributes, ExprArray, ExprClassConstFetch, Node};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
@@ -20,7 +21,7 @@ use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{
-    by_value_assert_calls, call_name, call_positional_arguments, rename_call, test_case_calls,
+    by_value_assert_calls, call_name, call_positional_arguments, extends_test_case, rename_call, test_case_calls,
 };
 
 /// What a class constant of another file holds: only literals and enum cases
@@ -144,10 +145,12 @@ impl AssertEqualsToSame {
     /// The new name of each assert call to rename, known by its address.
     fn renames(&self, root: &Node<'_>) -> HashMap<usize, &'static str> {
         let calls = test_case_calls(root);
+        let mut outside_test_case = HashSet::new();
+        collect_calls_outside_test_case(root, false, &mut outside_test_case);
         let mut renames = HashMap::new();
         let mut types: Option<Checker<'_, '_>> = None;
         inspect(root, &mut |node| {
-            if !calls.contains(node) {
+            if !calls.contains(node) || outside_test_case.contains(&call_key(node)) {
                 return true;
             }
             let new_name = match call_name(node).unwrap_or_default().to_ascii_lowercase().as_str() {
@@ -180,6 +183,21 @@ impl AssertEqualsToSame {
         });
         renames
     }
+}
+
+/// Records the calls whose innermost class, named or anonymous, extends no test case.
+fn collect_calls_outside_test_case(node: &Node<'_>, outside: bool, calls: &mut HashSet<usize>) {
+    if outside && matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_)) {
+        calls.insert(call_key(node));
+    }
+    for_each_child(node, &mut |child| {
+        let child_outside = match child {
+            Node::StmtClass(class) => !extends_test_case(class),
+            Node::StmtTrait(_) | Node::StmtInterface(_) | Node::StmtEnum(_) => false,
+            _ => outside,
+        };
+        collect_calls_outside_test_case(child, child_outside, calls);
+    });
 }
 
 fn call_key(node: &Node<'_>) -> usize {
@@ -510,6 +528,12 @@ mod tests {
     #[test]
     fn skips_a_nullable_actual_value() {
         let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(?int $value) {\n        $this->assertEquals(1, $value);\n    }\n}\n";
+        assert_rule(&AssertEqualsToSame::new(), source, source);
+    }
+
+    #[test]
+    fn skips_a_call_in_an_anonymous_class() {
+        let source = "<?php\nuse PHPUnit\\Framework\\Assert;\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $helper = new class() extends Helper {\n            public function get(string $name): string {\n                Assert::assertEquals('param_a', $name);\n                return 'value';\n            }\n        };\n    }\n}\n";
         assert_rule(&AssertEqualsToSame::new(), source, source);
     }
 
