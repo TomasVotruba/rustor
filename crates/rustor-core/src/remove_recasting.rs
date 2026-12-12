@@ -109,6 +109,10 @@ impl RemoveRecasting {
             {
                 return true;
             }
+            // Rector reads the native type, and PHPStan narrows a truthy int to a union of two int ranges
+            if kind == Kind::Int && resolver.is_truthy_int(operand) {
+                return true;
+            }
             match operand {
                 Node::ExprPropertyFetch(_) if member_kind != kind => return true,
                 Node::ExprUnaryMinus(_)
@@ -776,6 +780,20 @@ mod tests {
         check(
             "<?php\nfunction run($count, ?int $other, int $third = null)\n{\n    return [(int) $count, (int) $other, (int) $third];\n}",
             "<?php\nfunction run($count, ?int $other, int $third = null)\n{\n    return [(int) $count, (int) $other, (int) $third];\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_int_cast_of_an_int_parameter_a_condition_proved_truthy() {
+        let source = "<?php\nfunction run(int $start, int $limit, ?int $owner, bool $flag)\n{\n    if ($start) {\n        go((int) $start);\n    }\n    if ($limit && $flag) {\n        go((int) $limit);\n    }\n    if (!$owner) {\n        return;\n    }\n    go((int) $owner);\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_an_int_cast_of_an_int_parameter_after_a_truthy_branch() {
+        check(
+            "<?php\nfunction run(int $start, int $limit, string $name)\n{\n    if ($start) {\n        go(1);\n    }\n    go((int) $start);\n    if (!$limit) {\n        go((int) $limit);\n    }\n    if ($name) {\n        go((string) $name);\n    }\n}",
+            "<?php\nfunction run(int $start, int $limit, string $name)\n{\n    if ($start) {\n        go(1);\n    }\n    go($start);\n    if (!$limit) {\n        go($limit);\n    }\n    if ($name) {\n        go($name);\n    }\n}",
         );
     }
 

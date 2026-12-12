@@ -2,7 +2,8 @@
 //! comparison in an `if`/`elseif` condition, for the branch it guards, the branches after it, and the code
 //! after the `if` where the branches that do not exit meet; a webmozart `Assert::*()` call, for the code after
 //! it. A loop, `switch` or `try` forgets every local
-//! it writes; any other write forgets the local, a plain assignment of `null` makes it null.
+//! it writes; any other write forgets the local, a plain assignment of `null` makes it null. An `int`
+//! parameter an `if` condition proves truthy is remembered the same way.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,7 +11,9 @@ use php_parser::ast::{ExprStaticCall, ExprVariable, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
-use super::{BY_VALUE_FUNCTIONS, Kind, address, is_function_call, slice, variable_name};
+use super::{
+    BY_VALUE_FUNCTIONS, Kind, address, is_function_call, nullable_parameter_kind, parameter_kind, slice, variable_name,
+};
 use crate::rule::internal::funccall::{is_constant, single_name_part};
 use crate::rule::internal::nodeutil::{identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
@@ -29,13 +32,24 @@ const ARRAY: Mask = 1 << 5;
 const OTHER: Mask = 1 << 6;
 const ALL: Mask = NULL | BOOL | INT | FLOAT | STRING | ARRAY | OTHER;
 const SCALAR: Mask = BOOL | INT | FLOAT | STRING;
+/// Not a type: the local is an `int` parameter proven truthy
+const TRUTHY: Mask = 1 << 7;
 
 /// The types each narrowed local may hold; a local not listed may hold any.
 type State = HashMap<String, Mask>;
 
-/// The kind of each variable read, by address, the checks before it narrow to a single scalar or array type.
-pub(super) fn narrowings(root: &Node<'_>) -> HashMap<usize, Kind> {
-    let mut narrowed = HashMap::new();
+/// What the checks before a variable read prove about it, by the read's address.
+#[derive(Default)]
+pub(super) struct Narrowings {
+    /// The reads narrowed to a single scalar or array type
+    pub kinds: HashMap<usize, Kind>,
+    /// The reads of an `int` parameter, never written, proven truthy: PHPStan types them
+    /// `int<min, -1>|int<1, max>`
+    pub truthy_ints: HashSet<usize>,
+}
+
+pub(super) fn narrowings(root: &Node<'_>) -> Narrowings {
+    let mut narrowed = Narrowings::default();
     inspect(root, &mut |node| {
         let (params, body) = match node {
             Node::StmtFunction(function) => (slice(&function.params), slice(&function.stmts)),
@@ -52,8 +66,19 @@ pub(super) fn narrowings(root: &Node<'_>) -> HashMap<usize, Kind> {
         {
             return true;
         }
+        let written: HashSet<String> = body.iter().flat_map(written_names).collect();
+        let int_params = params
+            .iter()
+            .filter_map(|parameter| match parameter {
+                Node::Parameter(parameter) => parameter_kind(parameter).or_else(|| nullable_parameter_kind(parameter)),
+                _ => None,
+            })
+            .filter(|&(name, kind)| kind == Kind::Int && !written.contains(name))
+            .map(|(name, _)| name.to_string())
+            .collect();
         let mut flow = Flow {
             aliased: aliased_names(params, body),
+            int_params,
             narrowed: &mut narrowed,
         };
         flow.block(body, State::new());
@@ -65,7 +90,9 @@ pub(super) fn narrowings(root: &Node<'_>) -> HashMap<usize, Kind> {
 struct Flow<'m> {
     /// Locals bound by reference, which an alias may write behind the flow's back
     aliased: HashSet<String>,
-    narrowed: &'m mut HashMap<usize, Kind>,
+    /// The `int` and `?int` parameters the body never writes
+    int_params: HashSet<String>,
+    narrowed: &'m mut Narrowings,
 }
 
 impl Flow<'_> {
@@ -191,9 +218,14 @@ impl Flow<'_> {
                 let name = variable_name(variable);
                 if !written.contains(name)
                     && !self.aliased.contains(name)
-                    && let Some(kind) = state.get(name).copied().and_then(single_kind)
+                    && let Some(&mask) = state.get(name)
                 {
-                    self.narrowed.insert(address(variable), kind);
+                    if let Some(kind) = single_kind(mask & !TRUTHY) {
+                        self.narrowed.kinds.insert(address(variable), kind);
+                    }
+                    if mask & TRUTHY != 0 {
+                        self.narrowed.truthy_ints.insert(address(variable));
+                    }
                 }
                 true
             }
@@ -222,6 +254,13 @@ impl Flow<'_> {
             Node::ExprBinaryBooleanOr(or) if !truth => {
                 for side in [&or.left, &or.right].into_iter().flatten() {
                     self.narrow(side, false, state);
+                }
+            }
+            Node::ExprVariable(variable) if truth => {
+                let name = variable_name(variable);
+                if self.int_params.contains(name) && !self.aliased.contains(name) {
+                    let current = state.get(name).copied().unwrap_or(ALL);
+                    state.insert(name.to_string(), current | TRUTHY);
                 }
             }
             Node::ExprBinaryIdentical(identical) => {
@@ -255,7 +294,7 @@ impl Flow<'_> {
             return;
         }
         let current = state.get(name).copied().unwrap_or(ALL);
-        state.insert(name.to_string(), current & mask);
+        state.insert(name.to_string(), current & (mask | TRUTHY));
     }
 }
 
@@ -325,15 +364,18 @@ fn single_kind(mask: Mask) -> Option<Kind> {
     }
 }
 
-/// The union of the states where the branches that do not exit end.
+/// The union of the states where the branches that do not exit end; a local stays truthy only when it is
+/// in each.
 fn merge(outcomes: Vec<Option<State>>) -> Option<State> {
     let outcomes: Vec<State> = outcomes.into_iter().flatten().collect();
     let first = outcomes.first()?;
     let mut merged = State::new();
     for name in first.keys() {
-        let mask = outcomes
-            .iter()
-            .fold(0, |mask, state| mask | state.get(name).copied().unwrap_or(ALL));
+        let (types, truthy) = outcomes.iter().fold((0, TRUTHY), |(types, truthy), state| {
+            let mask = state.get(name).copied().unwrap_or(ALL);
+            (types | (mask & !TRUTHY), truthy & mask)
+        });
+        let mask = types | truthy;
         if mask != ALL {
             merged.insert(name.clone(), mask);
         }
