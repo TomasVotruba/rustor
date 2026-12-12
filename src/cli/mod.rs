@@ -165,8 +165,8 @@ fn run_sets(
         None => eprintln!("php version: unrestricted - no require.php in composer.json"),
     }
     project.set_php_version(php_version);
-    if let Some(root) = project_root.as_deref() {
-        project.autoload_vendor(root);
+    if let Some(root) = paths.first().and_then(|path| importnames::vendor_root(path)) {
+        project.autoload_vendor(&root);
     }
     let data = project.finish();
     let rules = set::rules(set_names, rule_names, &data)?;
@@ -593,6 +593,21 @@ mod tests {
             fs::canonicalize(&nested).ok()
         );
         assert_eq!(php_version_root_from(None, &paths), fs::canonicalize(&nested).ok());
+
+        fs::remove_dir_all(&root).expect("remove directories");
+    }
+
+    #[test]
+    fn finds_the_vendor_root_above_a_nested_composer_json() {
+        let root = std::env::temp_dir().join(format!("rustor-vendor-root-{}", std::process::id()));
+        let nested = root.join("app/bundles");
+        fs::create_dir_all(&nested).expect("create directories");
+        fs::create_dir_all(root.join("vendor/composer")).expect("create directories");
+        fs::write(root.join("composer.json"), "{}").expect("write composer.json");
+        fs::write(root.join("app/composer.json"), "{}").expect("write composer.json");
+        fs::write(root.join("vendor/composer/autoload_psr4.php"), "<?php").expect("write autoload_psr4.php");
+
+        assert_eq!(importnames::vendor_root(&nested), fs::canonicalize(&root).ok());
 
         fs::remove_dir_all(&root).expect("remove directories");
     }
