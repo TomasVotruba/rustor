@@ -90,7 +90,6 @@ const CODE_QUALITY: &[&str] = &[
 /// Rector set `coding-style`.
 const CODING_STYLE: &[&str] = &[
     "one-use-per-line",
-    "newline-between-class-like-stmts",
     "alternative-if-to-bracket",
     "complete-missing-if-else-bracket",
     "simplify-quote-escape",
