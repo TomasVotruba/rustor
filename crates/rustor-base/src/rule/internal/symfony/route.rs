@@ -29,6 +29,12 @@ pub fn method_route<'t, 'a>(method: &'t StmtClassMethod<'a>, imports: &Imports) 
     find_attribution(method, ROUTE_CLASSES, imports)
 }
 
+/// The route of a method, matching only the `Symfony\Component\Routing\Annotation\Route` class, like Rector's
+/// `SymfonyAnnotation::ROUTE`.
+pub fn method_annotation_route<'t, 'a>(method: &'t StmtClassMethod<'a>, imports: &Imports) -> Option<Route<'t, 'a>> {
+    find_attribution(method, &ROUTE_CLASSES[..1], imports)
+}
+
 /// Whether a method carries an attribute or an annotation of one of the classes, given lowercased.
 pub fn has_attribution(method: &StmtClassMethod<'_>, classes: &[&str], imports: &Imports) -> bool {
     find_attribution(method, classes, imports).is_some()
