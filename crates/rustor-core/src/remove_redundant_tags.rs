@@ -263,7 +263,7 @@ impl Pruner<'_> {
 
         if self.returns
             && let Some(native_return) = &signature.native_return
-            && !ancestor_documents_another_return(&new_value, signature)
+            && !ancestor_documents_another_return(&new_value, native_return, signature)
             && let Some(pruned) = prune_return_lines(&new_value, native_return, in_final_class, &self.imports, &|doc| {
                 self.same_type(native_return, doc, signature)
             })
@@ -442,16 +442,52 @@ fn removed_lines(original: &str, pruned: &str) -> HashSet<usize> {
 /// A tag with a description stays.
 /// Whether an ancestor documents a return type other than the method's own
 /// tag, as a narrower `array<string, Foo>` over a child's `array`: dropping the
-/// child's tag would hand the method the ancestor's type.
-fn ancestor_documents_another_return(comment: &str, signature: &Signature) -> bool {
+/// child's tag would hand the method the ancestor's type. An ancestor type that
+/// does not fit the native one, as `false` over a native `string`, hands nothing.
+fn ancestor_documents_another_return(comment: &str, native_return: &str, signature: &Signature) -> bool {
     let Some(return_tag) = parse(comment).return_tag else {
         return false;
     };
-    let own = canonical_type(&return_tag.r#type);
+    let own = scalar_canonical_type(&return_tag.r#type);
     signature
         .inherited_returns
         .iter()
-        .any(|inherited| canonical_type(inherited) != own)
+        .any(|inherited| scalar_canonical_type(inherited) != own && may_narrow_native(inherited, native_return))
+}
+
+/// Whether a documented type may narrow the native one: any generic, shape or
+/// class member may, a keyword member only when the native type holds it.
+fn may_narrow_native(docblock_type: &str, native_return: &str) -> bool {
+    if docblock_type.contains(['<', '>', '(', ')', '{', '}', '[', ']']) {
+        return true;
+    }
+    let native = scalar_canonical_type(native_return);
+    let native_members: Vec<&str> = native.split('|').collect();
+    scalar_canonical_type(docblock_type).split('|').all(|member| {
+        if !is_reserved_type_name(member) {
+            return true;
+        }
+        native_members.contains(&member)
+            || native_members.contains(&"mixed")
+            || (matches!(member, "true" | "false") && native_members.contains(&"bool"))
+    })
+}
+
+/// [`canonical_type`] with keyword members lowercased and the `boolean`,
+/// `integer` and `double` aliases spelled as `bool`, `int` and `float`.
+fn scalar_canonical_type(type_text: &str) -> String {
+    let mut members: Vec<String> = canonical_type(type_text)
+        .split('|')
+        .map(|member| match member.to_lowercase().as_str() {
+            "boolean" => "bool".to_string(),
+            "integer" => "int".to_string(),
+            "double" => "float".to_string(),
+            lower if is_reserved_type_name(lower) => lower.to_string(),
+            _ => member.to_string(),
+        })
+        .collect();
+    members.sort_unstable();
+    members.join("|")
 }
 
 fn prune_return_lines(
@@ -492,8 +528,8 @@ fn is_useless_return_type(
     in_final_class: bool,
     imports: &FileImports,
 ) -> bool {
-    let canonical_docblock = canonical_type(docblock_type);
-    let canonical_native = canonical_type(native_return);
+    let canonical_docblock = scalar_canonical_type(docblock_type);
+    let canonical_native = scalar_canonical_type(native_return);
     if canonical_docblock == canonical_native {
         return !imports.types_conflict(native_return, docblock_type);
     }
@@ -1099,6 +1135,158 @@ class Child extends Base
     protected function items(): array
     {
         return [];
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn removes_a_return_tag_over_a_parent_tag_the_native_type_does_not_fit() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            r#"<?php
+namespace App;
+
+abstract class Secure_Controller
+{
+    /**
+     * @return false
+     */
+    public function getIndex()
+    {
+        return false;
+    }
+}
+
+class Office extends Secure_Controller
+{
+    /**
+     * @return string
+     */
+    public function getIndex(): string
+    {
+        return view('home/office');
+    }
+}"#,
+            r#"<?php
+namespace App;
+
+abstract class Secure_Controller
+{
+    /**
+     * @return false
+     */
+    public function getIndex()
+    {
+        return false;
+    }
+}
+
+class Office extends Secure_Controller
+{
+    public function getIndex(): string
+    {
+        return view('home/office');
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_return_tag_over_a_narrower_keyword_parent_tag() {
+        let source = r#"<?php
+namespace App;
+
+abstract class Base
+{
+    /**
+     * @return false
+     */
+    abstract public function check(): bool;
+}
+
+class Child extends Base
+{
+    /**
+     * @return bool
+     */
+    public function check(): bool
+    {
+        return false;
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn removes_a_boolean_alias_return_tag() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            r#"<?php
+namespace App;
+
+class Person
+{
+    /**
+     * Deletes a person
+     *
+     * @return boolean always true
+     */
+    public function delete($person_id = null): bool
+    {
+        return true;
+    }
+}
+
+class Customer extends Person
+{
+    /**
+     * @return bool
+     */
+    public function delete($customer_id = null): bool
+    {
+        return true;
+    }
+
+    /**
+     * Converts data
+     *
+     * @return boolean
+     */
+    private function convert(): bool
+    {
+        return true;
+    }
+}"#,
+            r#"<?php
+namespace App;
+
+class Person
+{
+    /**
+     * Deletes a person
+     *
+     * @return boolean always true
+     */
+    public function delete($person_id = null): bool
+    {
+        return true;
+    }
+}
+
+class Customer extends Person
+{
+    public function delete($customer_id = null): bool
+    {
+        return true;
+    }
+
+    /**
+     * Converts data
+     */
+    private function convert(): bool
+    {
+        return true;
     }
 }"#,
         );
