@@ -556,7 +556,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::command_property_to_attribute::CommandPropertyToAttribute::with_registry(registry())),
         Box::new(symfony::command_set_code_closure_types::CommandSetCodeClosureTypes::with_registry(registry())),
         Box::new(symfony::console_exception_to_error_event_constant::ConsoleExceptionToErrorEventConstant),
-        Box::new(symfony::console_execute_return_int::ConsoleExecuteReturnInt::with_registry(registry())),
+        Box::new(symfony::console_execute_return_int::ConsoleExecuteReturnInt::with_registry(registry(), signatures())),
         Box::new(symfony::constraint_options_to_named_arguments::ConstraintOptionsToNamedArguments),
         Box::new(symfony::constraint_url_option::ConstraintUrlOption::with_registry(registry())),
         Box::new(symfony::constraint_validator_validate_to_validate_in_context::ConstraintValidatorValidateToValidateInContext::with_registry(registry())),

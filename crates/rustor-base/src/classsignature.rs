@@ -196,6 +196,8 @@ pub struct ClassConstant {
     /// The value as written when it is a literal, as
     /// [`Parameter::default_source`] renders it; empty otherwise.
     pub value_source: String,
+    /// Set when the constant is typed `int` or holds an int literal.
+    pub is_int: bool,
 }
 
 /// The declarations of every collected file.
@@ -2210,6 +2212,7 @@ fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClas
         .unwrap_or(class_fqn)
         .rsplit_once('\\')
         .map_or("", |(namespace, _)| namespace);
+    let typed_int = type_of(list.r#type.as_ref()).text.eq_ignore_ascii_case("int");
     let mut visibility = "public".to_string();
     for modifier in list.modifiers.iter().flatten() {
         if let Node::Identifier(identifier) = modifier {
@@ -2229,6 +2232,11 @@ fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClas
         let mut recorded = ClassConstant {
             visibility: visibility.clone(),
             value_source: constant.expr.as_ref().map(default_source).unwrap_or_default(),
+            is_int: typed_int
+                || constant
+                    .expr
+                    .as_ref()
+                    .is_some_and(|expr| literal_of(expr).kind == LiteralKind::Int),
             ..ClassConstant::default()
         };
         if let Some(Node::ExprArray(array)) = &constant.expr {
