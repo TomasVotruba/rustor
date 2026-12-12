@@ -154,8 +154,8 @@ pub struct Resolver<'t, 'a> {
     flow_kinds: HashMap<usize, Kind>,
     /// The value of a read that follows an assignment statement
     flow_values: HashMap<usize, &'t Node<'a>>,
-    /// The kind of a read the checks before it narrow the local to
-    narrowed: HashMap<usize, Kind>,
+    /// What the checks before a read prove about the local
+    narrowed: narrowing::Narrowings,
 }
 
 #[derive(Default)]
@@ -198,6 +198,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
     pub fn with_narrowing(mut self, root: &Node<'_>) -> Self {
         self.narrowed = narrowing::narrowings(root);
         self
+    }
+
+    /// Whether an `if` condition proves the read of an `int` parameter truthy, which PHPStan types
+    /// `int<min, -1>|int<1, max>`, no longer a plain `int`. Needs [`Resolver::with_narrowing`].
+    pub fn is_truthy_int(&self, expr: &Node<'_>) -> bool {
+        matches!(expr, Node::ExprVariable(variable) if self.narrowed.truthy_ints.contains(&address(&**variable)))
     }
 
     fn build(root: &'t Node<'a>, by_value_call: Option<&dyn Fn(&Node<'a>) -> bool>, options: Options) -> Self {
@@ -255,7 +261,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 if let Some(&kind) = self.flow_kinds.get(&address(variable)) {
                     return kind;
                 }
-                let narrowed = self.narrowed.get(&address(variable)).copied().unwrap_or_default();
+                let narrowed = self.narrowed.kinds.get(&address(variable)).copied().unwrap_or_default();
                 let Some(&index) = self.variable_scopes.get(&address(variable)) else {
                     return narrowed;
                 };
