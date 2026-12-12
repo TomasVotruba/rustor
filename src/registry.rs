@@ -651,7 +651,8 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::get_nested_exceptions_to_get_wrapped_exceptions::GetNestedExceptionsToGetWrappedExceptions::with_registry(registry())),
         // rustor reads no container dump yet, so only `SomeService::class` lookups resolve
         Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(data.php_version, Some(registry()), None)),
-        Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType),
+        // Rector applies it only for a project on symfony/dependency-injection 8.2 or later, rustor reads no composer data
+        Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType::for_dependency_injection(false)),
         Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType),
         Box::new(symfony::narrow_rate_limiter_factory_autowiring_type::NarrowRateLimiterFactoryAutowiringType),
         Box::new(symfony::nested_options_set_default_to_set_options::NestedOptionsSetDefaultToSetOptions::with_registry(registry())),
