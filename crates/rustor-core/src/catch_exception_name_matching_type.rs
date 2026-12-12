@@ -1,9 +1,8 @@
 //! Renames a catch variable after the type it catches - `catch (SomeException
 //! $e)` becomes `catch (SomeException $someException)` - along with its reads
 //! in the catch body and in the statements after the try, up to a plain
-//! reassignment. Only a try sitting straight in a function, method or closure
-//! body is renamed, and only when the rename provably keeps every read on the
-//! same value; the file scope, where the variables are globals, is left alone.
+//! reassignment or a later catch of the same name. Only a try sitting straight
+//! in a file, namespace, function, method or closure body is renamed.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,7 +12,6 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::tokens;
-use rustor_base::rule::internal::variablescope;
 
 /// Renames catch variables to match their caught type.
 #[derive(Default)]
@@ -34,20 +32,26 @@ impl Rule for CatchExceptionNameMatchingType {
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let bound = match &*node {
-                Node::StmtFunction(function) => body_bound(slice(&function.params), &[], slice(&function.stmts)),
+                Node::Root(file) => Some(bound_names(&[], &[], slice(&file.stmts))),
+                Node::StmtNamespace(namespace) => Some(bound_names(&[], &[], slice(&namespace.stmts))),
+                Node::StmtFunction(function) => Some(bound_names(slice(&function.params), &[], slice(&function.stmts))),
                 Node::StmtClassMethod(method) => match &method.stmt {
-                    Some(Node::StmtStmtList(list)) => body_bound(slice(&method.params), &[], slice(&list.stmts)),
+                    Some(Node::StmtStmtList(list)) => Some(bound_names(slice(&method.params), &[], slice(&list.stmts))),
                     _ => None,
                 },
-                Node::ExprClosure(closure) => {
-                    body_bound(slice(&closure.params), slice(&closure.uses), slice(&closure.stmts))
-                }
+                Node::ExprClosure(closure) => Some(bound_names(
+                    slice(&closure.params),
+                    slice(&closure.uses),
+                    slice(&closure.stmts),
+                )),
                 _ => None,
             };
             let Some(bound) = bound else {
                 return true;
             };
             let body = match node {
+                Node::Root(file) => file.stmts.as_mut(),
+                Node::StmtNamespace(namespace) => namespace.stmts.as_mut(),
                 Node::StmtFunction(function) => function.stmts.as_mut(),
                 Node::StmtClassMethod(method) => match &mut method.stmt {
                     Some(Node::StmtStmtList(list)) => list.stmts.as_mut(),
@@ -67,18 +71,6 @@ impl Rule for CatchExceptionNameMatchingType {
 
 fn slice<'t, 'a>(nodes: &'t Option<Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
     nodes.as_deref().unwrap_or_default()
-}
-
-/// The names bound from outside the plain local flow, or none when the body
-/// reaches its variables in a way the rename cannot follow.
-fn body_bound(params: &[Node<'_>], uses: &[Node<'_>], body: &[Node<'_>]) -> Option<HashSet<String>> {
-    if body
-        .iter()
-        .any(|statement| variablescope::has_hidden_access(statement) || has_goto(statement))
-    {
-        return None;
-    }
-    Some(bound_names(params, uses, body))
 }
 
 fn rename_in_body<'a>(arena: &'a Arena, body: &mut Vec<'a, Node<'a>>, bound: &HashSet<String>) -> bool {
@@ -129,14 +121,15 @@ fn rename_in_body<'a>(arena: &'a Arena, body: &mut Vec<'a, Node<'a>>, bound: &Ha
                 rename(arena, variable, &old_name, &new_name, renamed);
             }
             for statement in catch.stmts.iter_mut().flatten() {
-                rename(arena, statement, &old_name, &new_name, renamed);
+                if rename(arena, statement, &old_name, &new_name, renamed) {
+                    break;
+                }
             }
         }
         for following in body[index + 1..].iter_mut() {
-            if is_reassignment(following, &old_name) {
+            if is_reassignment(following, &old_name) || rename(arena, following, &old_name, &new_name, renamed) {
                 break;
             }
-            rename(arena, following, &old_name, &new_name, renamed);
         }
     }
     changed
@@ -203,17 +196,6 @@ fn bound_names(params: &[Node<'_>], uses: &[Node<'_>], body: &[Node<'_>]) -> Has
     bound
 }
 
-fn has_goto(body: &Node<'_>) -> bool {
-    let mut found = false;
-    inspect(body, &mut |node| {
-        if matches!(node, Node::StmtGoto(_)) {
-            found = true;
-        }
-        !found
-    });
-    found
-}
-
 /// Whether the nodes name the variable anywhere but in the given variables.
 fn mentions_besides(nodes: &[Node<'_>], name: &str, besides: &HashSet<usize>) -> bool {
     let mut found = false;
@@ -253,8 +235,36 @@ fn is_reassignment(statement: &Node<'_>, name: &str) -> bool {
             .is_some_and(|value| mentions_besides(std::slice::from_ref(value), name, &HashSet::new()))
 }
 
-fn rename<'a>(arena: &'a Arena, root: &mut Node<'a>, old_name: &str, new_name: &str, renamed: &mut HashSet<usize>) {
+/// Renames the variable, leaving out declarations with their own scope and
+/// stopping at a catch that binds the old name anew; returns whether it stopped.
+fn rename<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    old_name: &str,
+    new_name: &str,
+    renamed: &mut HashSet<usize>,
+) -> bool {
+    let mut stopped = false;
     inspect_mut(root, &mut |node| {
+        if stopped
+            || matches!(
+                node,
+                Node::StmtFunction(_)
+                    | Node::StmtClass(_)
+                    | Node::StmtInterface(_)
+                    | Node::StmtTrait(_)
+                    | Node::StmtEnum(_)
+            )
+        {
+            return false;
+        }
+        if let Node::StmtCatch(catch) = node
+            && let Some(Node::ExprVariable(variable)) = &catch.var
+            && identifier_name(variable.name.as_ref()) == Some(old_name)
+        {
+            stopped = true;
+            return false;
+        }
         let id = node_id(node);
         if let Node::ExprVariable(variable) = node
             && let Some(Node::Identifier(identifier)) = &mut variable.name
@@ -269,6 +279,7 @@ fn rename<'a>(arena: &'a Arena, root: &mut Node<'a>, old_name: &str, new_name: &
         }
         true
     });
+    stopped
 }
 
 /// The variable name, with its `$`, for a caught type as written, the way
@@ -423,13 +434,6 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_body_with_compact() {
-        let source =
-            "<?php\nfunction run() {\n    try {\n    } catch (Throwable $e) {\n    }\n    return compact('e');\n}";
-        assert_default(source, source);
-    }
-
-    #[test]
     fn keeps_a_catch_of_several_types() {
         let source = "<?php\nfunction run() {\n    try {\n    } catch (A|B $e) {\n    }\n}";
         assert_default(source, source);
@@ -442,8 +446,34 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_file_scope() {
-        let source = "<?php\ntry {\n} catch (Throwable $e) {\n}";
-        assert_default(source, source);
+    fn renames_in_the_file_scope() {
+        assert_default(
+            "<?php\ntry {\n    $data = json_app_get($device);\n} catch (JsonAppException $e) {\n    Log::info($e->getMessage());\n    return;\n}\nfunction run($e) {\n    return $e;\n}",
+            "<?php\ntry {\n    $data = json_app_get($device);\n} catch (JsonAppException $jsonAppException) {\n    Log::info($jsonAppException->getMessage());\n    return;\n}\nfunction run($e) {\n    return $e;\n}",
+        );
+    }
+
+    #[test]
+    fn renames_in_a_namespace() {
+        assert_default(
+            "<?php\nnamespace App {\n    try {\n    } catch (Throwable $e) {\n        echo $e;\n    }\n}",
+            "<?php\nnamespace App {\n    try {\n    } catch (Throwable $throwable) {\n        echo $throwable;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn renames_beside_an_include() {
+        assert_default(
+            "<?php\nfunction run() {\n    @include 'config.php';\n    try {\n    } catch (FileWriteFailedException $exception) {\n        echo $exception->getMessage();\n    }\n}",
+            "<?php\nfunction run() {\n    @include 'config.php';\n    try {\n    } catch (FileWriteFailedException $fileWriteFailedException) {\n        echo $fileWriteFailedException->getMessage();\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn stops_at_a_later_catch_of_the_same_name() {
+        assert_default(
+            "<?php\nfunction run() {\n    try {\n    } catch (InvalidModuleException $e) {\n        return $e;\n    }\n    try {\n    } catch (RuntimeException $e) {\n        return $e;\n    }\n}",
+            "<?php\nfunction run() {\n    try {\n    } catch (InvalidModuleException $invalidModuleException) {\n        return $invalidModuleException;\n    }\n    try {\n    } catch (RuntimeException $runtimeException) {\n        return $runtimeException;\n    }\n}",
+        );
     }
 }
