@@ -1428,13 +1428,6 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(list_each_to_key_current::ListEachToKeyCurrent::new(data.php_version)),
         Box::new(list_long_to_short::ListLongToShort),
         Box::new(list_split_string::ListSplitString::new(data.php_version)),
-        Box::new(
-            locally_called_static_method_to_non_static::LocallyCalledStaticMethodToNonStatic::with_registry(
-                data.php_version,
-                registry(),
-                signatures(),
-            ),
-        ),
         Box::new(logical_to_boolean::LogicalToBoolean),
         Box::new(lowercase_cast::LowercaseCast),
         Box::new(lowercase_constants::LowercaseConstants),

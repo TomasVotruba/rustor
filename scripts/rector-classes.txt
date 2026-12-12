@@ -506,7 +506,6 @@ list-each-to-key-current Rector\Php72\Rector\Assign\ListEachRector
 list-long-to-short Rector\Php71\Rector\List_\ListToArrayDestructRector
 list-split-string Rector\Php70\Rector\Assign\ListSplitStringRector
 load-validator-metadata-to-attribute Rector\Symfony\CodeQuality\Rector\Class_\LoadValidatorMetadataToAttributeRector
-locally-called-static-method-to-non-static Rector\CodeQuality\Rector\ClassMethod\LocallyCalledStaticMethodToNonStaticRector
 logical-to-boolean Rector\CodeQuality\Rector\LogicalAnd\LogicalToBooleanRector
 logout-handler-to-logout-event-subscriber Rector\Symfony\Symfony51\Rector\Class_\LogoutHandlerToLogoutEventSubscriberRector
 logout-success-handler-to-logout-event-subscriber Rector\Symfony\Symfony51\Rector\Class_\LogoutSuccessHandlerToLogoutEventSubscriberRector

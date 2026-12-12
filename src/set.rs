@@ -79,7 +79,6 @@ const CODE_QUALITY: &[&str] = &[
     "optional-parameters-after-required",
     "simplify-empty-check-on-empty-array",
     "cleanup-unneeded-nullsafe-operator",
-    "locally-called-static-method-to-non-static",
     "number-compare-to-max",
     "convert-static-to-self",
     "sort-call-like-named-args",
