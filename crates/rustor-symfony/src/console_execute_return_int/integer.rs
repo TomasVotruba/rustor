@@ -6,6 +6,7 @@ use php_parser::ast::{ExprClassConstFetch, Node, StmtClass};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::COMMAND;
+use rustor_base::classsignature::Collector;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::methodreturn::type_text;
@@ -31,7 +32,9 @@ const COMMAND_CONSTANTS: &[&str] = &["success", "failure", "invalid"];
 
 pub(super) struct IntegerProver<'t, 'a> {
     pub class: &'t StmtClass<'a>,
+    pub class_name: &'t str,
     pub method: &'t Node<'a>,
+    pub collector: Option<&'t Collector>,
 }
 
 impl IntegerProver<'_, '_> {
@@ -46,7 +49,10 @@ impl IntegerProver<'_, '_> {
                 .expr
                 .as_ref()
                 .is_some_and(|inner| self.is_integer_seen(inner, seen)),
-            Node::ExprUnaryMinus(typed) => matches!(typed.expr, Some(Node::ScalarLnumber(_))),
+            Node::ExprUnaryMinus(typed) => typed
+                .expr
+                .as_ref()
+                .is_some_and(|inner| self.is_integer_seen(inner, seen)),
             Node::ExprTernary(typed) => {
                 let if_true = typed.if_true.as_ref().or(typed.cond.as_ref());
                 if_true.is_some_and(|branch| self.is_integer_seen(branch, seen))
@@ -71,7 +77,7 @@ impl IntegerProver<'_, '_> {
                 }
                 !arms.is_empty()
             }
-            Node::ExprClassConstFetch(typed) => self.is_command_constant(typed),
+            Node::ExprClassConstFetch(typed) => self.is_command_constant(typed) || self.is_int_constant(typed),
             Node::ExprFunctionCall(typed) => single_name_part(typed.function.as_ref())
                 .is_some_and(|part| INTEGER_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str())),
             Node::ExprMethodCall(typed) => {
@@ -102,6 +108,31 @@ impl IntegerProver<'_, '_> {
             return true;
         }
         self.is_own_class(fetch.class.as_ref()) && !self.declares_constant(name)
+    }
+
+    /// Reads a constant the collector knows is an int, of a named class or of self.
+    fn is_int_constant(&self, fetch: &ExprClassConstFetch<'_>) -> bool {
+        let (Some(collector), Some(name)) = (self.collector, identifier_name(fetch.r#const.as_ref())) else {
+            return false;
+        };
+        let class_name = match fetch.class.as_ref() {
+            Some(node @ Node::Name(_)) if name_text(node).eq_ignore_ascii_case("self") => self.class_name.to_string(),
+            Some(node @ (Node::Name(_) | Node::NameFullyQualified(_))) => match resolved_name(node) {
+                Some(resolved) => resolved.to_string(),
+                None => return false,
+            },
+            _ => return false,
+        };
+        if ["static", "parent"]
+            .iter()
+            .any(|keyword| class_name.eq_ignore_ascii_case(keyword))
+            || class_name.is_empty()
+        {
+            return false;
+        }
+        collector
+            .class_constant(&class_name, name)
+            .is_some_and(|constant| constant.is_int)
     }
 
     fn is_own_class(&self, class: Option<&Node<'_>>) -> bool {

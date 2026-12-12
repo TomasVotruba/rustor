@@ -11,6 +11,7 @@ use php_parser::ast::{Arena, ExprCastInt, IntoNode, Node, ScalarLnumber, StmtCla
 use php_parser::token::TokenId;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::is_constant;
@@ -34,13 +35,15 @@ const COMMAND: &str = "Symfony\\Component\\Console\\Command\\Command";
 #[derive(Default)]
 pub struct ConsoleExecuteReturnInt {
     class_registry: Option<Arc<Registry>>,
+    collector: Option<Arc<Collector>>,
 }
 
 impl ConsoleExecuteReturnInt {
-    /// Proves Command subclasses declared in other files.
-    pub fn with_registry(class_registry: Arc<Registry>) -> Self {
+    /// Proves Command subclasses and int class constants declared in other files.
+    pub fn with_registry(class_registry: Arc<Registry>, collector: Arc<Collector>) -> Self {
         ConsoleExecuteReturnInt {
             class_registry: Some(class_registry),
+            collector: Some(collector),
         }
     }
 }
@@ -93,7 +96,9 @@ impl Rule for ConsoleExecuteReturnInt {
                 };
                 let prover = IntegerProver {
                     class,
+                    class_name: &scope.class_name,
                     method: method_node,
+                    collector: self.collector.as_deref(),
                 };
                 plans.insert(node_address(method_node), plan(method, &prover));
             });
@@ -324,7 +329,7 @@ fn cast_int<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&ConsoleExecuteReturnInt::default(), source, expected);
@@ -468,6 +473,40 @@ final class SkipCommand extends Command
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn leaves_int_constants_of_another_file_and_variables_holding_them_untouched() {
+        let mut collector = Collector::new();
+        with_root(
+            r"<?php
+namespace App\Helper;
+final class ExitCode
+{
+    public const int SUCCESS = 0;
+    public const TERMINATED = 143;
+}",
+            |_, root| collector.collect(root),
+        );
+        let rule = ConsoleExecuteReturnInt::with_registry(Arc::new(Registry::new()), Arc::new(collector));
+        let source = r"<?php
+use App\Helper\ExitCode;
+use Symfony\Component\Console\Command\Command;
+final class SkipIntConstantCommand extends Command
+{
+    public function execute(InputInterface $input, OutputInterface $output): int
+    {
+        if ($input->getOption('stop')) {
+            $exitCode = ExitCode::TERMINATED;
+            return $exitCode;
+        }
+        if ($input->getOption('negative')) {
+            return -ExitCode::TERMINATED;
+        }
+        return ExitCode::SUCCESS;
+    }
+}";
+        assert_rule(&rule, source, source);
     }
 
     #[test]
