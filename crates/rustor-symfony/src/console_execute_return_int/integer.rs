@@ -7,6 +7,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use super::COMMAND;
 use rustor_base::classsignature::Collector;
+use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::methodreturn::type_text;
@@ -35,6 +36,8 @@ pub(super) struct IntegerProver<'t, 'a> {
     pub class_name: &'t str,
     pub method: &'t Node<'a>,
     pub collector: Option<&'t Collector>,
+    /// The property fetches, by address, of a property declared `int`
+    pub int_properties: &'t HashSet<usize>,
 }
 
 impl IntegerProver<'_, '_> {
@@ -77,6 +80,7 @@ impl IntegerProver<'_, '_> {
                 }
                 !arms.is_empty()
             }
+            Node::ExprPropertyFetch(_) => self.int_properties.contains(&node_address(expr)),
             Node::ExprClassConstFetch(typed) => self.is_command_constant(typed) || self.is_int_constant(typed),
             Node::ExprFunctionCall(typed) => single_name_part(typed.function.as_ref())
                 .is_some_and(|part| INTEGER_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str())),
