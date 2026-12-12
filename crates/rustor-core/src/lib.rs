@@ -238,7 +238,6 @@ pub mod native_bool_arg_to_bool;
 pub mod negated_ands_to_positive_ors;
 pub mod nested_annotation_to_attribute;
 pub mod new_array_item_concat_assign_to_assign;
-pub mod new_method_call_without_parentheses;
 pub mod new_static_to_new_self;
 pub mod new_without_parens;
 pub mod newline_before_new_assign_set;

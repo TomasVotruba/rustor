@@ -549,7 +549,6 @@ negated-ands-to-positive-ors Rector\CodeQuality\Rector\BooleanNot\NegatedAndsToP
 nested-annotation-to-attribute Rector\Php80\Rector\Property\NestedAnnotationToAttributeRector
 nested-options-set-default-to-set-options Rector\Symfony\Symfony73\Rector\MethodCall\NestedOptionsSetDefaultToSetOptionsRector
 new-array-item-concat-assign-to-assign Rector\CodeQuality\Rector\AssignOp\NewArrayItemConcatAssignToAssignRector
-new-method-call-without-parentheses Rector\Php84\Rector\MethodCall\NewMethodCallWithoutParenthesesRector
 new-static-to-new-self Rector\CodeQuality\Rector\New_\NewStaticToNewSelfRector
 newline-before-new-assign-set Rector\CodingStyle\Rector\ClassMethod\NewlineBeforeNewAssignSetRector
 newline-between-class-like-stmts Rector\CodingStyle\Rector\ClassLike\NewlineBetweenClassLikeStmtsRector

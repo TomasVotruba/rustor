@@ -1487,7 +1487,6 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(native_bool_arg_to_bool::NativeBoolArgToBool),
         Box::new(negated_ands_to_positive_ors::NegatedAndsToPositiveOrs),
         Box::new(new_array_item_concat_assign_to_assign::NewArrayItemConcatAssignToAssign),
-        Box::new(new_method_call_without_parentheses::NewMethodCallWithoutParentheses::new(data.php_version)),
         Box::new(new_static_to_new_self::NewStaticToNewSelf::new()),
         Box::new(new_without_parens::NewWithoutParens),
         Box::new(newline_before_new_assign_set::NewlineBeforeNewAssignSet::new()),
