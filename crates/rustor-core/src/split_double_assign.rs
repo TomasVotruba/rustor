@@ -9,10 +9,10 @@ use rustor_base::rule::internal::nodewalk::{
 };
 use rustor_base::rule::internal::tokens;
 
-/// Splits chained assignments to plain local variables. A literal value is
-/// repeated on each line; a call or `new` runs once into the first variable
-/// and the rest copy that variable. Any other value, or a target that is not
-/// a plain variable, is left alone.
+/// Splits chained assignments to variables and properties. A literal value is
+/// repeated on each line; a call or `new` runs once into the first target and
+/// the rest copy that target. Any other value, or an array offset target, is
+/// left alone.
 pub struct SplitDoubleAssign;
 
 impl Rule for SplitDoubleAssign {
@@ -53,11 +53,11 @@ fn splittable(statement: &Node<'_>) -> Option<bool> {
         return None;
     };
     let mut value = &first.expr;
-    if !is_plain_variable(first.var.as_ref()) {
+    if !is_target(first.var.as_ref()) {
         return None;
     }
     while let Some(Node::ExprAssign(inner)) = value {
-        if !is_plain_variable(inner.var.as_ref()) {
+        if !is_target(inner.var.as_ref()) {
             return None;
         }
         value = &inner.expr;
@@ -134,13 +134,16 @@ fn split_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>, call_like: bo
     split
 }
 
-/// Accepts `$name`, rejecting `$this`, variable variables and every fetch
-/// that could reach a magic setter or an array offset.
-fn is_plain_variable(node: Option<&Node<'_>>) -> bool {
-    let Some(Node::ExprVariable(variable)) = node else {
-        return false;
-    };
-    matches!(&variable.name, Some(Node::Identifier(identifier)) if identifier.value != Some(b"$this"))
+/// Accepts `$name` and property fetches, rejecting `$this`, variable
+/// variables and array offsets.
+fn is_target(node: Option<&Node<'_>>) -> bool {
+    match node {
+        Some(Node::ExprVariable(variable)) => {
+            matches!(&variable.name, Some(Node::Identifier(identifier)) if identifier.value != Some(b"$this"))
+        }
+        Some(Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_)) => true,
+        _ => false,
+    }
 }
 
 fn is_call_like(node: &Node<'_>) -> bool {
@@ -240,9 +243,12 @@ mod tests {
     }
 
     #[test]
-    fn skips_a_property_target() {
-        let source = "<?php\n$this->one = $two = 1;\n";
-        assert_rule(&SplitDoubleAssign, source, source);
+    fn splits_a_property_target() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\nfunction run(array $input)\n{\n    $this->input = $input = new GraphInput($input);\n    self::$one = $two = 1;\n}\n",
+            "<?php\nfunction run(array $input)\n{\n    $this->input = new GraphInput($input);\n    $input = $this->input;\n    self::$one = 1;\n    $two = 1;\n}\n",
+        );
     }
 
     #[test]
