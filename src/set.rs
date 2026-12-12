@@ -98,7 +98,6 @@ const CODING_STYLE: &[&str] = &[
     "class-string-to-class-constant",
     "catch-exception-name-matching-type",
     "split-double-assign",
-    "newline-before-new-assign-set",
     "make-inherited-method-access-same-as-parent",
     "call-user-func-array-to-variadic",
     "version-compare-to-constant",

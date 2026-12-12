@@ -1497,7 +1497,6 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(new_method_call_without_parentheses::NewMethodCallWithoutParentheses::new(data.php_version)),
         Box::new(new_static_to_new_self::NewStaticToNewSelf::new()),
         Box::new(new_without_parens::NewWithoutParens),
-        Box::new(newline_before_new_assign_set::NewlineBeforeNewAssignSet::new()),
         Box::new(newline_between_class_like_stmts::NewlineBetweenClassLikeStmts::new()),
         Box::new(no_leading_import_slash::NoLeadingImportSlash),
         Box::new(null_coalesce_to_coalesce_assign::NullCoalesceToCoalesceAssign::new(
