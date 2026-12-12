@@ -140,6 +140,15 @@ pub fn project_root(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// The nearest directory holding Composer's vendor/composer autoload maps, from the path up - in a monorepo
+/// it may sit above the nearest composer.json.
+pub fn vendor_root(path: &Path) -> Option<PathBuf> {
+    let path = fs::canonicalize(path).ok()?;
+    path.ancestors()
+        .find(|directory| directory.join("vendor/composer/autoload_psr4.php").is_file())
+        .map(Path::to_path_buf)
+}
+
 /// The coding standard config in the project root that enforces imports, with the setting that does.
 pub fn coding_standard_import(root: &Path) -> Option<String> {
     let read = |file: &str| fs::read_to_string(root.join(file)).ok();

@@ -316,6 +316,11 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 }
             }
             Node::ExprFunctionCall(call) if is_function_call(call, INT_FUNCTIONS) => return Kind::Int,
+            Node::ExprClassConstFetch(fetch)
+                if identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class")) =>
+            {
+                return Kind::String;
+            }
             Node::ExprClassConstFetch(fetch) => {
                 if let Some(&kind) = self.constant_fetches.get(&address(&**fetch)) {
                     return kind;
@@ -1343,6 +1348,10 @@ mod tests {
                 Kind::Float,
             ),
             ("<?php\nfunction run() {\n    return 0b1_01;\n}\n", Kind::Int),
+            (
+                "<?php\nclass A {\n    function run() {\n        $a = static::class;\n        $a .= 'x';\n        return $a;\n    }\n}\n",
+                Kind::String,
+            ),
             (
                 "<?php\nclass A {\n    function a(): array {}\n    function b() {\n        return $this->a();\n    }\n}\n",
                 Kind::Array,

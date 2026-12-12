@@ -731,6 +731,46 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_local_seeded_with_a_class_name_and_concatenated_uncast() {
+        let source = "<?php abstract class A implements \\Stringable { public function __toString(): string { $string = static::class; if ($this->id) { $string .= ' #'.$this->id; } return $string; } }";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_the_interfaces_when_an_autoloaded_vendor_interface_extends_stringable() {
+        let root = std::env::temp_dir().join(format!("rustor-stringable-vendor-{}", std::process::id()));
+        let files = [
+            (
+                "vendor/composer/autoload_classmap.php",
+                "<?php\n\n$vendorDir = dirname(__DIR__);\n$baseDir = dirname($vendorDir);\n\nreturn array(\n);\n",
+            ),
+            (
+                "vendor/composer/autoload_psr4.php",
+                "<?php\n\n$vendorDir = dirname(__DIR__);\n$baseDir = dirname($vendorDir);\n\nreturn array(\n    'Mailer\\\\' => array($vendorDir . '/mailer'),\n);\n",
+            ),
+            (
+                "vendor/mailer/TransportInterface.php",
+                "<?php namespace Mailer; interface TransportInterface extends BaseTransportInterface {}",
+            ),
+            (
+                "vendor/mailer/BaseTransportInterface.php",
+                "<?php namespace Mailer; interface BaseTransportInterface extends \\Stringable {}",
+            ),
+        ];
+        for (path, content) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("create dir");
+            std::fs::write(file, content).expect("write");
+        }
+        let mut collector = Collector::new();
+        collector.autoload_vendor(&root);
+        let rule = StringableForToString::with_collector(None, Arc::new(collector));
+        let source = "<?php use Mailer\\TransportInterface; final class Transport implements TransportInterface { public function __toString(): string { return 'a'; } }";
+        assert_rule(&rule, source, source);
+        std::fs::remove_dir_all(&root).expect("remove dir");
+    }
+
+    #[test]
     fn casts_a_call_to_an_own_nullable_string_method() {
         check(
             r"<?php class A implements \Stringable { public function name(): ?string { return null; } public function __toString(): string { return $this->name(); } }",
