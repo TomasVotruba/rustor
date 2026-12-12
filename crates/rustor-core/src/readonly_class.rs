@@ -1,16 +1,15 @@
 //! Turns a final class whose properties are all readonly into a `final
 //! readonly class`, dropping the per-member modifiers the class modifier makes
-//! redundant. Requires PHP 8.2+. With a registry a non-final class nothing
-//! extends collapses too, and with a collector so does a class extending a
-//! scanned readonly class.
+//! redundant. Requires PHP 8.2+. With a collector a class extending a
+//! scanned readonly class collapses too. Like Rector, any other non-final
+//! class is skipped.
 
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+use php_parser::visitor::nsresolver::resolved_name;
 
-use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::name_text;
@@ -23,7 +22,6 @@ const ALLOW_DYNAMIC_PROPERTIES: &str = "AllowDynamicProperties";
 #[derive(Default)]
 pub struct ReadonlyClass {
     php_version: Option<Version>,
-    class_registry: Option<Arc<Registry>>,
     collector: Option<Arc<Collector>>,
 }
 
@@ -39,36 +37,12 @@ impl ReadonlyClass {
         }
     }
 
-    /// Also collapses a non-final class the registry proves nothing extends,
-    /// or one whose parent the collector knows is readonly.
-    pub fn with_registry(
-        php_version: Option<Version>,
-        class_registry: Arc<Registry>,
-        collector: Option<Arc<Collector>>,
-    ) -> Self {
+    /// Also collapses a class whose parent the collector knows is readonly.
+    pub fn with_collector(php_version: Option<Version>, collector: Arc<Collector>) -> Self {
         ReadonlyClass {
             php_version,
-            class_registry: Some(class_registry),
-            collector,
+            collector: Some(collector),
         }
-    }
-
-    /// Whether the class is final, or - with a registry - a unique,
-    /// non-abstract class no collected class extends.
-    fn cannot_be_extended(&self, class: &StmtClass<'_>) -> bool {
-        if has_modifier(class.modifiers.as_deref(), "final") {
-            return true;
-        }
-        let Some(class_registry) = self.class_registry.as_deref() else {
-            return false;
-        };
-        if has_modifier(class.modifiers.as_deref(), "abstract") {
-            return false;
-        }
-        let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
-            return false;
-        };
-        class_registry.is_unique(class_fqn) && !class_registry.is_extended(class_fqn)
     }
 
     /// Whether the class extends a readonly class, which PHP only allows a
@@ -109,8 +83,8 @@ impl Rule for ReadonlyClass {
             }
             let eligible = if self.extends_readonly(class) {
                 child_members(class)
-            } else if self.cannot_be_extended(class) {
-                // a class with children forces them all to be readonly too
+            } else if has_modifier(class.modifiers.as_deref(), "final") {
+                // Rector skips a non-final class, it may have children
                 readonlymembers::members(class)
             } else {
                 false
@@ -414,81 +388,31 @@ final readonly class Name { private string $name; }"#,
         assert_rule(&ReadonlyClass::with_version(Some(Version::new(8, 1))), source, source);
     }
 
-    fn check_with_registry(source: &str, expected: &str) {
-        let mut registry = Registry::new();
-        with_root(source, |_, root| registry.collect(root));
+    #[test]
+    fn leaves_a_non_final_entity_nothing_extends_untouched() {
+        let source = r#"<?php
+namespace App;
+
+use Doctrine\ORM\Mapping as ORM;
+
+#[ORM\Entity]
+class EmailReply
+{
+    #[ORM\Id]
+    #[ORM\Column(type: 'guid')]
+    private readonly string $id;
+
+    public function __construct(
+        #[ORM\Column(type: 'string')]
+        private readonly ?string $messageId,
+    ) {
+        $this->id = 'id';
+    }
+}"#;
         assert_rule(
-            &ReadonlyClass::with_registry(Some(Version::new(8, 2)), Arc::new(registry), None),
+            &ReadonlyClass::with_collector(Some(Version::new(8, 2)), Arc::new(Collector::new())),
             source,
-            expected,
-        );
-    }
-
-    #[test]
-    fn registry_collapses_a_non_final_class_nothing_extends() {
-        check_with_registry(
-            r#"<?php
-class Money
-{
-    public function __construct(private readonly int $amount)
-    {
-    }
-}"#,
-            r#"<?php
-readonly class Money
-{
-    public function __construct(private int $amount)
-    {
-    }
-}"#,
-        );
-    }
-
-    #[test]
-    fn registry_leaves_a_non_final_class_with_a_subclass_untouched() {
-        check_with_registry(
-            r#"<?php
-class Money
-{
-    public function __construct(private readonly int $amount)
-    {
-    }
-}
-
-final class Cash extends Money
-{
-}"#,
-            r#"<?php
-class Money
-{
-    public function __construct(private readonly int $amount)
-    {
-    }
-}
-
-final class Cash extends Money
-{
-}"#,
-        );
-    }
-
-    #[test]
-    fn registry_leaves_an_abstract_class_untouched() {
-        check_with_registry(
-            r#"<?php
-abstract class Money
-{
-    public function __construct(private readonly int $amount)
-    {
-    }
-}"#,
-            r#"<?php
-abstract class Money
-{
-    public function __construct(private readonly int $amount)
-    {
-    }
-}"#,
+            source,
         );
     }
 
@@ -500,11 +424,7 @@ abstract class Money
             |_, root| collector.collect(root),
         );
         assert_rule(
-            &ReadonlyClass::with_registry(
-                Some(Version::new(8, 2)),
-                Arc::new(Registry::new()),
-                Some(Arc::new(collector)),
-            ),
+            &ReadonlyClass::with_collector(Some(Version::new(8, 2)), Arc::new(collector)),
             "<?php\nnamespace App;\nclass Child extends Frozen\n{\n}\nclass Other extends Open\n{\n}",
             "<?php\nnamespace App;\nreadonly class Child extends Frozen\n{\n}\nclass Other extends Open\n{\n}",
         );
