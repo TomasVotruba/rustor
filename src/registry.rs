@@ -210,7 +210,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_standalone_create_mock::RemoveStandaloneCreateMock),
         Box::new(replace_at_method_with_desired_matcher::ReplaceAtMethodWithDesiredMatcher),
         Box::new(replace_test_annotation_with_prefixed_function::ReplaceTestAnnotationWithPrefixedFunction),
-        Box::new(requires_annotation_to_attribute::RequiresAnnotationToAttribute { php_version: None }),
+        Box::new(requires_annotation_to_attribute::RequiresAnnotationToAttribute { php_version: data.php_version }),
         Box::new(scalar_argument_to_expected_param_type::ScalarArgumentToExpectedParamType::with_collector(Arc::clone(&data.signatures))),
         Box::new(scenario_to_test_annotation::ScenarioToTestAnnotation),
         Box::new(simpler_with_is_instance_of::SimplerWithIsInstanceOf),
