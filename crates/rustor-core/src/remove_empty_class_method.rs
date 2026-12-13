@@ -1,6 +1,6 @@
 //! Drops a class method whose body is empty, as long as no parent, interface or
 //! caller needs it. A private method, a protected one of a final class, and the
-//! public parameterless constructor, destructor or `__clone` of a final class
+//! public parameterless constructor, destructor, `__isset` or `__clone` of a final class
 //! qualify when nothing in the class references them by name. A public method
 //! of a final class qualifies only when no call by its name appears anywhere in
 //! the scanned project. Ancestors must be scanned and prove none declares it.
@@ -291,9 +291,10 @@ impl Candidate<'_> {
                 }
                 return self.is_final && is_public && method.params.as_deref().unwrap_or_default().is_empty();
             }
-            "__destruct" | "__clone" => return self.is_final && is_public,
+            "__destruct" | "__isset" | "__clone" => return self.is_final && is_public,
             _ => {}
         }
+        // other magic methods, like `__call` or `__get` of a null object, are needed
         if lower_name.starts_with("__") {
             return false;
         }
@@ -713,6 +714,26 @@ $object = new class
             "<?php\nfinal class SomeClass\n{\n    public function __invoke()\n    {\n    }\n}",
             "<?php\nfinal class SomeClass\n{\n    public function __invoke()\n    {\n    }\n}",
         );
+    }
+
+    #[test]
+    fn drops_an_empty_destruct_and_isset() {
+        assert(
+            "<?php\nfinal class SomeClass\n{\n    public $name;\n\n    public function __isset($name)\n    {\n    }\n\n    public function __destruct()\n    {\n    }\n}",
+            "<?php\nfinal class SomeClass\n{\n    public $name;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_empty_magic_methods_of_a_null_object() {
+        let source = "<?php\nfinal class SomeClass\n{\n    public function __call($name, $arguments)\n    {\n    }\n\n    public static function __callStatic($name, $arguments)\n    {\n    }\n\n    public function __get($name)\n    {\n    }\n\n    public function __set($name, $value)\n    {\n    }\n\n    public function __unset($name)\n    {\n    }\n}";
+        assert_with_collectors(source, source);
+    }
+
+    #[test]
+    fn keeps_an_empty_magic_set_of_a_read_only_class() {
+        let source = "<?php\nfinal class SomeClass\n{\n    private array $values = ['host' => 'localhost'];\n\n    public function __get(string $name)\n    {\n        return $this->values[$name] ?? null;\n    }\n\n    public function __set(string $name, $value)\n    {\n    }\n}";
+        assert_with_collectors(source, source);
     }
 
     #[test]
