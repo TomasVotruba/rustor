@@ -2,8 +2,8 @@
 //! Only keys known from the source are compared: an integer or string literal
 //! (normalized the way PHP casts an array key), a plain variable or a constant
 //! fetch. The duplicates must sit next to each other, or with literal keys
-//! only keep the key order, and the dropped values must be free of side
-//! effects. Keyless, spread, by-reference or commented items and
+//! only the last value takes the slot of the first key, like Rector. The
+//! dropped and moved values must be free of side effects. Keyless, spread, by-reference or commented items and
 //! destructuring targets are left alone.
 
 use std::collections::{HashMap, HashSet};
@@ -17,6 +17,7 @@ use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
 };
 use rustor_base::rule::internal::sideeffect;
+use rustor_base::rule::internal::tokens::Trivia;
 
 /// Removes array items a later item with the same key overwrites.
 #[derive(Default)]
@@ -94,28 +95,49 @@ fn refactor<'a>(arena: &'a Arena, array: &mut ExprArray<'a>) -> bool {
         keys[index] = normalize_key(key).unwrap_or_default();
     }
 
-    let removed = overwritten_items(array, &keys).or_else(|| adjacent_overwritten_items(array, &keys));
-    let Some(removed) = removed.filter(|removed| !removed.is_empty()) else {
+    let plan = moved_overwritten_items(array, &keys)
+        .or_else(|| adjacent_overwritten_items(array, &keys).map(|removed| (std::vec::Vec::new(), removed)));
+    let Some((moves, removed)) = plan.filter(|(_, removed)| !removed.is_empty()) else {
         return false;
     };
 
     let all = array.items.take().unwrap_or_else(|| Vec::new_in(arena));
     let separators = array.separator_tkns.take().unwrap_or_else(|| Vec::new_in(arena));
+    let missing_separators = all.len().saturating_sub(separators.len());
+    let trivia: std::vec::Vec<Option<Trivia<'a>>> = all
+        .iter()
+        .map(|item| leading_token(item).map(|leading| leading.free_floating))
+        .collect();
+    let mut slots: std::vec::Vec<Option<Node<'a>>> = all.into_iter().map(Some).collect();
+    for &(from, to) in &moves {
+        let Some(mut item) = slots.get_mut(from).and_then(Option::take) else {
+            continue;
+        };
+        let slot_trivia = trivia.get(to).copied().flatten().flatten();
+        let own_trivia = trivia.get(from).copied().flatten().flatten();
+        set_leading_trivia(arena, &mut item, moved_trivia(arena, slot_trivia, own_trivia));
+        if let Some(slot) = slots.get_mut(to) {
+            *slot = Some(item);
+        }
+    }
+
     let mut kept_items = Vec::new_in(arena);
     let mut kept_separators = Vec::new_in(arena);
     let mut pending_leading = None;
     let mut pending = false;
-    for (index, mut item) in all.into_iter().enumerate() {
-        let leading = leading_token(&item);
+    for (index, item) in slots.into_iter().enumerate() {
         if removed.contains(&index) {
             // the run's first dropped item hands its leading whitespace on
-            if !pending && let Some(leading) = leading {
-                pending_leading = leading.free_floating;
+            if !pending && let Some(Some(leading)) = trivia.get(index) {
+                pending_leading = leading_whitespace(arena, *leading);
                 pending = true;
             }
             continue;
         }
-        if pending && leading.is_some() {
+        let Some(mut item) = item else {
+            continue;
+        };
+        if pending && leading_token(&item).is_some() {
             set_leading_trivia(arena, &mut item, pending_leading);
         }
         pending = false;
@@ -124,9 +146,36 @@ fn refactor<'a>(arena: &'a Arena, array: &mut ExprArray<'a>) -> bool {
             kept_separators.push(*separator);
         }
     }
+    // a dropped last item takes the comma before it along
+    kept_separators.truncate(kept_items.len().saturating_sub(missing_separators));
     array.items = Some(kept_items);
     array.separator_tkns = Some(kept_separators);
     true
+}
+
+/// The whitespace leading the trivia, up to its first comment.
+fn leading_whitespace<'a>(arena: &'a Arena, trivia: Trivia<'a>) -> Trivia<'a> {
+    let tokens = trivia?;
+    let end = tokens
+        .iter()
+        .position(|token| token.id == TokenId::T_COMMENT || token.id == TokenId::T_DOC_COMMENT)
+        .unwrap_or(tokens.len());
+    if end == tokens.len() {
+        return trivia;
+    }
+    Some(arena.alloc_slice_copy(&tokens[..end]))
+}
+
+/// The slot's whitespace, followed by the comments the moved item brings.
+fn moved_trivia<'a>(arena: &'a Arena, slot: Trivia<'a>, own: Trivia<'a>) -> Trivia<'a> {
+    let own_tokens = own.unwrap_or_default();
+    let whitespace = leading_whitespace(arena, own).unwrap_or_default().len();
+    if whitespace == own_tokens.len() {
+        return slot;
+    }
+    let mut tokens: std::vec::Vec<Token<'a>> = slot.unwrap_or_default().to_vec();
+    tokens.extend_from_slice(&own_tokens[whitespace..]);
+    Some(arena.alloc_slice_copy(&tokens))
 }
 
 fn item_at<'t, 'a>(array: &'t ExprArray<'a>, index: usize) -> Option<&'t ExprArrayItem<'a>> {
@@ -151,11 +200,12 @@ fn adjacent_overwritten_items(array: &ExprArray<'_>, keys: &[String]) -> Option<
     Some(removed)
 }
 
-/// Every item a later item overwrites, wherever it sits, when all keys are
-/// literals and their first occurrences come in the order of their last ones.
-fn overwritten_items(array: &ExprArray<'_>, keys: &[String]) -> Option<HashSet<usize>> {
-    let mut last_index: HashMap<&str, usize> = HashMap::new();
-    let mut first_order = std::vec::Vec::new();
+/// When all keys are literals, the last item of each repeated key, which
+/// takes the slot of the first, and the items dropped.
+type Moves = (std::vec::Vec<(usize, usize)>, HashSet<usize>);
+
+fn moved_overwritten_items(array: &ExprArray<'_>, keys: &[String]) -> Option<Moves> {
+    let mut positions: HashMap<&str, std::vec::Vec<usize>> = HashMap::new();
     for (index, key) in keys.iter().enumerate() {
         if key.is_empty() {
             if index == keys.len() - 1 && item_at(array, index).is_some_and(|item| item.val.is_none()) {
@@ -166,28 +216,36 @@ fn overwritten_items(array: &ExprArray<'_>, keys: &[String]) -> Option<HashSet<u
         if !key.starts_with("int:") && !key.starts_with("string:") {
             return None;
         }
-        if !last_index.contains_key(key.as_str()) {
-            first_order.push(key.as_str());
-        }
-        last_index.insert(key, index);
+        positions.entry(key.as_str()).or_default().push(index);
     }
 
-    let mut last_order = std::vec::Vec::new();
+    let mut moves = std::vec::Vec::new();
     let mut removed = HashSet::new();
-    for (index, key) in keys.iter().enumerate() {
-        if key.is_empty() {
+    for indexes in positions.values() {
+        let Some((&last, earlier)) = indexes.split_last() else {
             continue;
-        }
-        if last_index.get(key.as_str()) == Some(&index) {
-            last_order.push(key.as_str());
+        };
+        let Some(&first) = earlier.first() else {
             continue;
+        };
+        for &index in earlier {
+            if !is_removable(item_at(array, index)?, array, index) {
+                return None;
+            }
         }
-        if !is_removable(item_at(array, index)?, array, index) {
+        // the moved item leaves its comma behind
+        let separator = array
+            .separator_tkns
+            .as_deref()
+            .and_then(|separators| separators.get(last).copied());
+        if !sideeffect::pure(item_at(array, last)?.val.as_ref()) || has_comment(separator) {
             return None;
         }
-        removed.insert(index);
+        moves.push((last, first));
+        removed.extend(&earlier[1..]);
+        removed.insert(last);
     }
-    (first_order == last_order).then_some(removed)
+    Some((moves, removed))
 }
 
 /// Whether dropping the item, together with the comma after it, changes
@@ -421,8 +479,67 @@ $items = [
     }
 
     #[test]
-    fn skips_duplicates_with_another_key_between_the_key_order_would_change() {
-        let source = "<?php\n$items = [1 => 'A', 2 => 'B', 1 => 'C'];";
+    fn moves_the_last_value_to_the_first_key_with_another_key_between() {
+        check(
+            "<?php\n$items = [1 => 'A', 2 => 'B', 1 => 'C'];",
+            "<?php\n$items = [1 => 'C', 2 => 'B'];",
+        );
+    }
+
+    #[test]
+    fn keeps_position_of_first_key() {
+        check(
+            "<?php
+class KeepPositionOfFirstKey
+{
+    public function getColumns(): array
+    {
+        return [
+            'id' => 'ID',
+            'name' => 'Name',
+            'email' => 'E-mail',
+            // renamed
+            'name' => 'Full name',
+            'id' => 'Number',
+        ];
+    }
+}",
+            "<?php
+class KeepPositionOfFirstKey
+{
+    public function getColumns(): array
+    {
+        return [
+            'id' => 'Number',
+            // renamed
+            'name' => 'Full name',
+            'email' => 'E-mail',
+        ];
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_value_with_side_effect() {
+        let source = "<?php
+class SkipValueWithSideEffect
+{
+    public function run(array $lines): array
+    {
+        return [
+            'title' => array_shift($lines),
+            'title' => array_shift($lines),
+            'body' => $lines,
+        ];
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_moved_value_with_side_effect() {
+        let source = "<?php\n$items = [1 => 'A', 2 => 'B', 1 => run()];";
         check(source, source);
     }
 
