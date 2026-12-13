@@ -116,4 +116,29 @@ mod tests {
     fn leaves_a_block_untouched() {
         assert_rule("<?php if ($ok) { $count++; }", "<?php if ($ok) { $count++; }");
     }
+
+    #[test]
+    fn leaves_a_dollar_curly_offset_in_a_string_untouched() {
+        let source = "<?php echo \"Hello ${row['name']}, your id is ${row[0]}\";";
+        assert_rule(source, source);
+    }
+
+    #[test]
+    fn leaves_a_dollar_curly_offset_already_changed_to_curly_dollar_untouched() {
+        let arena = Arena::new();
+        let config = Config {
+            version: Some(Version::new(8, 2)),
+        };
+        let source = "<?php\necho \"Hello ${row['name']}, your id is ${row[0]}\";\n\necho <<<TEXT\n    Dear ${row['name']},\n    your code starts with ${code[0]}\n    TEXT;\n";
+        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
+        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
+        let mut root = result.root.expect("root node");
+        let context = FileContext::new(&arena, &mut root);
+        assert!(crate::dollar_curly_to_curly_dollar::DollarCurlyToCurlyDollar.apply(&mut root, &context));
+        assert!(!CurlyOffsetToSquareBracket.apply(&mut root, &context));
+        assert_eq!(
+            print(&root),
+            "<?php\necho \"Hello {$row['name']}, your id is {$row[0]}\";\n\necho <<<TEXT\n    Dear {$row['name']},\n    your code starts with {$code[0]}\n    TEXT;\n"
+        );
+    }
 }
