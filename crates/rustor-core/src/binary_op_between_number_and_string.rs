@@ -4,7 +4,8 @@
 //! the arithmetic and bitwise operators are covered. The number's native type
 //! must be certain - a nullable one counts once a `!== null` or `!is_null()`
 //! guard rules null out - and the string a literal, or a local assigned only
-//! that literal, that is_numeric() rejects.
+//! that literal, that is_numeric() rejects and that casts to zero: `'100px'`
+//! counts as 100 and is kept, like Rector.
 
 use std::collections::{HashMap, HashSet};
 
@@ -276,7 +277,27 @@ fn is_non_numeric_literal(operand: &Node<'_>) -> bool {
     let Some((value, _)) = phpstring::decode(literal.value.unwrap_or_default()) else {
         return false;
     };
-    !is_numeric(&value)
+    !is_numeric(&value) && casts_to_zero(&value)
+}
+
+/// Whether `(float)` gives zero: no leading number, or one with only zero
+/// digits. A nonzero number its exponent underflows counts as nonzero.
+fn casts_to_zero(value: &[u8]) -> bool {
+    let start = value
+        .iter()
+        .position(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+        .unwrap_or(value.len());
+    let mut rest = &value[start..];
+    if let [b'+' | b'-', tail @ ..] = rest {
+        rest = tail;
+    }
+    let integer = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let (digits, rest) = rest.split_at(integer);
+    let fraction = match rest {
+        [b'.', tail @ ..] => &tail[..tail.iter().take_while(|byte| byte.is_ascii_digit()).count()],
+        _ => &[],
+    };
+    digits.iter().chain(fraction).all(|&byte| byte == b'0')
 }
 
 /// Matches what is_numeric() accepts: an optionally signed integer or float,
@@ -362,10 +383,35 @@ mod tests {
     }
 
     #[test]
-    fn keeps_numeric_strings_replaces_a_leading_numeric_one_is_numeric_rejects() {
+    fn keeps_numeric_strings_replaces_a_leading_zero_one_is_numeric_rejects() {
         assert_default(
-            "<?php\nfunction run() {\n    $number = '123';\n    $value = 5 * $number;\n    $value = 5 * '12';\n    $value = 5 + '5 apples';\n    $value = 5 + ' .5';\n}\n",
+            "<?php\nfunction run() {\n    $number = '123';\n    $value = 5 * $number;\n    $value = 5 * '12';\n    $value = 5 + '0 apples';\n    $value = 5 + ' .5';\n}\n",
             "<?php\nfunction run() {\n    $number = '123';\n    $value = 5 * $number;\n    $value = 5 * '12';\n    $value = 5 + 0;\n    $value = 5 + ' .5';\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_leading_number() {
+        let source = "<?php
+final class SkipLeadingNumber
+{
+    public function run()
+    {
+        $width = '100px';
+        $total = $width + 20;
+
+        return $total + '1.5em';
+    }
+}
+";
+        assert_default(source, source);
+    }
+
+    #[test]
+    fn replaces_a_leading_zero_number() {
+        assert_default(
+            "<?php\n$value = 5 + '0.0px';\n$value = 5 + '-0x1A';\n$value = 5 + ' 3px';\n",
+            "<?php\n$value = 5 + 0;\n$value = 5 + 0;\n$value = 5 + ' 3px';\n",
         );
     }
 
