@@ -162,7 +162,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(bare_create_mock_assign_to_direct_use::BareCreateMockAssignToDirectUse),
         Box::new(callback_single_assert_to_simpler::CallbackSingleAssertToSimpler),
         Box::new(change_mock_object_return_union_to_intersection::ChangeMockObjectReturnUnionToIntersection),
-        Box::new(construct_class_method_to_set_up_test_case::ConstructClassMethodToSetUpTestCase { php_version: None }),
+        Box::new(construct_class_method_to_set_up_test_case::ConstructClassMethodToSetUpTestCase { php_version: data.php_version }),
         Box::new(covers_annotation_to_attribute::CoversAnnotationToAttribute::with_collector(data.php_version, Arc::clone(&data.signatures))),
         Box::new(create_stub_in_coalesce_arg::CreateStubInCoalesceArg::with_signatures(Arc::clone(&data.signatures))),
         Box::new(create_stub_over_create_mock_arg::CreateStubOverCreateMockArg::with_collector(Arc::clone(&data.signatures))),
