@@ -1,6 +1,8 @@
 //! Types a controller action parameter from the regex its route requires - port of Rector's
 //! ParamTypeFromRouteRequiredRegexRector. `\d+` and `\d` give `int`, any other requirement `string`.
 //!
+//! Only the `Annotation\Route` class counts, like Rector; `Attribute\Route` is left alone.
+//!
 //! Unlike Rector, a parameter with a default value is left alone, and so is a method a scanned parent or interface
 //! declares, where a new parameter type would break the signature.
 
@@ -18,7 +20,7 @@ use rustor_base::rule::internal::methodvoid::is_public;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::objecttype::{self, Resolver};
-use rustor_base::rule::internal::symfony::{declared_by_ancestor, in_controller, method_route};
+use rustor_base::rule::internal::symfony::{declared_by_ancestor, in_controller, method_annotation_route};
 
 /// Types the parameters.
 #[derive(Default)]
@@ -59,7 +61,7 @@ impl Rule for ParamTypeFromRouteRequiredRegex {
                 if declared_by_ancestor(self.class_registry.as_deref(), scope, method) {
                     return;
                 }
-                let Some(route) = method_route(method, &imports) else {
+                let Some(route) = method_annotation_route(method, &imports) else {
                     return;
                 };
                 let requirements = route.requirements();
@@ -283,7 +285,7 @@ final class WithRouteAttribute extends Controller
         let source = "<?php
 
 use Symfony\\Bundle\\FrameworkBundle\\Controller\\AbstractController;
-use Symfony\\Component\\Routing\\Attribute\\Route;
+use Symfony\\Component\\Routing\\Annotation\\Route;
 
 final class SomeController extends AbstractController
 {
@@ -297,6 +299,23 @@ final class NotController
 {
     #[Route(requirements: ['page' => '\\d+'])]
     public function list($page)
+    {
+    }
+}";
+        assert_rule(&ParamTypeFromRouteRequiredRegex::default(), source, source);
+    }
+
+    #[test]
+    fn skip_attribute_route_class() {
+        let source = "<?php
+
+use Symfony\\Bundle\\FrameworkBundle\\Controller\\AbstractController;
+use Symfony\\Component\\Routing\\Attribute\\Route;
+
+final class SomeController extends AbstractController
+{
+    #[Route(requirements: ['objectId' => '[a-zA-Z0-9_-]+'])]
+    public function exportAction($objectId)
     {
     }
 }";

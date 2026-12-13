@@ -93,7 +93,7 @@ pub use receiver::rename;
 pub use rememberme::{
     REMEMBER_ME_DETAILS_CLASS, parent_construct_call, parent_construct_call_mut, user_fqcn_parent_construct_call,
 };
-pub use route::{Route, has_attribution, method_route};
+pub use route::{Route, has_attribution, method_annotation_route, method_route};
 pub use security::{IS_GRANTED_ATTRIBUTE, SECURITY_ATTRIBUTE, access_right, is_granted, security_expression};
 pub use servicefunction::{REF_FUNCTION, SERVICE_FUNCTION, function_names, service_reference};
 pub use snippet::{is_name, parse_parameter, set_leading, space};
