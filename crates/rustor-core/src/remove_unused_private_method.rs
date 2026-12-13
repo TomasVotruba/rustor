@@ -411,4 +411,29 @@ final class SomeController
             "<?php\nclass SomeClass\n{\n    protected function unused()\n    {\n    }\n}",
         );
     }
+
+    #[test]
+    fn skips_a_method_used_in_an_array_callable_with_a_string_class_name() {
+        let source = r#"<?php
+
+namespace Rector\Tests\DeadCode\Rector\ClassMethod\RemoveUnusedPrivateMethodRector\Fixture;
+
+final class SkipArrayCallablesStringClassName
+{
+    public function run()
+    {
+        $array  = [3, 2, 1];
+
+        usort($array, ['Rector\Tests\DeadCode\Rector\ClassMethod\RemoveUnusedPrivateMethodRector\Fixture\SkipArrayCallablesStringClassName', 'sort']);
+
+        return $array;
+    }
+
+    private static function sort($a, $b)
+    {
+        return $a <=> $b;
+    }
+}"#;
+        check(source, source);
+    }
 }
