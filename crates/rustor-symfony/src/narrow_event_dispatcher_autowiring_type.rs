@@ -17,7 +17,29 @@ const NARROWED: &[(&str, NarrowedType)] = &[(
 
 /// Turns `__construct(private EventDispatcherInterface $dispatcher)` of the component into the
 /// `\Symfony\Contracts\EventDispatcher\EventDispatcherInterface` contract.
-pub struct NarrowEventDispatcherAutowiringType;
+pub struct NarrowEventDispatcherAutowiringType {
+    enabled: bool,
+}
+
+impl NarrowEventDispatcherAutowiringType {
+    pub fn new() -> Self {
+        NarrowEventDispatcherAutowiringType { enabled: true }
+    }
+
+    /// Applies the rule only when the project's symfony/dependency-injection is proven 8.2 or later, like Rector's
+    /// `ComposerPackageConstraint('symfony/dependency-injection', '>=8.2')`.
+    pub fn for_dependency_injection(dependency_injection_82: bool) -> Self {
+        NarrowEventDispatcherAutowiringType {
+            enabled: dependency_injection_82,
+        }
+    }
+}
+
+impl Default for NarrowEventDispatcherAutowiringType {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Rule for NarrowEventDispatcherAutowiringType {
     fn name(&self) -> &'static str {
@@ -25,6 +47,9 @@ impl Rule for NarrowEventDispatcherAutowiringType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        if !self.enabled {
+            return false;
+        }
         narrow_autowired_parameters(context.arena, root, NARROWED);
         true
     }
@@ -38,7 +63,7 @@ mod tests {
     #[test]
     fn narrows_a_promoted_property_only_dispatched_on() {
         assert_rule(
-            &NarrowEventDispatcherAutowiringType,
+            &NarrowEventDispatcherAutowiringType::new(),
             "<?php
 use Symfony\\Component\\EventDispatcher\\EventDispatcherInterface;
 final class SomeService
@@ -71,9 +96,32 @@ final class SomeService
     }
 
     #[test]
+    fn leaves_a_project_below_dependency_injection_8_2_untouched() {
+        let source = "<?php
+use Symfony\\Component\\EventDispatcher\\EventDispatcherInterface;
+final class SomeService
+{
+    public function __construct(
+        private readonly EventDispatcherInterface $eventDispatcher
+    ) {
+    }
+
+    public function run(object $event): void
+    {
+        $this->eventDispatcher->dispatch($event);
+    }
+}";
+        assert_rule(
+            &NarrowEventDispatcherAutowiringType::for_dependency_injection(false),
+            source,
+            source,
+        );
+    }
+
+    #[test]
     fn narrows_a_plain_constructor_parameter() {
         assert_rule(
-            &NarrowEventDispatcherAutowiringType,
+            &NarrowEventDispatcherAutowiringType::new(),
             "<?php
 use Symfony\\Component\\EventDispatcher\\EventDispatcherInterface;
 final class SomeService
@@ -111,7 +159,7 @@ final class SomeService
         $this->eventDispatcher->getListeners();
     }
 }";
-        assert_rule(&NarrowEventDispatcherAutowiringType, source, source);
+        assert_rule(&NarrowEventDispatcherAutowiringType::new(), source, source);
     }
 
     #[test]
@@ -127,7 +175,7 @@ final class SomeService
         $this->eventDispatcher = $eventDispatcher;
     }
 }";
-        assert_rule(&NarrowEventDispatcherAutowiringType, source, source);
+        assert_rule(&NarrowEventDispatcherAutowiringType::new(), source, source);
     }
 
     #[test]
@@ -145,7 +193,7 @@ class SomeService
         $this->eventDispatcher->dispatch($event);
     }
 }";
-        assert_rule(&NarrowEventDispatcherAutowiringType, source, source);
+        assert_rule(&NarrowEventDispatcherAutowiringType::new(), source, source);
     }
 
     #[test]
@@ -159,7 +207,7 @@ final class SomeService
     {
     }
 }";
-        assert_rule(&NarrowEventDispatcherAutowiringType, source, source);
+        assert_rule(&NarrowEventDispatcherAutowiringType::new(), source, source);
     }
 
     #[test]
@@ -177,7 +225,7 @@ final class SomeService
         return $this->{$name};
     }
 }";
-        assert_rule(&NarrowEventDispatcherAutowiringType, source, source);
+        assert_rule(&NarrowEventDispatcherAutowiringType::new(), source, source);
     }
 
     #[test]
@@ -192,6 +240,6 @@ final class SomeService
         register(compact('eventDispatcher'));
     }
 }";
-        assert_rule(&NarrowEventDispatcherAutowiringType, source, source);
+        assert_rule(&NarrowEventDispatcherAutowiringType::new(), source, source);
     }
 }
