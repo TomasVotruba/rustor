@@ -1,16 +1,21 @@
 //! Replaces `array_merge()` of array literals with one array literal holding
 //! all their items: `array_merge([$a], [$b])` becomes `[$a, $b]`.
 //! `array_merge()` renumbers integer keys where a literal keeps them, so every
-//! item key must be a non-numeric string literal or absent; a by-reference
-//! item or a comment inside the call is left alone too.
+//! item key must be a non-numeric string literal, a `self::` constant holding
+//! one, or absent; a by-reference item or a comment inside the call is left
+//! alone too.
 
-use php_parser::ast::{Arena, ExprArray, ExprFunctionCall, IntoNode, Node, Vec};
+use std::collections::{HashMap, HashSet};
+
+use php_parser::ast::{Arena, ExprArray, ExprClassConstFetch, ExprFunctionCall, IntoNode, Node, StmtClass, Vec};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nodeutil::text;
-use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_comments};
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodewalk::{
+    comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments,
+};
 use rustor_base::rule::internal::tokens;
 
 /// Merges array literals passed to `array_merge()` into one literal.
@@ -38,9 +43,10 @@ impl Rule for ArrayMergeLiteralsToArray {
         {
             return false;
         }
+        let mergeable = mergeable_calls(root);
         let mut changed = false;
         replace(root, &mut |node| {
-            if !is_mergeable(node) {
+            if !mergeable.contains(&address(node)) {
                 return None;
             }
             let leading = leading_token(node).and_then(|token| token.free_floating);
@@ -54,9 +60,58 @@ impl Rule for ArrayMergeLiteralsToArray {
     }
 }
 
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+/// The mergeable calls by address, each judged with the string constants of
+/// its innermost enclosing class.
+fn mergeable_calls(root: &Node<'_>) -> HashSet<usize> {
+    let mut calls = HashMap::new();
+    mark_calls(root, &HashMap::new(), &mut calls);
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node {
+            mark_calls(node, &string_constants(class), &mut calls);
+        }
+        true
+    });
+    calls
+        .into_iter()
+        .filter_map(|(call, mergeable)| mergeable.then_some(call))
+        .collect()
+}
+
+fn mark_calls(scope: &Node<'_>, constants: &HashMap<&str, &str>, calls: &mut HashMap<usize, bool>) {
+    inspect(scope, &mut |node| {
+        if matches!(node, Node::ExprFunctionCall(_)) {
+            calls.insert(address(node), is_mergeable(node, constants));
+        }
+        true
+    });
+}
+
+/// The class constants holding a plain string literal, by name.
+fn string_constants<'a>(class: &StmtClass<'a>) -> HashMap<&'a str, &'a str> {
+    let mut constants = HashMap::new();
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtClassConstList(list) = statement else {
+            continue;
+        };
+        for constant in list.consts.iter().flatten() {
+            if let Node::StmtConstant(constant) = constant
+                && let Some(name) = identifier_name(constant.name.as_ref())
+                && let Some(value) = constant.expr.as_ref().and_then(funccall::plain_string)
+            {
+                constants.insert(name, value);
+            }
+        }
+    }
+    constants
+}
+
 /// Whether the node is an `array_merge()` call of array literals whose every
 /// item can move into one literal, with at least one item.
-fn is_mergeable(node: &Node<'_>) -> bool {
+fn is_mergeable(node: &Node<'_>, constants: &HashMap<&str, &str>) -> bool {
     let Node::ExprFunctionCall(call) = node else {
         return false;
     };
@@ -92,7 +147,7 @@ fn is_mergeable(node: &Node<'_>) -> bool {
             if item.val.is_none() && item.ellipsis_tkn.is_none() {
                 continue;
             }
-            if item.ampersand_tkn.is_some() || !is_string_key(item.key.as_ref()) {
+            if item.ampersand_tkn.is_some() || !is_string_key(item.key.as_ref(), constants) {
                 return false;
             }
             count += 1;
@@ -101,12 +156,31 @@ fn is_mergeable(node: &Node<'_>) -> bool {
     count > 0
 }
 
-/// Whether an item has no key, or a string literal key PHP keeps as a string.
-fn is_string_key(key: Option<&Node<'_>>) -> bool {
+/// Whether an item has no key, or a string literal key, direct or through a
+/// `self::` constant, PHP keeps as a string.
+fn is_string_key(key: Option<&Node<'_>>, constants: &HashMap<&str, &str>) -> bool {
     let Some(key) = key else {
         return true;
     };
-    funccall::plain_string(key).is_some_and(|key| !is_integer_key(key))
+    let value = match key {
+        Node::ExprClassConstFetch(fetch) => self_constant(fetch, constants),
+        _ => funccall::plain_string(key),
+    };
+    value.is_some_and(|value| !is_integer_key(value))
+}
+
+/// The value of a `self::NAME` constant of the enclosing class.
+fn self_constant<'c>(fetch: &ExprClassConstFetch<'_>, constants: &HashMap<&str, &'c str>) -> Option<&'c str> {
+    let Some(Node::Name(class_name)) = &fetch.class else {
+        return None;
+    };
+    let Some([Node::NamePart(part)]) = class_name.parts.as_deref() else {
+        return None;
+    };
+    if !text(part.value).eq_ignore_ascii_case("self") {
+        return None;
+    }
+    constants.get(identifier_name(fetch.r#const.as_ref())?).copied()
 }
 
 /// Matches `^(0|-?[1-9][0-9]*)$`, the string keys PHP casts to an integer key.
@@ -217,6 +291,88 @@ mod tests {
     #[test]
     fn keeps_a_computed_key() {
         let source = "<?php\nreturn array_merge([$key => 'a']);";
+        assert_rule(&rule(), source, source);
+    }
+
+    #[test]
+    fn keeps_integer_keys() {
+        let source = r"<?php
+final class SkipIntegerKeys
+{
+    private const int DRAFT = 1;
+
+    private const int PAID = 2;
+
+    public function literal()
+    {
+        return array_merge([1 => 'first'], [1 => 'second']);
+    }
+
+    public function constant()
+    {
+        return array_merge([self::DRAFT => 'Draft', self::PAID => 'Paid'], [self::PAID => 'Paid online']);
+    }
+
+    public function numericString()
+    {
+        return array_merge(['5' => 'first'], ['5' => 'second']);
+    }
+
+    public function single()
+    {
+        return array_merge([5 => 'first', 'second']);
+    }
+
+    public function possiblyNumeric(string $first, int $second)
+    {
+        return array_merge([$first => 'first'], [$second => 'second']);
+    }
+}";
+        assert_rule(&rule(), source, source);
+    }
+
+    #[test]
+    fn keeps_an_unpacked_argument() {
+        let source = "<?php\nreturn array_merge([], ...[$first, $second]);";
+        assert_rule(&rule(), source, source);
+    }
+
+    #[test]
+    fn merges_string_constant_keys() {
+        assert_rule(
+            &rule(),
+            r"<?php
+final class StringConstantKeys
+{
+    private const string NAME = 'name';
+
+    public function run()
+    {
+        return array_merge([self::NAME => 'first', 'plain'], [self::NAME => 'second', 'another']);
+    }
+}",
+            r"<?php
+final class StringConstantKeys
+{
+    private const string NAME = 'name';
+
+    public function run()
+    {
+        return [self::NAME => 'first', 'plain', self::NAME => 'second', 'another'];
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_numeric_string_constant_key() {
+        let source = "<?php\nclass A\n{\n    const KEY = '5';\n\n    function run()\n    {\n        return array_merge([self::KEY => 1]);\n    }\n}";
+        assert_rule(&rule(), source, source);
+    }
+
+    #[test]
+    fn keeps_a_constant_key_of_another_class() {
+        let source = "<?php\nclass A\n{\n    const KEY = 'a';\n\n    function run()\n    {\n        return array_merge([B::KEY => 1]);\n    }\n}";
         assert_rule(&rule(), source, source);
     }
 
