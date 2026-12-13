@@ -2,8 +2,9 @@
 //! `return`, `break`, `continue`, `throw`, `exit`, an if/else, try or switch
 //! whose every branch ends in one, or an infinite loop with no `break`. The
 //! tail is only dropped when nothing in it can still be reached by other
-//! means, such as a `goto` label, a hoisted declaration or inline HTML, and no
-//! comment in it would be lost.
+//! means, such as a `goto` label, a hoisted declaration or inline HTML, no
+//! `yield` in it makes the function a generator, and no comment in it would
+//! be lost.
 
 use php_parser::ast::{Node, StmtIf, StmtSwitch, StmtTry, Vec};
 use php_parser::visitor::walk_mut::walk_mut;
@@ -82,6 +83,10 @@ fn is_removable_tail(tail: &[Node<'_>]) -> bool {
                 | Node::StmtDeclare(_)
         ) && comment_text(statement).is_empty()
             && !contains_jump_target(statement)
+            // a yield makes the function a generator, even when never reached
+            && !find_in_scope(Some(statement), &|candidate| {
+                matches!(candidate, Node::ExprYield(_) | Node::ExprYieldFrom(_))
+            })
     })
 }
 
@@ -324,6 +329,63 @@ fn find_in_scope(node: Option<&Node<'_>>, matches_node: &dyn Fn(&Node<'_>) -> bo
 mod tests {
     use super::*;
     use rustor_base::testing::assert_rule;
+
+    #[test]
+    fn skips_a_yield_in_a_generator() {
+        let source = r"<?php
+final class SkipYieldInGenerator
+{
+    public function emptyGenerator(): \Generator
+    {
+        return;
+        yield;
+    }
+
+    public function yieldFrom(): iterable
+    {
+        throw new \LogicException('Not supported');
+
+        yield from [];
+    }
+
+    public function nested(): iterable
+    {
+        return;
+
+        if (mt_rand(0, 1)) {
+            $value = yield 1;
+        }
+    }
+}";
+        assert_rule(&RemoveUnreachableStatement, source, source);
+    }
+
+    #[test]
+    fn drops_a_yield_in_a_nested_closure() {
+        assert_rule(
+            &RemoveUnreachableStatement,
+            r"<?php
+final class YieldInNestedClosure
+{
+    public function run(): array
+    {
+        return [];
+
+        $items = function () {
+            yield 1;
+        };
+    }
+}",
+            r"<?php
+final class YieldInNestedClosure
+{
+    public function run(): array
+    {
+        return [];
+    }
+}",
+        );
+    }
 
     #[test]
     fn drops_statements_after_a_return() {
