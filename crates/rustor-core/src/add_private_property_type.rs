@@ -7,7 +7,8 @@
 //! branches, a typed parameter the method never rebinds, a typed property of such a
 //! parameter, a closure, a native function call, `$this` (as `self`) or, in a
 //! PHPUnit test case, `$this->createMock()`. An append counts as an array
-//! write. A `null` or missing default makes the type nullable - a missing one
+//! write, a `.=` as a string write, and an arithmetic compound assignment that
+//! may give a float joins `float` to an `int` type. A `null` or missing default makes the type nullable - a missing one
 //! then gets `= null` - unless the constructor of a class that cannot be
 //! extended, or the `setUp()` of a test case no subclass replaces, assigns the
 //! property up front. Writes of different types join into a union on PHP
@@ -188,6 +189,8 @@ struct PropertyUsage {
     write_types: HashMap<String, Vec<String>>,
     disqualified: HashSet<String>,
     computed_static: bool,
+    /// Properties a compound assignment may turn into a float, e.g. `+= 1.5` or `/= 4`
+    float_compound: HashSet<String>,
 }
 
 impl Typer<'_> {
@@ -257,9 +260,16 @@ impl Typer<'_> {
 
             let no_writes = Vec::new();
             let write_types = usage.write_types.get(name).unwrap_or(&no_writes);
-            let Some((members, mut nullable)) = resolve_members(default_type, write_types) else {
+            let Some((mut members, mut nullable)) = resolve_members(default_type, write_types) else {
                 continue;
             };
+            // an int would cut the decimal part a compound assignment may add
+            if usage.float_compound.contains(name)
+                && members.iter().any(|member| member.eq_ignore_ascii_case("int"))
+                && !members.iter().any(|member| member.eq_ignore_ascii_case("float"))
+            {
+                members.push("float".to_string());
+            }
             // a static property is read without an instance, before any
             // constructor or setUp() runs
             if !is_static
@@ -764,16 +774,39 @@ impl UsageCollector<'_, '_, '_> {
             Node::ExprAssignBitwiseOr(n) => disqualify(n.var.as_ref(), usage),
             Node::ExprAssignBitwiseXor(n) => disqualify(n.var.as_ref(), usage),
             Node::ExprAssignCoalesce(n) => disqualify(n.var.as_ref(), usage),
-            Node::ExprAssignConcat(n) => disqualify(n.var.as_ref(), usage),
-            Node::ExprAssignDiv(n) => disqualify(n.var.as_ref(), usage),
-            Node::ExprAssignMinus(n) => disqualify(n.var.as_ref(), usage),
+            Node::ExprAssignConcat(n) => match self.own_property_name(n.var.as_ref()) {
+                Some(name) => usage
+                    .write_types
+                    .entry(name.to_string())
+                    .or_default()
+                    .push("string".to_string()),
+                None => disqualify(n.var.as_ref(), usage),
+            },
+            Node::ExprAssignDiv(n) => self.arithmetic(n.var.as_ref(), None, usage),
+            Node::ExprAssignMinus(n) => self.arithmetic(n.var.as_ref(), n.expr.as_ref(), usage),
             Node::ExprAssignMod(n) => disqualify(n.var.as_ref(), usage),
-            Node::ExprAssignMul(n) => disqualify(n.var.as_ref(), usage),
-            Node::ExprAssignPlus(n) => disqualify(n.var.as_ref(), usage),
-            Node::ExprAssignPow(n) => disqualify(n.var.as_ref(), usage),
+            Node::ExprAssignMul(n) => self.arithmetic(n.var.as_ref(), n.expr.as_ref(), usage),
+            Node::ExprAssignPlus(n) => self.arithmetic(n.var.as_ref(), n.expr.as_ref(), usage),
+            Node::ExprAssignPow(n) => self.arithmetic(n.var.as_ref(), None, usage),
             Node::ExprAssignShiftLeft(n) => disqualify(n.var.as_ref(), usage),
             Node::ExprAssignShiftRight(n) => disqualify(n.var.as_ref(), usage),
             _ => {}
+        }
+    }
+
+    /// Records an arithmetic compound assignment to an own property, which
+    /// may make it a float unless an int operand keeps it an int; `/=` and
+    /// `**=` pass no operand, as they may give a float from ints.
+    fn arithmetic(&self, target: Option<&Node<'_>>, int_operand: Option<&Node<'_>>, usage: &mut PropertyUsage) {
+        let Some(name) = self.own_property_name(target) else {
+            disqualify(target, usage);
+            return;
+        };
+        let keeps_int = int_operand.is_some_and(|operand| {
+            classify_literal(operand) == Some("int") || self.locals.kind(operand) == nativetype::Kind::Int
+        });
+        if !keeps_int {
+            usage.float_compound.insert(name.to_string());
         }
     }
 
@@ -2023,7 +2056,7 @@ class Counter
     }
 
     #[test]
-    fn leaves_a_property_with_a_compound_assignment_untouched() {
+    fn types_an_int_property_with_an_int_compound_assignment() {
         check(
             r#"<?php
 class Counter
@@ -2037,7 +2070,7 @@ class Counter
             r#"<?php
 class Counter
 {
-    private $count = 0;
+    private int $count = 0;
     public function bump()
     {
         $this->count += 1;
@@ -3760,5 +3793,242 @@ class Bridge extends BaseBridge
     }
 }"#;
         check(source, source);
+    }
+
+    #[test]
+    fn adds_float_to_an_int_property_with_a_compound_assignment_to_float() {
+        check(
+            r#"<?php
+final class CompoundAssignToFloat
+{
+    private $total = 0;
+
+    private $ratio = 10;
+
+    private $count = 0;
+
+    private $name = '';
+
+    public function add(float $price, int $count, string $name)
+    {
+        $this->total += $price;
+        $this->ratio /= 4;
+        $this->count += $count;
+        $this->name .= $name;
+    }
+}"#,
+            r#"<?php
+final class CompoundAssignToFloat
+{
+    private int|float $total = 0;
+
+    private int|float $ratio = 10;
+
+    private int $count = 0;
+
+    private string $name = '';
+
+    public function add(float $price, int $count, string $name)
+    {
+        $this->total += $price;
+        $this->ratio /= 4;
+        $this->count += $count;
+        $this->name .= $name;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn adds_float_for_a_compound_assignment_after_a_constructor_assignment() {
+        check(
+            r#"<?php
+final class CompoundAssignAfterConstructorAssign
+{
+    private $total;
+
+    public function __construct()
+    {
+        $this->total = 0;
+    }
+
+    public function add(float $price)
+    {
+        $this->total += $price;
+    }
+}"#,
+            r#"<?php
+final class CompoundAssignAfterConstructorAssign
+{
+    private int|float $total;
+
+    public function __construct()
+    {
+        $this->total = 0;
+    }
+
+    public function add(float $price)
+    {
+        $this->total += $price;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_float_for_a_compound_assignment_on_a_float_property() {
+        check(
+            r#"<?php
+final class CompoundAssignOnFloatKeepsFloat
+{
+    private $total = 0.0;
+
+    public function add(int $amount)
+    {
+        $this->total += $amount;
+    }
+}"#,
+            r#"<?php
+final class CompoundAssignOnFloatKeepsFloat
+{
+    private float $total = 0.0;
+
+    public function add(int $amount)
+    {
+        $this->total += $amount;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_int_for_a_compound_assignment_on_another_class() {
+        check(
+            r#"<?php
+final class CompoundAssignOnOtherClassKeepsInt
+{
+    private $total = 0;
+
+    public function add(\stdClass $other)
+    {
+        $other->total += 1.5;
+    }
+}"#,
+            r#"<?php
+final class CompoundAssignOnOtherClassKeepsInt
+{
+    private int $total = 0;
+
+    public function add(\stdClass $other)
+    {
+        $other->total += 1.5;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn adds_float_for_pow_and_minus_compound_assignments() {
+        check(
+            r#"<?php
+final class CompoundAssignPowAndMinus
+{
+    private $power = 2;
+
+    private $diff = 10;
+
+    private $product = 1;
+
+    public function run(int $exponent, int $factor)
+    {
+        $this->power **= $exponent;
+        $this->diff -= 1.5;
+        $this->product *= $factor;
+    }
+}"#,
+            r#"<?php
+final class CompoundAssignPowAndMinus
+{
+    private int|float $power = 2;
+
+    private int|float $diff = 10;
+
+    private int $product = 1;
+
+    public function run(int $exponent, int $factor)
+    {
+        $this->power **= $exponent;
+        $this->diff -= 1.5;
+        $this->product *= $factor;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn adds_float_for_a_compound_assignment_to_a_static_property() {
+        check(
+            r#"<?php
+final class CompoundAssignStaticProperty
+{
+    private static $sum = 0;
+
+    public static function add()
+    {
+        self::$sum += 0.5;
+    }
+}"#,
+            r#"<?php
+final class CompoundAssignStaticProperty
+{
+    private static int|float $sum = 0;
+
+    public static function add()
+    {
+        self::$sum += 0.5;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn adds_float_for_a_compound_assignment_of_an_untyped_operand() {
+        check(
+            r#"<?php
+final class CompoundAssignUntypedOperand
+{
+    private $total = 0;
+
+    public function add($value)
+    {
+        $this->total += $value;
+    }
+}"#,
+            r#"<?php
+final class CompoundAssignUntypedOperand
+{
+    private int|float $total = 0;
+
+    public function add($value)
+    {
+        $this->total += $value;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_compound_assignment_to_float_on_php_74() {
+        let source = r#"<?php
+final class SkipCompoundAssignToFloatOnPhp74
+{
+    private $total = 0;
+
+    public function add(float $price)
+    {
+        $this->total += $price;
+    }
+}"#;
+        assert_rule(&AddPrivatePropertyType::new(Some(Version::new(7, 4))), source, source);
     }
 }

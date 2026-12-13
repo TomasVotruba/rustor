@@ -779,6 +779,96 @@ class SomeClass
     }
 
     #[test]
+    fn keeps_loops_whose_variable_is_used_in_the_next_statement() {
+        let source = r"<?php
+final class SkipLoopVariableUsedNext
+{
+    public function firstNonSpace(string $text)
+    {
+        for ($i = 0; isset($text[$i]) && $text[$i] === ' '; ++$i) {
+        }
+
+        return substr($text, $i);
+    }
+
+    public function lastValue(array $pricesByDate)
+    {
+        foreach ($pricesByDate as $price) {
+        }
+
+        return $price ?? null;
+    }
+
+    public function lastKey(array $pricesByDate)
+    {
+        foreach ($pricesByDate as $date => $price) {
+        }
+
+        return $date;
+    }
+
+    public function destructured(array $items)
+    {
+        foreach ($items as [$id, $name]) {
+        }
+
+        return $name;
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn drops_loops_whose_variable_is_not_used_later() {
+        check(
+            r"<?php
+final class UnusedLoopVariable
+{
+    public function run(array $values)
+    {
+        for ($i = 0; $i < count($values); ++$i) {
+        }
+
+        foreach ($values as $value) {
+        }
+
+        return $values;
+    }
+}",
+            r"<?php
+final class UnusedLoopVariable
+{
+    public function run(array $values)
+    {
+        return $values;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_empty_foreach_over_a_generator_variable() {
+        let source = r"<?php
+final class SkipForeachOverGeneratorVariable
+{
+    public function run(iterable $rows)
+    {
+        $importedRows = $this->import($rows);
+        foreach ($importedRows as $importedRow) {
+        }
+    }
+
+    private function import(iterable $rows): \Generator
+    {
+        foreach ($rows as $row) {
+            yield file_put_contents('rows.txt', $row, FILE_APPEND);
+        }
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
     fn keeps_a_non_empty_loop() {
         let source = "<?php\nfunction run()\n{\n    for ($i = 0; $i < 10; $i++) {\n        echo $i;\n    }\n}";
         check(source, source);

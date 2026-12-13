@@ -144,7 +144,7 @@ fn plan(
         return None;
     }
     for site in &sites {
-        if !can_drop_arguments(call_arguments(site), &unused) {
+        if !can_drop_arguments(class, call_arguments(site), &unused) {
             return None;
         }
     }
@@ -356,7 +356,7 @@ fn is_self_or_static(node: Option<&Node<'_>>) -> bool {
 /// Whether the arguments at the dropped positions can go: every argument is
 /// positional and plain, and each dropped one is free of side effects and
 /// comments.
-fn can_drop_arguments(arguments: &[Node<'_>], drop: &[usize]) -> bool {
+fn can_drop_arguments(class: &StmtClass<'_>, arguments: &[Node<'_>], drop: &[usize]) -> bool {
     for argument in arguments {
         let Node::Argument(argument) = argument else {
             return false;
@@ -369,9 +369,53 @@ fn can_drop_arguments(arguments: &[Node<'_>], drop: &[usize]) -> bool {
         let Node::Argument(argument) = node else {
             return false;
         };
-        (sideeffect::pure(argument.expr.as_ref()) || argument.expr.as_ref().is_some_and(is_new_std_class))
-            && nodewalk::comment_text(node).is_empty()
+        let droppable = sideeffect::pure(argument.expr.as_ref())
+            || argument.expr.as_ref().is_some_and(|expr| {
+                is_new_std_class(expr)
+                    // a closure body runs only once called, not when passed
+                    || matches!(expr, Node::ExprClosure(_) | Node::ExprArrowFunction(_))
+                    || is_getter_call(class, expr)
+            });
+        droppable && nodewalk::comment_text(node).is_empty()
     })
+}
+
+/// Matches `$this->name(...)` with pure arguments, reaching a method of the
+/// class no child can override, whose body is a single `return` of a pure expression.
+fn is_getter_call(class: &StmtClass<'_>, expr: &Node<'_>) -> bool {
+    let Node::ExprMethodCall(call) = expr else {
+        return false;
+    };
+    if !call.var.as_ref().is_some_and(is_this)
+        || !call.args.iter().flatten().all(|argument| {
+            matches!(argument, Node::Argument(argument)
+                if argument.variadic_tkn.is_none() && sideeffect::pure(argument.expr.as_ref()))
+        })
+    {
+        return false;
+    }
+    let Some(name) = nodeutil::identifier_name(call.method.as_ref()) else {
+        return false;
+    };
+    let getter = class.stmts.iter().flatten().find_map(|statement| match statement {
+        Node::StmtClassMethod(method)
+            if nodeutil::identifier_name(method.name.as_ref())
+                .is_some_and(|found| found.eq_ignore_ascii_case(name)) =>
+        {
+            Some(method)
+        }
+        _ => None,
+    });
+    let Some(getter) = getter else {
+        return false;
+    };
+    if !nodeutil::has_modifier(getter, "private") && !classscope::has_final_modifier(class) {
+        return false;
+    }
+    let Some(Node::StmtStmtList(body)) = &getter.stmt else {
+        return false;
+    };
+    matches!(body.stmts.as_deref(), Some([Node::StmtReturn(only)]) if only.expr.is_some() && sideeffect::pure(only.expr.as_ref()))
 }
 
 /// Matches `new \stdClass()`, which runs no constructor.
@@ -853,6 +897,266 @@ final class SomeClass
         check(
             "<?php\nclass SomeClass\n{\n    private function __construct(private $value)\n    {\n    }\n}",
             "<?php\nclass SomeClass\n{\n    private function __construct(private $value)\n    {\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_parameter_an_included_file_may_read() {
+        let source = r#"<?php
+final class SkipInclude
+{
+    public function run(array $config): void
+    {
+        $this->load($config);
+    }
+
+    private function load(&$config): void
+    {
+        include __DIR__ . '/config.php';
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_parameter_a_required_file_may_read() {
+        let source = r#"<?php
+final class SkipRequire
+{
+    public function run(): bool
+    {
+        return $this->authorize('location', ['id' => 5]);
+    }
+
+    private function authorize(string $type, array $vars): bool
+    {
+        $auth = false;
+        require __DIR__ . '/' . $type . '/auth.php';
+
+        return $auth;
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_arguments_with_a_side_effect() {
+        let source = r#"<?php
+final class SkipArgWithSideEffect
+{
+    private int $position = 0;
+
+    public function shift(array $queue)
+    {
+        while ($queue !== []) {
+            $this->printLine('line', array_shift($queue));
+        }
+    }
+
+    public function increment()
+    {
+        $this->printPosition('line', ++$this->position);
+
+        return $this->position;
+    }
+
+    public function methodCall()
+    {
+        $this->printResult('line', $this->save());
+    }
+
+    private function printLine(string $name, $value)
+    {
+        echo $name;
+    }
+
+    private function printPosition(string $name, int $position)
+    {
+        echo $name;
+    }
+
+    private function printResult(string $name, bool $result)
+    {
+        echo $name;
+    }
+
+    private function save(): bool
+    {
+        return file_put_contents('data.txt', 'content') !== false;
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_getters_with_a_side_effect_or_an_override() {
+        let source = r#"<?php
+class SkipGetterWithSideEffect
+{
+    private int $position = 0;
+
+    public function run()
+    {
+        $this->printLine('line', $this->nextPosition());
+        $this->printValue('line', $this->getPosition());
+        $this->printObject('line', new SkipGetterWithSideEffectObject());
+    }
+
+    private function nextPosition(): int
+    {
+        return ++$this->position;
+    }
+
+    protected function getPosition(): int
+    {
+        return $this->position;
+    }
+
+    private function printLine(string $name, int $value)
+    {
+        echo $name;
+    }
+
+    private function printValue(string $name, int $value)
+    {
+        echo $name;
+    }
+
+    private function printObject(string $name, object $object)
+    {
+        echo $name;
+    }
+}
+
+final class SkipGetterWithSideEffectObject
+{
+    public function __construct()
+    {
+        echo 'created';
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn drops_arguments_without_a_side_effect() {
+        check(
+            r#"<?php
+final class ArgWithoutSideEffect
+{
+    private int $position = 0;
+
+    public function getter()
+    {
+        $this->printLine('line', $this->getPosition());
+    }
+
+    public function closure()
+    {
+        $this->printCallback('line', fn () => $this->position = 5);
+    }
+
+    public function newWithoutConstructor()
+    {
+        $this->printObject('line', new \stdClass());
+    }
+
+    private function getPosition(): int
+    {
+        return $this->position;
+    }
+
+    private function printLine(string $name, int $value)
+    {
+        echo $name;
+    }
+
+    private function printCallback(string $name, callable $callback)
+    {
+        echo $name;
+    }
+
+    private function printObject(string $name, object $object)
+    {
+        echo $name;
+    }
+}"#,
+            r#"<?php
+final class ArgWithoutSideEffect
+{
+    private int $position = 0;
+
+    public function getter()
+    {
+        $this->printLine('line');
+    }
+
+    public function closure()
+    {
+        $this->printCallback('line');
+    }
+
+    public function newWithoutConstructor()
+    {
+        $this->printObject('line');
+    }
+
+    private function getPosition(): int
+    {
+        return $this->position;
+    }
+
+    private function printLine(string $name)
+    {
+        echo $name;
+    }
+
+    private function printCallback(string $name)
+    {
+        echo $name;
+    }
+
+    private function printObject(string $name)
+    {
+        echo $name;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_leading_parameter_beside_a_kept_argument_with_a_side_effect() {
+        check(
+            r#"<?php
+final class LeadingParamWithSideEffectInKeptArg
+{
+    public function run(array $queue)
+    {
+        while ($queue !== []) {
+            $this->printLine('line', array_shift($queue));
+        }
+    }
+
+    private function printLine(string $name, $value)
+    {
+        echo $value;
+    }
+}"#,
+            r#"<?php
+final class LeadingParamWithSideEffectInKeptArg
+{
+    public function run(array $queue)
+    {
+        while ($queue !== []) {
+            $this->printLine(array_shift($queue));
+        }
+    }
+
+    private function printLine($value)
+    {
+        echo $value;
+    }
+}"#,
         );
     }
 }

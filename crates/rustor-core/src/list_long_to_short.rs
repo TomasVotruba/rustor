@@ -91,6 +91,15 @@ mod tests {
     }
 
     #[test]
+    fn shortens_nested_keyed_lists_and_lists_in_a_foreach() {
+        assert_rule(
+            &ListLongToShort,
+            "<?php\nlist(list($id, $name), $total) = $row;\nlist('user' => list('id' => $userId, 'tags' => list(, $secondTag)), 'total' => $userTotal) = $row;\nforeach ($rows as $key => list($value, list($from, $to))) {}",
+            "<?php\n[[$id, $name], $total] = $row;\n['user' => ['id' => $userId, 'tags' => [, $secondTag]], 'total' => $userTotal] = $row;\nforeach ($rows as $key => [$value, [$from, $to]]) {}",
+        );
+    }
+
+    #[test]
     fn drops_the_space_between_the_keyword_and_the_parenthesis() {
         assert_rule(
             &ListLongToShort,

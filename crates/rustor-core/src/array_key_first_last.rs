@@ -2,7 +2,7 @@
 //! `$key = array_key_first($items);`, and the `end()` twin with
 //! `array_key_last()` (requires PHP 7.3+). Dropping the positioning call leaves
 //! the internal pointer where it was, so a variable whose pointer is read
-//! anywhere else in the file is left alone.
+//! anywhere else in the file, other than after a later kept `reset()`/`end()`, is left alone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -52,13 +52,15 @@ impl Rule for ArrayKeyFirstLast {
         }
 
         let mut runs_by_variable: HashMap<String, Vec<Run>> = HashMap::new();
+        let mut moved_again = HashSet::new();
         rewrite_statements(root, &mut |statements| {
             for index in 0..statements.len() {
                 let Some((variable, new_name)) = positioning(&statements[index]) else {
                     continue;
                 };
-                if let Some(found) = collect_run(statements, index, &variable, new_name) {
-                    runs_by_variable.entry(variable).or_default().push(found);
+                match collect_run(statements, index, &variable, new_name) {
+                    Some(found) => runs_by_variable.entry(variable).or_default().push(found),
+                    None => collect_moved_again(statements, index, &variable, &mut moved_again),
                 }
             }
         });
@@ -66,12 +68,18 @@ impl Rule for ArrayKeyFirstLast {
             return false;
         }
 
-        let readers = pointer_reads(root);
+        let mut readers: HashMap<String, Vec<usize>> = HashMap::new();
+        for_each_pointer_read(root, &mut |name, read| readers.entry(name).or_default().push(read));
         let mut removed = HashSet::new();
         let mut renamed = HashMap::new();
         for (variable, runs) in &runs_by_variable {
-            let key_calls: usize = runs.iter().map(|found| found.key_calls.len()).sum();
-            if readers.get(variable).copied().unwrap_or_default() != key_calls {
+            let key_calls: HashSet<usize> = runs.iter().flat_map(|found| found.key_calls.iter().copied()).collect();
+            let other_read = readers
+                .get(variable)
+                .into_iter()
+                .flatten()
+                .any(|read| !key_calls.contains(read) && !moved_again.contains(read));
+            if other_read {
                 continue;
             }
             for found in runs {
@@ -166,10 +174,24 @@ fn key_calls_only(statement: &Node<'_>, variable: &str) -> Option<Vec<usize>> {
     clean.then_some(key_calls)
 }
 
-/// Counts, per variable, the calls anywhere in the file that read its
-/// internal pointer.
-fn pointer_reads(root: &Node<'_>) -> HashMap<String, usize> {
-    let mut reads = HashMap::new();
+/// Collects the pointer reads of variable after a kept `reset()`/`end()` at
+/// index, up to its next one: they read the pointer that call set.
+fn collect_moved_again(statements: &[Node<'_>], index: usize, variable: &str, moved_again: &mut HashSet<usize>) {
+    for statement in &statements[index + 1..] {
+        if positioning(statement).is_some_and(|(next, _)| next == variable) {
+            break;
+        }
+        for_each_pointer_read(statement, &mut |name, read| {
+            if name == variable {
+                moved_again.insert(read);
+            }
+        });
+    }
+}
+
+/// Visits every call that reads the internal pointer of a variable, with
+/// the variable name and the call address.
+fn for_each_pointer_read(root: &Node<'_>, found: &mut dyn FnMut(String, usize)) {
     inspect(root, &mut |node| {
         let Node::ExprFunctionCall(call) = node else {
             return true;
@@ -182,11 +204,10 @@ fn pointer_reads(root: &Node<'_>) -> HashMap<String, usize> {
             return true;
         }
         if let Some(name) = first_argument(&call.args).and_then(variable_name) {
-            *reads.entry(name).or_default() += 1;
+            found(name, address(node));
         }
         true
     });
-    reads
 }
 
 fn first_argument<'t, 'a>(args: &'t Option<php_parser::ast::Vec<'a, Node<'a>>>) -> Option<&'t Node<'a>> {
@@ -278,6 +299,48 @@ mod tests {
     #[test]
     fn leaves_another_sorting_call_untouched() {
         let source = "<?php function run($items) {\n    ksort($items);\n    key($items);\n}";
+        assert_rule(&ArrayKeyFirstLast::default(), source, source);
+    }
+
+    #[test]
+    fn replaces_key_next_to_current_of_another_array() {
+        assert_rule(
+            &ArrayKeyFirstLast::default(),
+            "<?php function run(array $pricesByDate, array $labels) {\n    end($pricesByDate);\n    $date = key($pricesByDate);\n    $label = current($labels);\n}",
+            "<?php function run(array $pricesByDate, array $labels) {\n    $date = array_key_last($pricesByDate);\n    $label = current($labels);\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_pointer_read_by_current_after_end_untouched() {
+        let source = "<?php function run(array $pricesByDate) {\n    end($pricesByDate);\n    $date = key($pricesByDate);\n    $price = current($pricesByDate);\n}";
+        assert_rule(&ArrayKeyFirstLast::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_pointer_read_by_pos_in_the_same_statement_untouched() {
+        let source = "<?php function run(array $pricesByDate) {\n    end($pricesByDate);\n    return [key($pricesByDate), pos($pricesByDate)];\n}";
+        assert_rule(&ArrayKeyFirstLast::default(), source, source);
+    }
+
+    #[test]
+    fn replaces_key_when_the_pointer_is_moved_again_before_current() {
+        assert_rule(
+            &ArrayKeyFirstLast::default(),
+            "<?php function run(array $pricesByDate) {\n    end($pricesByDate);\n    $date = key($pricesByDate);\n    reset($pricesByDate);\n    $firstPrice = current($pricesByDate);\n}",
+            "<?php function run(array $pricesByDate) {\n    $date = array_key_last($pricesByDate);\n    reset($pricesByDate);\n    $firstPrice = current($pricesByDate);\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_pointer_moved_only_in_a_branch_untouched() {
+        let source = "<?php function run(array $pricesByDate, bool $flag) {\n    end($pricesByDate);\n    $date = key($pricesByDate);\n    if ($flag) {\n        reset($pricesByDate);\n    }\n    return [$date, current($pricesByDate)];\n}";
+        assert_rule(&ArrayKeyFirstLast::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_current_after_a_removed_positioning_call_untouched() {
+        let source = "<?php function run(array $items) {\n    reset($items);\n    current($items);\n    end($items);\n    $key = key($items);\n    next($items);\n}";
         assert_rule(&ArrayKeyFirstLast::default(), source, source);
     }
 
