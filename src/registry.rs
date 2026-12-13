@@ -1296,7 +1296,11 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(constructor_property_promotion::ConstructorPropertyPromotion::new(
             data.php_version,
         )),
-        Box::new(constructor_readonly_assign_to_default::ConstructorReadonlyAssignToDefault { php_version: None }),
+        Box::new(
+            constructor_readonly_assign_to_default::ConstructorReadonlyAssignToDefault {
+                php_version: data.php_version,
+            },
+        ),
         Box::new(continue_to_break_in_switch::ContinueToBreakInSwitch::new(
             data.php_version,
         )),
