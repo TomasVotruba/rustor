@@ -18,7 +18,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::file_registry;
-use rustor_base::rule::internal::{funccall, nodeutil, nodewalk, samefile};
+use rustor_base::rule::internal::{funccall, nodeutil, nodewalk, samefile, sideeffect};
 
 /// Functions that read the arguments a function was called with, past its
 /// declared parameters.
@@ -451,7 +451,8 @@ fn is_self_name(node: Option<&Node<'_>>) -> bool {
 /// Drops surplus arguments, keeping those that best line up with the declared
 /// parameters by name (aligning from the right). With no names it trims
 /// trailing arguments. A kept argument moving to the front takes over the
-/// first argument's leading whitespace.
+/// first argument's leading whitespace. An argument with a side effect, like
+/// `array_shift($items)`, is never dropped, so the call is left untouched.
 fn trim_arguments<'a>(
     arena: &'a Arena,
     arguments: &mut Option<ArenaVec<'a, Node<'a>>>,
@@ -462,6 +463,13 @@ fn trim_arguments<'a>(
         return false;
     };
     let keep = kept_argument_indexes(arguments, parameter_names);
+    if arguments
+        .iter()
+        .zip(&keep)
+        .any(|(argument, kept)| !kept && !is_pure_argument(argument))
+    {
+        return false;
+    }
     if let Some(first_kept) = keep.iter().position(|kept| *kept)
         && first_kept > 0
     {
@@ -483,6 +491,11 @@ fn trim_arguments<'a>(
         changed = true;
     }
     changed
+}
+
+fn is_pure_argument(argument: &Node<'_>) -> bool {
+    matches!(argument, Node::Argument(argument)
+        if argument.variadic_tkn.is_none() && argument.ampersand_tkn.is_none() && sideeffect::pure(argument.expr.as_ref()))
 }
 
 /// A keep-mask over arguments. Walking from the right, it pairs each parameter
@@ -1540,5 +1553,36 @@ class Helper
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn keeps_a_surplus_arg_with_side_effect() {
+        let source = r#"<?php
+
+namespace Rector\Tests\Php71\Rector\FuncCall\RemoveExtraParametersRector\Fixture;
+
+final class SkipArgWithSideEffect
+{
+    private int $position = 0;
+
+    public function run(array $lines)
+    {
+        while ($lines !== []) {
+            // the loop would never end
+            $this->parseLine($lines[0], array_shift($lines));
+        }
+
+        $this->parseLine('', $this->position++);
+        $this->parseLine('', $last = end($lines));
+
+        return $last;
+    }
+
+    private function parseLine(string $line)
+    {
+        return $line;
+    }
+}"#;
+        check(source, source);
     }
 }
