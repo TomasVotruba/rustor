@@ -225,7 +225,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(test_listener_to_hooks::TestListenerToHooks),
         Box::new(test_with_annotation_to_attribute::TestWithAnnotationToAttribute::new(data.php_version)),
         Box::new(test_with_to_data_provider::TestWithToDataProvider),
-        Box::new(ticket_annotation_to_attribute::TicketAnnotationToAttribute { php_version: None }),
+        Box::new(ticket_annotation_to_attribute::TicketAnnotationToAttribute { php_version: data.php_version }),
         Box::new(type_will_return_callable_arrow_function::TypeWillReturnCallableArrowFunction::with_collector(Arc::clone(&data.signatures))),
         Box::new(use_specific_will_method::UseSpecificWillMethod),
         Box::new(use_specific_with_method::UseSpecificWithMethod),
