@@ -1,13 +1,14 @@
 //! Unwraps an `if` whose every branch, the `if`, each `elseif` and the `else`,
 //! runs the same statements. The statements of the `if` branch take the place
-//! of the whole statement, one indentation level up. The conditions must be
-//! free of side effects to be dropped. Only brace-delimited blocks are touched,
+//! of the whole statement, one indentation level up. An `if` condition with
+//! side effects stays as a statement of its own, an `elseif` one keeps the
+//! whole statement. Only brace-delimited blocks are touched,
 //! and an `if` carrying comments outside its branches, or branches that differ
 //! only in their comments, is left alone.
 
 use std::collections::HashSet;
 
-use php_parser::ast::{Arena, Node, Vec as ArenaVec};
+use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, Vec as ArenaVec};
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::walk::for_each_child;
 
@@ -55,7 +56,17 @@ fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) -> bool
             statements.push(statement);
             continue;
         };
+        let keeps_condition = matches!(&statement, Node::StmtIf(if_node) if !sideeffect::pure(if_node.cond.as_ref()));
         if body_is_empty {
+            if keeps_condition {
+                if let Some(condition) = condition_statement(arena, &mut statement) {
+                    statements.push(condition);
+                    changed = true;
+                    continue;
+                }
+                statements.push(statement);
+                continue;
+            }
             // dropped below, handing its leading whitespace on
             emptied.insert(address(&statement));
             statements.push(statement);
@@ -65,6 +76,15 @@ fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) -> bool
         let Some((from, replacement, if_leading)) = dedent_plan(&statement) else {
             statements.push(statement);
             continue;
+        };
+        let condition = if keeps_condition {
+            let Some(condition) = condition_statement(arena, &mut statement) else {
+                statements.push(statement);
+                continue;
+            };
+            Some(condition)
+        } else {
+            None
         };
         let Node::StmtIf(if_node) = &mut statement else {
             statements.push(statement);
@@ -77,7 +97,10 @@ fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) -> bool
         let mut body_statements = body.stmts.take().into_iter().flatten();
         if let Some(mut first) = body_statements.next() {
             dedent(arena, &mut first, &from, &replacement);
-            set_leading_whitespace(arena, &mut first, if_leading);
+            match condition {
+                Some(condition) => statements.push(condition),
+                None => set_leading_whitespace(arena, &mut first, if_leading),
+            }
             statements.push(first);
         }
         for mut rest in body_statements {
@@ -113,9 +136,6 @@ fn shared_body(statement: &Node<'_>) -> Option<bool> {
     let Some(Node::StmtStmtList(body)) = &if_node.stmt else {
         return None;
     };
-    if !sideeffect::pure(if_node.cond.as_ref()) {
-        return None;
-    }
     let body_statements = body.stmts.as_deref().unwrap_or_default();
     if !unwrappable(body_statements) {
         return None;
@@ -148,6 +168,24 @@ fn shared_body(statement: &Node<'_>) -> Option<bool> {
         return None;
     }
     Some(body_statements.is_empty())
+}
+
+/// Takes the condition out of the if as an expression statement in its place.
+fn condition_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> Option<Node<'a>> {
+    let leading = nodewalk::leading_token(statement).and_then(|token| token.free_floating);
+    let Node::StmtIf(if_node) = statement else {
+        return None;
+    };
+    let mut condition = if_node.cond.take()?;
+    nodewalk::set_leading_trivia(arena, &mut condition, leading);
+    Some(
+        StmtExpression {
+            expr: Some(condition),
+            semi_colon_tkn: Some(tokens::char_token(arena, b';')),
+            ..Default::default()
+        }
+        .node(arena),
+    )
 }
 
 fn statement_comments(statements: &[Node<'_>]) -> String {
@@ -465,21 +503,133 @@ if ($value) {
     }
 
     #[test]
-    fn skips_a_condition_with_side_effects() {
+    fn keeps_a_condition_with_side_effects() {
         assert(
             r"<?php
-if (check()) {
-    return 1;
-} else {
-    return 1;
+final class KeepConditionWithSideEffect
+{
+    private int $attempts = 0;
+
+    public function methodCall()
+    {
+        if ($this->save()) {
+            return true;
+        } else {
+            return true;
+        }
+    }
+
+    public function increment()
+    {
+        if (++$this->attempts > 3) {
+            return 'ok';
+        } else {
+            return 'ok';
+        }
+    }
+
+    public function emptyBranches()
+    {
+        if ($this->save()) {
+        } else {
+        }
+    }
 }",
             r"<?php
-if (check()) {
-    return 1;
-} else {
-    return 1;
+final class KeepConditionWithSideEffect
+{
+    private int $attempts = 0;
+
+    public function methodCall()
+    {
+        $this->save();
+        return true;
+    }
+
+    public function increment()
+    {
+        ++$this->attempts > 3;
+        return 'ok';
+    }
+
+    public function emptyBranches()
+    {
+        $this->save();
+    }
 }",
         );
+    }
+
+    #[test]
+    fn keeps_a_condition_with_a_side_effect_in_a_callback() {
+        assert(
+            r"<?php
+final class KeepCallbackCondition
+{
+    public function run(array $items)
+    {
+        if (array_filter($items, fn ($item) => $item->save()) !== []) {
+            return 'ok';
+        } else {
+            return 'ok';
+        }
+    }
+}",
+            r"<?php
+final class KeepCallbackCondition
+{
+    public function run(array $items)
+    {
+        array_filter($items, fn ($item) => $item->save()) !== [];
+        return 'ok';
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn drops_a_pure_condition() {
+        assert(
+            r"<?php
+final class PureCondition
+{
+    public function run(string $name, int $count)
+    {
+        if (strlen($name) > 5 && $count === 1) {
+            return 'ok';
+        } else {
+            return 'ok';
+        }
+    }
+}",
+            r"<?php
+final class PureCondition
+{
+    public function run(string $name, int $count)
+    {
+        return 'ok';
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_an_elseif_condition_with_side_effects() {
+        let source = r"<?php
+final class SkipElseIfConditionWithSideEffect
+{
+    public function run(bool $isDraft)
+    {
+        if ($isDraft) {
+            return 'ok';
+        } elseif ($this->save()) {
+            return 'ok';
+        } else {
+            return 'ok';
+        }
+    }
+}";
+        assert(source, source);
     }
 
     #[test]
