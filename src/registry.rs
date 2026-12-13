@@ -1519,7 +1519,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ord_single_byte::OrdSingleByte::new,
             ord_single_byte::OrdSingleByte::with_version,
         )),
-        Box::new(parenthesize_nested_ternary::ParenthesizeNestedTernary { php_version: None }),
+        Box::new(parenthesize_nested_ternary::ParenthesizeNestedTernary {
+            php_version: data.php_version,
+        }),
         Box::new(parse_str_with_result_argument::ParseStrWithResultArgument::new(
             data.php_version,
         )),
