@@ -1365,6 +1365,27 @@ mod tests {
     }
 
     #[test]
+    fn passes_the_project_php_version_to_rules() {
+        let mut collector = ProjectCollector::default();
+        collector.set_php_version(Some(php_parser::version::Version::new(7, 4)));
+        let data = collector.finish();
+        let picked = rules(&[], &["data-provider-annotation-to-attribute".to_string()], &data).expect("known rule");
+        let source = "<?php
+
+final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
+{
+    /**
+     * @dataProvider dataBridgesProvider
+     */
+    public function testClassName($path): void
+    {
+    }
+}
+";
+        crate::testing::assert_rule(picked[0].as_ref(), source, source);
+    }
+
+    #[test]
     fn picks_single_rules_once() {
         let data = ProjectCollector::default().finish();
         let picked = rules(

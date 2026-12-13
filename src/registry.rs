@@ -166,7 +166,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(covers_annotation_to_attribute::CoversAnnotationToAttribute::with_collector(data.php_version, Arc::clone(&data.signatures))),
         Box::new(create_stub_in_coalesce_arg::CreateStubInCoalesceArg::with_signatures(Arc::clone(&data.signatures))),
         Box::new(create_stub_over_create_mock_arg::CreateStubOverCreateMockArg::with_collector(Arc::clone(&data.signatures))),
-        Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: None, class_registry: Some(Arc::clone(&data.registry)) }),
+        Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: data.php_version, class_registry: Some(Arc::clone(&data.registry)) }),
         Box::new(data_provider_annotation_to_codeception_attribute::DataProviderAnnotationToCodeceptionAttribute::with_registry(Arc::clone(&data.registry))),
         Box::new(data_provider_array_items_newlined::DataProviderArrayItemsNewlined),
         Box::new(declare_strict_types_tests::DeclareStrictTypesTests { php_version: None }),
