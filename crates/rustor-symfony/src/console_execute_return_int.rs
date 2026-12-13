@@ -1,13 +1,15 @@
 //! Makes a console command's execute() declare and return an int.
 //!
 //! A return PHPStan types an int is kept, `null` and an empty return become 0, `false` becomes 1, and anything else
-//! is cast with `(int)`. The int proof is syntactic, so a return of an int it cannot see is cast too, which changes
+//! is cast with `(int)`. The int proof is syntactic, plus the int properties the project-wide signatures declare, so a return of an int it cannot see is cast too, which changes
 //! no value. A body that must end in `return 0;` but closes on a comment is declined.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, ExprCastInt, IntoNode, Node, ScalarLnumber, StmtClass, StmtClassMethod, StmtReturn};
+use php_parser::ast::{
+    Arena, ExprCastInt, ExprPropertyFetch, IntoNode, Node, ScalarLnumber, StmtClass, StmtClassMethod, StmtReturn,
+};
 use php_parser::token::TokenId;
 
 use rustor_base::classresolver::Registry;
@@ -20,7 +22,7 @@ use rustor_base::rule::internal::methodreturn::{
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::symfony::append_statement;
 use rustor_base::rule::internal::tokens;
@@ -80,28 +82,40 @@ impl Rule for ConsoleExecuteReturnInt {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
-                let Node::StmtClass(class) = node else {
-                    return;
-                };
-                if !resolver.is_subtype(&scope.class_name, COMMAND) {
-                    return;
+            let mut resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            if let Some(collector) = self.collector.as_deref() {
+                resolver = resolver.with_signatures(collector);
+            }
+            let mut commands = Vec::new();
+            let mut int_properties = HashSet::new();
+            objecttype::walk(tree, &mut |node, scope| match node {
+                Node::StmtClass(class) if resolver.is_subtype(&scope.class_name, COMMAND) => {
+                    if let Some(method_node) = execute_method(class) {
+                        commands.push((class, scope.class_name.clone(), method_node));
+                    }
                 }
-                let Some(method_node) = execute_method(class) else {
-                    return;
-                };
+                Node::ExprPropertyFetch(fetch) => {
+                    if let Some(collector) = self.collector.as_deref()
+                        && is_int_property(collector, &resolver, fetch, scope)
+                    {
+                        int_properties.insert(node_address(node));
+                    }
+                }
+                _ => {}
+            });
+            for (class, class_name, method_node) in commands {
                 let Node::StmtClassMethod(method) = method_node else {
-                    return;
+                    continue;
                 };
                 let prover = IntegerProver {
                     class,
-                    class_name: &scope.class_name,
+                    class_name: &class_name,
                     method: method_node,
                     collector: self.collector.as_deref(),
+                    int_properties: &int_properties,
                 };
                 plans.insert(node_address(method_node), plan(method, &prover));
-            });
+            }
         }
         if plans.is_empty() {
             return false;
@@ -117,6 +131,26 @@ impl Rule for ConsoleExecuteReturnInt {
         });
         changed
     }
+}
+
+/// Whether every class the object is proven to be declares the property `int`, as PHPStan types the fetch.
+fn is_int_property<'t, 'a>(
+    collector: &Collector,
+    resolver: &Resolver<'t, 'a, '_>,
+    fetch: &ExprPropertyFetch<'_>,
+    scope: &Scope<'t, 'a>,
+) -> bool {
+    let (Some(property_name), Some(object)) = (identifier_name(fetch.prop.as_ref()), fetch.var.as_ref()) else {
+        return false;
+    };
+    resolver.object_types(object, scope).is_some_and(|class_names| {
+        !class_names.is_empty()
+            && class_names.iter().all(|class_name| {
+                collector
+                    .read_property_type(class_name, property_name)
+                    .is_some_and(|declared| declared.source.eq_ignore_ascii_case("int"))
+            })
+    })
 }
 
 fn execute_method<'t, 'a>(class: &'t StmtClass<'a>) -> Option<&'t Node<'a>> {
@@ -507,6 +541,109 @@ final class SkipIntConstantCommand extends Command
     }
 }";
         assert_rule(&rule, source, source);
+    }
+
+    fn with_console_output(source: &str, expected: &str) {
+        let mut collector = Collector::new();
+        with_root(
+            r"<?php
+namespace App\DTO;
+final class ConsoleOutput
+{
+    public function __construct(
+        public int $exitCode,
+        public ?int $maybeCode,
+        public string $output,
+    ) {
+    }
+}",
+            |_, root| collector.collect(root),
+        );
+        with_root(
+            r"<?php
+namespace App\Helper;
+use App\DTO\ConsoleOutput;
+class ComposerHelper
+{
+    public function install(string $package): ConsoleOutput
+    {
+    }
+}",
+            |_, root| collector.collect(root),
+        );
+        let rule = ConsoleExecuteReturnInt::with_registry(Arc::new(Registry::new()), Arc::new(collector));
+        assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn leaves_an_int_property_of_a_method_result_untouched() {
+        let source = r"<?php
+use App\Helper\ComposerHelper;
+use Symfony\Component\Console\Command\Command;
+final class SkipIntPropertyCommand extends Command
+{
+    public function __construct(private readonly ComposerHelper $composer)
+    {
+    }
+
+    public function execute(InputInterface $input, OutputInterface $output): int
+    {
+        $result = $this->composer->install('package');
+        if (0 !== $result->exitCode) {
+            return $result->exitCode;
+        }
+        $code = $result->exitCode;
+        return $code;
+    }
+}";
+        with_console_output(source, source);
+    }
+
+    #[test]
+    fn casts_a_nullable_or_string_property_of_a_method_result() {
+        let source = r"<?php
+use App\Helper\ComposerHelper;
+use Symfony\Component\Console\Command\Command;
+final class SomeCommand extends Command
+{
+    public function __construct(private readonly ComposerHelper $composer)
+    {
+    }
+
+    public function execute(InputInterface $input, OutputInterface $output): int
+    {
+        $result = $this->composer->install('package');
+        if ($input->getOption('maybe')) {
+            return $result->maybeCode;
+        }
+        if ($input->getOption('text')) {
+            return $result->output;
+        }
+        return $unknown->exitCode;
+    }
+}";
+        let expected = r"<?php
+use App\Helper\ComposerHelper;
+use Symfony\Component\Console\Command\Command;
+final class SomeCommand extends Command
+{
+    public function __construct(private readonly ComposerHelper $composer)
+    {
+    }
+
+    public function execute(InputInterface $input, OutputInterface $output): int
+    {
+        $result = $this->composer->install('package');
+        if ($input->getOption('maybe')) {
+            return (int) $result->maybeCode;
+        }
+        if ($input->getOption('text')) {
+            return (int) $result->output;
+        }
+        return (int) $unknown->exitCode;
+    }
+}";
+        with_console_output(source, expected);
     }
 
     #[test]
