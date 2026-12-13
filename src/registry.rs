@@ -138,7 +138,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(add_see_test_annotation::AddSeeTestAnnotation),
         Box::new(add_stub_intersection_var_to_stub_property::AddStubIntersectionVarToStubProperty),
         Box::new(data.php_version.map_or_else(allow_mock_objects_for_data_provider::AllowMockObjectsForDataProvider::new, allow_mock_objects_for_data_provider::AllowMockObjectsForDataProvider::with_version)),
-        Box::new(allow_mock_objects_where_parent_class::AllowMockObjectsWhereParentClass { php_version: None }),
+        Box::new(allow_mock_objects_where_parent_class::AllowMockObjectsWhereParentClass { php_version: data.php_version }),
         Box::new(any_matcher_to_new_any_invoked_count::AnyMatcherToNewAnyInvokedCount),
         Box::new(assert_array_casted_object_to_assert_same::AssertArrayCastedObjectToAssertSame),
         Box::new(assert_class_to_this_assert::AssertClassToThisAssert),
