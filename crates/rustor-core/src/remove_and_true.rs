@@ -1,14 +1,15 @@
 //! Drops a `true` operand of `&&`: `true && $a` and `$a && true` become `$a`.
-//! `&&` always yields a bool while `$a` may not, so the operand is only kept on
-//! its own when its syntax proves it a bool, or when the `&&` sits where only
-//! its truthiness counts - a condition, or an operand of `!`, `&&` or `||`.
+//! `&&` always yields a bool while `$a` may not, so the operand is cast to bool
+//! unless its native type proves it a bool, or the `&&` sits where only its
+//! truthiness counts - a condition, or an operand of `!`, `&&` or `||`.
 
 use std::collections::HashSet;
 
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::boolexpr::{is_bool, is_true};
+use rustor_base::rule::internal::boolexpr::{cast, is_true};
+use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia};
 
 /// Removes `&& true` and `true &&`.
@@ -28,6 +29,7 @@ impl Rule for RemoveAndTrue {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let conditions = collect_conditions(root);
+        let bools = collect_bools(root);
         let arena = context.arena;
         let mut changed = false;
         replace(root, &mut |node| {
@@ -44,9 +46,8 @@ impl Rule for RemoveAndTrue {
                 return None;
             };
             let kept = if drop_left { right } else { left };
-            if !is_bool(kept) && !is_condition {
-                return None;
-            }
+            let needs_cast = !is_condition && !bools.contains(&address(kept));
+            changed = true;
             if drop_left {
                 // the kept operand moves into the place of the dropped one
                 let trivia = leading_token(left).map(|token| token.free_floating);
@@ -56,12 +57,10 @@ impl Rule for RemoveAndTrue {
                 {
                     set_leading_trivia(arena, &mut kept, trivia);
                 }
-                changed = true;
-                return Some(kept);
+                return Some(if needs_cast { cast(arena, kept) } else { kept });
             }
-            let kept = and.left.take();
-            changed |= kept.is_some();
-            kept
+            let kept = and.left.take()?;
+            Some(if needs_cast { cast(arena, kept) } else { kept })
         });
         changed
     }
@@ -78,6 +77,23 @@ fn is_all_true(expr: &Node<'_>) -> bool {
     }
     matches!(expr, Node::ExprBinaryBooleanAnd(and)
         if and.left.as_ref().is_some_and(is_all_true) && and.right.as_ref().is_some_and(is_all_true))
+}
+
+/// The `&&` operands whose native type is bool.
+fn collect_bools(root: &Node<'_>) -> HashSet<usize> {
+    let resolver = Resolver::new(root);
+    let mut bools = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::ExprBinaryBooleanAnd(and) = node {
+            for operand in [and.left.as_ref(), and.right.as_ref()].into_iter().flatten() {
+                if resolver.kind(operand) == Kind::Bool {
+                    bools.insert(address(operand));
+                }
+            }
+        }
+        true
+    });
+    bools
 }
 
 /// The expressions whose value only counts as a bool.
@@ -165,12 +181,65 @@ $both = $other || ($value);",
     }
 
     #[test]
-    fn keeps_true_next_to_an_operand_that_may_not_be_a_bool() {
-        let source = r"<?php
+    fn casts_an_operand_that_may_not_be_a_bool() {
+        check(
+            r"<?php
 $result = true && $value;
 $other = getValue() && true;
-return $value && true;";
-        check(source, source);
+return $value && true;",
+            r"<?php
+$result = (bool) $value;
+$other = (bool) getValue();
+return (bool) $value;",
+        );
+    }
+
+    #[test]
+    fn keeps_a_bool_value_and_casts_others() {
+        check(
+            r"<?php
+final class CastNonBool
+{
+    /**
+     * @param mixed $id
+     */
+    public function isValid($id): bool
+    {
+        return $id && true;
+    }
+
+    public function isActive(bool $isActive): bool
+    {
+        return $isActive && true;
+    }
+
+    public function hasItems(array $items, ?string $name): array
+    {
+        return [true && $items, ($name ?? '') && true];
+    }
+}",
+            r"<?php
+final class CastNonBool
+{
+    /**
+     * @param mixed $id
+     */
+    public function isValid($id): bool
+    {
+        return (bool) $id;
+    }
+
+    public function isActive(bool $isActive): bool
+    {
+        return $isActive;
+    }
+
+    public function hasItems(array $items, ?string $name): array
+    {
+        return [(bool) $items, (bool) ($name ?? '')];
+    }
+}",
+        );
     }
 
     #[test]
