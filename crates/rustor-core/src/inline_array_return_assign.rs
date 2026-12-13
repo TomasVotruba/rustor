@@ -569,6 +569,12 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_self_referencing_value_in_an_expression_or_arrow_function() {
+        let source = "<?php\nfinal class SkipSelfReferencingValue\n{\n    public function run()\n    {\n        $x = [];\n        $x['a'] = 1;\n        $x['b'] = $x['a'] + 1;\n\n        return $x;\n    }\n\n    public function runWithClosure()\n    {\n        $x = [];\n        $x['a'] = 1;\n        $x['b'] = fn () => $x['a'];\n\n        return $x;\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
     fn keeps_a_dynamic_key() {
         let source = "<?php\nfunction run()\n{\n    $items = [];\n    $items[$key] = 1;\n    return $items;\n}";
         check(source, source);
