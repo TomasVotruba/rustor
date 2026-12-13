@@ -1,29 +1,23 @@
-//! Narrows a test property typed `MockObject|Foo` or `MockObject&Foo` to plain
-//! `MockObject`, the type createMock() hands back.
+//! Narrows a test property typed `MockObject|Foo` to plain `MockObject`, the
+//! type createMock() hands back. `MockObject&Foo` is already precise and kept.
 
 use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Node, StmtClass, StmtPropertyList};
-use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::classscope::has_final_modifier;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{MOCK_OBJECT_CLASS, extends_test_case};
 
-const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
-
 /// The TestCase methods whose result is a MockObject.
 const MOCK_FACTORIES: [&str; 3] = ["createmock", "createpartialmock", "createconfiguredmock"];
 
-/// Narrows two-member mock property types to MockObject. An intersection,
-/// which only widens the type, is narrowed on a private property or one of a
-/// final class no parent declares. A union narrows the type, so it is changed
-/// only on a private property assigned nothing but createMock() results.
+/// Narrows two-member union mock property types to MockObject, only on a
+/// private property assigned nothing but createMock() results.
 pub struct SingleMockPropertyType;
 
 impl Rule for SingleMockPropertyType {
@@ -47,7 +41,6 @@ impl Rule for SingleMockPropertyType {
             {
                 let members = match &mut type_node {
                     Node::Union(union) => union.types.as_mut(),
-                    Node::Intersection(intersection) => intersection.types.as_mut(),
                     _ => None,
                 };
                 match members.filter(|members| mock_index < members.len()) {
@@ -68,8 +61,6 @@ impl Rule for SingleMockPropertyType {
 /// The property lists to narrow, by address, with the index of their
 /// MockObject member.
 fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, usize> {
-    let mut registry = Registry::new();
-    registry.collect_with_resolved_names(root);
     let mut narrowed = HashMap::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
@@ -85,11 +76,10 @@ fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, usize> {
             if property_list.hooks.is_some() {
                 continue;
             }
-            let (members, is_union) = match &property_list.r#type {
-                Some(Node::Union(union)) => (union.types.as_deref().unwrap_or_default(), true),
-                Some(Node::Intersection(intersection)) => (intersection.types.as_deref().unwrap_or_default(), false),
-                _ => continue,
+            let Some(Node::Union(union)) = &property_list.r#type else {
+                continue;
             };
+            let members = union.types.as_deref().unwrap_or_default();
             if members.len() != 2 {
                 continue;
             }
@@ -100,10 +90,7 @@ fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, usize> {
                 continue;
             };
             let private = has_modifier(property_list.modifiers.as_deref().unwrap_or_default(), "private");
-            if is_union && (!private || !only_mocks_assigned(class, property_list)) {
-                continue;
-            }
-            if !is_union && !private && !owns_property(class, property_list, &registry) {
+            if !private || !only_mocks_assigned(class, property_list) {
                 continue;
             }
             narrowed.insert(&**property_list as *const StmtPropertyList<'_> as usize, mock_index);
@@ -115,31 +102,6 @@ fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, usize> {
 
 fn is_class(resolved: &str, class: &str) -> bool {
     resolved.strip_prefix('\\').unwrap_or(resolved) == class
-}
-
-/// Whether no subclass can redeclare the property, as the class is final, and
-/// no parent declares it.
-fn owns_property(class: &StmtClass<'_>, property_list: &StmtPropertyList<'_>, registry: &Registry<'_, '_>) -> bool {
-    if !has_final_modifier(class) {
-        return false;
-    }
-    let Some(extends) = &class.extends else {
-        return false;
-    };
-    let parent_fqn = resolved_name(extends).unwrap_or_default();
-    if is_class(parent_fqn, TEST_CASE_CLASS) {
-        return true;
-    }
-    for property in property_list.props.iter().flatten() {
-        let Some(name) = property_name(property) else {
-            return false;
-        };
-        let (found, resolvable) = registry.inherits_visible_property(parent_fqn, name);
-        if found || !resolvable {
-            return false;
-        }
-    }
-    true
 }
 
 /// Whether the listed properties have no default and are only written with
@@ -249,11 +211,9 @@ mod tests {
     }
 
     #[test]
-    fn narrows_an_intersection_with_mock_object_in_second_place() {
-        check(
-            "final class IntersectionMock extends TestCase\n{\n    protected AnyBook&MockObject $anyBook;\n}",
-            "final class IntersectionMock extends TestCase\n{\n    protected MockObject $anyBook;\n}",
-        );
+    fn skips_an_intersection() {
+        let source = "final class SkipIntersection extends TestCase\n{\n    private MockObject&AnyBook $anyBook;\n    protected AnyBook&MockObject $anotherBook;\n}";
+        check(source, source);
     }
 
     #[test]
