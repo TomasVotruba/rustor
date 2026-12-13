@@ -98,7 +98,12 @@ impl Rule for AddParamFromParentMethod {
                 if parent_method.visibility == "private" {
                     continue;
                 }
-                let own_count = method.params.as_deref().unwrap_or_default().len();
+                let own = method.params.as_deref().unwrap_or_default();
+                // a variadic accepts every parent argument, and nothing can follow it
+                if matches!(own.last(), Some(Node::Parameter(last)) if last.variadic_tkn.is_some()) {
+                    continue;
+                }
+                let own_count = own.len();
                 let parent_count = parent_method.params.len();
                 if own_count < parent_count {
                     changed |= append_parent_parameters(arena, method, &parent_method.params, &attributes);
@@ -413,6 +418,18 @@ interface Runs
             &child("public function execute($foo, $bar)\n    {\n    }"),
             &child("public function execute($foo, $bar = null)\n    {\n    }"),
         );
+    }
+
+    #[test]
+    fn leaves_an_override_ending_with_a_variadic_alone() {
+        for signature in [
+            "execute(...$args)",
+            "typed($item, ...$args)",
+            "execute($foo, $bar, ...$args)",
+        ] {
+            let source = child(&format!("public function {signature}\n    {{\n    }}"));
+            assert(&source, &source);
+        }
     }
 
     #[test]
