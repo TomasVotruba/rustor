@@ -2,12 +2,13 @@
 //! later statement reads the variable. A side-effect-free value goes with the
 //! statement when the variable is named nowhere else; a call to a built-in
 //! known to return no object stays as a bare statement. A call, `new` or
-//! ternary stays as a bare statement too, provided the file declares nothing
-//! `#[\NoDiscard]`, no built-in marked so is called, and the file declares no
-//! `__destruct()` unless the assignment ends the body. A side-effect-free last
-//! write of a plain local read before goes too. In a direct PHPUnit test case
-//! an unused `$this->createMock()`/`createStub()` goes entirely. A body that
-//! may reach the variable by a computed name is left alone.
+//! ternary, or a value that writes, yields, throws or exits, stays as a bare
+//! statement too, provided the file declares nothing `#[\NoDiscard]`, no
+//! built-in marked so is called, and the file declares no `__destruct()` unless
+//! the assignment ends the body. A side-effect-free last write of a plain local
+//! read before goes too, as does a closure calling nothing. In a direct PHPUnit
+//! test case an unused `$this->createMock()`/`createStub()` goes entirely. A
+//! body that may reach the variable by a computed name is left alone.
 
 use std::collections::HashSet;
 
@@ -168,7 +169,7 @@ impl Remover {
             }
             let value = assign.expr.as_ref();
             let only_mention = variablescope::count_variable(function, name) == 1;
-            if sideeffect::pure(value) {
+            if sideeffect::pure(value) || value.is_some_and(is_inert_closure) {
                 let droppable = if only_mention {
                     nodewalk::comment_text(statement).is_empty()
                 } else {
@@ -220,7 +221,7 @@ impl Remover {
                 || !self.has_no_discard
                     && (!self.has_destructor || ends_body(statements, index))
                     && !nodewalk::comment_text(statement).contains(name)
-                    && is_discardable_value(value);
+                    && (is_discardable_value(value) || !has_call(value) && has_side_effect(value));
             if keeps_value {
                 replaced.push(index);
             }
@@ -444,6 +445,73 @@ fn is_discardable_value(node: &Node<'_>) -> bool {
         discardable
     });
     discardable
+}
+
+/// Whether the value, outside closures, writes, yields, throws, exits or runs
+/// a shell command or code, e.g. `$this->counter++` or `yield $name`.
+fn has_side_effect(node: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(node, &mut |child| {
+        match child {
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) | Node::StmtFunction(_) => {
+                return false;
+            }
+            Node::ExprAssign(_)
+            | Node::ExprAssignBitwiseAnd(_)
+            | Node::ExprAssignBitwiseOr(_)
+            | Node::ExprAssignBitwiseXor(_)
+            | Node::ExprAssignCoalesce(_)
+            | Node::ExprAssignConcat(_)
+            | Node::ExprAssignDiv(_)
+            | Node::ExprAssignMinus(_)
+            | Node::ExprAssignMod(_)
+            | Node::ExprAssignMul(_)
+            | Node::ExprAssignPlus(_)
+            | Node::ExprAssignPow(_)
+            | Node::ExprAssignReference(_)
+            | Node::ExprAssignShiftLeft(_)
+            | Node::ExprAssignShiftRight(_)
+            | Node::ExprPreInc(_)
+            | Node::ExprPreDec(_)
+            | Node::ExprPostInc(_)
+            | Node::ExprPostDec(_)
+            | Node::ExprYield(_)
+            | Node::ExprYieldFrom(_)
+            | Node::ExprShellExec(_)
+            | Node::ExprPrint(_)
+            | Node::ExprEval(_)
+            | Node::ExprExit(_)
+            | Node::ExprThrow(_) => found = true,
+            _ => {}
+        }
+        !found
+    });
+    found
+}
+
+/// Whether the value is a closure or arrow function calling nothing in its
+/// body, whose creation has no effect.
+fn is_inert_closure(node: &Node<'_>) -> bool {
+    matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_)) && !has_call(node)
+}
+
+/// Whether the subtree calls a function or method or creates an object.
+fn has_call(node: &Node<'_>) -> bool {
+    let mut calls = false;
+    nodewalk::inspect(node, &mut |child| {
+        if matches!(
+            child,
+            Node::ExprMethodCall(_)
+                | Node::ExprNullsafeMethodCall(_)
+                | Node::ExprStaticCall(_)
+                | Node::ExprFunctionCall(_)
+                | Node::ExprNew(_)
+        ) {
+            calls = true;
+        }
+        !calls
+    });
+    calls
 }
 
 fn unwrap_casts<'t, 'a>(node: &'t Node<'a>) -> &'t Node<'a> {
@@ -1547,6 +1615,120 @@ function run()
     $id = 0;
     foo($id);
 }",
+        );
+    }
+
+    #[test]
+    fn keeps_the_side_effect_of_an_assigned_value() {
+        check(
+            r#"<?php
+final class KeepSideEffectOfAssignedExpr
+{
+    private int $counter = 0;
+
+    private ?string $current = null;
+
+    public function multipleAssign(array $items)
+    {
+        $total = $count = 0;
+        foreach ($items as $item) {
+            $count += $item;
+        }
+
+        return $count;
+    }
+
+    public function propertyAssign(string $name)
+    {
+        $previous = $this->current = $name;
+    }
+
+    public function increment()
+    {
+        $id = $this->counter++;
+    }
+
+    public function generator(string $name)
+    {
+        $received = yield $name;
+    }
+
+    public function throwException(?string $name, \Exception $exception)
+    {
+        $value = $name ?? throw $exception;
+    }
+
+    public function shell()
+    {
+        $output = `git pull`;
+    }
+}"#,
+            r#"<?php
+final class KeepSideEffectOfAssignedExpr
+{
+    private int $counter = 0;
+
+    private ?string $current = null;
+
+    public function multipleAssign(array $items)
+    {
+        $count = 0;
+        foreach ($items as $item) {
+            $count += $item;
+        }
+
+        return $count;
+    }
+
+    public function propertyAssign(string $name)
+    {
+        $this->current = $name;
+    }
+
+    public function increment()
+    {
+        $this->counter++;
+    }
+
+    public function generator(string $name)
+    {
+        yield $name;
+    }
+
+    public function throwException(?string $name, \Exception $exception)
+    {
+        $name ?? throw $exception;
+    }
+
+    public function shell()
+    {
+        `git pull`;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_closure_with_an_assignment_in_its_body() {
+        check(
+            r#"<?php
+final class ClosureWithAssign
+{
+    public function run()
+    {
+        $unused = function (int $value) {
+            $result = $value;
+            return ++$result;
+        };
+    }
+}"#,
+            r#"<?php
+final class ClosureWithAssign
+{
+    public function run()
+    {
+    }
+}"#,
         );
     }
 }
