@@ -349,7 +349,7 @@ struct AccessTypes<'p, 't, 'a, 'r> {
 
 impl<'t, 'a> AccessTypes<'_, 't, 'a, '_> {
     /// Whether a method call or property fetch is declared with a native type that excludes null: no type,
-    /// `mixed` and nullable types fail.
+    /// `mixed`, `void` and nullable types fail.
     fn never_null(&self, access: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
         self.declared_type(access, scope)
             .is_some_and(|declared| excludes_null(&declared))
@@ -391,9 +391,9 @@ impl<'t, 'a> AccessTypes<'_, 't, 'a, '_> {
     }
 }
 
-/// Whether a declared type cannot hold null.
+/// Whether a declared type cannot hold null: a `void` call yields null, so `??` would run the fallback too.
 fn excludes_null(declared: &str) -> bool {
-    if declared.is_empty() || declared == "mixed" || declared == "null" || declared.starts_with('?') {
+    if declared.is_empty() || matches!(declared, "mixed" | "null" | "void") || declared.starts_with('?') {
         return false;
     }
     !declared.split(['|', '(', ')']).any(|part| part == "null")
@@ -605,6 +605,12 @@ mod tests {
             &with_classes(r" function run(?Item $item) { return null !== $item ? $item->findName() : ''; }"),
             &with_classes(r" function run(?Item $item) { return null !== $item ? $item->findName() : ''; }"),
         );
+    }
+
+    #[test]
+    fn skips_a_void_call() {
+        let source = r"<?php final class Logger { public function log(string $message): void { echo $message; } } final class Report { public ?Logger $logger = null; public function report(string $message): void { null === $this->logger ? $this->fallback($message) : $this->logger->log($message); } private function fallback(string $message): void { echo 'fallback: ', $message; } }";
+        check_with_collector(source, source);
     }
 
     #[test]
