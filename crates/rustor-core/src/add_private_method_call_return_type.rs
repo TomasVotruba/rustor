@@ -210,7 +210,7 @@ impl AddPrivateMethodCallReturnType {
         if !delegates {
             return None;
         }
-        let merged = merge_types(&type_names, self.php_version.as_ref())?;
+        let merged = merge_normalized(&type_names, self.php_version.as_ref())?;
         always_returns(body).then_some(merged)
     }
 
@@ -267,7 +267,7 @@ impl AddPrivateMethodCallReturnType {
                 .or_else(|| self.native_call_type(expr, None))?;
             type_names.push(type_name);
         }
-        merge_types(&type_names, self.php_version.as_ref())
+        merge_normalized(&type_names, self.php_version.as_ref())
     }
 
     /// Types a call to a native function from its PHP 8.0+ signature; below
@@ -365,6 +365,40 @@ impl AddPrivateMethodCallReturnType {
             .any(|member| matches!(member.to_lowercase().as_str(), "static" | "void" | "never"));
         (!blocked).then(|| type_name.clone())
     }
+}
+
+/// Merges types as PHPStan normalizes their union: `bool` absorbs `false` and
+/// `null` goes last.
+fn merge_normalized(type_names: &[String], php_version: Option<&Version>) -> Option<String> {
+    let is_member = |type_name: &str, member: &str| {
+        type_name
+            .trim_start_matches('?')
+            .split('|')
+            .any(|part| part.eq_ignore_ascii_case(member))
+    };
+    let type_names: Vec<String> = if type_names.iter().any(|type_name| is_member(type_name, "bool")) {
+        type_names
+            .iter()
+            .map(|type_name| {
+                let parts: Vec<&str> = type_name
+                    .split('|')
+                    .filter(|part| !part.eq_ignore_ascii_case("false"))
+                    .collect();
+                parts.join("|")
+            })
+            .filter(|type_name| !type_name.is_empty())
+            .collect()
+    } else {
+        type_names.to_vec()
+    };
+    let merged = merge_types(&type_names, php_version)?;
+    if !merged.contains('|') {
+        return Some(merged);
+    }
+    let (nulls, mut members): (Vec<&str>, Vec<&str>) =
+        merged.split('|').partition(|part| part.eq_ignore_ascii_case("null"));
+    members.extend(nulls);
+    Some(members.join("|"))
 }
 
 /// Types `abs($parameter)` of a parameter declared `int` or `float` and never
@@ -862,7 +896,7 @@ mod tests {
     #[test]
     fn merges_return_types() {
         let php74 = Some(Version::new(7, 4));
-        let cases: [MergeCase; 15] = [
+        let cases: [MergeCase; 16] = [
             (
                 "joins different types into a union",
                 None,
@@ -877,7 +911,7 @@ mod tests {
                 TWO_CALLS,
                 "?int",
                 "?string",
-                ": int|null|string",
+                ": int|string|null",
             ),
             (
                 "merges overlapping unions",
@@ -928,12 +962,20 @@ mod tests {
                 "",
             ),
             (
-                "leaves bool beside false untouched",
+                "lets bool absorb false",
                 None,
                 TWO_CALLS,
                 "bool",
+                "int|false",
+                ": bool|int",
+            ),
+            (
+                "lets bool absorb false listed before it",
+                None,
+                TWO_CALLS,
                 "string|false",
-                "",
+                "bool",
+                ": string|bool",
             ),
             (
                 "leaves two class names untouched",
