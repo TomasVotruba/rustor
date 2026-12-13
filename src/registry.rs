@@ -169,7 +169,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: data.php_version, class_registry: Some(Arc::clone(&data.registry)) }),
         Box::new(data_provider_annotation_to_codeception_attribute::DataProviderAnnotationToCodeceptionAttribute::with_registry(Arc::clone(&data.registry))),
         Box::new(data_provider_array_items_newlined::DataProviderArrayItemsNewlined),
-        Box::new(declare_strict_types_tests::DeclareStrictTypesTests { php_version: None }),
+        Box::new(declare_strict_types_tests::DeclareStrictTypesTests { php_version: data.php_version }),
         Box::new(decorate_will_return_map_with_expects_mock::DecorateWillReturnMapWithExpectsMock),
         Box::new(delegate_exception_arguments::DelegateExceptionArguments),
         Box::new(depends_annotation_to_attribute::DependsAnnotationToAttribute::new(data.php_version)),
