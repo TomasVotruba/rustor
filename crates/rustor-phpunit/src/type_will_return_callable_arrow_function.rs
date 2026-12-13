@@ -5,7 +5,8 @@
 //!
 //! The callback's return value becomes the mock's, which coerces scalars
 //! outside strict_types; in a strict_types file a scalar return type is only
-//! added when every returned value is a literal of it. A with() callback
+//! added when every returned value is a literal of it. A closure that can
+//! fall through its last statement gets no return type. A with() callback
 //! answers a bool match, so it gets no return type.
 
 use std::collections::{HashMap, HashSet};
@@ -19,6 +20,7 @@ use rustor_base::classsignature::{Collector, LiteralKind, Method, Type};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::localcallee::{is_this, strict_types};
+use rustor_base::rule::internal::methodreturn::last_always_terminates;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::phpunit::{extends_test_case, mocked_method};
@@ -228,7 +230,8 @@ fn return_type(function: &Node<'_>, mocked: &Method, strict: bool) -> Option<Str
     }
     let returned = match function {
         Node::ExprClosure(closure) => {
-            if closure.return_type.is_some() {
+            // a body that can fall through returns an implicit null no return type takes
+            if closure.return_type.is_some() || (lower != "void" && !last_always_terminates(closure.stmts.as_deref())) {
                 return None;
             }
             returned_values(closure.stmts.as_deref().unwrap_or_default())?
@@ -578,6 +581,67 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
         $mock = $this->createMock(SomeMockedClass::class);
         $mock->method('add')->willReturnCallback(fn (string $name) => $mock);
         $this->createMock(Unknown::class)->method('add')->willReturnCallback(fn ($name) => $value);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_the_return_type_of_a_closure_that_falls_through() {
+        assert_rule(
+            &TypeWillReturnCallableArrowFunction::new(),
+            r#"<?php
+class SomeMockedClass
+{
+    public function find(string $name): ?Item
+    {
+        return null;
+    }
+}
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($item): void
+    {
+        $mock = $this->createMock(SomeMockedClass::class);
+        $mock->method('find')->willReturnCallback(function ($name) use ($item) {
+            if ('first' === $name) {
+                return $item;
+            }
+        });
+        $mock->method('find')->willReturnCallback(function ($name) use ($item) {
+            if ('first' === $name) {
+                return $item;
+            }
+
+            throw new \LogicException();
+        });
+    }
+}"#,
+            r#"<?php
+class SomeMockedClass
+{
+    public function find(string $name): ?Item
+    {
+        return null;
+    }
+}
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($item): void
+    {
+        $mock = $this->createMock(SomeMockedClass::class);
+        $mock->method('find')->willReturnCallback(function (string $name) use ($item) {
+            if ('first' === $name) {
+                return $item;
+            }
+        });
+        $mock->method('find')->willReturnCallback(function (string $name) use ($item): ?\Item {
+            if ('first' === $name) {
+                return $item;
+            }
+
+            throw new \LogicException();
+        });
     }
 }"#,
         );
