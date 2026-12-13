@@ -723,6 +723,18 @@ mod tests {
         check(&source, &source);
     }
 
+    /// Rector's skip_never_type fixture: a never-returning call has no value to return.
+    const NEVER_CALLS: &str = "<?php\nfinal class SkipNeverType\n{\n    public function run()\n    {\n        return $this->deny();\n    }\n\n    public function withCondition(bool $isAdmin)\n    {\n        if ($isAdmin) {\n            return $this->deny();\n        }\n\n        return self::denyStatically();\n    }\n\n    private function deny(): never\n    {\n        throw new \\RuntimeException();\n    }\n\n    private static function denyStatically(): never\n    {\n        throw new \\RuntimeException();\n    }\n}";
+
+    #[test]
+    fn skips_a_never_returning_call() {
+        check_public_protected(NEVER_CALLS, NEVER_CALLS);
+        let private = NEVER_CALLS.replace("public function", "private function");
+        check(&private, &private);
+        let source = handle("return $this->build($x);", ": never");
+        check(&source, &source);
+    }
+
     /// A class whose given method delegates to build(), followed by any other
     /// declarations.
     fn public_handle(method: &str, others: &str) -> String {
@@ -1199,17 +1211,18 @@ class Caller
 
     #[test]
     fn function() {
-        let cases: [(&str, &str); 4] = [
+        let cases: [(&str, &str); 5] = [
             ("return strlen('name');", ": int"),
             ("return other();", ": string"),
             ("return unknown();", ""),
             ("if (rand()) { return strlen('name'); }", ""),
+            ("return deny();", ""),
         ];
         let rule = AddPrivateMethodCallReturnType::function(Some(Version::new(8, 2)), Some(Arc::new(Collector::new())));
         for (body, return_type) in cases {
             let template = |return_type: &str| {
                 format!(
-                    "<?php\nfunction other(): string\n{{\n    return 'other';\n}}\n\nfunction run(){return_type}\n{{\n    {body}\n}}"
+                    "<?php\nfunction other(): string\n{{\n    return 'other';\n}}\n\nfunction deny(): never\n{{\n    throw new \\RuntimeException();\n}}\n\nfunction run(){return_type}\n{{\n    {body}\n}}"
                 )
             };
             assert_rule(&rule, &template(""), &template(return_type));
