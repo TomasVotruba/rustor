@@ -306,7 +306,6 @@ pub mod remove_mismatching_tags;
 pub mod remove_mixed_tags_over_native_type;
 pub mod remove_next_same_value_condition;
 pub mod remove_non_existing_var_tag;
-pub mod remove_null_arg_on_null_default_param;
 pub mod remove_null_property_initialization;
 pub mod remove_null_tags;
 pub mod remove_overridden_assign_before_if_else;

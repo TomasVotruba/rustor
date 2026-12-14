@@ -196,8 +196,6 @@ const DEAD_CODE: &[&str] = &[
     "remove-unused-constructor-param",
     "remove-empty-class-method",
     "remove-argument-from-default-parent-call",
-    "remove-null-arg-on-null-default-param",
-    "remove-null-named-arg-on-null-default-param",
     "narrow-nullable-return-type",
 ];
 
@@ -395,7 +393,6 @@ const DOWNGRADE_PHP86: &[&str] = &["downgrade-partial-function-application", "do
 const NAMED_ARGS: &[&str] = &[
     "add-name-to-null-argument",
     "add-name-to-boolean-argument",
-    "remove-null-named-arg-on-null-default-param",
     "sort-call-like-named-args",
     "sort-attribute-named-args",
     "explicit-attribute-named-args",
