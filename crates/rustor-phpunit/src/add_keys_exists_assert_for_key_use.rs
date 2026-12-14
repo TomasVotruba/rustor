@@ -1,12 +1,13 @@
 //! Adds `$this->assertArrayHasKey()` ahead of a test's `assertSame(...,
 //! $data['key'])`, so a missing key fails with the keys that exist rather than
-//! an undefined index warning. The variable must provably hold an array - the
-//! failure message calls array_keys() on it.
+//! an undefined index warning. Like Rector, the variable's type is not checked.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use php_parser::ast::{Arena, Argument, Node, StmtClass, StmtClassMethod};
+use php_parser::token::TokenId;
 use php_parser::version::Version;
+use php_parser::visitor::leading::leading_token_mut;
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::printer::{Printer, PrinterState};
 use php_parser::{Config, parse};
@@ -15,9 +16,8 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, set_leading_trivia, token_text};
-use rustor_base::rule::internal::phpunit::{assign_count, extends_test_case, variable_name};
+use rustor_base::rule::internal::phpunit::extends_test_case;
 use rustor_base::rule::internal::tokens;
-use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 const ASSERT_CLASS: &str = "PHPUnit\\Framework\\Assert";
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
@@ -47,7 +47,6 @@ impl Rule for AddKeysExistsAssertForKeyUse {
 
 /// Whether the class changed.
 fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
-    let methods = array_methods(class);
     let mut changed = false;
     for statement in class.stmts.iter_mut().flatten() {
         let Node::StmtClassMethod(method) = statement else {
@@ -67,8 +66,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
             if statements.len() < 2 {
                 continue;
             }
-            let arrays = array_variables(body, statements, &methods);
-            key_asserts(arena, statements, &arrays)
+            key_asserts(arena, statements)
         };
         let Node::StmtStmtList(list) = body else {
             continue;
@@ -76,7 +74,8 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         let Some(statements) = list.stmts.as_mut() else {
             continue;
         };
-        for (index, inserted) in insertions.into_iter().rev() {
+        for (index, mut inserted) in insertions.into_iter().rev() {
+            take_trailing_comment(arena, &mut statements[index], &mut inserted);
             statements.insert(index, inserted);
             changed = true;
         }
@@ -86,11 +85,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
 
 /// The assertArrayHasKey() statements to insert, each with the index of the
 /// statement it goes ahead of, in statement order.
-fn key_asserts<'a>(
-    arena: &'a Arena,
-    statements: &[Node<'a>],
-    arrays: &HashMap<String, usize>,
-) -> Vec<(usize, Node<'a>)> {
+fn key_asserts<'a>(arena: &'a Arena, statements: &[Node<'a>]) -> Vec<(usize, Node<'a>)> {
     let mut known: HashSet<(String, String)> = HashSet::new();
     let mut insertions = Vec::new();
     for (index, statement) in statements.iter().enumerate() {
@@ -100,6 +95,14 @@ fn key_asserts<'a>(
         let Some(expr) = expression.expr.as_ref() else {
             continue;
         };
+        // a new value needs its keys checked again
+        if let Node::ExprAssign(assign) = expr
+            && let Some(variable) = assign.var.as_ref()
+            && let Some(name) = plain_variable_name(variable)
+        {
+            known.retain(|(known_name, _)| known_name != name);
+            continue;
+        }
         if let Some(arguments) = assert_arguments(expr, "assertArrayHasKey") {
             if let Some((variable, key)) = has_key_arguments(&arguments) {
                 known.insert((variable.to_string(), key.to_string()));
@@ -124,9 +127,6 @@ fn key_asserts<'a>(
         let Some(name) = plain_variable_name(variable) else {
             continue;
         };
-        if !arrays.get(name).is_some_and(|&seed| seed < index) {
-            continue;
-        }
         if let Some(key) = string_value(dim)
             && !known.insert((name.to_string(), key.to_string()))
         {
@@ -143,6 +143,43 @@ fn key_asserts<'a>(
         insertions.push((index, has_key));
     }
     insertions
+}
+
+/// Moves a comment ending the previous line, which the parser hangs ahead of
+/// the statement, onto the inserted one, so it stays on its line.
+fn take_trailing_comment<'a>(arena: &'a Arena, statement: &mut Node<'a>, inserted: &mut Node<'a>) {
+    let Some(slot) = leading_token_mut(statement) else {
+        return;
+    };
+    let trivia = slot.free_floating.unwrap_or_default();
+    let Some(line_end) = trivia.iter().position(|token| token.bytes().contains(&b'\n')) else {
+        return;
+    };
+    let comment_ends_line = trivia[line_end].id != TokenId::T_WHITESPACE;
+    let split = if comment_ends_line { line_end + 1 } else { line_end };
+    let (same_line, rest) = trivia.split_at(split);
+    if !same_line.iter().any(|token| token.id != TokenId::T_WHITESPACE) {
+        return;
+    }
+    let indent = indentation(statement);
+    let break_and_indent = if comment_ends_line {
+        indent
+    } else {
+        format!("\n{indent}")
+    };
+    let mut moved = same_line.to_vec();
+    moved.extend_from_slice(tokens::whitespace(arena, &break_and_indent).unwrap_or_default());
+    set_leading_trivia(arena, inserted, Some(arena.alloc_slice_copy(&moved)));
+    // a line comment holds its line break, which went with it
+    let mut kept = if comment_ends_line {
+        tokens::whitespace(arena, "\n").unwrap_or_default().to_vec()
+    } else {
+        std::vec::Vec::new()
+    };
+    kept.extend_from_slice(rest);
+    if let Some(slot) = leading_token_mut(statement) {
+        *slot = tokens::with_trivia(arena, slot, Some(arena.alloc_slice_copy(&kept)));
+    }
 }
 
 fn is_test_method(method: &StmtClassMethod<'_>) -> bool {
@@ -269,87 +306,6 @@ fn has_key_statement<'a>(arena: &'a Arena, dim: &Node<'_>, name: &str) -> Option
     }
 }
 
-/// Per local variable name, the index of the top-level statement that assigns
-/// it its only value - an array literal or a call to an `array`-returning
-/// method of the class - when nothing else can change it.
-fn array_variables(body: &Node<'_>, statements: &[Node<'_>], methods: &HashSet<String>) -> HashMap<String, usize> {
-    let mut seeds = HashMap::new();
-    if statements.iter().any(has_hidden_access) {
-        return seeds;
-    }
-    for (index, statement) in statements.iter().enumerate() {
-        let Node::StmtExpression(expression) = statement else {
-            continue;
-        };
-        let Some(Node::ExprAssign(assign)) = &expression.expr else {
-            continue;
-        };
-        let Some(name) = assign.var.as_ref().and_then(variable_name) else {
-            continue;
-        };
-        if name == "this" {
-            continue;
-        }
-        let Some(value) = assign.expr.as_ref() else {
-            continue;
-        };
-        if matches!(value, Node::ExprArray(_)) || is_array_method_call(value, methods) {
-            seeds.insert(name.to_string(), index);
-        }
-    }
-    seeds.retain(|name, _| assign_count(body, name) == Some(1));
-    seeds
-}
-
-/// Whether expr calls an `array`-returning method of the class through
-/// `$this->`, `self::` or `static::`.
-fn is_array_method_call(expr: &Node<'_>, methods: &HashSet<String>) -> bool {
-    let (method, arguments) = match expr {
-        Node::ExprMethodCall(call) => {
-            if call.var.as_ref().and_then(variable_name) != Some("this") {
-                return false;
-            }
-            (call.method.as_ref(), call.args.as_deref().unwrap_or_default())
-        }
-        Node::ExprStaticCall(call) => {
-            let class = call.class.as_ref().map(token_text).unwrap_or_default().to_lowercase();
-            if class != "self" && class != "static" {
-                return false;
-            }
-            (call.call.as_ref(), call.args.as_deref().unwrap_or_default())
-        }
-        _ => return false,
-    };
-    if !identifier_name(method).is_some_and(|name| methods.contains(&name.to_lowercase())) {
-        return false;
-    }
-    // `$this->name(...)` is a first-class callable, yielding a Closure
-    !arguments.iter().any(|argument| {
-        matches!(argument, Node::Argument(argument) if argument.variadic_tkn.is_some() && argument.expr.is_none())
-    })
-}
-
-/// The class methods, lowercased, declaring a plain `array` return type,
-/// which any override has to keep.
-fn array_methods(class: &StmtClass<'_>) -> HashSet<String> {
-    let mut methods = HashSet::new();
-    for statement in class.stmts.iter().flatten() {
-        let Node::StmtClassMethod(method) = statement else {
-            continue;
-        };
-        let Some(Node::Identifier(return_type)) = &method.return_type else {
-            continue;
-        };
-        if !text(return_type.value).eq_ignore_ascii_case("array") {
-            continue;
-        }
-        if let Some(name) = identifier_name(method.name.as_ref()) {
-            methods.insert(name.to_lowercase());
-        }
-    }
-    methods
-}
-
 #[cfg(test)]
 mod tests {
     use super::AddKeysExistsAssertForKeyUse;
@@ -469,9 +425,9 @@ final class SkipEmptyDim extends TestCase
     }
 
     #[test]
-    fn skips_a_variable_not_proven_to_be_an_array() {
+    fn adds_a_key_assert_for_a_variable_of_unknown_type() {
         let source = r#"<?php
-final class SkipUnknownType extends TestCase
+final class UnknownType extends TestCase
 {
     public function test(): void
     {
@@ -479,13 +435,91 @@ final class SkipUnknownType extends TestCase
         $this->assertSame(123, $data['key']);
     }
 }"#;
-        assert_rule(&AddKeysExistsAssertForKeyUse, source, source);
+        assert_rule(
+            &AddKeysExistsAssertForKeyUse,
+            source,
+            r#"<?php
+final class UnknownType extends TestCase
+{
+    public function test(): void
+    {
+        $data = $this->service->load();
+        $this->assertArrayHasKey('key', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
+        $this->assertSame(123, $data['key']);
+    }
+}"#,
+        );
     }
 
     #[test]
-    fn skips_an_array_passed_to_a_method_that_may_take_it_by_reference() {
+    fn adds_a_key_assert_for_a_superglobal_and_keeps_trailing_comments() {
         let source = r#"<?php
-final class SkipByReference extends TestCase
+final class Superglobal extends TestCase
+{
+    public function test(): void
+    {
+        $this->superglobals->setGet('test', 'value1');
+        $this->assertSame('value1', $_GET['test']); // @phpstan-ignore some.rule
+        $this->assertSame('value2', $_POST['test']); /* note */
+        $this->assertSame('value3', $_COOKIE['test']);
+    }
+}"#;
+        assert_rule(
+            &AddKeysExistsAssertForKeyUse,
+            source,
+            r#"<?php
+final class Superglobal extends TestCase
+{
+    public function test(): void
+    {
+        $this->superglobals->setGet('test', 'value1');
+        $this->assertArrayHasKey('test', $_GET, 'Existing keys are: ' . implode(', ', array_keys($_GET)));
+        $this->assertSame('value1', $_GET['test']); // @phpstan-ignore some.rule
+        $this->assertArrayHasKey('test', $_POST, 'Existing keys are: ' . implode(', ', array_keys($_POST)));
+        $this->assertSame('value2', $_POST['test']); /* note */
+        $this->assertArrayHasKey('test', $_COOKIE, 'Existing keys are: ' . implode(', ', array_keys($_COOKIE)));
+        $this->assertSame('value3', $_COOKIE['test']);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn adds_a_key_assert_again_after_the_variable_is_reassigned() {
+        let source = r#"<?php
+final class Reassigned extends TestCase
+{
+    public function test(): void
+    {
+        $result = $entity->toArray(true);
+        $this->assertSame(2026, $result['first']);
+        $result = $entity->toArray(false);
+        $this->assertSame('2026 Year', $result['first']);
+    }
+}"#;
+        assert_rule(
+            &AddKeysExistsAssertForKeyUse,
+            source,
+            r#"<?php
+final class Reassigned extends TestCase
+{
+    public function test(): void
+    {
+        $result = $entity->toArray(true);
+        $this->assertArrayHasKey('first', $result, 'Existing keys are: ' . implode(', ', array_keys($result)));
+        $this->assertSame(2026, $result['first']);
+        $result = $entity->toArray(false);
+        $this->assertArrayHasKey('first', $result, 'Existing keys are: ' . implode(', ', array_keys($result)));
+        $this->assertSame('2026 Year', $result['first']);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn adds_a_key_assert_for_an_array_passed_to_a_method() {
+        let source = r#"<?php
+final class ByReference extends TestCase
 {
     public function test(): void
     {
@@ -494,6 +528,20 @@ final class SkipByReference extends TestCase
         $this->assertSame(123, $data['key']);
     }
 }"#;
-        assert_rule(&AddKeysExistsAssertForKeyUse, source, source);
+        assert_rule(
+            &AddKeysExistsAssertForKeyUse,
+            source,
+            r#"<?php
+final class ByReference extends TestCase
+{
+    public function test(): void
+    {
+        $data = [];
+        $this->fill($data);
+        $this->assertArrayHasKey('key', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
+        $this->assertSame(123, $data['key']);
+    }
+}"#,
+        );
     }
 }
