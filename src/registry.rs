@@ -359,7 +359,6 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_dead_continue::RemoveDeadContinue),
         Box::new(remove_duplicated_case_in_switch::RemoveDuplicatedCaseInSwitch),
         Box::new(remove_double_assign::RemoveDoubleAssign::new()),
-        Box::new(remove_null_arg_on_null_default_param::RemoveNullArgOnNullDefaultParam::with_collector(signatures())),
         Box::new(remove_parent_call_without_parent::RemoveParentCallWithoutParent::new()),
         Box::new(remove_unused_constructor_param::RemoveUnusedConstructorParam),
         Box::new(
@@ -401,9 +400,6 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             remove_parent_delegating_class_method::RemoveParentDelegatingClassMethod::with_collector(signatures()),
         ),
         Box::new(remove_dead_catch::RemoveDeadCatch::with_collector(signatures())),
-        Box::new(
-            remove_null_arg_on_null_default_param::RemoveNullArgOnNullDefaultParam::named_with_collector(signatures()),
-        ),
         Box::new(remove_redundant_type_check::RemoveRedundantTypeCheck::new()),
         Box::new(remove_filter_var_on_exact_type::RemoveFilterVarOnExactType::new()),
         Box::new(remove_dead_instance_of_assert::RemoveDeadInstanceOfAssert::with_registry(registry())),

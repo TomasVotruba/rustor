@@ -648,8 +648,6 @@ remove-mixed-tags-over-native-type Rector\DeadCode\Rector\ClassMethod\RemoveMixe
 remove-never-used-mock-property Rector\PHPUnit\CodeQuality\Rector\Class_\RemoveNeverUsedMockPropertyRector
 remove-next-same-value-condition Rector\DeadCode\Rector\Stmt\RemoveNextSameValueConditionRector
 remove-non-existing-var-tag Rector\DeadCode\Rector\Node\RemoveNonExistingVarAnnotationRector
-remove-null-arg-on-null-default-param Rector\DeadCode\Rector\MethodCall\RemoveNullArgOnNullDefaultParamRector
-remove-null-named-arg-on-null-default-param Rector\DeadCode\Rector\MethodCall\RemoveNullNamedArgOnNullDefaultParamRector
 remove-null-property-initialization Rector\DeadCode\Rector\PropertyProperty\RemoveNullPropertyInitializationRector
 remove-null-tags Rector\DeadCode\Rector\ClassMethod\RemoveNullTagValueNodeRector
 remove-overridden-assign-before-if-else Rector\DeadCode\Rector\If_\RemoveOverriddenAssignBeforeIfElseRector
