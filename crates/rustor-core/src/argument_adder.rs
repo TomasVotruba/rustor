@@ -153,8 +153,8 @@ fn read_type(raw: Option<&Value>) -> Result<String, String> {
 struct PlannedArgument<'a> {
     addition: usize,
     method: CalledMethod<'a>,
-    /// For a `parent::` call, whether the enclosing override declares the parameter at its position.
-    parent_call: Option<bool>,
+    /// For a `parent::` call, whether the enclosing override declares the parameter at its position, and its address.
+    parent_call: Option<(bool, usize)>,
 }
 
 impl Rule for ArgumentAdder {
@@ -187,18 +187,6 @@ impl Rule for ArgumentAdder {
                         }
                     }
                 }
-            });
-        }
-        if !declarations.is_empty() {
-            inspect_mut(root, &mut |node| {
-                if let Some(indexes) = declarations.get(&address(node))
-                    && let Node::StmtClassMethod(method) = node
-                {
-                    for &index in indexes {
-                        changed |= add_parameter(arena, method, &self.additions[index]);
-                    }
-                }
-                true
             });
         }
 
@@ -252,7 +240,10 @@ impl Rule for ArgumentAdder {
                                 planned.push(PlannedArgument {
                                     addition: index,
                                     method: finder.find(&scope.parent_name, &addition.method),
-                                    parent_call: Some(declares_parameter(scope.function, addition)),
+                                    parent_call: Some((
+                                        declares_parameter(scope.function, addition),
+                                        scope.function.map(address).unwrap_or_default(),
+                                    )),
                                 });
                             }
                         }
@@ -263,6 +254,25 @@ impl Rule for ArgumentAdder {
                     plans.insert(address(node), planned);
                 }
             }
+        }
+
+        // the calls are planned against the methods as written, so an added parameter is passed too
+        let mut added: HashSet<(usize, usize)> = HashSet::new();
+        if !declarations.is_empty() {
+            inspect_mut(root, &mut |node| {
+                let method_address = address(node);
+                if let Some(indexes) = declarations.get(&method_address)
+                    && let Node::StmtClassMethod(method) = node
+                {
+                    for &index in indexes {
+                        if add_parameter(arena, method, &self.additions[index]) {
+                            added.insert((method_address, index));
+                            changed = true;
+                        }
+                    }
+                }
+                true
+            });
         }
         if plans.is_empty() {
             return changed;
@@ -283,8 +293,8 @@ impl Rule for ArgumentAdder {
                     None => {
                         changed |= add_method_call_argument(arena, arguments, separators, addition, &mut plan.method);
                     }
-                    Some(declared) => {
-                        if declared {
+                    Some((declared, function)) => {
+                        if declared || added.contains(&(function, plan.addition)) {
                             changed |=
                                 add_parent_call_argument(arena, arguments, separators, addition, &mut plan.method);
                         }
@@ -1143,6 +1153,20 @@ class Scoped extends \Source\SomeParentClient
         $self->submit($form);
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn passes_the_argument_to_a_call_of_a_method_changed_in_the_same_file() {
+        let mut rule = ArgumentAdder::new();
+        rule.configure(
+            r#"[{"@class": "Rector\\Arguments\\ValueObject\\ArgumentAdder", "class": "Container", "method": "compile", "position": 0, "argumentName": "isCompiled", "argumentDefaultValue": false}]"#,
+        )
+        .expect("configuration");
+        assert_rule(
+            &rule,
+            "<?php class Container { public function compile() {} } class Child extends Container { public function compile() { parent::compile(); } } function run(Container $container) { $container->compile(); }",
+            "<?php class Container { public function compile($isCompiled = false) {} } class Child extends Container { public function compile($isCompiled = false) { parent::compile($isCompiled); } } function run(Container $container) { $container->compile(false); }",
         );
     }
 

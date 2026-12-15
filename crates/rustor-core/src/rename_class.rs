@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
-use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolve_names, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
@@ -236,6 +236,8 @@ impl Rule for RenameClass {
             return false;
         }
         imports::remove_renamed_imports(arena, root, &renamed_old);
+        // the rules after this one read the new names
+        resolve_names(arena, root);
         true
     }
 }

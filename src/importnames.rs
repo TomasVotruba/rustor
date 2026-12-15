@@ -303,9 +303,11 @@ pub fn import_added_names<'a>(
 /// in type tokens a rule allocated, and names in docblocks a rule allocated that the source does not hold.
 fn added_names(root: &Node<'_>, source: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
+    let functions = function_names(root);
     inspect(root, &mut |node| {
         if let Node::NameFullyQualified(_) = node
             && is_added(node, source)
+            && !functions.contains(&address(node))
         {
             let name = name_text(node);
             if name.contains('\\') && !names.contains(&name) {
@@ -328,6 +330,24 @@ fn added_names(root: &Node<'_>, source: &[u8]) -> Vec<String> {
         }
     });
     names
+}
+
+/// The names of called functions and fetched constants, which a class import does not cover.
+fn function_names(root: &Node<'_>) -> HashSet<usize> {
+    let mut names = HashSet::new();
+    inspect(root, &mut |node| {
+        match node {
+            Node::ExprFunctionCall(call) => names.extend(call.function.as_ref().map(address)),
+            Node::ExprConstFetch(fetch) => names.extend(fetch.r#const.as_ref().map(address)),
+            _ => {}
+        }
+        true
+    });
+    names
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// The texts of a token a rule allocated that may name classes, each with whether it is a docblock: its own value
@@ -502,8 +522,10 @@ impl FileScope {
 
 /// Prints the added names with the given short names: the leading `\` and the namespace parts go, their trivia stays.
 fn shorten<'a>(arena: &'a Arena, root: &mut Node<'a>, source: &[u8], short_names: &HashMap<String, String>) {
+    let functions = function_names(root);
     inspect_mut(root, &mut |node| {
-        if !matches!(node, Node::NameFullyQualified(_)) || !is_added(node, source) {
+        if !matches!(node, Node::NameFullyQualified(_)) || !is_added(node, source) || functions.contains(&address(node))
+        {
             return true;
         }
         let Some(short) = short_names.get(&name_text(node)) else {
@@ -697,6 +719,7 @@ mod tests {
 
     use super::*;
     use crate::rule::internal::doctrineannotation::parse_attribute;
+    use crate::rule::internal::nodeutil::fully_qualified_name;
     use crate::rule::internal::phpunit::append_attributes;
     use crate::rule::internal::{docblock, methodreturn, tokens};
     use crate::testing::print;
@@ -849,6 +872,27 @@ mod tests {
     }
 
     const CLOSURE_CLASS: &str = "\nfinal class C\n{\n    public function run()\n    {\n        return function () {\n            return 1;\n        };\n    }\n}\n";
+
+    #[test]
+    fn keeps_function_names_fully_qualified() {
+        let source = "<?php\n\nnamespace App;\n\nrender();\n";
+        let arena = Arena::new();
+        let config = Config {
+            version: Some(Version::new(8, 4)),
+        };
+        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
+        let mut root = result.root.expect("root node");
+        inspect_mut(&mut root, &mut |node| {
+            if let Node::ExprFunctionCall(call) = node {
+                call.function = Some(fully_qualified_name(&arena, "Other\\render", None));
+            }
+            true
+        });
+        import_added_names(&arena, &mut root, source.as_bytes(), &always());
+        let output = print(&root);
+        assert!(output.contains("\\Other\\render();"));
+        assert!(!output.contains("use "));
+    }
 
     #[test]
     fn shortens_already_imported_type_without_import_preference() {

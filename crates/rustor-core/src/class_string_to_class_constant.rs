@@ -24,6 +24,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::enumcollector::EnumCollector;
+use rustor_base::rule::internal::fnmatch::fnmatch;
 use rustor_base::rule::internal::nodeutil::{identifier, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -46,6 +47,7 @@ pub struct ClassStringToClassConstant {
     pub php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
     enums: Option<Arc<dyn EnumLookup>>,
+    skipped_classes: std::vec::Vec<String>,
 }
 
 impl ClassStringToClassConstant {
@@ -62,7 +64,7 @@ impl ClassStringToClassConstant {
         ClassStringToClassConstant {
             php_version,
             class_registry: Some(class_registry),
-            enums: None,
+            ..Default::default()
         }
     }
 
@@ -77,7 +79,24 @@ impl ClassStringToClassConstant {
             php_version,
             class_registry: Some(class_registry),
             enums: Some(enums),
+            ..Default::default()
         }
+    }
+
+    /// Reads the class names and `*` patterns to keep as strings.
+    pub fn configure(&mut self, configuration: &str) -> Result<(), String> {
+        self.skipped_classes = serde_json::from_str(configuration).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn is_skipped(&self, class_name: &str) -> bool {
+        self.skipped_classes.iter().any(|skipped| {
+            if skipped.contains('*') {
+                fnmatch(skipped.as_bytes(), class_name.as_bytes())
+            } else {
+                skipped.eq_ignore_ascii_case(class_name)
+            }
+        })
     }
 
     /// Whether the run has evidence that a name is a class: the file declares
@@ -114,6 +133,7 @@ impl ClassStringToClassConstant {
                 if let Some(plan) = self.member_reference(node, string, parent, enclosing, &facts.known_names) {
                     plans.insert(key, plan);
                 } else if let Some(class_name) = qualified_class_name(string)
+                    && !self.is_skipped(&class_name)
                     && self.is_known(&class_name, &facts.known_names)
                 {
                     let class = (class_name != enclosing).then_some(class_name);
@@ -140,7 +160,7 @@ impl ClassStringToClassConstant {
     ) -> Option<Plan> {
         let literal = literal_text(string)?;
         let (class_name, member) = literal.strip_prefix('\\').unwrap_or(&literal).split_once("::")?;
-        if member.contains("::") {
+        if member.contains("::") || self.is_skipped(class_name) {
             return None;
         }
         let is_self = !enclosing_class.is_empty() && class_name == enclosing_class;
@@ -547,6 +567,17 @@ mod tests {
         check(
             "<?php use App\\Order; $class = 'App\\Order';",
             "<?php use App\\Order; $class = \\App\\Order::class;",
+        );
+    }
+
+    #[test]
+    fn keeps_configured_classes() {
+        let mut rule = ClassStringToClassConstant::default();
+        rule.configure(r#"["App\\Order", "Legacy\\*"]"#).expect("configuration");
+        assert_rule(
+            &rule,
+            "<?php use App\\{Order, Item}; use Legacy\\Old; return ['App\\Order', 'App\\Order::run', 'Legacy\\Old', 'App\\Item'];",
+            "<?php use App\\{Order, Item}; use Legacy\\Old; return ['App\\Order', 'App\\Order::run', 'Legacy\\Old', \\App\\Item::class];",
         );
     }
 
