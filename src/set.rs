@@ -1096,6 +1096,7 @@ const TYPE_DECLARATION: &[&str] = &[
     "add-public-protected-method-ternary-return-type",
     "add-private-method-array-literal-return-type",
     "add-public-protected-method-array-literal-return-type",
+    "add-function-array-literal-return-type",
     "response-return-type-controller-action",
     "add-function-exact-class-return-type",
     "add-private-method-exact-class-return-type",

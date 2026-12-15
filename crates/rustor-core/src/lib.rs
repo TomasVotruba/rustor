@@ -17,6 +17,7 @@ pub mod add_data_provider_iterator_return_type;
 pub mod add_data_provider_param_type;
 pub mod add_doctrine_repository_return_type;
 pub mod add_foreach_var_tag_variable_name;
+pub mod add_function_array_literal_return_type;
 pub mod add_function_void_return_type;
 pub mod add_generator_return_type;
 pub mod add_getter_array_return_tag_from_property_var;

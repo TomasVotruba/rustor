@@ -1159,6 +1159,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             signatures(),
         )),
         Box::new(add_property_visibility::AddPropertyVisibility::new()),
+        Box::new(add_function_array_literal_return_type::AddFunctionArrayLiteralReturnType::new(data.php_version)),
         Box::new(AddPublicProtectedMethodArrayLiteralReturnType::with_registry(
             data.php_version,
             registry(),

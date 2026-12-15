@@ -21,6 +21,7 @@ add-default-protocol-to-url-type Rector\Symfony\Symfony80\Rector\MethodCall\AddD
 add-doctrine-repository-return-type Rector\TypeDeclaration\Rector\Class_\ChildDoctrineRepositoryClassTypeRector
 add-does-not-perform-assertion-to-non-asserting-test Rector\PHPUnit\PHPUnit60\Rector\ClassMethod\AddDoesNotPerformAssertionToNonAssertingTestRector
 add-format-argument-to-ulid-is-valid Rector\Symfony\Symfony81\Rector\StaticCall\AddFormatArgumentToIsValidRector
+add-function-array-literal-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromReturnDirectArrayRector
 add-function-call-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromStrictTypedCallRector
 add-function-exact-class-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromReturnNewRector
 add-function-never-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnNeverTypeRector
