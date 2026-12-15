@@ -19,6 +19,9 @@ rustor-phpunit = { path = "crates/rustor-phpunit" }
 rustor-symfony = { path = "crates/rustor-symfony" }
 serde_json = "1"
 
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
 [workspace.lints.clippy]
 dbg_macro = "deny"
 expect_used = "deny"

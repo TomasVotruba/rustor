@@ -48,9 +48,6 @@ jobs:
 
       - name: cargo check
         working-directory: rustor
-        env:
-          # also fails on Cargo.toml warnings, e.g. an unused dependency
-          CARGO_BUILD_WARNINGS: deny
         run: cargo check --workspace --all-targets --locked
 
       - name: cargo fmt
