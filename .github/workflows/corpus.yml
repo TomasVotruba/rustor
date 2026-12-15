@@ -1,0 +1,65 @@
+name: Corpus
+
+# applies rustor to laravel/framework: the output must stay valid PHP and settle
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  corpus:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          path: rustor
+
+      # php_parser is a path dependency next to this repository
+      - name: checkout php-parser-in-rust
+        uses: actions/checkout@v4
+        with:
+          repository: rectorphp/php-parser-in-rust
+          ref: c2ded3bea0ce9b3be511d4bb3496420f6ef53a4e
+          path: php-parser-in-rust-wt-walk-mut
+
+      - name: checkout laravel framework
+        uses: actions/checkout@v4
+        with:
+          repository: laravel/framework
+          ref: 344efc02ab4ce3506a3773611c7c730ad48af331
+          path: laravel
+
+      # the lowest PHP version laravel requires, so too new syntax fails
+      - name: install php
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+
+      - name: install rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cache rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rustor
+          cache-on-failure: true
+
+      - name: cargo build
+        working-directory: rustor
+        run: cargo build --release --locked
+
+      - name: apply rustor to laravel
+        run: rustor/scripts/corpus_smoke.sh rustor/target/release/rustor laravel
