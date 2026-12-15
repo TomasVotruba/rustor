@@ -21,6 +21,5 @@ CI checks it with `scripts/compare_sets.py`. Rules in no Rector set still run wi
 
 ## Output
 
-CI runs a few rules alone with Rector and with rustor on laravel/framework and compares the written files, see
-`scripts/compare_output.py`. Known differences are in `scripts/output-differences.txt`: a new one fails the job, and so
-does a listed one that is gone.
+`scripts/compare_output.py` runs a few rules alone with Rector and with rustor on laravel/framework and compares the
+written files. It fails when any file differs.
