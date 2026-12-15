@@ -1,6 +1,6 @@
 //! Replaces `is_a()` on an object with the `instanceof` operator: `is_a($object, SomeType::class)` becomes
 //! `$object instanceof SomeType`, and a class held in a variable stays a variable. The first argument must
-//! be known to hold an object - `$this`, or a value typed with a class or `object` - and the call must have
+//! be known to hold an object - a value typed with a class or `object`, not `$this` - and the call must have
 //! no third argument.
 
 use std::collections::HashMap;
@@ -102,17 +102,19 @@ fn is_instance_of_class(expr: &Node<'_>) -> bool {
     }
 }
 
-/// Whether an expression certainly holds an object, or null through a nullable type, for which is_a() and
-/// instanceof both say false.
+/// Whether an expression certainly holds an object, read from a type that allows no null, as Rector does.
 fn is_object(expr: &Node<'_>, scopes: &Scopes<'_, '_>) -> bool {
     if let Node::ExprVariable(variable) = expr
         && identifier_name(variable.name.as_ref()) == Some("$this")
     {
-        return true;
+        return false;
     }
     let Some(position) = node_position(expr) else {
         return false;
     };
+    if scopes.is_nullable_declaration(expr, Some(position)) {
+        return false;
+    }
     scopes.resolve_type(expr, Some(position)).is_some_and(|type_name| {
         type_name.eq_ignore_ascii_case("object") || !typescope::is_builtin_type(&type_name.to_lowercase())
     })
@@ -191,11 +193,16 @@ mod tests {
     }
 
     #[test]
-    fn inlines_this() {
-        check(
-            "<?php\nclass Foo {\n    public function run() {\n        return is_a($this, static::class);\n    }\n}",
-            "<?php\nclass Foo {\n    public function run() {\n        return $this instanceof static;\n    }\n}",
-        );
+    fn keeps_a_nullable_property() {
+        let source = "<?php\nclass Foo {\n    private ?Foo $foo;\n    public function run() {\n        return is_a($this->foo, Foo::class);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_this_as_rector_does() {
+        let source =
+            "<?php\nclass Foo {\n    public function run() {\n        return is_a($this, static::class);\n    }\n}";
+        check(source, source);
     }
 
     #[test]

@@ -45,11 +45,14 @@ impl Rule for RemoveAlwaysElse {
                 Node::StmtNamespace(node) => &mut node.stmts,
                 Node::StmtCase(node) => &mut node.stmts,
                 Node::StmtDefault(node) => &mut node.stmts,
+                Node::StmtTry(node) => &mut node.stmts,
+                Node::StmtCatch(node) => &mut node.stmts,
+                Node::StmtFinally(node) => &mut node.stmts,
                 _ => return true,
             };
             if let Some(statements) = statements {
                 let all = std::mem::replace(statements, Vec::new_in(arena));
-                *statements = split(arena, all, &mut promoted, &mut changed);
+                *statements = split(arena, all, false, &mut promoted, &mut changed);
             }
             true
         });
@@ -72,43 +75,86 @@ fn address(node: &Node<'_>) -> usize {
     std::ptr::from_ref(node.attributes()) as usize
 }
 
+/// What follows an always-leaving if body once detached.
+enum Detached<'a> {
+    /// The if made from the first elseif
+    ElseIf(Node<'a>),
+    /// The statements of the else
+    Else(Vec<'a, Node<'a>>),
+}
+
+/// Splits the ifs of a list, spaced the way php-parser prints the changed list: only the last if of a chain keeps
+/// the blank line ahead of it, every statement added around it starts the next line. Moved statements are all added.
 fn split<'a>(
     arena: &'a Arena,
     statements: Vec<'a, Node<'a>>,
+    moved: bool,
     promoted: &mut HashMap<usize, usize>,
     changed: &mut bool,
 ) -> Vec<'a, Node<'a>> {
     let mut result = Vec::new_in(arena);
     for mut statement in statements {
-        let following = match &mut statement {
-            Node::StmtIf(if_node) => split_if(arena, if_node, promoted),
-            _ => None,
+        if moved {
+            blankline::collapse_before(arena, &mut statement);
+        }
+        let after_blank_line = !result.is_empty() && has_blank_line_before(&statement);
+        let mut is_chain = false;
+        let moved_out = loop {
+            let detached = match &mut statement {
+                Node::StmtIf(if_node) => split_if(arena, if_node, promoted),
+                _ => None,
+            };
+            match detached {
+                Some(Detached::ElseIf(next)) => {
+                    let mut leaving = std::mem::replace(&mut statement, next);
+                    if !is_chain && after_blank_line {
+                        blankline::collapse_before(arena, &mut leaving);
+                    }
+                    blankline::collapse_before(arena, &mut statement);
+                    result.push(leaving);
+                    is_chain = true;
+                }
+                Some(Detached::Else(moved_out)) => break Some(moved_out),
+                None => break None,
+            }
         };
+        if is_chain && after_blank_line {
+            blankline::insert_before(arena, &mut statement);
+        }
         result.push(statement);
-        if let Some(following) = following {
-            *changed = true;
-            result.extend(split(arena, following, promoted, changed));
+        *changed |= is_chain || moved_out.is_some();
+        if let Some(moved_out) = moved_out {
+            result.extend(split(arena, moved_out, true, promoted, changed));
         }
     }
     result
 }
 
-/// Detaches what follows an always-leaving if body, giving the statements to
-/// place after the if.
+/// Whether a blank line sits right ahead of the statement, or of its comment.
+fn has_blank_line_before(statement: &Node<'_>) -> bool {
+    leading_token(statement)
+        .and_then(|token| token.free_floating)
+        .and_then(|trivia| trivia.first())
+        .is_some_and(|first| {
+            first.id == TokenId::T_WHITESPACE && first.bytes().iter().filter(|&&byte| byte == b'\n').count() > 1
+        })
+}
+
+/// Detaches what follows an always-leaving if body.
 fn split_if<'a>(
     arena: &'a Arena,
     if_node: &mut StmtIf<'a>,
     promoted: &mut HashMap<usize, usize>,
-) -> Option<Vec<'a, Node<'a>>> {
+) -> Option<Detached<'a>> {
     if if_node.colon_tkn.is_some() || !always_leaves(if_node.stmt.as_ref()) {
         return None;
     }
     let indent = line_indent(if_node.if_tkn)?;
     if if_node.else_if.as_ref().is_some_and(|else_ifs| !else_ifs.is_empty()) {
-        return promote_else_if(arena, if_node, &indent, promoted);
+        return promote_else_if(arena, if_node, &indent, promoted).map(Detached::ElseIf);
     }
     if if_node.r#else.is_some() {
-        return unwrap_else(arena, if_node, &indent);
+        return unwrap_else(arena, if_node, &indent).map(Detached::Else);
     }
     None
 }
@@ -120,7 +166,7 @@ fn promote_else_if<'a>(
     if_node: &mut StmtIf<'a>,
     indent: &str,
     promoted: &mut HashMap<usize, usize>,
-) -> Option<Vec<'a, Node<'a>>> {
+) -> Option<Node<'a>> {
     let else_ifs = if_node.else_if.as_mut()?;
     let Some(Node::StmtElseIf(else_if)) = else_ifs.first() else {
         return None;
@@ -160,9 +206,7 @@ fn promote_else_if<'a>(
     // Rector builds a fresh if for the leaving branch, printed afresh
     collapse_body(arena, if_node.stmt.as_mut());
     promoted.insert(address(&new_if), statement_count(if_node.stmt.as_ref()));
-    let mut following = Vec::new_in(arena);
-    following.push(new_if);
-    Some(following)
+    Some(new_if)
 }
 
 /// Lays out an if made from an elseif the way Rector prints it: a remaining
@@ -394,7 +438,6 @@ class SomeClass
             throw new \InvalidStateException;
         }
         $value = 10;
-
         return $value;
     }
 }",
@@ -445,6 +488,14 @@ function run($items)
     }
 
     #[test]
+    fn keeps_the_blank_line_ahead_of_the_last_if_of_a_chain_only() {
+        check(
+            "<?php\n$a = 1;\n\nif ($a) {\n    return 1;\n} elseif ($b) {\n    return 2;\n} elseif ($c) {\n    return 3;\n} else {\n    foo();\n\n    bar();\n}\n\nbaz();",
+            "<?php\n$a = 1;\nif ($a) {\n    return 1;\n}\nif ($b) {\n    return 2;\n}\n\nif ($c) {\n    return 3;\n}\nfoo();\nbar();\n\nbaz();",
+        );
+    }
+
+    #[test]
     fn prints_a_split_off_if_afresh_one_statement_a_line() {
         check(
             "<?php\nif ($a) {\n    $b = 1;\n\n    return $b;\n} elseif ($c) {\n    return 2;\n}",
@@ -465,6 +516,14 @@ function run($items)
         check(
             "<?php\nif ($a == 1) {\n    return 1;\n} elseif ($a == 2) {\n    return 2;\n} elseif ($a == 3) {\n    echo 3;\n} else {\n    return 4;\n}",
             "<?php\nif ($a == 1) {\n    return 1;\n}\nif ($a == 2) {\n    return 2;\n}\nif ($a == 3) {\n    echo 3;\n}\nelse {\n    return 4;\n}",
+        );
+    }
+
+    #[test]
+    fn splits_inside_try_catch_and_finally() {
+        check(
+            "<?php\ntry {\n    if ($a) {\n        return 1;\n    } else {\n        foo();\n    }\n} catch (E $e) {\n    if ($a) {\n        return 1;\n    } else {\n        foo();\n    }\n} finally {\n    if ($a) {\n        return 1;\n    } else {\n        foo();\n    }\n}",
+            "<?php\ntry {\n    if ($a) {\n        return 1;\n    }\n    foo();\n} catch (E $e) {\n    if ($a) {\n        return 1;\n    }\n    foo();\n} finally {\n    if ($a) {\n        return 1;\n    }\n    foo();\n}",
         );
     }
 

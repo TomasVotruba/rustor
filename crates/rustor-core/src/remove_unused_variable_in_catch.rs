@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{Node, StmtCatch};
+use php_parser::ast::{ExprFunctionCall, Node, StmtCatch};
 use php_parser::token::TokenId;
 use php_parser::version::Version;
 
@@ -76,17 +76,21 @@ fn removable_catches(scope: &Node<'_>) -> HashSet<usize> {
     let mut caught_vars = HashSet::new();
     let mut catches = Vec::new();
     let mut read_count: HashMap<&str, usize> = HashMap::new();
+    let mut compacted: HashSet<&str> = HashSet::new();
     let mut dynamic_access = false;
     inspect(scope, &mut |node| {
         match node {
             Node::ExprFunctionCall(call) => {
-                if let Some(part) = single_name_part(call.function.as_ref())
-                    && matches!(
-                        text(part.value).to_lowercase().as_str(),
-                        "compact" | "extract" | "get_defined_vars" | "parse_str"
-                    )
-                {
-                    dynamic_access = true;
+                let function = single_name_part(call.function.as_ref())
+                    .map(|part| text(part.value).to_lowercase())
+                    .unwrap_or_default();
+                match function.as_str() {
+                    "compact" => match compacted_names(call) {
+                        Some(names) => compacted.extend(names),
+                        None => dynamic_access = true,
+                    },
+                    "extract" | "get_defined_vars" | "parse_str" => dynamic_access = true,
+                    _ => {}
                 }
             }
             Node::ExprEval(_)
@@ -119,6 +123,7 @@ fn removable_catches(scope: &Node<'_>) -> HashSet<usize> {
         .into_iter()
         .filter(|(_, name, variable)| {
             read_count.get(name).copied().unwrap_or_default() == 0
+                && !compacted.contains(name.trim_start_matches('$'))
                 && leading_token(variable).is_some_and(|leading| {
                     !leading
                         .free_floating
@@ -128,6 +133,26 @@ fn removable_catches(scope: &Node<'_>) -> HashSet<usize> {
                 })
         })
         .map(|(address, _, _)| address)
+        .collect()
+}
+
+/// The variables a `compact()` call reads, when all its arguments are plain strings.
+fn compacted_names<'a>(call: &ExprFunctionCall<'a>) -> Option<Vec<&'a str>> {
+    call.args
+        .iter()
+        .flatten()
+        .map(|argument| match argument {
+            Node::Argument(argument) => match &argument.expr {
+                Some(Node::ScalarString(string)) => {
+                    let name = text(string.value).trim_matches(['\'', '"']);
+                    name.bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                        .then_some(name)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
         .collect()
 }
 
@@ -197,6 +222,16 @@ mod tests {
     #[test]
     fn keeps_a_variable_when_the_scope_uses_compact() {
         let source = "<?php function run() { try { work(); } catch (E $exception) { log(compact('exception')); } }";
+        assert_case(source, source);
+    }
+
+    #[test]
+    fn removes_a_variable_a_compact_does_not_name() {
+        assert_case(
+            "<?php function run($a) { try { work(); } catch (E $exception) { log(compact('a', \"b\")); } }",
+            "<?php function run($a) { try { work(); } catch (E) { log(compact('a', \"b\")); } }",
+        );
+        let source = "<?php function run($a) { try { work(); } catch (E $exception) { log(compact($a)); } }";
         assert_case(source, source);
     }
 

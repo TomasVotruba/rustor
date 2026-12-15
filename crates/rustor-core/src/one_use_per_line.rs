@@ -9,7 +9,7 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::text;
-use rustor_base::rule::internal::nodewalk::{clone, inspect_mut};
+use rustor_base::rule::internal::nodewalk::{clone, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::{blankline, tokens};
 
 /// Rewrites every multi-name `use` statement into one statement per name.
@@ -60,9 +60,10 @@ impl Rule for OneUsePerLine {
 }
 
 /// Replaces every multi-trait `use` statement of a class by one statement
-/// per trait. Returns whether any was split.
+/// per trait, spaced the way php-parser prints such a list. Returns whether any was split.
 fn expand_trait_uses<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let mut changed = false;
+    let mut opened_by_split = false;
     let all = std::mem::replace(statements, Vec::new_in(arena));
     for mut statement in all {
         match &mut statement {
@@ -71,10 +72,21 @@ fn expand_trait_uses<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -
                     && adaptations_name_listed_traits(trait_use)
                     && !has_closing_comment(trait_use) =>
             {
-                statements.extend(split_trait_use(arena, trait_use));
+                let mut split = split_trait_use(arena, trait_use);
+                if statements.is_empty() {
+                    opened_by_split = true;
+                } else if let Some(first) = split.first_mut() {
+                    blankline::collapse_before(arena, first);
+                }
+                statements.extend(split);
                 changed = true;
             }
-            _ => statements.push(statement),
+            _ => {
+                if std::mem::take(&mut opened_by_split) {
+                    blankline::collapse_before(arena, &mut statement);
+                }
+                statements.push(statement);
+            }
         }
     }
     changed
@@ -122,7 +134,11 @@ fn split_trait_use<'a>(arena: &'a Arena, trait_use: &mut StmtTraitUse<'a>) -> st
     }
 
     let mut statements = std::vec::Vec::with_capacity(traits.len());
-    for (index, (trait_name, adaptations)) in traits.into_iter().zip(groups).enumerate() {
+    for (index, (mut trait_name, adaptations)) in traits.into_iter().zip(groups).enumerate() {
+        let name_trivia = leading_token(&trait_name).and_then(|leading| leading.free_floating);
+        if tokens::whitespace_only(name_trivia) {
+            set_leading_trivia(arena, &mut trait_name, tokens::whitespace(arena, " "));
+        }
         let use_keyword = if index == 0 {
             trait_use.use_tkn
         } else {
@@ -349,6 +365,30 @@ mod tests {
     fn splits_a_multi_trait_use_inside_a_class() {
         check(
             "<?php\nclass Foo\n{\n    use A, B;\n}\n",
+            "<?php\nclass Foo\n{\n    use A;\n    use B;\n}\n",
+        );
+    }
+
+    #[test]
+    fn joins_the_member_after_a_trait_use_opening_the_class_on_the_next_line() {
+        check(
+            "<?php\nclass Foo\n{\n    use A, B;\n\n    /** @var int */\n    public $a;\n\n    public $b;\n}\n",
+            "<?php\nclass Foo\n{\n    use A;\n    use B;\n    /** @var int */\n    public $a;\n\n    public $b;\n}\n",
+        );
+    }
+
+    #[test]
+    fn joins_a_split_trait_use_to_the_member_before_it() {
+        check(
+            "<?php\nclass Foo\n{\n    use A;\n\n    use B, C;\n\n    public $b;\n}\n",
+            "<?php\nclass Foo\n{\n    use A;\n    use B;\n    use C;\n\n    public $b;\n}\n",
+        );
+    }
+
+    #[test]
+    fn puts_a_trait_listed_on_its_own_line_back_after_the_keyword() {
+        check(
+            "<?php\nclass Foo\n{\n    use A,\n        B;\n}\n",
             "<?php\nclass Foo\n{\n    use A;\n    use B;\n}\n",
         );
     }

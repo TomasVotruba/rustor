@@ -3,8 +3,8 @@
 
 Usage: scripts/compare_output.py <rustor-binary> <rector-binary> <corpus-dir> [--jobs 2]
 
-Applies each rule alone, with both tools, to copies of <corpus-dir>/src and compares every file.
-Fails when a single file differs.
+Applies the rules, a group of them at a time, with both tools, to copies of <corpus-dir>/src and compares
+every file. Fails when a single file differs, naming the rules of its group.
 """
 
 import argparse
@@ -18,23 +18,59 @@ from pathlib import Path
 
 RULES = [
     r"Rector\CodeQuality\Rector\Assign\CombinedAssignRector",
+    r"Rector\CodeQuality\Rector\BooleanAnd\RepeatedAndNotEqualToNotInArrayRector",
+    r"Rector\CodeQuality\Rector\BooleanNot\NegatedAndsToPositiveOrsRector",
     r"Rector\CodeQuality\Rector\BooleanNot\SimplifyDeMorganBinaryRector",
+    r"Rector\CodeQuality\Rector\BooleanOr\RepeatedOrEqualToInArrayRector",
+    r"Rector\CodeQuality\Rector\Catch_\ThrowWithPreviousExceptionRector",
+    r"Rector\CodeQuality\Rector\Class_\ConvertStaticToSelfRector",
+    r"Rector\CodeQuality\Rector\Equal\UseIdenticalOverEqualWithSameTypeRector",
+    r"Rector\CodeQuality\Rector\Expression\InlineIfToExplicitIfRector",
+    r"Rector\CodeQuality\Rector\FuncCall\ChangeArrayPushToArrayAssignRector",
+    r"Rector\CodeQuality\Rector\FuncCall\InlineIsAInstanceOfRector",
+    r"Rector\CodeQuality\Rector\FuncCall\UnwrapSprintfOneArgumentRector",
+    r"Rector\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector",
+    r"Rector\CodeQuality\Rector\Identical\SimplifyArraySearchRector",
+    r"Rector\CodeQuality\Rector\Identical\SimplifyConditionsRector",
     r"Rector\CodeQuality\Rector\If_\SimplifyIfReturnBoolRector",
     r"Rector\CodingStyle\Rector\Assign\SplitDoubleAssignRector",
+    r"Rector\CodingStyle\Rector\Closure\ClosureDelegatingCallToFirstClassCallableRector",
+    r"Rector\CodingStyle\Rector\FuncCall\FunctionFirstClassCallableRector",
     r"Rector\CodingStyle\Rector\FuncCall\StrictArraySearchRector",
     r"Rector\CodingStyle\Rector\String_\SimplifyQuoteEscapeRector",
+    r"Rector\DeadCode\Rector\ClassMethod\RemoveMixedDocblockOverruledByNativeTypeRector",
+    r"Rector\DeadCode\Rector\ClassMethod\RemoveNullTagValueNodeRector",
+    r"Rector\DeadCode\Rector\ClassMethod\RemoveUselessParamTagRector",
+    r"Rector\DeadCode\Rector\ClassMethod\RemoveUselessReturnTagRector",
+    r"Rector\DeadCode\Rector\ClassMethod\RemoveVoidDocblockFromMagicMethodRector",
+    r"Rector\DeadCode\Rector\Concat\RemoveConcatAutocastRector",
+    r"Rector\DeadCode\Rector\Foreach_\RemoveUnusedForeachKeyRector",
+    r"Rector\DeadCode\Rector\If_\RemoveUnusedNonEmptyArrayBeforeForeachRector",
+    r"Rector\DeadCode\Rector\Plus\RemoveDeadZeroAndOneOperationRector",
     r"Rector\DeadCode\Rector\PropertyProperty\RemoveNullPropertyInitializationRector",
+    r"Rector\DeadCode\Rector\Property\RemoveUselessVarTagRector",
+    r"Rector\EarlyReturn\Rector\If_\RemoveAlwaysElseRector",
+    r"Rector\Php55\Rector\Class_\ClassConstantToSelfClassRector",
+    r"Rector\Php70\Rector\MethodCall\ThisCallOnStaticMethodToStaticCallRector",
     r"Rector\Php70\Rector\Ternary\TernaryToNullCoalescingRector",
     r"Rector\Php74\Rector\If_\IfToNullCoalescingAssignRector",
+    r"Rector\Php80\Rector\Catch_\RemoveUnusedVariableInCatchRector",
     r"Rector\Php80\Rector\FuncCall\ClassOnObjectRector",
+    r"Rector\Php80\Rector\Ternary\GetDebugTypeRector",
+    r"Rector\Php83\Rector\FuncCall\DynamicClassConstFetchRector",
+    r"Rector\TypeDeclaration\Rector\ClassMethod\AddReturnTypeDeclarationBasedOnParentClassMethodRector",
+    r"Rector\TypeDeclaration\Rector\Closure\AddClosureNeverReturnTypeRector",
     r"Rector\TypeDeclaration\Rector\Closure\AddClosureVoidReturnTypeWhereNoReturnRector",
 ]
+
+# Rector takes about a minute per run however few rules it has, so several rules share one
+GROUPS = [RULES[start::8] for start in range(8)]
 
 CONFIG = """<?php
 return Rector\\Config\\RectorConfig::configure()
     ->withPaths([__DIR__ . '/src'])
     ->withCache(__DIR__ . '/cache')
-    ->withRules([\\%s::class]);
+    ->withRules([%s]);
 """
 
 
@@ -44,11 +80,15 @@ def execute(command, directory):
         sys.exit(f"{' '.join(map(str, command))} failed:\n{process.stdout}\n{process.stderr}")
 
 
+def short_name(rule):
+    return rule.rsplit("\\", 1)[-1]
+
+
 def php_files(directory):
     return {str(path.relative_to(directory)): path.read_bytes() for path in directory.rglob("*.php")}
 
 
-def compare(rule, args):
+def compare(rules, args):
     """Number of files Rector and rustor changed, and the diff of each file they disagree on."""
     original = php_files(args.corpus / "src")
     with tempfile.TemporaryDirectory() as temporary:
@@ -59,11 +99,11 @@ def compare(rule, args):
             # both tools read the PHP version from it
             shutil.copy(args.corpus / "composer.json", directory)
             if tool == "rector":
-                (directory / "rector.php").write_text(CONFIG % rule)
+                (directory / "rector.php").write_text(CONFIG % ", ".join(f"\\{rule}::class" for rule in rules))
                 execute([args.rector, "process", "--no-progress-bar", "--no-diffs"], directory)
             else:
-                name = rule.rsplit("\\", 1)[-1]
-                execute([args.rustor, "run", "--no-import-names", "--rule", name, "src"], directory)
+                options = [option for rule in rules for option in ("--rule", short_name(rule))]
+                execute([args.rustor, "run", "--no-import-names", *options, "src"], directory)
             outputs.append(php_files(directory / "src"))
 
     rector, rustor = outputs
@@ -83,18 +123,18 @@ def main():
     parser.add_argument("rustor", type=Path)
     parser.add_argument("rector", type=Path)
     parser.add_argument("corpus", type=Path)
-    parser.add_argument("--jobs", type=int, default=2, help="rules compared at once")
+    parser.add_argument("--jobs", type=int, default=2, help="groups compared at once")
     args = parser.parse_args()
     # the tools run in the copies, resolve the paths first
     args.rustor, args.rector, args.corpus = (path.resolve() for path in (args.rustor, args.rector, args.corpus))
 
     with ThreadPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(lambda rule: compare(rule, args), RULES))
+        results = list(pool.map(lambda rules: compare(rules, args), GROUPS))
 
     total = 0
-    for rule, ((rector_count, rustor_count), differences) in zip(RULES, results):
-        name = rule.rsplit("\\", 1)[-1]
-        print(f"{name}: Rector changed {rector_count}, rustor {rustor_count}, {len(differences)} files differ")
+    for rules, ((rector_count, rustor_count), differences) in zip(GROUPS, results):
+        names = ", ".join(map(short_name, rules))
+        print(f"{names}: Rector changed {rector_count}, rustor {rustor_count}, {len(differences)} files differ")
         for diff in differences.values():
             print(f"\n{diff}\n")
         total += len(differences)

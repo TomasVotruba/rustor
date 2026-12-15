@@ -21,10 +21,19 @@ CI checks it with `scripts/compare_sets.py`. Rules in no Rector set still run wi
 
 ## Output
 
-`scripts/compare_output.py` runs a few rules alone with Rector and with rustor on laravel/framework and compares the
-written files. It fails when any file differs. Always use Rector `dev-main`, releases lag behind:
+`scripts/compare_output.py` runs 44 rules, in 8 groups, with Rector and with rustor on laravel/framework and compares
+the written files. It fails when any file differs. Always use Rector `dev-main`, releases lag behind:
 
 ```bash
 composer require --working-dir=<dir> rector/rector:dev-main
 scripts/compare_output.py target/release/rustor <dir>/vendor/bin/rector <laravel-checkout>
 ```
+
+A rule is listed only when it changes at least one file and no file differs. Of the 343 rules measured in the code
+quality, coding style, dead code, type declaration and PHP version sets, 231 change nothing there with either tool. The
+other 68 differ, mostly because:
+
+- rustor writes an added class name short when it is imported, Rector fully qualified
+- rustor adds no type to a method a subclass overrides or a trait declares, Rector does
+- Rector reads types PHPStan infers, which rustor does not know
+- Rector drops a comment or changes behavior

@@ -11,7 +11,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::{replace, token_text};
 use rustor_base::rule::internal::{sideeffect, tokens};
 
-use crate::isset_variable_ternary_to_null_coalesce::{kept_operand, to_coalesce};
+use crate::isset_variable_ternary_to_null_coalesce::{kept_operand, tests_with_is_null, to_coalesce};
 
 /// Replaces a self-coalescing assignment with the `??=` operator.
 #[derive(Default)]
@@ -55,6 +55,7 @@ fn as_coalesce_assign<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<
     // a ternary keeping the assigned variable collapses to `??` first
     if let (Some(variable), Some(expr)) = (&assign.var, &mut assign.expr)
         && sideeffect::free(variable)
+        && !tests_with_is_null(expr)
         && kept_operand(expr).is_some_and(|kept| token_text(kept) == token_text(variable))
     {
         *expr = to_coalesce(arena, expr)?;
@@ -158,6 +159,12 @@ mod tests {
             "<?php $name = isset($name) ? $name : 'anonymous';",
             "<?php $name ??= 'anonymous';",
         );
+    }
+
+    #[test]
+    fn leaves_an_is_null_ternary_as_rector_does() {
+        let source = "<?php $value = is_null($value) ? 'null' : $value;\n$other = ! is_null($other) ? $other : 'null';";
+        check(source, source);
     }
 
     #[test]

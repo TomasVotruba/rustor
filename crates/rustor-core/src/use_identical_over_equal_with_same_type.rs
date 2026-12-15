@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
-    ExprBinaryIdentical, ExprBinaryNotIdentical, ExprClassConstFetch, ExprFunctionCall, IntoNode, Node,
+    ExprBinaryIdentical, ExprBinaryNotIdentical, ExprClassConstFetch, ExprFunctionCall, ExprMethodCall, IntoNode, Node,
 };
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
@@ -27,6 +27,16 @@ use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewalk, phpstring, tokens};
+
+/// The PHP constants holding a string.
+const STRING_CONSTANTS: [&str; 6] = [
+    "DIRECTORY_SEPARATOR",
+    "PATH_SEPARATOR",
+    "PHP_EOL",
+    "PHP_OS",
+    "PHP_OS_FAMILY",
+    "PHP_VERSION",
+];
 
 /// Replaces a loose comparison of same-typed scalars with a strict one.
 #[derive(Default)]
@@ -204,10 +214,18 @@ impl Types<'_, '_, '_> {
                 }
             }
             Node::ExprVariable(_) if self.narrowed_strings.contains(&address(expr)) => return Kind::String,
-            Node::ExprMethodCall(_) => {
+            Node::ExprMethodCall(call) => {
                 if let Some(&kind) = self.method_calls.get(&address(expr)) {
                     return kind;
                 }
+                if self.native_functions
+                    && let Some(kind) = new_native_method_kind(call)
+                {
+                    return kind;
+                }
+            }
+            Node::ExprConstFetch(_) if STRING_CONSTANTS.iter().any(|name| funccall::is_constant(expr, name)) => {
+                return Kind::String;
             }
             Node::ExprFunctionCall(_) if self.native_functions => {
                 if let Some(kind) = nativefunction::return_type(expr).and_then(scalar_kind) {
@@ -649,6 +667,9 @@ fn is_non_numeric_string(expr: &Node<'_>) -> bool {
     match expr {
         Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(is_non_numeric_string),
         Node::ExprClassConstFetch(fetch) => is_class_name_fetch(fetch),
+        // it returns one of a few words
+        Node::ExprFunctionCall(call) => funccall::single_name_part(call.function.as_ref())
+            .is_some_and(|part| text(part.value).eq_ignore_ascii_case("gettype")),
         Node::ScalarString(literal) => {
             let Some((value, _)) = phpstring::decode(literal.value.unwrap_or_default()) else {
                 return false;
@@ -657,6 +678,25 @@ fn is_non_numeric_string(expr: &Node<'_>) -> bool {
         }
         _ => false,
     }
+}
+
+/// The kind of `(new NativeClass(...))->method()`.
+fn new_native_method_kind(call: &ExprMethodCall<'_>) -> Option<Kind> {
+    if is_first_class_callable(slice(&call.args)) {
+        return None;
+    }
+    let mut object = call.var.as_ref()?;
+    while let Node::ExprBrackets(brackets) = object {
+        object = brackets.expr.as_ref()?;
+    }
+    let Node::ExprNew(new) = object else {
+        return None;
+    };
+    let class_name = resolved_name(new.class.as_ref()?)?;
+    scalar_kind(nativefunction::method_return_type(
+        class_name,
+        identifier_name(call.method.as_ref())?,
+    )?)
 }
 
 /// Whether text parses like Go's `strconv.ParseFloat` after trimming spaces: a
@@ -737,6 +777,14 @@ mod tests {
         assert(
             "<?php\nclass Foo {\n    public function run() {\n        return $this->value() == 1.0;\n    }\n    private function value(): float { return 1.0; }\n}",
             "<?php\nclass Foo {\n    public function run() {\n        return $this->value() === 1.0;\n    }\n    private function value(): float { return 1.0; }\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_native_strings_and_a_native_method_call() {
+        assert(
+            "<?php\n$a = 'Windows' == PHP_OS_FAMILY;\n$b = gettype($first) == gettype($second);\n$c = (new ReflectionMethod('A', 'b'))->getNumberOfParameters() == 2;\n$d = '1' == PHP_VERSION;\n$e = (new Mine())->getNumberOfParameters() == 2;",
+            "<?php\n$a = 'Windows' === PHP_OS_FAMILY;\n$b = gettype($first) === gettype($second);\n$c = (new ReflectionMethod('A', 'b'))->getNumberOfParameters() === 2;\n$d = '1' == PHP_VERSION;\n$e = (new Mine())->getNumberOfParameters() == 2;",
         );
     }
 

@@ -1567,10 +1567,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             data.php_version,
             signatures(),
         )),
-        Box::new(readonly_class::ReadonlyClass::with_registry(
+        Box::new(readonly_class::ReadonlyClass::with_collector(
             data.php_version,
-            registry(),
-            Some(signatures()),
+            signatures(),
         )),
         Box::new(reduce_multiple_default_switch::ReduceMultipleDefaultSwitch::new(
             data.php_version,
@@ -1737,7 +1736,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(this_class_to_static_class::ThisClassToStaticClass::new(
             data.php_version,
         )),
-        Box::new(throw_with_previous_exception::ThrowWithPreviousException),
+        Box::new(throw_with_previous_exception::ThrowWithPreviousException::with_collector(signatures())),
         Box::new(time_func_call_to_carbon::TimeFuncCallToCarbon),
         Box::new(unset_cast_to_null::UnsetCastToNull::new(data.php_version)),
         Box::new(unwrap_sprintf_one_argument::UnwrapSprintfOneArgument),

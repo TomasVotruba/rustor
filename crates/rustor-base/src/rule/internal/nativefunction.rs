@@ -262,6 +262,10 @@ fn method_return_type_of(class_name: &str, method_name: &str) -> Option<&'static
             "getoffset" | "gettimestamp" => Some("int"),
             _ => None,
         },
+        "reflectionfunction" | "reflectionmethod" => match method_name {
+            "getnumberofparameters" | "getnumberofrequiredparameters" => Some("int"),
+            _ => None,
+        },
         "simplexmlelement" => match method_name {
             "getname" => Some("string"),
             _ => None,

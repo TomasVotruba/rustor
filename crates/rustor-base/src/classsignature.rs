@@ -1660,8 +1660,8 @@ impl Collector {
     }
 
     /// Looks a non-static property up in the class and its parents: Some(Some(type)) when one declares it,
-    /// Some(None) when none does. None when a class on the way is unknown, declared twice, an interface or
-    /// uses a trait, which may declare the property unseen.
+    /// Some(None) when none does, the traits they use included. None when a class or trait on the way is unknown,
+    /// declared twice or an interface.
     pub fn find_property(&self, class_fqn: &str, property_name: &str) -> Option<Option<&Type>> {
         let mut seen = HashSet::new();
         let mut name = normalize(class_fqn);
@@ -1676,8 +1676,14 @@ impl Collector {
             if let Some(declared_type) = current.properties.get(property_name) {
                 return Some(Some(declared_type));
             }
-            if current.uses_traits {
+            if current.uses_traits && current.traits.is_empty() {
                 return None;
+            }
+            for trait_name in &current.traits {
+                let properties = self.trait_property_types.get(trait_name)?.as_ref()?;
+                if let Some(declared_type) = properties.get(property_name) {
+                    return Some(Some(declared_type));
+                }
             }
             name = current.parent.clone();
         }
@@ -2108,6 +2114,23 @@ impl Collector {
                     && !declaration.methods.contains_key("__call")
             })
         })
+    }
+
+    /// Whether the collected class extends one of the native throwables, named in lowercase, and nothing in
+    /// between declares a constructor.
+    pub fn inherits_native_constructor(&self, class_fqn: &str, natives: &[&str]) -> bool {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while seen.insert(name.clone()) {
+            let Some(declaration) = self.class(&name) else {
+                return natives.contains(&name.as_str()) && seen.len() > 1;
+            };
+            if declaration.ambiguous || declaration.uses_traits || declaration.methods.contains_key("__construct") {
+                return false;
+            }
+            name = declaration.parent.clone();
+        }
+        false
     }
 
     /// The method the interfaces of a parentless class declare. None when the
