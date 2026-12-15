@@ -626,7 +626,7 @@ class Logger
     }
 }"#,
             ),
-            // leaves a method with an @return docblock untouched
+            // types a method documented as @return void
             (
                 r#"<?php
 class Logger
@@ -644,6 +644,31 @@ class Logger
 {
     /**
      * @return void
+     */
+    public function record($message): void
+    {
+        $this->messages[] = $message;
+    }
+}"#,
+            ),
+            // leaves a method documented to return something else untouched
+            (
+                r#"<?php
+class Logger
+{
+    /**
+     * @return string
+     */
+    public function record($message)
+    {
+        $this->messages[] = $message;
+    }
+}"#,
+                r#"<?php
+class Logger
+{
+    /**
+     * @return string
      */
     public function record($message)
     {
@@ -769,7 +794,7 @@ class Session
 class MockSession extends Session
 {
     /**
-     * @return void
+     * @return bool
      */
     public function regenerate($destroy = false)
     {
@@ -788,7 +813,7 @@ class Session
 class MockSession extends Session
 {
     /**
-     * @return void
+     * @return bool
      */
     public function regenerate($destroy = false)
     {
