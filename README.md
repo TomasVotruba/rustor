@@ -184,5 +184,8 @@ cargo test --workspace
 License
 -------
 
-Proprietary, all rights reserved, see [LICENSE](LICENSE). Notices of the ported projects are in
+Proprietary, all rights reserved, see [LICENSE](LICENSE). Want to use it? I'm open to private licensing, contact me at
+[tomas@getrector.com](mailto:tomas@getrector.com).
+
+Notices of the ported projects are in
 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
