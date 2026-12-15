@@ -102,7 +102,7 @@ calls are read, with the meaning they have in Rector dev-main:
 - `withPhpVersion()` and `withImportNames()`, which imports only the names rules add
 - in a closure: `paths()`, `skip()`, `rule()`, `rules()`, `sets()`, `phpVersion()`, `importNames()`
 
-Any other call that changes the result, a rule rustor has no port of, a configured rule, or an argument rustor cannot
+Any other call that changes the result, a rule rustor has no port of, or an argument rustor cannot
 read gives a `warning: rector.php: ...` line. Rules bound to a package version run only when
 `vendor/composer/installed.json` has that version. `scripts/generate_rector_config_data.py` updates the levels and
 package versions from Rector.
@@ -126,11 +126,12 @@ return RectorConfig::configure()
 target/release/rustor run --rule RenameMethodRector --dry-run src
 ```
 
-All 25 configurable Rector rules run this way. Configurations of one rule are merged, as in Rector. The file is read,
-not run: next to the values above also numbers, `true`, `false`, `null`, the constants and value objects of these rules
+All 25 configurable Rector rules run this way, and a run of the whole `rector.php` includes the ones it configures.
+Configurations of one rule are merged, as in Rector. The file is read, not run: next to the values above also numbers, `true`, `false`, `null`, the constants and value objects of these rules
 and PHPStan types. A configuration rustor cannot read, e.g. from a function call, under an `if` or bound to a package
 version, is an error, never applied in part. So is a rule that needs configuration and has none. Sets run their rules
-without it, unless `--rule` names the rule too. A run of the whole `rector.php` only warns about them.
+without it, unless `--rule` names the rule too. A run of the whole `rector.php` warns about a rule it cannot run as
+configured and runs the others.
 
 Only `rector.php` itself is read. Rules configured in a file it loads with `import()`, `sets()` or `withSets()`, or in
 one of Rector's sets, are not. A file that is not a set constant of Rector gets a warning.

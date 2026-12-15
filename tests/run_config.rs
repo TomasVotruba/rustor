@@ -6,6 +6,8 @@ use std::process::{Command, Output};
 
 const SOURCE: &str = "<?php\n\nfunction run(array $items): void\n{\n    foreach ($items as $key => $item) {\n        echo $item;\n    }\n}\n";
 
+const PROMOTABLE: &str = "<?php\n\nclass Point\n{\n    private int $x;\n\n    public function __construct(int $x)\n    {\n        $this->x = $x;\n    }\n}\n";
+
 fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!("rustor-run-config-{name}-{}", std::process::id()));
     for (file, content) in files {
@@ -71,6 +73,7 @@ fn warns_about_a_configured_rule_and_runs_the_others() {
     let root = project(
         "configured",
         &[
+            ("src/Point.php", PROMOTABLE),
             (
                 "rector.php",
                 "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
@@ -85,14 +88,54 @@ fn warns_about_a_configured_rule_and_runs_the_others() {
     let summary = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "{summary}");
     assert!(
-        summary.contains("ClassPropertyAssignToConstructorPromotionRector is not run with its configuration"),
+        summary.contains("cannot read the configuration of")
+            && summary.contains("ClassPropertyAssignToConstructorPromotionRector"),
         "{summary}"
     );
     assert_eq!(
         fs::read_to_string(root.join("src/A.php")).expect("read file"),
         SOURCE.replace("$key => ", "")
     );
+    // not run without its configuration either
+    assert_eq!(
+        fs::read_to_string(root.join("src/Point.php")).expect("read file"),
+        PROMOTABLE
+    );
     fs::remove_dir_all(&root).expect("remove directory");
+}
+
+#[test]
+fn runs_configured_rules_next_to_the_others() {
+    let config = |rules: &str| {
+        format!(
+            "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    {rules}\n    \
+             ->withConfiguredRule(\\Rector\\Renaming\\Rector\\FuncCall\\RenameFunctionRector::class, ['old_run' => 'new_run']);\n"
+        )
+    };
+    let source = SOURCE.replace("echo $item;", "old_run($item);");
+    let renamed = source.replace("old_run(", "new_run(");
+    for (name, rules, expected) in [
+        ("alone", "", renamed.clone()),
+        ("next-to", "->withDeadCodeLevel(0)", renamed.replace("$key => ", "")),
+        (
+            "skipped",
+            "->withDeadCodeLevel(0)->withSkip([\\Rector\\Renaming\\Rector\\FuncCall\\RenameFunctionRector::class])",
+            source.replace("$key => ", ""),
+        ),
+    ] {
+        // rector.dist.php is read as well
+        let root = project(name, &[("rector.dist.php", &config(rules)), ("src/A.php", &source)]);
+        let run = rustor(&root, &[]);
+        let summary = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert!(run.status.success(), "{name}: {summary}");
+        assert!(!summary.contains("warning"), "{name}: {summary}");
+        assert_eq!(
+            fs::read_to_string(root.join("src/A.php")).expect("read file"),
+            expected,
+            "{name}"
+        );
+        fs::remove_dir_all(&root).expect("remove directory");
+    }
 }
 
 #[test]

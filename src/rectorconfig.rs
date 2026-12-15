@@ -260,6 +260,8 @@ const WITHOUT_EFFECT: &[&str] = &[
 /// What the rector.php of a project runs.
 #[derive(Debug, Default)]
 pub struct RectorConfig {
+    /// The config file itself.
+    pub file: PathBuf,
     pub paths: Vec<PathBuf>,
     /// Rustor rules in run order.
     pub rules: Vec<String>,
@@ -312,6 +314,7 @@ fn read_file(file: &Path, cwd: &Path) -> Result<RectorConfig, String> {
         selection.apply(call)?;
     }
     let mut config = selection.resolve()?;
+    config.file = file.to_path_buf();
     config.skips = rectorskip::parse_skips(&source, root).ok_or_else(unparsed)?;
     // shown relative in diffs, as paths given on the command line
     for path in &mut config.paths {
@@ -658,8 +661,9 @@ impl Selection {
                     self.unreadable(call);
                 }
             }
-            // run only with --rule, see rectorconfigured.rs
-            "withConfiguredRule" | "ruleWithConfiguration" | "withComposerBasedRule" => {
+            // read by rectorconfigured.rs
+            "withConfiguredRule" | "ruleWithConfiguration" => {}
+            "withComposerBasedRule" => {
                 let rule = match call.argument(0, "rectorClass") {
                     Some(Value::String(class_name)) => short_name(class_name),
                     _ => "the rule",
@@ -864,6 +868,7 @@ impl Selection {
             .map(|(rule, _)| rule.to_string())
             .collect();
         Ok(RectorConfig {
+            file: PathBuf::new(),
             paths: self.paths.iter().flat_map(|path| expand_glob(path)).collect(),
             rules: rules.into_iter().map(str::to_string).collect(),
             polyfilled_rules,
@@ -1404,8 +1409,6 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
             config.warnings,
             [
                 "withTreatClassesAsFinal() is not supported",
-                "withConfiguredRule() is not supported, RemoveUnusedVariableAssignRector is not run with its \
-                 configuration",
                 "withSkip() is not fully read, write its arguments as plain values",
                 "withRules() is not fully read, write its arguments as plain values",
                 "withPreparedSets() is not fully read, write its arguments as plain values",
