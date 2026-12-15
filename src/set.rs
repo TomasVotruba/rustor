@@ -1282,9 +1282,9 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("typed-collections-docblocks", TYPED_COLLECTIONS_DOCBLOCKS),
 ];
 
-/// The rules of the named sets in set order, then the single rules in the given order, each rule once.
-pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) -> Result<Vec<Box<dyn Rule>>, String> {
-    let mut available: Vec<Option<Box<dyn Rule>>> = phpunit_rules(data)
+/// Every rule rustor has.
+pub fn all_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
+    phpunit_rules(data)
         .into_iter()
         .chain(return_type_rules(data))
         .chain(dead_code_rules(data))
@@ -1294,8 +1294,12 @@ pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) ->
         .chain(downgrade_rules(data))
         .chain(dead_doc_rules(data))
         .chain(core_rules(data))
-        .map(Some)
-        .collect();
+        .collect()
+}
+
+/// The rules of the named sets in set order, then the single rules in the given order, each rule once.
+pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) -> Result<Vec<Box<dyn Rule>>, String> {
+    let mut available: Vec<Option<Box<dyn Rule>>> = all_rules(data).into_iter().map(Some).collect();
     let known_rules: Vec<&'static str> = available.iter().flatten().map(|rule| rule.name()).collect();
     let mut rules = Vec::new();
     let mut take = |rule_name: &str, rules: &mut Vec<Box<dyn Rule>>| {
