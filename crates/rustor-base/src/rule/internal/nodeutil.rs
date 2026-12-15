@@ -179,6 +179,21 @@ pub fn has_return_annotation(carrier: Option<&php_parser::token::Token<'_>>) -> 
         .any(|comment| contains_return_tag(comment.value.unwrap_or_default()))
 }
 
+/// Whether the method's docblock has an `@return` tag, a plain `@return void`
+/// aside.
+pub fn has_non_void_return_docblock(method: &StmtClassMethod<'_>) -> bool {
+    super::docblock::method_leading_token(method)
+        .and_then(|carrier| carrier.free_floating)
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|comment| comment.value.unwrap_or_default().split(|byte| *byte == b'\n'))
+        .filter(|line| contains_return_tag(line))
+        .any(|line| {
+            !super::docblock::parse_tag_line(&String::from_utf8_lossy(line))
+                .is_some_and(|tag| tag.name == "@return" && tag.r#type.eq_ignore_ascii_case("void"))
+        })
+}
+
 /// Matches `@(?:[A-Za-z0-9_-]+-)?return\b` by hand.
 fn contains_return_tag(comment: &[u8]) -> bool {
     let is_tag_byte = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_' || *byte == b'-';

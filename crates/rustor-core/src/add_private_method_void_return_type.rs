@@ -379,7 +379,7 @@ class Logger
     }
 }"#,
             ),
-            // leaves a method with an @return docblock untouched
+            // types a method documented as @return void
             (
                 r#"<?php
 class Logger
@@ -397,6 +397,31 @@ class Logger
 {
     /**
      * @return void
+     */
+    private function record($message): void
+    {
+        $this->messages[] = $message;
+    }
+}"#,
+            ),
+            // leaves a method documented to return something else untouched
+            (
+                r#"<?php
+class Logger
+{
+    /**
+     * @return string
+     */
+    private function record($message)
+    {
+        $this->messages[] = $message;
+    }
+}"#,
+                r#"<?php
+class Logger
+{
+    /**
+     * @return string
      */
     private function record($message)
     {
