@@ -22,7 +22,7 @@ CI checks it with `scripts/compare_sets.py`. Rules in no Rector set still run wi
 ## Output
 
 `scripts/compare_output.py` runs 44 rules, in 8 groups, with Rector and with rustor on laravel/framework and compares
-the written files. It fails when any file differs. Always use Rector `dev-main`, releases lag behind:
+the written files. It fails when any file differs, also in CI. Always use Rector `dev-main`, releases lag behind:
 
 ```bash
 composer require --working-dir=<dir> rector/rector:dev-main
