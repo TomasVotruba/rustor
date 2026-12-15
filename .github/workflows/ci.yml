@@ -35,6 +35,10 @@ jobs:
           ref: c2ded3bea0ce9b3be511d4bb3496420f6ef53a4e
           path: php-parser-in-rust-wt-walk-mut
 
+      # separate repository, so it must not inherit our lints, cargo warns without this
+      - name: opt php-parser-in-rust out of workspace lints
+        run: printf '\n[lints]\n' >> php-parser-in-rust-wt-walk-mut/Cargo.toml
+
       - name: install rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
