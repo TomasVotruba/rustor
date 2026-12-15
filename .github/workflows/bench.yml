@@ -35,6 +35,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: rectorphp/php-parser-in-rust
+          ref: c2ded3bea0ce9b3be511d4bb3496420f6ef53a4e
           path: php-parser-in-rust-wt-walk-mut
 
       - name: checkout laravel framework
