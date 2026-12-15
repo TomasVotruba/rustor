@@ -21,6 +21,7 @@ use crate::coverage::{self, Counts, Position, Tally};
 use crate::importnames::{self, Convention, FileImports, ImportNames};
 use crate::rector::Rector;
 use crate::rectorconfig::{self, RectorConfig};
+use crate::rectorconfigured;
 use crate::rectorskip::{self, RuleSkips};
 use crate::registry::ProjectCollector;
 use crate::set;
@@ -199,12 +200,17 @@ fn run_sets(
         project.autoload_vendor(&root);
     }
     let mut data = project.finish();
-    let mut rules = set::rules(set_names, rule_names, &data)?;
+    // without --rule, a configured rule only gives a warning of rectorconfig
+    let configured = match config {
+        Some(_) => Vec::new(),
+        None => rectorconfigured::named_rules(project_root.as_deref(), rule_names, &data)?,
+    };
+    let mut rules = set::rules(set_names, rule_names, configured, &data)?;
     if let Some(config) = config
         && !config.polyfilled_rules.is_empty()
     {
         data.set_php_version(config.polyfilled_php_version);
-        for polyfilled in set::rules(&[], &config.polyfilled_rules, &data)? {
+        for polyfilled in set::rules(&[], &config.polyfilled_rules, Vec::new(), &data)? {
             if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == polyfilled.name()) {
                 *rule = polyfilled;
             }

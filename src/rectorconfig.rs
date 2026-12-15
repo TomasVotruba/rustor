@@ -11,13 +11,15 @@ use php_parser::ast::{Arena, Node};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{resolve_names, resolved_name};
 use php_parser::{Config, parse};
+use serde_json::Value as Json;
 
+use rustor_base::rule::internal::fnmatch::fnmatch;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
 
 use crate::composer;
 use crate::importnames;
-use crate::rectorskip::{self, Reader, Skips, Value, fnmatch, normalize, short_name, variable_name};
+use crate::rectorskip::{self, Reader, Skips, Value, normalize, short_name, variable_name};
 use crate::registry::ProjectCollector;
 use crate::set;
 
@@ -566,7 +568,7 @@ impl Selection {
             },
             "withSets" | "sets" => {
                 let sets = self.strings(call, "sets", &|value| match value {
-                    Value::Constant(constant) => Some(constant.clone()),
+                    Value::Constant(class_name, name) => Some(format!("{class_name}::{name}")),
                     _ => None,
                 });
                 for constant in sets {
@@ -609,7 +611,12 @@ impl Selection {
                 if picked.len() > 1 || self.php_sets.is_some() {
                     return Err("rector.php: pick only one version in withPhpSets() and call it once".to_string());
                 }
-                if !picked.is_empty() || call.arguments.iter().all(|(_, value)| matches!(value, Value::Bool(_))) {
+                if !picked.is_empty()
+                    || call
+                        .arguments
+                        .iter()
+                        .all(|(_, value)| matches!(value, Value::Scalar(Json::Bool(_))))
+                {
                     self.php_sets = Some(picked.first().map(|(_, version)| *version));
                     self.sets.push("php-version-based");
                 }
@@ -635,14 +642,14 @@ impl Selection {
             "withCodingStyleLevel" => self.add_level(call, "coding-style"),
             "withPhpLevel" => self.add_level(call, "php-version-based"),
             "withImportNames" | "importNames" => match call.argument(0, "importNames") {
-                None | Some(Value::Bool(true)) => {
+                None | Some(Value::Scalar(Json::Bool(true))) => {
                     self.import_names = Some(true);
                     self.warn(format!(
                         "{}() imports only the names rules add, names already in the files and unused imports stay",
                         call.name
                     ));
                 }
-                Some(Value::Bool(false)) => self.import_names = Some(false),
+                Some(Value::Scalar(Json::Bool(false))) => self.import_names = Some(false),
                 _ => self.unreadable(call),
             },
             // read by rectorskip.rs
@@ -651,7 +658,7 @@ impl Selection {
                     self.unreadable(call);
                 }
             }
-            // configured rules plug in here
+            // run only with --rule, see rectorconfigured.rs
             "withConfiguredRule" | "ruleWithConfiguration" | "withComposerBasedRule" => {
                 let rule = match call.argument(0, "rectorClass") {
                     Some(Value::String(class_name)) => short_name(class_name),
@@ -697,7 +704,7 @@ impl Selection {
     /// The parameters passed as true, in parameter order.
     fn flags<T: Copy>(&mut self, call: &Call, parameters: &[(&'static str, T)]) -> Vec<(&'static str, T)> {
         let is_known = |(index, (name, value)): (usize, &(Option<String>, Value))| {
-            matches!(value, Value::Bool(_))
+            matches!(value, Value::Scalar(Json::Bool(_)))
                 && match name {
                     Some(name) => parameters.iter().any(|(parameter, _)| parameter == name),
                     None => index < parameters.len(),
@@ -709,7 +716,7 @@ impl Selection {
         parameters
             .iter()
             .enumerate()
-            .filter(|(index, (name, _))| call.argument(*index, name) == Some(&Value::Bool(true)))
+            .filter(|(index, (name, _))| call.argument(*index, name) == Some(&Value::Scalar(Json::Bool(true))))
             .map(|(_, parameter)| *parameter)
             .collect()
     }
@@ -763,10 +770,10 @@ impl Selection {
     }
 
     fn add_level(&mut self, call: &Call, set_name: &'static str) {
-        let Some(Value::Int(level)) = call.argument(0, "level") else {
+        let Some(level) = call.argument(0, "level").and_then(integer) else {
             return self.unreadable(call);
         };
-        let level = usize::try_from(*level).unwrap_or(usize::MAX);
+        let level = usize::try_from(level).unwrap_or(usize::MAX);
         let rules = level_rules(set_name);
         // the rules a set configures come after the last plain one
         if set_name == "php-version-based" && level >= rules.len() {
@@ -917,12 +924,21 @@ fn level_rules(set_name: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn integer(value: &Value) -> Option<u64> {
+    match value {
+        Value::Scalar(number) => number.as_u64(),
+        _ => None,
+    }
+}
+
 /// Reads `PhpVersion::PHP_82` or `80200`.
 fn php_version(value: &Value) -> Option<Version> {
     match value {
-        Value::Int(id) if *id >= 50000 => Some(Version::new(id / 10000, id / 100 % 100)),
-        Value::Constant(constant) => {
-            let version = short_name(constant).strip_prefix("PhpVersion::PHP_")?;
+        Value::Scalar(_) => integer(value)
+            .filter(|id| *id >= 50000)
+            .map(|id| Version::new(id / 10000, id / 100 % 100)),
+        Value::Constant(class_name, name) if short_name(class_name) == "PhpVersion" => {
+            let version = name.strip_prefix("PHP_")?;
             let (major, minor) = version.split_at_checked(1)?;
             match version {
                 "10" => Some(Version::new(10, 0)),
@@ -941,7 +957,7 @@ fn is_default(call: &Call) -> bool {
         | "newLineOnFluentCall"
         | "withTreatClassesAsFinal"
         | "treatClassesAsFinal"
-        | "removeUnusedImports" => first == Some(&Value::Bool(false)),
+        | "removeUnusedImports" => first == Some(&Value::Scalar(Json::Bool(false))),
         "withTypeGuardedClasses"
         | "typeGuardedClasses"
         | "withAutoloadPaths"
@@ -956,14 +972,14 @@ fn is_default(call: &Call) -> bool {
         "withIndent" | "indent" => call
             .arguments
             .iter()
-            .all(|(_, value)| *value == Value::String(" ".to_string()) || *value == Value::Int(4)),
+            .all(|(_, value)| *value == Value::String(" ".to_string()) || *value == Value::Scalar(4.into())),
         _ => false,
     }
 }
 
 fn has_unreadable(value: &Value) -> bool {
     match value {
-        Value::Other | Value::Constant(_) => true,
+        Value::Other | Value::Constant(..) | Value::Object(..) => true,
         Value::Array(items) => items
             .iter()
             .any(|(key, item)| key.as_ref().is_some_and(has_unreadable) || has_unreadable(item)),

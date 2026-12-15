@@ -6,7 +6,8 @@ use php_parser::visitor::nsresolver::resolved_name;
 use serde_json::Value;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::classmember::rewrite_modifiers;
+use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::visibility;
 
@@ -43,6 +44,10 @@ impl ChangeMethodVisibility {
                 1 => "public",
                 2 => "protected",
                 4 => "private",
+                8 => "static",
+                32 => "final",
+                // Rector would leave the body on the abstract method, which PHP refuses
+                16 => return Err("making a method abstract is not supported".to_string()),
                 _ => return Err(format!("unsupported visibility {visibility}")),
             };
             let class = field("class");
@@ -82,19 +87,32 @@ impl Rule for ChangeMethodVisibility {
                 let Node::StmtClassMethod(method) = statement else {
                     continue;
                 };
-                let Some(name) = identifier_name(method.name.as_ref()) else {
+                let Some(name) = identifier_name(method.name.as_ref()).map(str::to_string) else {
                     continue;
                 };
                 for change in &self.visibilities {
-                    if change.class.eq_ignore_ascii_case(parent_name) && change.method.eq_ignore_ascii_case(name) {
+                    if !change.class.eq_ignore_ascii_case(parent_name) || !change.method.eq_ignore_ascii_case(&name) {
+                        continue;
+                    }
+                    if matches!(change.keyword, "static" | "final") {
+                        // an abstract method cannot be final
+                        if has_modifier(method, change.keyword)
+                            || (change.keyword == "final" && has_modifier(method, "abstract"))
+                        {
+                            continue;
+                        }
+                        rewrite_modifiers(context.arena, method, |modifiers| {
+                            modifiers.insert(change.keyword.to_string());
+                        });
+                    } else {
                         visibility::set(
                             context.arena,
                             &mut method.modifiers,
                             Some(&mut method.function_tkn),
                             change.keyword,
                         );
-                        changed = true;
                     }
+                    changed = true;
                 }
             }
             true
@@ -126,6 +144,24 @@ mod tests {
         check(
             "<?php namespace Fixture; use Source\\ParentObject; class ClassThatInherits extends ParentObject {\n    private function toBePublicMethod() {}\n    public function toBeProtectedMethod() {}\n    protected function toBePrivateMethod() {}\n}",
             "<?php namespace Fixture; use Source\\ParentObject; class ClassThatInherits extends ParentObject {\n    public function toBePublicMethod() {}\n    protected function toBeProtectedMethod() {}\n    private function toBePrivateMethod() {}\n}",
+        );
+    }
+
+    #[test]
+    fn adds_static_and_final() {
+        let mut rule = ChangeMethodVisibility::new();
+        rule.configure(
+            r#"[
+	{"@class": "Rector\\Visibility\\ValueObject\\ChangeMethodVisibility", "class": "Base", "method": "one", "visibility": 8},
+	{"@class": "Rector\\Visibility\\ValueObject\\ChangeMethodVisibility", "class": "Base", "method": "two", "visibility": 32},
+	{"@class": "Rector\\Visibility\\ValueObject\\ChangeMethodVisibility", "class": "Base", "method": "three", "visibility": 32}
+]"#,
+        )
+        .expect("configuration");
+        assert_rule(
+            &rule,
+            "<?php abstract class A extends Base {\n    public function one() {}\n    // note\n    function two() {}\n    abstract function three();\n}",
+            "<?php abstract class A extends Base {\n    public static function one() {}\n    // note\n    final function two() {}\n    abstract function three();\n}",
         );
     }
 
@@ -173,7 +209,7 @@ mod tests {
     #[test]
     fn unsupported_visibility() {
         let mut rule = ChangeMethodVisibility::new();
-        let configuration = r#"[{"@class": "Rector\\Visibility\\ValueObject\\ChangeMethodVisibility", "class": "A", "method": "a", "visibility": 8}]"#;
+        let configuration = r#"[{"@class": "Rector\\Visibility\\ValueObject\\ChangeMethodVisibility", "class": "A", "method": "a", "visibility": 16}]"#;
         assert!(rule.configure(configuration).is_err());
     }
 }

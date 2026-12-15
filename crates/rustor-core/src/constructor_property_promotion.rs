@@ -3,7 +3,7 @@
 //! constructor body is nothing but `$this->x = $y;` assignments, after an
 //! optional `parent::__construct()` call not reading `$y`. A parameter
 //! named other than its property is renamed to it, along with its `@param`
-//! tag, unless `rename_property: false` is configured. A property with
+//! tag, or stays as it is when `rename_property: false` is configured. A property with
 //! attributes stays, as they would crowd the signature, and so does one whose
 //! `@var` type the constructor's `@param` tag does not state. The property's
 //! docblock and modifiers move onto the parameter; the changed signature is
@@ -131,6 +131,8 @@ enum PromotedType {
 struct Promotion {
     parameter: usize,
     property_list: usize,
+    /// The index of the assignment in the constructor body, after the kept statements
+    assignment: usize,
     /// The property's name, without `$`
     name: String,
     promoted_type: PromotedType,
@@ -239,8 +241,11 @@ impl ConstructorPropertyPromotion {
         let sole_writer = constructor_sole_writer(node, class);
 
         let mut promotions = std::vec::Vec::new();
-        for name in &assigned_names {
+        for (assignment, name) in assigned_names.iter().enumerate() {
             let parameter_name = &parameter_names[name];
+            if self.keep_parameter_names && parameter_name != name {
+                continue;
+            }
             let (&parameter_index, &property_index) = (parameters_by_name.get(parameter_name)?, properties.get(name)?);
             // like Rector, the parameter takes the property's name, unless
             // another parameter holds it already
@@ -248,7 +253,7 @@ impl ConstructorPropertyPromotion {
                 let taken = parameters_by_name
                     .get(name)
                     .is_some_and(|&other| other != parameter_index);
-                if self.keep_parameter_names || taken {
+                if taken {
                     return None;
                 }
             }
@@ -317,6 +322,7 @@ impl ConstructorPropertyPromotion {
             promotions.push(Promotion {
                 parameter: parameter_index,
                 property_list: property_index,
+                assignment,
                 name: name.clone(),
                 promoted_type,
                 comment_texts,
@@ -405,12 +411,13 @@ fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
         indent_unit = "    ".to_string();
     }
     // a constructor keeping its body keeps its signature too, unless comments move into it
-    let keeps_layout = plan.kept_statements > 0
-        && plan
-            .promotions
-            .iter()
-            .all(|promotion| promotion.comment_texts.is_empty());
-    if !keeps_layout && let Node::StmtClassMethod(constructor) = &mut statements[plan.constructor] {
+    if let Node::StmtClassMethod(constructor) = &mut statements[plan.constructor]
+        && (empties_body(constructor, &plan.promotions)
+            || plan
+                .promotions
+                .iter()
+                .any(|promotion| !promotion.comment_texts.is_empty()))
+    {
         lay_out_parameters(arena, constructor, &constructor_indent, &indent_unit);
     }
 
@@ -457,15 +464,29 @@ fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
         }
     }
     if let Some(Node::StmtStmtList(body)) = &mut constructor.stmt {
-        if plan.kept_statements == 0 {
-            body.stmts = None;
-        } else if let Some(statements) = &mut body.stmts {
-            statements.truncate(plan.kept_statements);
+        let assignments: HashSet<usize> = plan
+            .promotions
+            .iter()
+            .map(|promotion| plan.kept_statements + promotion.assignment)
+            .collect();
+        if let Some(statements) = body.stmts.as_mut() {
+            let mut index = 0;
+            remove_statements(arena, statements, &mut |_| {
+                index += 1;
+                assignments.contains(&(index - 1))
+            });
         }
-        if let Some(close) = body.close_curly_bracket_tkn {
+        if slice(&body.stmts).len() == plan.kept_statements
+            && let Some(close) = body.close_curly_bracket_tkn
+        {
             body.close_curly_bracket_tkn = Some(collapse_blank_lines(arena, close));
         }
     }
+}
+
+/// Whether the body holds nothing but promoted assignments. Rector keeps the layout of the signature otherwise.
+fn empties_body(constructor: &StmtClassMethod<'_>, promotions: &[Promotion]) -> bool {
+    matches!(&constructor.stmt, Some(Node::StmtStmtList(body)) if slice(&body.stmts).len() == promotions.len())
 }
 
 /// Drops the blank lines left before the closing brace of a body emptied by
@@ -3786,6 +3807,72 @@ final class Article
 
     public function __construct(string $text)
     {
+        $this->content = $text;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn configured_promotes_the_other_properties_with_rename_property_off() {
+        let mut rule = ConstructorPropertyPromotion::default();
+        rule.configure(r#"{"rename_property": false}"#).expect("configure");
+        assert_rule(
+            &rule,
+            r#"<?php
+final class Article
+{
+    private string $content;
+
+    private int $id;
+
+    public function __construct(int $id, string $text)
+    {
+        $this->id = $id;
+        $this->content = $text;
+    }
+}"#,
+            r#"<?php
+final class Article
+{
+    private string $content;
+
+    public function __construct(private int $id, string $text)
+    {
+        $this->content = $text;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn configured_promotes_after_a_parent_call_with_rename_property_off() {
+        let mut rule = ConstructorPropertyPromotion::default();
+        rule.configure(r#"{"rename_property": false}"#).expect("configure");
+        assert_rule(
+            &rule,
+            r#"<?php
+final class Article extends Model
+{
+    private string $content;
+
+    private int $id;
+
+    public function __construct(int $id, string $text)
+    {
+        parent::__construct();
+        $this->id = $id;
+        $this->content = $text;
+    }
+}"#,
+            r#"<?php
+final class Article extends Model
+{
+    private string $content;
+
+    public function __construct(private int $id, string $text)
+    {
+        parent::__construct();
         $this->content = $text;
     }
 }"#,

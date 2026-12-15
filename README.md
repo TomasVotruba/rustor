@@ -112,6 +112,29 @@ With `--set` or `--rule`, the skips of the project's `rector.php` still apply, a
 run, only literals, `__DIR__`, concatenation, constants, `X::class`, arrays, `array_fill_keys()` and variables holding
 them, a `foreach` over one included.
 
+Configurable rules, like `RenameClassRector`, take their configuration from the same `rector.php`, both
+`->withConfiguredRule()` and `$rectorConfig->ruleWithConfiguration()`:
+
+```php
+return RectorConfig::configure()
+    ->withConfiguredRule(RenameMethodRector::class, [
+        new MethodCallRename('App\SomeClass', 'oldMethod', 'newMethod'),
+    ]);
+```
+
+```bash
+target/release/rustor run --rule RenameMethodRector --dry-run src
+```
+
+All 25 configurable Rector rules run this way. Configurations of one rule are merged, as in Rector. The file is read,
+not run: next to the values above also numbers, `true`, `false`, `null`, the constants and value objects of these rules
+and PHPStan types. A configuration rustor cannot read, e.g. from a function call, under an `if` or bound to a package
+version, is an error, never applied in part. So is a rule that needs configuration and has none. Sets run their rules
+without it, unless `--rule` names the rule too. A run of the whole `rector.php` only warns about them.
+
+Only `rector.php` itself is read. Rules configured in a file it loads with `import()`, `sets()` or `withSets()`, or in
+one of Rector's sets, are not. A file that is not a set constant of Rector gets a warning.
+
 Why the changes are safe
 ------------------------
 

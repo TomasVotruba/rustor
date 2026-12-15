@@ -105,19 +105,19 @@ impl ProjectCollector {
 
 /// The collected data, shared read-only by the rules.
 pub struct ProjectData {
-    signatures: Arc<Collector>,
+    pub(crate) signatures: Arc<Collector>,
     parents: Arc<ParentCollector>,
     constants: Arc<ConstantCollector>,
     providers: Arc<DataProviderCollector>,
-    registry: Arc<Registry>,
+    pub(crate) registry: Arc<Registry>,
     method_call_names: Arc<remove_empty_class_method::CallCollector>,
     method_call_arguments: Arc<remove_unused_public_method_param::CallCollector>,
     doctrine_columns: Arc<ColumnCollector>,
-    enums: Arc<EnumCollector>,
+    pub(crate) enums: Arc<EnumCollector>,
     mocks: Arc<mock::Collector>,
     member_accesses: Arc<memberaccess::Collector>,
     reflection_writes: ReflectionWriteCollector,
-    php_version: Option<Version>,
+    pub(crate) php_version: Option<Version>,
 }
 
 impl ProjectData {

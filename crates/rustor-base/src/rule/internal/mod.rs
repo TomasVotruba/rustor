@@ -26,6 +26,7 @@ pub mod downgrade;
 pub mod enumcase;
 pub mod enumclass;
 pub mod enumcollector;
+pub mod fnmatch;
 pub mod foreachcallback;
 pub mod funccall;
 pub mod funcname;

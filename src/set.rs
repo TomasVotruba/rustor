@@ -1297,9 +1297,21 @@ pub fn all_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         .collect()
 }
 
-/// The rules of the named sets in set order, then the single rules in the given order, each rule once.
-pub fn rules(set_names: &[String], rule_names: &[String], data: &ProjectData) -> Result<Vec<Box<dyn Rule>>, String> {
-    let mut available: Vec<Option<Box<dyn Rule>>> = all_rules(data).into_iter().map(Some).collect();
+/// The rules of the named sets in set order, then the single rules in the given order, each rule once. A configured
+/// rule runs in place of the same rule without configuration.
+pub fn rules(
+    set_names: &[String],
+    rule_names: &[String],
+    configured: Vec<Box<dyn Rule>>,
+    data: &ProjectData,
+) -> Result<Vec<Box<dyn Rule>>, String> {
+    let configured_names: Vec<&str> = configured.iter().map(|rule| rule.name()).collect();
+    let mut available: Vec<Option<Box<dyn Rule>>> = all_rules(data)
+        .into_iter()
+        .filter(|rule| !configured_names.contains(&rule.name()))
+        .chain(configured)
+        .map(Some)
+        .collect();
     let known_rules: Vec<&'static str> = available.iter().flatten().map(|rule| rule.name()).collect();
     let mut rules = Vec::new();
     let mut take = |rule_name: &str, rules: &mut Vec<Box<dyn Rule>>| {
@@ -1370,7 +1382,13 @@ mod tests {
         let mut collector = ProjectCollector::default();
         collector.set_php_version(Some(php_parser::version::Version::new(7, 4)));
         let data = collector.finish();
-        let picked = rules(&[], &["data-provider-annotation-to-attribute".to_string()], &data).expect("known rule");
+        let picked = rules(
+            &[],
+            &["data-provider-annotation-to-attribute".to_string()],
+            Vec::new(),
+            &data,
+        )
+        .expect("known rule");
         let source = "<?php
 
 final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
@@ -1392,6 +1410,7 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
         let picked = rules(
             &["phpunit-code-quality".to_string()],
             &["flip-assert".to_string(), "get-mock-to-create-mock".to_string()],
+            Vec::new(),
             &data,
         )
         .expect("known rules");
@@ -1402,7 +1421,7 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
     #[test]
     fn picks_a_single_rule_outside_any_set() {
         let data = ProjectCollector::default().finish();
-        let picked = rules(&[], &["remove-useless-param-tag".to_string()], &data).expect("known rule");
+        let picked = rules(&[], &["remove-useless-param-tag".to_string()], Vec::new(), &data).expect("known rule");
         assert_eq!(
             picked.iter().map(|rule| rule.name()).collect::<Vec<_>>(),
             ["remove-useless-param-tag"]
@@ -1417,7 +1436,7 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
             "AddVoidReturnTypeWhereNoReturnRector",
             "add-void-return-type-where-no-return",
         ] {
-            let picked = rules(&[], &[rector_rule.to_string()], &data).expect("known Rector rule");
+            let picked = rules(&[], &[rector_rule.to_string()], Vec::new(), &data).expect("known Rector rule");
             assert_eq!(
                 picked.iter().map(|rule| rule.name()).collect::<Vec<_>>(),
                 [
@@ -1498,7 +1517,7 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
     #[test]
     fn rejects_unknown_set() {
         let data = ProjectCollector::default().finish();
-        assert!(rules(&["nope".to_string()], &[], &data).is_err());
-        assert!(rules(&[], &["nope".to_string()], &data).is_err());
+        assert!(rules(&["nope".to_string()], &[], Vec::new(), &data).is_err());
+        assert!(rules(&[], &["nope".to_string()], Vec::new(), &data).is_err());
     }
 }

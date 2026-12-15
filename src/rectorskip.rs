@@ -3,18 +3,21 @@
 //! `X::class`, arrays, `array_fill_keys()` and variables holding them are evaluated, a `foreach` over such a variable
 //! included.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use php_parser::ast::{Arena, Node};
+use php_parser::ast::{Arena, ExprMethodCall, Node};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{resolve_names, resolved_name};
+use php_parser::visitor::walk::for_each_child;
 use php_parser::{Config, parse};
 
 use rustor_base::rule::internal::callarg::string_value;
+use rustor_base::rule::internal::fnmatch::fnmatch;
+use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
-use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::nodewalk::{inspect, leading_token};
 
 /// Rector class to rustor rule ids, `<rule-id> <Rector class FQN>[,<FQN>...]` per line.
 const RECTOR_CLASSES: &str = include_str!("../scripts/rector-classes.txt");
@@ -113,6 +116,18 @@ pub fn read(root: &Path) -> Option<Skips> {
 }
 
 pub(crate) fn parse_skips(source: &[u8], root: &Path) -> Option<Skips> {
+    read_config(source, root).map(|reader| reader.skips)
+}
+
+/// The configured rules of a rector.php in the order Rector registers them, None when it does not parse.
+/// With them the lines loading other config files, which are not read.
+pub(crate) fn configured_calls(source: &[u8], root: &Path) -> Option<(Vec<ConfiguredCall>, Vec<i32>)> {
+    read_config(source, root)
+        .filter(|reader| !reader.has_errors)
+        .map(|reader| (reader.configured, reader.loading_lines))
+}
+
+fn read_config(source: &[u8], root: &Path) -> Option<Reader> {
     let arena = Arena::new();
     // the PHP 8 grammar, so named arguments like withPreparedSets(deadCode: true) parse
     let config = Config {
@@ -123,23 +138,34 @@ pub(crate) fn parse_skips(source: &[u8], root: &Path) -> Option<Skips> {
     resolve_names(&arena, &mut root_node);
     let mut reader = Reader {
         dir: root.to_string_lossy().into_owned(),
+        has_errors: !result.errors.is_empty(),
         ..Reader::default()
     };
     reader.visit(&root_node);
-    Some(reader.skips)
+    Some(reader)
 }
 
 /// A value the config computes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     String(String),
+    /// A number, bool or null.
+    Scalar(serde_json::Value),
     Array(Vec<(Option<Value>, Value)>),
-    Bool(bool),
-    Int(u64),
-    Null,
-    /// A class constant, as `Rector\Set\ValueObject\SetList::DEAD_CODE`.
-    Constant(String),
+    /// `Class::NAME`.
+    Constant(String, String),
+    /// `new Class(...)` with the arguments, named or not.
+    Object(String, Vec<(Option<String>, Value)>),
     Other,
+}
+
+/// A call that registers a rule with configuration.
+pub(crate) struct ConfiguredCall {
+    /// The Rector class, None when it is not static.
+    pub class: Option<String>,
+    /// The configuration, or why it is not known.
+    pub configuration: Result<Value, &'static str>,
+    pub line: i32,
 }
 
 #[derive(Default)]
@@ -147,6 +173,13 @@ pub(crate) struct Reader {
     pub(crate) dir: String,
     pub(crate) variables: HashMap<String, Value>,
     skips: Skips,
+    configured: Vec<ConfiguredCall>,
+    loading_lines: Vec<i32>,
+    /// Variables whose value may differ from the one in `variables`, not to configure a rule with.
+    uncertain: HashSet<String>,
+    /// Whether the visited code may not run, or an unknown number of times.
+    conditional: bool,
+    has_errors: bool,
 }
 
 impl Reader {
@@ -155,27 +188,91 @@ impl Reader {
             Node::ExprAssign(assign) => {
                 if let (Some(name), Some(expr)) = (variable_name(assign.var.as_ref()), &assign.expr) {
                     let value = self.evaluate(expr);
-                    self.variables.insert(name.to_string(), value);
+                    let certain = !self.conditional && self.is_certain(expr);
+                    self.assign(name, value, certain);
+                } else if let Some(var) = &assign.var {
+                    self.distrust(var);
                 }
                 true
             }
+            Node::ExprAssignReference(_)
+            | Node::ExprAssignBitwiseAnd(_)
+            | Node::ExprAssignBitwiseOr(_)
+            | Node::ExprAssignBitwiseXor(_)
+            | Node::ExprAssignCoalesce(_)
+            | Node::ExprAssignConcat(_)
+            | Node::ExprAssignDiv(_)
+            | Node::ExprAssignMinus(_)
+            | Node::ExprAssignMod(_)
+            | Node::ExprAssignMul(_)
+            | Node::ExprAssignPlus(_)
+            | Node::ExprAssignPow(_)
+            | Node::ExprAssignShiftLeft(_)
+            | Node::ExprAssignShiftRight(_)
+            | Node::StmtUnset(_) => {
+                self.distrust(node);
+                true
+            }
+            Node::ExprFunctionCall(call) if call.function.as_ref().is_some_and(changes_array) => {
+                self.distrust(node);
+                true
+            }
+            Node::StmtIf(_)
+            | Node::StmtSwitch(_)
+            | Node::StmtWhile(_)
+            | Node::StmtDo(_)
+            | Node::StmtFor(_)
+            | Node::ExprTernary(_)
+            | Node::ExprMatch(_) => {
+                let conditional = std::mem::replace(&mut self.conditional, true);
+                for_each_child(node, &mut |child| self.visit(child));
+                self.conditional = conditional;
+                false
+            }
             Node::StmtForeach(foreach) => {
                 let items = match foreach.expr.as_ref().map(|expr| self.evaluate(expr)) {
-                    Some(Value::Array(items)) => items,
-                    _ => Vec::new(),
+                    Some(Value::Array(items)) => Some(items),
+                    _ => None,
                 };
-                let item_name = variable_name(foreach.var.as_ref()).map(str::to_string);
-                for (_, item) in items {
-                    if let Some(item_name) = &item_name {
-                        self.variables.insert(item_name.clone(), item);
+                let outer = self.conditional;
+                let certain = !outer
+                    && items.is_some()
+                    && foreach.ampersand_tkn.is_none()
+                    && foreach.expr.as_ref().is_some_and(|expr| self.is_certain(expr));
+                self.conditional = !certain;
+                if items.is_none()
+                    && let Some(body) = &foreach.stmt
+                {
+                    self.distrust(body);
+                    inspect(body, &mut |node| {
+                        if let Node::ExprMethodCall(call) = node {
+                            self.add_configured(call);
+                        }
+                        true
+                    });
+                }
+                for (index, (key, item)) in items.into_iter().flatten().enumerate() {
+                    match variable_name(foreach.var.as_ref()) {
+                        Some(name) => self.assign(name, item, certain),
+                        None => foreach.var.iter().for_each(|var| self.distrust(var)),
+                    }
+                    if let Some(name) = variable_name(foreach.key.as_ref()) {
+                        let key = key.unwrap_or_else(|| Value::Scalar(index.into()));
+                        self.assign(name, key, certain);
                     }
                     if let Some(body) = &foreach.stmt {
                         self.visit(body);
                     }
                 }
+                self.conditional = outer;
                 false
             }
             Node::ExprMethodCall(call) => {
+                // the calls before this one in the chain run first
+                if let Some(var) = &call.var {
+                    self.visit(var);
+                }
+                self.add_configured(call);
                 let argument = call
                     .args
                     .iter()
@@ -190,10 +287,106 @@ impl Reader {
                     (Some("withSkipPath"), Some(Value::String(path))) => self.skips.paths.push(path),
                     _ => {}
                 }
-                true
+                for argument in call.args.iter().flatten() {
+                    self.visit(argument);
+                }
+                false
             }
             _ => true,
         });
+    }
+
+    fn assign(&mut self, name: &str, value: Value, certain: bool) {
+        self.variables.insert(name.to_string(), value);
+        if certain {
+            self.uncertain.remove(name);
+        } else {
+            self.uncertain.insert(name.to_string());
+        }
+    }
+
+    /// Marks every variable the code names as uncertain.
+    fn distrust(&mut self, node: &Node<'_>) {
+        inspect(node, &mut |node| {
+            if let Some(name) = variable_name(Some(node)) {
+                self.uncertain.insert(name.to_string());
+            }
+            true
+        });
+    }
+
+    fn is_certain(&self, expr: &Node<'_>) -> bool {
+        let mut certain = true;
+        inspect(expr, &mut |node| {
+            certain &= !variable_name(Some(node)).is_some_and(|name| self.uncertain.contains(name));
+            certain
+        });
+        certain
+    }
+
+    /// Takes the rule class and configuration of a call that registers a configured rule.
+    fn add_configured(&mut self, call: &ExprMethodCall<'_>) {
+        let version_bound = match identifier_name(call.method.as_ref()) {
+            Some("withConfiguredRule" | "ruleWithConfiguration") => false,
+            Some(
+                "withComposerBasedRule"
+                | "ruleWithConfigurationComposerVersionBound"
+                | "ruleWithConfigurationPhpVersionBound",
+            ) => true,
+            Some("import" | "sets" | "withSets") => {
+                if self.loads_other_files(call) && !self.loading_lines.contains(&line(call)) {
+                    self.loading_lines.push(line(call));
+                }
+                return;
+            }
+            _ => return,
+        };
+        let argument = |index: usize, name: &str| {
+            let arguments = call.args.as_deref().unwrap_or_default();
+            let named = arguments.iter().find_map(|argument| match argument {
+                Node::Argument(argument) if identifier_name(argument.name.as_ref()) == Some(name) => Some(argument),
+                _ => None,
+            });
+            let argument = named.or_else(|| match arguments.get(index) {
+                Some(Node::Argument(argument)) if argument.name.is_none() => Some(argument),
+                _ => None,
+            })?;
+            let expr = argument.expr.as_ref().filter(|_| argument.variadic_tkn.is_none())?;
+            self.is_certain(expr).then(|| self.evaluate(expr))
+        };
+        let class = match argument(0, "rectorClass") {
+            Some(Value::String(class)) => Some(class.trim_start_matches('\\').to_string()),
+            _ => None,
+        };
+        let configuration = if version_bound {
+            Err("it is bound to a PHP or package version")
+        } else if self.conditional {
+            Err("it is registered in a condition or a loop of unknown length")
+        } else {
+            argument(1, "configuration").ok_or("it uses a variable of unknown value")
+        };
+        self.configured.push(ConfiguredCall {
+            class,
+            configuration,
+            line: line(call),
+        });
+    }
+
+    /// Whether the call loads a file other than the constants of Rector's own set lists.
+    fn loads_other_files(&self, call: &ExprMethodCall<'_>) -> bool {
+        let is_rector_set = |value: &Value| matches!(value, Value::Constant(class, _) if class.starts_with("Rector\\"));
+        call.args.iter().flatten().any(|argument| {
+            let Node::Argument(argument) = argument else {
+                return true;
+            };
+            let Some(expr) = argument.expr.as_ref().filter(|expr| self.is_certain(expr)) else {
+                return true;
+            };
+            match self.evaluate(expr) {
+                Value::Array(sets) => !sets.iter().all(|(_, set)| is_rector_set(set)),
+                file => !is_rector_set(&file),
+            }
+        })
     }
 
     /// Takes the items of a `withSkip()` array as Rector reads them.
@@ -250,23 +443,28 @@ impl Reader {
                     fetch.class.as_ref().and_then(resolved_name),
                     identifier_name(fetch.r#const.as_ref()),
                 ) {
-                    (Some(class_name), Some(name)) => Value::Constant(format!("{class_name}::{name}")),
+                    (Some(class), Some(name)) => Value::Constant(class.to_string(), name.to_string()),
                     _ => Value::Other,
                 }
             }
-            Node::ExprConstFetch(fetch) => {
-                let name = fetch.r#const.as_ref().map(name_text).unwrap_or_default();
-                match name.to_ascii_lowercase().as_str() {
-                    "true" => Value::Bool(true),
-                    "false" => Value::Bool(false),
-                    "null" => Value::Null,
-                    _ => Value::Other,
-                }
+            Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprUnaryMinus(_) | Node::ExprConstFetch(_) => {
+                literalvalue::from_expr(expr)
+                    .and_then(|value| serde_json::from_slice(&value.code).ok())
+                    .map_or(Value::Other, Value::Scalar)
             }
-            Node::ScalarLnumber(number) => text(number.value)
-                .replace('_', "")
-                .parse()
-                .map_or(Value::Other, Value::Int),
+            Node::ExprNew(new) => {
+                let Some(class) = new.class.as_ref().and_then(resolved_name) else {
+                    return Value::Other;
+                };
+                let arguments = new.args.iter().flatten().map(|argument| match argument {
+                    Node::Argument(argument) if argument.variadic_tkn.is_none() => (
+                        identifier_name(argument.name.as_ref()).map(str::to_string),
+                        argument.expr.as_ref().map_or(Value::Other, |expr| self.evaluate(expr)),
+                    ),
+                    _ => (None, Value::Other),
+                });
+                Value::Object(class.to_string(), arguments.collect())
+            }
             Node::ExprArray(array) => {
                 let mut items = Vec::new();
                 for item in array.items.iter().flatten() {
@@ -278,7 +476,12 @@ impl Reader {
                     };
                     if item.ellipsis_tkn.is_some() {
                         match value {
-                            Value::Array(spread) => items.extend(spread),
+                            // a number key is renumbered, as in PHP
+                            Value::Array(spread) => items.extend(
+                                spread
+                                    .into_iter()
+                                    .map(|(key, value)| (key.filter(|key| !matches!(key, Value::Scalar(_))), value)),
+                            ),
                             _ => items.push((None, Value::Other)),
                         }
                         continue;
@@ -313,11 +516,27 @@ impl Reader {
     }
 }
 
+fn line(call: &ExprMethodCall<'_>) -> i32 {
+    call.method
+        .as_ref()
+        .and_then(leading_token)
+        .and_then(|token| token.position.as_ref())
+        .map_or(0, |position| position.start_line)
+}
+
 pub(crate) fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
     match node {
         Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
         _ => None,
     }
+}
+
+/// Whether the function changes the array passed to it.
+fn changes_array(function: &Node<'_>) -> bool {
+    matches!(
+        name_text(function).to_ascii_lowercase().as_str(),
+        "array_push" | "array_unshift" | "array_pop" | "array_shift" | "array_splice" | "array_walk"
+    )
 }
 
 /// Whether a skip element names a rule rather than a path, as `'Rector\...\SomeRector'`.
@@ -441,38 +660,11 @@ fn matches_pattern(file: &str, pattern: &str) -> bool {
     file == real || file.starts_with(&format!("{}/", real.trim_end_matches('/')))
 }
 
-/// fnmatch() without flags: `*` matches any run of bytes, `/` included, `?` any one byte.
-pub(crate) fn fnmatch(pattern: &[u8], subject: &[u8]) -> bool {
-    let (mut p, mut s) = (0, 0);
-    let mut backtrack: Option<(usize, usize)> = None;
-    while s < subject.len() {
-        match pattern.get(p) {
-            Some(b'*') => {
-                backtrack = Some((p, s));
-                p += 1;
-            }
-            Some(&byte) if byte == b'?' || byte == subject[s] => {
-                p += 1;
-                s += 1;
-            }
-            _ => match backtrack {
-                Some((star, matched)) => {
-                    p = star + 1;
-                    s = matched + 1;
-                    backtrack = Some((star, matched + 1));
-                }
-                None => return false,
-            },
-        }
-    }
-    pattern[p..].iter().all(|&byte| byte == b'*')
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{Skips, fnmatch, matches_pattern, parse_skips};
+    use super::{Skips, matches_pattern, parse_skips};
 
     #[test]
     fn reads_skips() {
@@ -634,13 +826,5 @@ return static function (RectorConfig $rectorConfig): void {
         assert!(matches_pattern(file, "Fixtures/Some.php"));
         assert!(!matches_pattern(file, "/project/src"));
         assert!(!matches_pattern(file, "*/Source/*"));
-    }
-
-    #[test]
-    fn fnmatches() {
-        assert!(fnmatch(b"*/a/*.php", b"/x/y/a/b.php"));
-        assert!(fnmatch(b"a?c", b"abc"));
-        assert!(!fnmatch(b"a*d", b"abc"));
-        assert!(fnmatch(b"*", b""));
     }
 }

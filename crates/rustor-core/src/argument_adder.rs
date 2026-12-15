@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use php_parser::ast::{
     Arena, Argument, ExprVariable, IntoNode, Node, Parameter, StmtClass, StmtClassMethod, Vec as ArenaVec,
-    is_reserved_type,
 };
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
@@ -21,6 +20,7 @@ use serde_json::Value;
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::configtype::{self, Type};
 use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{self, inspect_mut, leading_token, set_leading_trivia};
@@ -33,21 +33,6 @@ const ARGUMENT_ADDER_WITHOUT_DEFAULT_VALUE_CLASS: &str =
 const SCOPE_PARENT_CALL: &str = "parent_call";
 const SCOPE_METHOD_CALL: &str = "method_call";
 
-/// The native type Rector prints for a PHPStan type a configuration may carry.
-fn type_name(phpstan_class: &str) -> Option<&'static str> {
-    match phpstan_class {
-        "PHPStan\\Type\\IntegerType" => Some("int"),
-        "PHPStan\\Type\\StringType" => Some("string"),
-        "PHPStan\\Type\\BooleanType" => Some("bool"),
-        "PHPStan\\Type\\FloatType" => Some("float"),
-        "PHPStan\\Type\\ArrayType" => Some("array"),
-        "PHPStan\\Type\\CallableType" => Some("callable"),
-        "PHPStan\\Type\\IterableType" => Some("iterable"),
-        "PHPStan\\Type\\ObjectWithoutClassType" => Some("object"),
-        _ => None,
-    }
-}
-
 struct Addition {
     class: String,
     method: String,
@@ -57,12 +42,14 @@ struct Addition {
     default_value: Option<literalvalue::Value>,
     /// The native type text, empty for none.
     type_name: String,
+    r#type: Option<Type>,
     scope: String,
 }
 
 /// Adds the configured parameters and arguments.
 #[derive(Default)]
 pub struct ArgumentAdder {
+    php_version: Option<Version>,
     registry: Option<Arc<Registry>>,
     signatures: Option<Arc<Collector>>,
     additions: Vec<Addition>,
@@ -74,8 +61,13 @@ impl ArgumentAdder {
     }
 
     /// Also reads the parameters of methods declared in other files.
-    pub fn with_collector(registry: Option<Arc<Registry>>, signatures: Option<Arc<Collector>>) -> Self {
+    pub fn with_collector(
+        php_version: Option<Version>,
+        registry: Option<Arc<Registry>>,
+        signatures: Option<Arc<Collector>>,
+    ) -> Self {
         ArgumentAdder {
+            php_version,
             registry,
             signatures,
             additions: Vec::new(),
@@ -110,13 +102,18 @@ impl ArgumentAdder {
                 name: argument_name.strip_prefix('$').unwrap_or(argument_name).to_string(),
                 default_value: None,
                 type_name: String::new(),
+                r#type: read_type(item.get("argumentType"))?,
                 scope: field("scope").to_string(),
             };
             if class == ARGUMENT_ADDER_CLASS {
                 let default_value = item.get("argumentDefaultValue").unwrap_or(&Value::Null);
                 addition.default_value = Some(literalvalue::from_json(default_value)?);
             }
-            addition.type_name = read_type(item.get("argumentType"))?;
+            addition.type_name = addition
+                .r#type
+                .as_ref()
+                .and_then(|configured| configured.param_text(self.php_version))
+                .unwrap_or_default();
             self.additions.push(addition);
         }
         Ok(())
@@ -132,20 +129,14 @@ impl ArgumentAdder {
     }
 }
 
-fn read_type(raw: Option<&Value>) -> Result<String, String> {
+/// Reads the configured type, a mixed or return-only one is refused.
+fn read_type(raw: Option<&Value>) -> Result<Option<Type>, String> {
     let Some(raw) = raw.filter(|raw| !raw.is_null()) else {
-        return Ok(String::new());
+        return Ok(None);
     };
-    let Value::Object(object) = raw else {
-        return Err(format!("unsupported argument type {raw}"));
-    };
-    let class = object.get("@class").and_then(Value::as_str).unwrap_or_default();
-    let class_name = object.get("className").and_then(Value::as_str).unwrap_or_default();
-    if class == "PHPStan\\Type\\ObjectType" && !class_name.is_empty() {
-        return Ok(format!("\\{}", class_name.strip_prefix('\\').unwrap_or(class_name)));
-    }
-    type_name(class)
-        .map(str::to_string)
+    configtype::parse(raw)
+        .filter(|parsed| !parsed.members.iter().any(|member| member == "mixed") && parsed.param_text(None).is_some())
+        .map(Some)
         .ok_or_else(|| format!("unsupported argument type {raw}"))
 }
 
@@ -153,8 +144,8 @@ fn read_type(raw: Option<&Value>) -> Result<String, String> {
 struct PlannedArgument<'a> {
     addition: usize,
     method: CalledMethod<'a>,
-    /// For a `parent::` call, whether the enclosing override declares the parameter at its position.
-    parent_call: Option<bool>,
+    /// For a `parent::` call, whether the enclosing override declares the parameter at its position, and its address.
+    parent_call: Option<(bool, usize)>,
 }
 
 impl Rule for ArgumentAdder {
@@ -187,18 +178,6 @@ impl Rule for ArgumentAdder {
                         }
                     }
                 }
-            });
-        }
-        if !declarations.is_empty() {
-            inspect_mut(root, &mut |node| {
-                if let Some(indexes) = declarations.get(&address(node))
-                    && let Node::StmtClassMethod(method) = node
-                {
-                    for &index in indexes {
-                        changed |= add_parameter(arena, method, &self.additions[index]);
-                    }
-                }
-                true
             });
         }
 
@@ -252,7 +231,10 @@ impl Rule for ArgumentAdder {
                                 planned.push(PlannedArgument {
                                     addition: index,
                                     method: finder.find(&scope.parent_name, &addition.method),
-                                    parent_call: Some(declares_parameter(scope.function, addition)),
+                                    parent_call: Some((
+                                        declares_parameter(scope.function, addition),
+                                        scope.function.map(address).unwrap_or_default(),
+                                    )),
                                 });
                             }
                         }
@@ -263,6 +245,25 @@ impl Rule for ArgumentAdder {
                     plans.insert(address(node), planned);
                 }
             }
+        }
+
+        // the calls are planned against the methods as written, so an added parameter is passed too
+        let mut added: HashSet<(usize, usize)> = HashSet::new();
+        if !declarations.is_empty() {
+            inspect_mut(root, &mut |node| {
+                let method_address = address(node);
+                if let Some(indexes) = declarations.get(&method_address)
+                    && let Node::StmtClassMethod(method) = node
+                {
+                    for &index in indexes {
+                        if add_parameter(arena, method, &self.additions[index]) {
+                            added.insert((method_address, index));
+                            changed = true;
+                        }
+                    }
+                }
+                true
+            });
         }
         if plans.is_empty() {
             return changed;
@@ -283,8 +284,8 @@ impl Rule for ArgumentAdder {
                     None => {
                         changed |= add_method_call_argument(arena, arguments, separators, addition, &mut plan.method);
                     }
-                    Some(declared) => {
-                        if declared {
+                    Some((declared, function)) => {
+                        if declared || added.contains(&(function, plan.addition)) {
                             changed |=
                                 add_parent_call_argument(arena, arguments, separators, addition, &mut plan.method);
                         }
@@ -385,7 +386,10 @@ fn add_parameter<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, additio
         }
     }
     if let Some(type_node) = &parameter.r#type
-        && (addition.type_name.is_empty() || !type_text(type_node).eq_ignore_ascii_case(&addition.type_name))
+        && !addition
+            .r#type
+            .as_ref()
+            .is_some_and(|configured| configtype::describe(type_node).is_some_and(|written| written.equal(configured)))
     {
         return false;
     }
@@ -813,24 +817,6 @@ fn variable_name<'a>(parameter: &Parameter<'a>) -> &'a str {
     }
 }
 
-/// Renders a single type as the configuration names it; a nullable, union or intersection type renders empty and
-/// so never matches.
-fn type_text(type_node: &Node<'_>) -> String {
-    match type_node {
-        Node::Identifier(_) => identifier_name(Some(type_node)).unwrap_or_default().to_lowercase(),
-        Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) => {
-            let Some(resolved) = resolved_name(type_node) else {
-                return String::new();
-            };
-            if is_reserved_type(resolved) {
-                return resolved.to_lowercase();
-            }
-            format!("\\{}", resolved.strip_prefix('\\').unwrap_or(resolved))
-        }
-        _ => String::new(),
-    }
-}
-
 fn whitespace(carrier: &Token<'_>) -> String {
     carrier
         .free_floating
@@ -891,7 +877,7 @@ class OtherMultiArg
         with_root(source, |_, root| registry.collect(root));
         let mut signatures = Collector::new();
         with_root(SOURCES, |_, root| signatures.collect(root));
-        let mut rule = ArgumentAdder::with_collector(Some(Arc::new(registry)), Some(Arc::new(signatures)));
+        let mut rule = ArgumentAdder::with_collector(None, Some(Arc::new(registry)), Some(Arc::new(signatures)));
         if !configuration.is_empty() {
             rule.configure(configuration).expect("configure");
         }
@@ -1147,6 +1133,20 @@ class Scoped extends \Source\SomeParentClient
     }
 
     #[test]
+    fn passes_the_argument_to_a_call_of_a_method_changed_in_the_same_file() {
+        let mut rule = ArgumentAdder::new();
+        rule.configure(
+            r#"[{"@class": "Rector\\Arguments\\ValueObject\\ArgumentAdder", "class": "Container", "method": "compile", "position": 0, "argumentName": "isCompiled", "argumentDefaultValue": false}]"#,
+        )
+        .expect("configuration");
+        assert_rule(
+            &rule,
+            "<?php class Container { public function compile() {} } class Child extends Container { public function compile() { parent::compile(); } } function run(Container $container) { $container->compile(); }",
+            "<?php class Container { public function compile($isCompiled = false) {} } class Child extends Container { public function compile($isCompiled = false) { parent::compile($isCompiled); } } function run(Container $container) { $container->compile(false); }",
+        );
+    }
+
+    #[test]
     fn skips_an_unproven_receiver_a_method_call_may_serve_and_a_first_class_callable() {
         let source = r#"<?php
 function run($containerBuilder, \Source\SomeContainerBuilder $known, \Source\MagicContainerBuilder $magic)
@@ -1178,6 +1178,33 @@ function run(\Source\SomeContainerBuilder $known)
     fn apply_without_configuration() {
         let source = r"<?php (new \Source\SomeContainerBuilder())->compile();";
         assert_rule(&rule(source, ""), source, source);
+    }
+
+    #[test]
+    fn adds_union_and_nullable_types() {
+        let source = "<?php class A { public function one() {} public function two() {} public function three(null|string $x) {} public function four(?int $x) {} }";
+        let configuration = r#"[
+	{"@class": "Rector\\Arguments\\ValueObject\\ArgumentAdder", "class": "A", "method": "one", "position": 0, "argumentName": "x", "argumentDefaultValue": null, "argumentType": {"@class": "PHPStan\\Type\\UnionType", "types": [{"@class": "PHPStan\\Type\\ObjectType", "className": "App\\B"}, {"@class": "PHPStan\\Type\\NullType"}]}},
+	{"@class": "Rector\\Arguments\\ValueObject\\ArgumentAdder", "class": "A", "method": "two", "position": 0, "argumentName": "x", "argumentDefaultValue": 1, "argumentType": {"@class": "PHPStan\\Type\\UnionType", "types": [{"@class": "PHPStan\\Type\\IntegerType"}, {"@class": "PHPStan\\Type\\StringType"}]}},
+	{"@class": "Rector\\Arguments\\ValueObject\\ArgumentAdder", "class": "A", "method": "three", "position": 0, "argumentName": "x", "argumentDefaultValue": null, "argumentType": {"@class": "PHPStan\\Type\\UnionType", "types": [{"@class": "PHPStan\\Type\\StringType"}, {"@class": "PHPStan\\Type\\NullType"}]}},
+	{"@class": "Rector\\Arguments\\ValueObject\\ArgumentAdder", "class": "A", "method": "four", "position": 0, "argumentName": "x", "argumentDefaultValue": null, "argumentType": {"@class": "PHPStan\\Type\\UnionType", "types": [{"@class": "PHPStan\\Type\\StringType"}, {"@class": "PHPStan\\Type\\NullType"}]}}
+]"#;
+        let mut rule = ArgumentAdder::new();
+        rule.configure(configuration).expect("configuration");
+        assert_rule(
+            &rule,
+            source,
+            "<?php class A { public function one(?\\App\\B $x = null) {} public function two(int|string $x = 1) {} public function three(null|string $x = null) {} public function four(?int $x) {} }",
+        );
+
+        // no unions before PHP 8.0
+        let mut rule = ArgumentAdder::with_collector(Some(Version::new(7, 4)), None, None);
+        rule.configure(configuration).expect("configuration");
+        assert_rule(
+            &rule,
+            source,
+            "<?php class A { public function one(?\\App\\B $x = null) {} public function two($x = 1) {} public function three(null|string $x = null) {} public function four(?int $x) {} }",
+        );
     }
 
     #[test]
