@@ -181,6 +181,7 @@ impl Rule for AddArrayCallbackClosureParamType {
             let typer = ClosureTyper {
                 declared_functions: declared_functions(root),
                 constant_items: constant_items(root),
+                property_types: property_types(root),
                 mode: self.mode,
                 php_version: self.php_version,
                 imports: docclass::collect(root),
@@ -242,6 +243,9 @@ struct ClosureTyper {
     /// The item type of each class constant holding an array literal, by
     /// name, for names only one class of the file declares.
     constant_items: HashMap<String, Option<String>>,
+    /// The `@var` type of each documented property, by name, for names
+    /// declared once in the file.
+    property_types: HashMap<String, Option<String>>,
     mode: Mode,
     php_version: Option<Version>,
     imports: Imports,
@@ -387,6 +391,9 @@ impl ClosureTyper {
                 // Rector trusts the offset read unless the items are known to be
                 // something other than arrays
                 Mode::DimFetch => {
+                    if self.holds_documented_objects(arguments[definition.array_index]) {
+                        continue;
+                    }
                     if matches!(state, Resolution::Unknown | Resolution::Mixed)
                         || (state == Resolution::Typed && type_name == "array")
                     {
@@ -394,7 +401,8 @@ impl ClosureTyper {
                     }
                 }
                 Mode::Fill => {
-                    if state == Resolution::Typed {
+                    // `(object) $row` says the items may be objects, whatever the docblock claims
+                    if state == Resolution::Typed && !(type_name == "array" && is_cast_to_object(callback, parameter)) {
                         decisions.insert(address(parameter), Change::Type(type_name.clone()));
                     }
                 }
@@ -513,6 +521,31 @@ impl ClosureTyper {
         if let Some(type_name) = merge_types(&[initial_type.to_string(), return_name], self.php_version.as_ref()) {
             decisions.insert(address(carry), Change::Type(type_name));
         }
+    }
+
+    /// Whether the array is `$this->items` whose `@var` documents items that
+    /// are not arrays, e.g. `ColumnDefinition[]`.
+    fn holds_documented_objects(&self, array_expr: &Node<'_>) -> bool {
+        let Node::ExprPropertyFetch(fetch) = array_expr else {
+            return false;
+        };
+        if !matches!(&fetch.var, Some(Node::ExprVariable(variable)) if is_named(variable, "$this")) {
+            return false;
+        }
+        let Some(type_text) = identifier_name(fetch.prop.as_ref())
+            .and_then(|name| self.property_types.get(name))
+            .and_then(Option::as_deref)
+        else {
+            return false;
+        };
+        let Some(array_type) = arraydoc::parse_doc(type_text, Some(&self.imports)) else {
+            return false;
+        };
+        if !matches!(array_type.kind, Kind::Array | Kind::List) {
+            return false;
+        }
+        let (item, state) = self.item_text(array_type.item.as_deref());
+        state == Resolution::Opaque || (state == Resolution::Typed && item != "array")
     }
 
     /// Whether the rule's mode may change the item parameter.
@@ -1000,6 +1033,53 @@ fn constant_items(root: &Node<'_>) -> HashMap<String, Option<String>> {
         true
     });
     items
+}
+
+/// The `@var` type of every documented property of the file, None for a name
+/// several classes declare.
+fn property_types(root: &Node<'_>) -> HashMap<String, Option<String>> {
+    let mut types: HashMap<String, Option<String>> = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtPropertyList(list) = node {
+            for property in list.props.iter().flatten() {
+                let Node::StmtProperty(property) = property else {
+                    continue;
+                };
+                let Some(Node::ExprVariable(variable)) = &property.var else {
+                    continue;
+                };
+                let Some(name) = identifier_name(variable.name.as_ref()) else {
+                    continue;
+                };
+                let documented = doc_tag(leading_token(node), "@var", name, &mut HashSet::new());
+                types
+                    .entry(name.trim_start_matches('$').to_string())
+                    .and_modify(|known| *known = None)
+                    .or_insert(documented);
+            }
+        }
+        true
+    });
+    types
+}
+
+/// Whether the callback casts its parameter to an object.
+fn is_cast_to_object(callback: &Node<'_>, parameter: &Parameter<'_>) -> bool {
+    let Some(name) = parameter_name(parameter) else {
+        return false;
+    };
+    let mut found = false;
+    for statement in callback_body(callback) {
+        inspect(statement, &mut |node| {
+            if let Node::ExprCastObject(cast) = node
+                && matches!(&cast.expr, Some(Node::ExprVariable(variable)) if is_named(variable, name))
+            {
+                found = true;
+            }
+            !found
+        });
+    }
+    found
 }
 
 /// Whether a range() call takes two int bounds - integer literals or
@@ -1747,5 +1827,34 @@ mod tests {
         for (name, source) in unchanged {
             assert_eq!(rustor_base::testing::apply_and_print(&rule, &source), source, "{name}");
         }
+    }
+
+    /// laravel/framework: Blueprint::removeColumn() reads ColumnDefinition objects by offset.
+    #[test]
+    fn dim_fetch_reads_the_documented_items_of_a_property() {
+        let rule = AddArrayCallbackClosureParamType::dim_fetch(None);
+        let class = |item: &str, parameter: &str| {
+            format!(
+                "<?php\nclass Blueprint\n{{\n    /** @var {item} */\n    protected $columns = [];\n\n    public function removeColumn($name)\n    {{\n        return array_filter($this->columns, function ({parameter}$c) use ($name) {{\n            return $c['name'] != $name;\n        }});\n    }}\n}}"
+            )
+        };
+        let objects = class("ColumnDefinition[]", "");
+        assert_eq!(rustor_base::testing::apply_and_print(&rule, &objects), objects);
+        check_all(
+            &rule,
+            &[(
+                "types documented array items",
+                class("array[]", ""),
+                class("array[]", "array "),
+            )],
+        );
+    }
+
+    /// laravel/framework: Processor::processTables() documents arrays, gets stdClass rows.
+    #[test]
+    fn keeps_items_the_callback_casts_to_an_object() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let source = "<?php\n/**\n * @param  list<array<string, mixed>>  $results\n */\nfunction processTables($results)\n{\n    return array_map(function ($result) {\n        $result = (object) $result;\n\n        return $result->name;\n    }, $results);\n}";
+        assert_eq!(rustor_base::testing::apply_and_print(&rule, source), source);
     }
 }
