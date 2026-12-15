@@ -863,7 +863,12 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Arc::new(move |class_name, constant_name| constants.literal_type(class_name, constant_name));
     vec![
         Box::new(absolutize_require_and_include_path::AbsolutizeRequireAndIncludePath),
-        Box::new(add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::new(data.php_version)),
+        Box::new(
+            add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::with_collector(
+                data.php_version,
+                signatures(),
+            ),
+        ),
         Box::new(
             add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::narrow_nullable(data.php_version),
         ),

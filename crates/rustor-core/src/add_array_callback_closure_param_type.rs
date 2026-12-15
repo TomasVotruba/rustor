@@ -4,6 +4,7 @@
 //! literal whose items share one type, a local assigned such a literal once, a
 //! `self::` constant holding such a literal, a range() of ints, a variable typed
 //! by a `@param` or `@var` docblock, or array_keys() or array_values() of one.
+//! Else the items are inferred from how the function builds the array.
 //! The carry of an array_reduce() closure - no arrow function - is typed as the
 //! union of the initial literal's type and the closure's return type; without
 //! an initial value, a carry only appended to and returned is `?array`.
@@ -17,16 +18,20 @@
 //! to be something other than arrays.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprArray, ExprClosure, ExprFunctionCall, ExprVariable, Node, Parameter, StmtExpression};
 use php_parser::token::Token;
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::{self, Kind};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::inferreditem;
 use rustor_base::rule::internal::methodparam;
 use rustor_base::rule::internal::methodreturn::{
     body_write_count, collect_returns, expression_type, is_written, merge_types, type_text,
@@ -129,6 +134,7 @@ const STRING_LIST_FUNCTIONS: &[&str] = &["explode", "str_split", "mb_str_split",
 pub struct AddArrayCallbackClosureParamType {
     php_version: Option<Version>,
     mode: Mode,
+    collector: Option<Arc<Collector>>,
 }
 
 impl AddArrayCallbackClosureParamType {
@@ -136,6 +142,16 @@ impl AddArrayCallbackClosureParamType {
         AddArrayCallbackClosureParamType {
             php_version,
             mode: Mode::Fill,
+            collector: None,
+        }
+    }
+
+    /// Reads the types `$this` properties and methods declare.
+    pub fn with_collector(php_version: Option<Version>, collector: Arc<Collector>) -> Self {
+        AddArrayCallbackClosureParamType {
+            php_version,
+            mode: Mode::Fill,
+            collector: Some(collector),
         }
     }
 
@@ -144,6 +160,7 @@ impl AddArrayCallbackClosureParamType {
         AddArrayCallbackClosureParamType {
             php_version,
             mode: Mode::NarrowNullable,
+            collector: None,
         }
     }
 
@@ -152,6 +169,7 @@ impl AddArrayCallbackClosureParamType {
         AddArrayCallbackClosureParamType {
             php_version,
             mode: Mode::DimFetch,
+            collector: None,
         }
     }
 }
@@ -185,9 +203,11 @@ impl Rule for AddArrayCallbackClosureParamType {
                 mode: self.mode,
                 php_version: self.php_version,
                 imports: docclass::collect(root),
+                method_classes: method_classes(root),
+                collector: self.collector.clone(),
             };
             let mut decisions = Decisions::new();
-            typer.walk_scope(std::slice::from_ref(root), true, None, false, &mut decisions);
+            typer.walk_scope(std::slice::from_ref(root), true, None, false, None, &mut decisions);
             if decisions.is_empty() {
                 return changed;
             }
@@ -230,11 +250,13 @@ fn unresolved(resolution: Resolution) -> Items {
 }
 
 /// The function-like whose body a call sits in.
-struct Scope<'t, 'a> {
+struct Scope<'t, 'a, 's> {
     body: &'t [Node<'a>],
     function_like: Option<&'t Node<'a>>,
     parameter_names: HashSet<&'t str>,
     resolves_variables: bool,
+    /// The class whose method the body sits in
+    class_fqn: Option<&'s str>,
 }
 
 struct ClosureTyper {
@@ -249,6 +271,9 @@ struct ClosureTyper {
     mode: Mode,
     php_version: Option<Version>,
     imports: Imports,
+    /// The class of each method, by its address.
+    method_classes: HashMap<usize, String>,
+    collector: Option<Arc<Collector>>,
 }
 
 impl ClosureTyper {
@@ -262,6 +287,7 @@ impl ClosureTyper {
         skip_top: bool,
         function_like: Option<&'t Node<'a>>,
         resolves_variables: bool,
+        class_fqn: Option<&str>,
         decisions: &mut Decisions,
     ) {
         let parameter_names = match function_like {
@@ -275,6 +301,7 @@ impl ClosureTyper {
             function_like,
             parameter_names,
             resolves_variables,
+            class_fqn,
         };
         for top in body {
             inspect(top, &mut |node| {
@@ -284,17 +311,28 @@ impl ClosureTyper {
                 match node {
                     Node::StmtFunction(function) => {
                         let statements = function.stmts.as_deref().unwrap_or_default();
-                        self.walk_scope(statements, false, Some(node), true, decisions);
+                        self.walk_scope(statements, false, Some(node), true, class_fqn, decisions);
                         false
                     }
                     Node::StmtClassMethod(method) => {
+                        let class_fqn = self
+                            .method_classes
+                            .get(&(std::ptr::from_ref(&**method) as usize))
+                            .map(String::as_str);
                         match &method.stmt {
                             Some(Node::StmtStmtList(list)) => {
                                 let statements = list.stmts.as_deref().unwrap_or_default();
-                                self.walk_scope(statements, false, Some(node), true, decisions);
+                                self.walk_scope(statements, false, Some(node), true, class_fqn, decisions);
                             }
                             Some(other) => {
-                                self.walk_scope(std::slice::from_ref(other), true, Some(node), true, decisions);
+                                self.walk_scope(
+                                    std::slice::from_ref(other),
+                                    true,
+                                    Some(node),
+                                    true,
+                                    class_fqn,
+                                    decisions,
+                                );
                             }
                             None => {}
                         }
@@ -302,12 +340,12 @@ impl ClosureTyper {
                     }
                     Node::ExprClosure(closure) => {
                         let statements = closure.stmts.as_deref().unwrap_or_default();
-                        self.walk_scope(statements, false, Some(node), true, decisions);
+                        self.walk_scope(statements, false, Some(node), true, class_fqn, decisions);
                         false
                     }
                     Node::ExprArrowFunction(arrow) => {
                         if let Some(expr) = &arrow.expr {
-                            self.walk_scope(std::slice::from_ref(expr), true, None, false, decisions);
+                            self.walk_scope(std::slice::from_ref(expr), true, None, false, class_fqn, decisions);
                         }
                         false
                     }
@@ -324,7 +362,7 @@ impl ClosureTyper {
     fn type_callback<'t, 'a>(
         &self,
         call: &'t ExprFunctionCall<'a>,
-        current: &Scope<'t, 'a>,
+        current: &Scope<'t, 'a, '_>,
         decisions: &mut Decisions,
     ) {
         let Some(part) = single_name_part(call.function.as_ref()) else {
@@ -380,7 +418,13 @@ impl ClosureTyper {
             return;
         }
 
-        let (type_name, state) = self.resolve_items(arguments[definition.array_index], current);
+        let (mut type_name, mut state) = self.resolve_items(arguments[definition.array_index], current);
+        if self.mode == Mode::Fill
+            && state != Resolution::Typed
+            && let Some(inferred) = self.inferred_items(arguments[definition.array_index], current)
+        {
+            (type_name, state) = (inferred, Resolution::Typed);
+        }
         for parameter in eligible {
             match self.mode {
                 Mode::NarrowNullable => {
@@ -410,12 +454,24 @@ impl ClosureTyper {
         }
     }
 
+    /// The item type of an array the function builds itself.
+    fn inferred_items<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a, '_>) -> Option<String> {
+        inferreditem::Scope {
+            body: current.body,
+            function_like: current.function_like?,
+            class_fqn: current.class_fqn,
+            collector: self.collector.as_deref(),
+            declared_functions: &self.declared_functions,
+        }
+        .item_type(array_expr, self.php_version.as_ref())
+    }
+
     /// Types each parameter of an array_map() closure over several arrays from
     /// the array passed at its position.
     fn type_multi_array_map<'t, 'a>(
         &self,
         arguments: &'t [Node<'a>],
-        current: &Scope<'t, 'a>,
+        current: &Scope<'t, 'a, '_>,
         decisions: &mut Decisions,
     ) {
         let mut expressions = Vec::new();
@@ -569,7 +625,7 @@ impl ClosureTyper {
     /// The item type of an array expression: a literal, a local assigned one
     /// literal, a variable typed by a docblock, array_keys() or array_values()
     /// of such a variable, or a native call returning a list of strings.
-    fn resolve_items<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a>) -> Items {
+    fn resolve_items<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a, '_>) -> Items {
         match array_expr {
             Node::ExprArray(array) => match item_type(array) {
                 Some(type_name) => (type_name.to_string(), Resolution::Typed),
@@ -616,7 +672,7 @@ impl ClosureTyper {
         }
     }
 
-    fn resolve_call_items<'t, 'a>(&self, call: &'t ExprFunctionCall<'a>, current: &Scope<'t, 'a>) -> Items {
+    fn resolve_call_items<'t, 'a>(&self, call: &'t ExprFunctionCall<'a>, current: &Scope<'t, 'a, '_>) -> Items {
         let Some(part) = single_name_part(call.function.as_ref()) else {
             return unresolved(Resolution::Unknown);
         };
@@ -663,7 +719,11 @@ impl ClosureTyper {
     /// The item class of a native method returning an array or false/null on
     /// failure - `$xml->xpath()` on a typed parameter - called directly or
     /// assigned to a local once.
-    fn failable_array_item_class<'t, 'a>(&self, expr: &'t Node<'a>, current: &Scope<'t, 'a>) -> Option<&'static str> {
+    fn failable_array_item_class<'t, 'a>(
+        &self,
+        expr: &'t Node<'a>,
+        current: &Scope<'t, 'a, '_>,
+    ) -> Option<&'static str> {
         let mut expr = expr;
         if let Node::ExprVariable(variable) = expr {
             let name = identifier_name(variable.name.as_ref())?;
@@ -710,7 +770,7 @@ impl ClosureTyper {
     fn documented_array(
         &self,
         variable: &ExprVariable<'_>,
-        current: &Scope<'_, '_>,
+        current: &Scope<'_, '_, '_>,
     ) -> Result<arraydoc::Type, Resolution> {
         let name = identifier_name(variable.name.as_ref()).ok_or(Resolution::Unknown)?;
         let function_like = current.function_like.ok_or(Resolution::Unknown)?;
@@ -1061,6 +1121,24 @@ fn property_types(root: &Node<'_>) -> HashMap<String, Option<String>> {
         true
     });
     types
+}
+
+/// The fully qualified name of the class declaring each method, by the method's address.
+fn method_classes(root: &Node<'_>) -> HashMap<usize, String> {
+    let mut classes = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && let Some(class_fqn) = attributes_resolved_name(&class.attributes)
+        {
+            for statement in class.stmts.iter().flatten() {
+                if let Node::StmtClassMethod(method) = statement {
+                    classes.insert(std::ptr::from_ref(&**method) as usize, class_fqn.to_string());
+                }
+            }
+        }
+        true
+    });
+    classes
 }
 
 /// Whether the callback casts its parameter to an object.
@@ -1445,7 +1523,7 @@ fn drop_nullable<'a>(arena: &'a Arena, parameter: &mut Parameter<'a>) {
 mod tests {
     use php_parser::version::Version;
 
-    use super::AddArrayCallbackClosureParamType;
+    use super::{AddArrayCallbackClosureParamType, Arc, Collector};
     use rustor_base::testing::assert_rule;
 
     fn function(body: &str) -> String {
@@ -1537,6 +1615,41 @@ mod tests {
                 "<?php\n/**\n * @param list<string> $items\n */\nfunction run(array $items)\n{\n    return array_reduce($items, function ($carry, $item) {\n        return $carry . $item;\n    }, 100);\n}".to_string(),
                 "<?php\n/**\n * @param list<string> $items\n */\nfunction run(array $items)\n{\n    return array_reduce($items, function (int|string $carry, string $item) {\n        return $carry . $item;\n    }, 100);\n}".to_string(),
             ),
+            (
+                "types items of several literal types",
+                function("return array_filter([1, 2.5], fn ($item) => $item > 1);"),
+                function("return array_filter([1, 2.5], fn (int|float $item) => $item > 1);"),
+            ),
+            (
+                "types items of a literal appended to",
+                function("$items = [1, 2];\n    $items[] = 'three';\n    return array_filter($items, fn ($item) => $item > 1);"),
+                function("$items = [1, 2];\n    $items[] = 'three';\n    return array_filter($items, fn (int|string $item) => $item > 1);"),
+            ),
+            (
+                "types keys assigned to a local starting as null",
+                function("$columns = null;\n    foreach (rows() as $row) {\n        if ($columns === null) {\n            $columns = array_keys($row);\n        }\n        write(array_map(fn ($column) => $row[$column] ?? null, $columns));\n    }"),
+                function("$columns = null;\n    foreach (rows() as $row) {\n        if ($columns === null) {\n            $columns = array_keys($row);\n        }\n        write(array_map(fn (int|string $column) => $row[$column] ?? null, $columns));\n    }"),
+            ),
+            (
+                "types items of a literal passed to a native function by value",
+                function("$chars = ['_', '*'];\n    return str_replace($chars, array_map(fn ($char): string => 'x' . $char, $chars), 'text');"),
+                function("$chars = ['_', '*'];\n    return str_replace($chars, array_map(fn (string $char): string => 'x' . $char, $chars), 'text');"),
+            ),
+            (
+                "types items of an array_map callback with a declared return",
+                function("return array_filter(array_map(fn ($option): string => label($option), $options), fn ($label): bool => $label !== '');"),
+                function("return array_filter(array_map(fn ($option): string => label($option), $options), fn (string $label): bool => $label !== '');"),
+            ),
+            (
+                "types items of array_map over a first-class callable",
+                function("return array_filter(array_map(trim(...), $lines), fn ($line): bool => $line !== '');"),
+                function("return array_filter(array_map(trim(...), $lines), fn (string $line): bool => $line !== '');"),
+            ),
+            (
+                "types items of a local filtered in place",
+                function("$labels = array_map(fn ($column): string => label($column), $columns);\n    $labels = array_filter($labels, fn ($label): bool => $label !== '');"),
+                function("$labels = array_map(fn ($column): string => label($column), $columns);\n    $labels = array_filter($labels, fn (string $label): bool => $label !== '');"),
+            ),
         ];
         let unchanged = [
             (
@@ -1560,12 +1673,12 @@ mod tests {
                 function("return array_filter(...[[1, 2], fn ($item) => $item > 1]);"),
             ),
             (
-                "leaves mixed item types untouched",
-                function("return array_filter([1, 2.5], fn ($item) => $item > 1);"),
+                "leaves an array item passed by reference untouched",
+                function("$items = [];\n    $items[] = 1;\n    preg_match('#a#', 'a', $items[0]);\n    return array_filter($items, fn ($item) => $item > 1);"),
             ),
             (
-                "leaves an array appended to untouched",
-                function("$items = [1, 2];\n    $items[] = 'three';\n    return array_filter($items, fn ($item) => $item > 1);"),
+                "leaves items of an unknown type untouched",
+                function("$items = [];\n    $items[] = load();\n    return array_filter($items, fn ($item) => $item > 1);"),
             ),
             (
                 "leaves an array reassigned untouched",
@@ -1617,6 +1730,75 @@ mod tests {
             cases.push((name, source, expected));
         }
         check_all(&AddArrayCallbackClosureParamType::new(None), &cases);
+    }
+
+    #[test]
+    fn types_items_declared_by_the_class() {
+        let source = r#"<?php
+abstract class AbstractImporter
+{
+    protected function sanitize(?string $text): string
+    {
+        return trim((string) $text);
+    }
+}
+
+class Importer extends AbstractImporter
+{
+    public function __construct(private ?int $status, private ?bool $flag)
+    {
+    }
+
+    public function labels(array $options): array
+    {
+        $labels = [];
+        foreach ($options as $option) {
+            $label = $this->sanitize($option);
+            $labels[] = $label;
+        }
+        return array_map(fn ($label): array => ['name' => $label], $labels);
+    }
+
+    public function groups(array $steps): array
+    {
+        $groups = [];
+        foreach ($steps as $step) {
+            if ($group = $this->group($step)) {
+                $groups[] = $group;
+            }
+        }
+        $names = [];
+        array_push($names, 'a');
+        $count = count(array_filter($groups, fn ($group): bool => $group['count'] <= 1));
+        foreach ($groups as $group) {
+            $group['seen'] = true;
+            $count += $group['count'];
+        }
+        return array_filter(['title' => 'a', 'names' => $names,], fn ($entry): bool => $entry !== []);
+    }
+
+    public function data(): array
+    {
+        return array_filter(['name' => $this->sanitize('a'), 'status' => $this->status, 'flag' => $this->flag], fn ($value): bool => $value !== null);
+    }
+
+    private function group($step): ?array
+    {
+        return $step ? [$step] : null;
+    }
+}"#;
+        let expected = source
+            .replace("fn ($label)", "fn (string $label)")
+            .replace("fn ($group)", "fn (array $group)")
+            .replace("fn ($entry)", "fn (string|array $entry)")
+            .replace("fn ($value)", "fn (string|int|bool|null $value)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
     }
 
     #[test]
