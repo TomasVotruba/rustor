@@ -180,3 +180,9 @@ The parser is a path dependency, checked out next to this repository.
 cargo build
 cargo test --workspace
 ```
+
+License
+-------
+
+Proprietary, all rights reserved, see [LICENSE](LICENSE). Notices of the ported projects are in
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
