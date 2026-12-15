@@ -129,6 +129,20 @@ mod tests {
     }
 
     #[test]
+    fn folds_null_empty_string_and_empty_array_comparisons() {
+        check(
+            "<?php\nreturn $value === null || $value === '' || $value === [];",
+            "<?php\nreturn in_array($value, [null, '', []], true);",
+        );
+    }
+
+    #[test]
+    fn leaves_an_array_value_holding_a_call_untouched() {
+        let source = "<?php\nreturn $value === null || $value === '' || $value === [load()];";
+        check(source, source);
+    }
+
+    #[test]
     fn folds_the_leading_part_of_a_longer_chain() {
         check(
             "<?php\n$is = $value === 1 || $value === 2 || $value === 3 || $other === 4;",
