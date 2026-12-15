@@ -59,6 +59,14 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_brackets_on_the_right_of_an_and() {
+        assert(
+            "<?php\nif ($c &&\n    !($a === 0 || $this->has($b))) {}",
+            "<?php\nif ($c &&\n    ($a !== 0 && !$this->has($b))) {}",
+        );
+    }
+
+    #[test]
     fn negates_each_untyped_ordering_comparison_which_differs_for_nan_when_flipped() {
         assert(
             "<?php\n$result = !($a > 20 || $b <= 50);",

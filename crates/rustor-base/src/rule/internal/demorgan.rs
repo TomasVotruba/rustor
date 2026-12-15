@@ -2,6 +2,7 @@
 //! operator and negating each side: `!($a || $b)` becomes `!$a && !$b`.
 //! An ordering comparison flips only when both operands are proven int.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use php_parser::ast::{
@@ -19,14 +20,35 @@ use super::tokens;
 /// that sits where its unbracketed replacement parses the same.
 pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, from_and: bool) {
     let int_orderings = int_orderings(root);
+    // an `&&` on the right of another `&&` keeps its brackets, as Rector prints it
+    let bracketed = RefCell::new(HashSet::new());
     nodewalk::replace_with_parent(
         root,
         &mut |child, parent| match slot_allows_or(child, parent) {
-            Some(allow_or) => is_candidate(child, from_and, allow_or),
+            Some(allow_or) => {
+                let candidate = is_candidate(child, from_and, allow_or);
+                if candidate && is_right_of_and(child, parent) {
+                    bracketed.borrow_mut().insert(address(child));
+                }
+                candidate
+            }
             None => false,
         },
-        &mut |child| invert_negated(arena, child, from_and, &int_orderings),
+        &mut |child| {
+            let in_brackets = bracketed.borrow_mut().remove(&address(child));
+            let inverted = invert_negated(arena, child, from_and, &int_orderings)?;
+            Some(if in_brackets {
+                nodewalk::bracketed(arena, inverted)
+            } else {
+                inverted
+            })
+        },
     );
+}
+
+fn is_right_of_and(child: &Node<'_>, parent: &Node<'_>) -> bool {
+    matches!(parent, Node::ExprBinaryBooleanAnd(and)
+        if and.right.as_ref().is_some_and(|right| address(right) == address(child)))
 }
 
 /// Whether the child sits in a rewritten slot of the parent, and if so whether

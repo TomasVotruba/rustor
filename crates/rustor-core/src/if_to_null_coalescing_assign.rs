@@ -1,32 +1,46 @@
 //! Folds `if (!isset($x)) { $x = $default; }`, and the `=== null` and
 //! `is_null()` forms of the guard, into `$x ??= $default`, the operator PHP
-//! 7.4 added. The target must be free of side effects and the assigned value
-//! must not read it. A property is folded only when this file declares it
-//! untyped or nullable.
+//! 7.4 added. The assigned value must not read the target. A property declared
+//! with a type that rejects null is left alone.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprAssignCoalesce, IntoNode, Node, StmtIf};
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, inspect, leading_token, reindent, rewrite_statements, set_leading_trivia,
     token_comments, token_text,
 };
-use rustor_base::rule::internal::{funccall, sideeffect, tokens};
+use rustor_base::rule::internal::{funccall, tokens};
 
 /// Replaces a null-guarded assignment with `??=`.
 #[derive(Default)]
 pub struct IfToNullCoalescingAssign {
     pub php_version: Option<Version>,
+    collector: Option<Arc<Collector>>,
 }
 
 impl IfToNullCoalescingAssign {
     pub fn new(php_version: Option<Version>) -> Self {
-        IfToNullCoalescingAssign { php_version }
+        IfToNullCoalescingAssign {
+            php_version,
+            collector: None,
+        }
+    }
+
+    /// Knows the types of inherited properties too.
+    pub fn with_collector(php_version: Option<Version>, collector: Arc<Collector>) -> Self {
+        IfToNullCoalescingAssign {
+            php_version,
+            collector: Some(collector),
+        }
     }
 }
 
@@ -42,7 +56,10 @@ impl Rule for IfToNullCoalescingAssign {
         {
             return false;
         }
-        let nullable_properties = property_nullability(root);
+        let mut nullable_properties = property_nullability(root);
+        if let Some(collector) = &self.collector {
+            add_inherited(root, collector, &mut nullable_properties);
+        }
         let arena = context.arena;
         let mut changed = false;
         rewrite_statements(root, &mut |statements| {
@@ -89,7 +106,7 @@ fn can_fold(statement: &Node<'_>, nullable_properties: &HashMap<String, bool>) -
         return false;
     };
     let target = token_text(variable);
-    if target != token_text(tested) || !sideeffect::free(variable) {
+    if target != token_text(tested) {
         return false;
     }
     if reads_target(value, &target) || !nullable_target(variable, nullable_properties) {
@@ -192,32 +209,59 @@ fn reads_target(value: &Node<'_>, target: &str) -> bool {
     found
 }
 
-/// Whether the target can hold null. A variable or a subscript can; a
-/// property of `$this`, `self` or `static` can when this file declares it
-/// untyped or nullable; any other property's type is unknown.
+/// Whether the target can hold null. Only a property of `$this`, `self` or
+/// `static` declared with a type that rejects null is known not to; anything
+/// else is folded, as Rector does.
 fn nullable_target(target: &Node<'_>, nullable_properties: &HashMap<String, bool>) -> bool {
-    match target {
+    own_property(target).is_none_or(|(name, _)| nullable_properties.get(&name).copied().unwrap_or(true))
+}
+
+/// The name of a property fetched from `$this`, `self` or `static`, and whether it is static.
+fn own_property(node: &Node<'_>) -> Option<(String, bool)> {
+    match node {
         Node::ExprPropertyFetch(fetch) => {
-            if fetch.var.as_ref().map(token_text).as_deref() != Some("$this") {
-                return false;
+            if token_text(fetch.var.as_ref()?) != "$this" {
+                return None;
             }
             let Some(Node::Identifier(name)) = &fetch.prop else {
-                return false;
+                return None;
             };
-            let name = text(name.value);
-            nullable_properties.get(name).copied().unwrap_or(false)
+            Some((text(name.value).to_string(), false))
         }
         Node::ExprStaticPropertyFetch(fetch) => {
-            let class = fetch.class.as_ref().map(token_text).unwrap_or_default().to_lowercase();
+            let class = token_text(fetch.class.as_ref()?).to_lowercase();
             if class != "self" && class != "static" {
-                return false;
+                return None;
             }
-            let property = fetch.prop.as_ref().map(token_text).unwrap_or_default();
-            let name = property.strip_prefix('$').unwrap_or(&property);
-            nullable_properties.get(name).copied().unwrap_or(false)
+            let property = token_text(fetch.prop.as_ref()?);
+            Some((property.strip_prefix('$').unwrap_or(&property).to_string(), true))
         }
-        _ => true,
+        _ => None,
     }
+}
+
+/// Adds the properties the classes of the file use but inherit from a parent declared elsewhere.
+fn add_inherited(root: &Node<'_>, collector: &Collector, nullable: &mut HashMap<String, bool>) {
+    inspect(root, &mut |node| {
+        let Node::StmtClass(class) = node else {
+            return true;
+        };
+        let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
+            return true;
+        };
+        for statement in class.stmts.iter().flatten() {
+            inspect(statement, &mut |inner| {
+                if let Some((name, is_static)) = own_property(inner)
+                    && !nullable.contains_key(&name)
+                    && let Some(declared) = collector.property_type(class_fqn, &name, is_static)
+                {
+                    nullable.insert(name, declared.text.is_empty() || names_null(&declared.text));
+                }
+                true
+            });
+        }
+        true
+    });
 }
 
 /// Maps each property the file declares, promoted ones included, to whether
@@ -264,10 +308,12 @@ fn accepts_null(type_node: Option<&Node<'_>>) -> bool {
     if matches!(type_node, Node::Nullable(_)) {
         return true;
     }
-    token_text(type_node)
-        .to_lowercase()
-        .split('|')
-        .any(|part| part == "null" || part == "mixed")
+    names_null(&token_text(type_node).to_lowercase())
+}
+
+/// Whether a lowercased type text admits null.
+fn names_null(text: &str) -> bool {
+    text.starts_with('?') || text.split('|').any(|part| part == "null" || part == "mixed")
 }
 
 /// The single statement an `if` body consists of, braced or not.
@@ -291,7 +337,7 @@ fn take_only_statement<'a>(if_statement: &mut StmtIf<'a>) -> Option<Node<'a>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&IfToNullCoalescingAssign::default(), source, expected);
@@ -354,9 +400,34 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_property_declared_elsewhere_untouched() {
-        unchanged(
+    fn folds_a_property_declared_elsewhere() {
+        check(
             "<?php class A extends B {\n    public function get() {\n        if ($this->cache === null) {\n            $this->cache = [];\n        }\n    }\n}",
+            "<?php class A extends B {\n    public function get() {\n        $this->cache ??= [];\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_an_inherited_non_nullable_property_untouched() {
+        let mut collector = Collector::new();
+        with_root(
+            "<?php class B {\n    protected array $items;\n    protected ?array $cache;\n}",
+            |_, root| collector.collect(root),
+        );
+        let source = "<?php class A extends B {\n    public function get() {\n        if (! isset($this->items)) {\n            $this->items = [];\n        }\n        if (! isset($this->cache)) {\n            $this->cache = [];\n        }\n    }\n}";
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &IfToNullCoalescingAssign::with_collector(None, Arc::new(collector)),
+            source,
+            "<?php class A extends B {\n    public function get() {\n        if (! isset($this->items)) {\n            $this->items = [];\n        }\n        $this->cache ??= [];\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn folds_static_dynamic_and_foreign_properties() {
+        check(
+            "<?php class A {\n    private static $mime;\n\n    public static function get($query, $name) {\n        if (self::$mime === null) {\n            self::$mime = new Mime;\n        }\n        if (is_null($query->columns)) {\n            $query->columns = ['*'];\n        }\n        if (! isset($query->{$name})) {\n            $query->{$name} = [];\n        }\n    }\n}",
+            "<?php class A {\n    private static $mime;\n\n    public static function get($query, $name) {\n        self::$mime ??= new Mime;\n        $query->columns ??= ['*'];\n        $query->{$name} ??= [];\n    }\n}",
         );
     }
 
@@ -381,8 +452,11 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_computed_key_untouched_it_would_run_once_less() {
-        unchanged("<?php if (! isset($cache[key()])) {\n    $cache[key()] = 1;\n}");
+    fn folds_a_computed_key() {
+        check(
+            "<?php if (! isset($cache[key()])) {\n    $cache[key()] = 1;\n}",
+            "<?php $cache[key()] ??= 1;",
+        );
     }
 
     #[test]

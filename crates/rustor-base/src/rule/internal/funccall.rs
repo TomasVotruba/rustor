@@ -180,15 +180,27 @@ pub fn negated<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
     .node(arena)
 }
 
+/// The line break and indentation ahead of the last argument, when every argument after the first starts a line.
+fn own_line_trivia<'a>(call: &ExprFunctionCall<'a>) -> super::tokens::Trivia<'a> {
+    let (_, rest) = call.args.as_deref()?.split_first()?;
+    let mut last = None;
+    for argument in rest {
+        let trivia = leading_token(argument)?.free_floating;
+        let starts_line = trivia?.iter().any(|item| item.bytes().contains(&b'\n'));
+        if !starts_line || !tokens::whitespace_only(trivia) {
+            return None;
+        }
+        last = trivia;
+    }
+    last
+}
+
 /// Adds `true` as the last argument of a call, keeping a trailing comma after
-/// it when the call had one.
+/// it when the call had one. Arguments each on their own line get `true` on its own line too.
 pub fn append_true<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) {
+    let trivia = own_line_trivia(call).or_else(|| tokens::whitespace(arena, " "));
     let mut parts = ArenaVec::new_in(arena);
-    parts.push(super::nodeutil::name_part(
-        arena,
-        "true",
-        tokens::whitespace(arena, " "),
-    ));
+    parts.push(super::nodeutil::name_part(arena, "true", trivia));
     let constant = php_parser::ast::ExprConstFetch {
         r#const: Some(
             Name {

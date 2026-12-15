@@ -1,7 +1,7 @@
 //! Walks a subtree, swaps nodes in their slots, edits statement lists and
 //! reaches the tokens carrying the trivia.
 
-use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, Vec};
+use php_parser::ast::{Arena, ExprBrackets, IntoNode, Node, StmtExpression, Vec};
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::leading::leading_token_mut;
 use php_parser::visitor::walk::for_each_child;
@@ -76,6 +76,19 @@ pub fn replace_with_parent<'a>(
         index += 1;
         replace_with_parent(child, decide, build);
     });
+}
+
+/// The expression in brackets, which take over its leading trivia.
+pub fn bracketed<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
+    let trivia = leading_token(&expr).and_then(|leading| leading.free_floating);
+    set_leading_trivia(arena, &mut expr, None);
+    ExprBrackets {
+        open_parenthesis_tkn: Some(tokens::with_trivia(arena, tokens::char_token(arena, b'('), trivia)),
+        expr: Some(expr),
+        close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena)
 }
 
 /// The token values of a subtree, in print order and without the trivia

@@ -29,6 +29,7 @@ const BOOL_FUNCTIONS: &[&str] = &[
     "enum_exists",
     "file_exists",
     "function_exists",
+    "hash_equals",
     "in_array",
     "interface_exists",
     "is_a",
