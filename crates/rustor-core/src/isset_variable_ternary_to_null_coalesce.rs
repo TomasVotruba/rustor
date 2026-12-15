@@ -71,6 +71,18 @@ pub fn kept_operand<'n, 'a>(node: &'n Node<'a>) -> Option<&'n Node<'a>> {
     }
 }
 
+/// Whether the ternary tests its operand with `is_null()` rather than a comparison or isset().
+pub fn tests_with_is_null(node: &Node<'_>) -> bool {
+    let Node::ExprTernary(ternary) = node else {
+        return false;
+    };
+    match ternary.cond.as_ref().map(unwrap_brackets) {
+        Some(Node::ExprBooleanNot(negation)) => negation.expr.as_ref().and_then(is_null_call).is_some(),
+        Some(cond) => is_null_call(cond).is_some(),
+        None => false,
+    }
+}
+
 /// The `??` a ternary this rule collapses becomes, for a caller folding it further.
 pub fn to_coalesce<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
     issetcoalesce::convert(arena, node, &is_variable_or_property)

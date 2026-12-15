@@ -20,14 +20,14 @@ use super::tokens;
 /// that sits where its unbracketed replacement parses the same.
 pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, from_and: bool) {
     let int_orderings = int_orderings(root);
-    // an `&&` on the right of another `&&` keeps its brackets, as Rector prints it
+    // brackets are added where Rector prints them, around a nested `||` and on the right of the same operator
     let bracketed = RefCell::new(HashSet::new());
     nodewalk::replace_with_parent(
         root,
-        &mut |child, parent| match slot_allows_or(child, parent) {
-            Some(allow_or) => {
-                let candidate = is_candidate(child, from_and, allow_or);
-                if candidate && is_right_of_and(child, parent) {
+        &mut |child, parent| match slot_needs_brackets(child, parent, from_and) {
+            Some(needs_brackets) => {
+                let candidate = is_candidate(child, from_and);
+                if candidate && needs_brackets {
                     bracketed.borrow_mut().insert(address(child));
                 }
                 candidate
@@ -46,31 +46,28 @@ pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, from_and: bool) {
     );
 }
 
-fn is_right_of_and(child: &Node<'_>, parent: &Node<'_>) -> bool {
-    matches!(parent, Node::ExprBinaryBooleanAnd(and)
-        if and.right.as_ref().is_some_and(|right| address(right) == address(child)))
-}
-
 /// Whether the child sits in a rewritten slot of the parent, and if so whether
-/// an `||` may replace it.
-fn slot_allows_or(child: &Node<'_>, parent: &Node<'_>) -> Option<bool> {
+/// its replacement, an `||` when from_and is set and an `&&` otherwise, needs brackets there.
+fn slot_needs_brackets(child: &Node<'_>, parent: &Node<'_>, from_and: bool) -> Option<bool> {
     let is = |slot: &Option<Node<'_>>| slot.as_ref().is_some_and(|slot| address(slot) == address(child));
     match parent {
-        Node::ExprAssign(node) => is(&node.expr).then_some(true),
-        Node::StmtReturn(node) => is(&node.expr).then_some(true),
-        Node::StmtIf(node) => is(&node.cond).then_some(true),
-        Node::StmtElseIf(node) => is(&node.cond).then_some(true),
-        Node::StmtWhile(node) => is(&node.cond).then_some(true),
-        Node::StmtDo(node) => is(&node.cond).then_some(true),
-        Node::Argument(node) => is(&node.expr).then_some(true),
-        Node::ExprArrayItem(node) => is(&node.val).then_some(true),
-        Node::ExprArrowFunction(node) => is(&node.expr).then_some(true),
-        Node::ExprTernary(node) => (is(&node.cond) || is(&node.if_true) || is(&node.if_false)).then_some(true),
-        Node::ExprBinaryBooleanOr(node) => (is(&node.left) || is(&node.right)).then_some(true),
-        // an `||` result would need brackets inside `&&`
-        Node::ExprBinaryBooleanAnd(node) => (is(&node.left) || is(&node.right)).then_some(false),
-        Node::ExprBinaryLogicalAnd(node) => (is(&node.left) || is(&node.right)).then_some(true),
-        Node::ExprBinaryLogicalOr(node) => (is(&node.left) || is(&node.right)).then_some(true),
+        Node::ExprAssign(node) => is(&node.expr).then_some(false),
+        Node::StmtReturn(node) => is(&node.expr).then_some(false),
+        Node::StmtIf(node) => is(&node.cond).then_some(false),
+        Node::StmtElseIf(node) => is(&node.cond).then_some(false),
+        Node::StmtWhile(node) => is(&node.cond).then_some(false),
+        Node::StmtDo(node) => is(&node.cond).then_some(false),
+        Node::Argument(node) => is(&node.expr).then_some(false),
+        Node::ExprArrayItem(node) => is(&node.val).then_some(false),
+        Node::ExprArrowFunction(node) => is(&node.expr).then_some(false),
+        Node::ExprBrackets(node) => is(&node.expr).then_some(false),
+        Node::ExprTernary(node) => (is(&node.cond) || is(&node.if_true) || is(&node.if_false)).then_some(false),
+        Node::ExprBinaryBooleanOr(node) if is(&node.right) => Some(from_and),
+        Node::ExprBinaryBooleanOr(node) => is(&node.left).then_some(false),
+        Node::ExprBinaryBooleanAnd(node) if is(&node.right) => Some(true),
+        Node::ExprBinaryBooleanAnd(node) => is(&node.left).then_some(from_and),
+        Node::ExprBinaryLogicalAnd(node) => (is(&node.left) || is(&node.right)).then_some(false),
+        Node::ExprBinaryLogicalOr(node) => (is(&node.left) || is(&node.right)).then_some(false),
         _ => None,
     }
 }
@@ -90,10 +87,7 @@ fn operands<'t, 'a>(node: &'t Node<'a>, from_and: bool) -> Option<(&'t Node<'a>,
     }
 }
 
-fn is_candidate(node: &Node<'_>, from_and: bool, allow_or: bool) -> bool {
-    if from_and && !allow_or {
-        return false;
-    }
+fn is_candidate(node: &Node<'_>, from_and: bool) -> bool {
     let Some((left, right)) = operands(node, from_and) else {
         return false;
     };
@@ -123,17 +117,18 @@ fn invert_negated<'a>(
     let Some(Node::ExprBrackets(brackets)) = negation.expr.as_mut() else {
         return None;
     };
-    let (left, operator_token, right) = match brackets.expr.as_mut()? {
-        Node::ExprBinaryBooleanAnd(and) => (and.left.take()?, and.op_tkn, and.right.take()?),
-        Node::ExprBinaryBooleanOr(or) => (or.left.take()?, or.op_tkn, or.right.take()?),
+    let (left, right) = match brackets.expr.as_mut()? {
+        Node::ExprBinaryBooleanAnd(and) => (and.left.take()?, and.right.take()?),
+        Node::ExprBinaryBooleanOr(or) => (or.left.take()?, or.right.take()?),
         _ => return None,
     };
 
     let mut inverted_left = invert(arena, left, int_orderings);
-    let inverted_right = invert(arena, right, int_orderings);
+    let mut inverted_right = invert(arena, right, int_orderings);
     nodewalk::set_leading_trivia(arena, &mut inverted_left, exclamation_trivia);
 
-    let operator_trivia = operator_token.and_then(|operator| operator.free_floating);
+    let operator_trivia = tokens::whitespace(arena, " ");
+    nodewalk::set_leading_trivia(arena, &mut inverted_right, operator_trivia);
     if from_and {
         let token = tokens::token(arena, TokenId::T_BOOLEAN_OR, "||");
         return Some(

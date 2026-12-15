@@ -46,11 +46,25 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_negation_inside_an_and_where_the_or_would_need_brackets() {
+    fn puts_the_or_in_brackets_inside_an_and() {
         assert(
             "<?php\nif (!($a === 1 && $b === 2) && $c) {}",
-            "<?php\nif (!($a === 1 && $b === 2) && $c) {}",
+            "<?php\nif (($a !== 1 || $b !== 2) && $c) {}",
         );
+        assert("<?php\nif ($c && ! ($a && $b)) {}", "<?php\nif ($c && (!$a || !$b)) {}");
+    }
+
+    #[test]
+    fn puts_the_or_in_brackets_on_the_right_of_an_or_only() {
+        assert(
+            "<?php\n$d = $c || !($a && $b);\n$e = !($a && $b) || $c;",
+            "<?php\n$d = $c || (!$a || !$b);\n$e = !$a || !$b || $c;",
+        );
+    }
+
+    #[test]
+    fn writes_a_multiline_condition_on_one_line() {
+        assert("<?php\n$d = !($a &&\n    $b);", "<?php\n$d = !$a || !$b;");
     }
 
     #[test]

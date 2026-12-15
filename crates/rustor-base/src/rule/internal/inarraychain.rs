@@ -27,7 +27,7 @@ pub type Compare =
 /// Builds `in_array($subject, [values...][, true])` from a left-nested chain of
 /// at least three comparisons of the same side-effect free subject. Strict and
 /// loose comparisons mixed, a value that is not safe to evaluate eagerly, or a
-/// comment past the chain's first token decline. The chain's leading trivia is
+/// comment past the chain's first token decline. Brackets around the whole chain stay, as Rector prints it. The chain's leading trivia is
 /// detached and returned, for the caller to put on whatever now comes first.
 pub fn fold<'a>(
     arena: &'a Arena,
@@ -35,6 +35,9 @@ pub fn fold<'a>(
     join: Join,
     compare: Compare,
 ) -> Option<(Node<'a>, Trivia<'a>)> {
+    if matches!(chain, Node::ExprBrackets(_)) {
+        return None;
+    }
     let leading = leading_token(chain)?;
     if comment_text(chain) != token_comments(Some(leading)) {
         return None;
@@ -45,7 +48,7 @@ pub fn fold<'a>(
     let mut comparisons = Vec::new();
     let mut current = chain;
     loop {
-        match join(current) {
+        match join(unwrapped(current)?) {
             Ok((left, right)) => {
                 comparisons.push(right.as_mut()?);
                 current = left.as_mut()?;
@@ -64,7 +67,7 @@ pub fn fold<'a>(
     let mut values = Vec::new();
     let mut strict = false;
     for (index, comparison) in comparisons.into_iter().enumerate() {
-        let (subject, value, is_strict) = compare(comparison)?;
+        let (subject, value, is_strict) = compare(unwrapped(comparison)?)?;
         if subject.is_none() || !value.as_ref().is_some_and(is_eager_safe) {
             return None;
         }
@@ -140,6 +143,14 @@ pub fn fold<'a>(
     Some((funccall::new(arena, "in_array", arguments), leading_trivia))
 }
 
+/// The expression inside any brackets.
+fn unwrapped<'t, 'a>(node: &'t mut Node<'a>) -> Option<&'t mut Node<'a>> {
+    match node {
+        Node::ExprBrackets(brackets) => unwrapped(brackets.expr.as_mut()?),
+        other => Some(other),
+    }
+}
+
 /// The nodes sitting in a constant expression - a constant, property,
 /// parameter, static variable or enum case default, or an attribute argument -
 /// where a function call is not allowed, by node id.
@@ -185,6 +196,20 @@ fn is_eager_safe(value: &Node<'_>) -> bool {
                 )
         }
         Node::ExprUnaryMinus(expr) => matches!(expr.expr, Some(Node::ScalarLnumber(_) | Node::ScalarDnumber(_))),
+        Node::ExprArray(array) => array.items.iter().flatten().all(is_static_item),
         _ => false,
     }
+}
+
+/// An array item with a literal key and a value safe to evaluate up front, variables excluded.
+fn is_static_item(item: &Node<'_>) -> bool {
+    let Node::ExprArrayItem(item) = item else {
+        return true;
+    };
+    item.ampersand_tkn.is_none()
+        && matches!(item.key, None | Some(Node::ScalarString(_) | Node::ScalarLnumber(_)))
+        && item
+            .val
+            .as_ref()
+            .is_some_and(|value| !matches!(value, Node::ExprVariable(_)) && is_eager_safe(value))
 }

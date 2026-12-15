@@ -181,7 +181,7 @@ impl<'t, 'a> Function<'t, 'a> {
 
     /// Whether a bare if only wraps a foreach and checks nothing but that the
     /// iterated array is not empty.
-    fn is_guard(&self, if_node: &StmtIf<'_>, before: &[Node<'_>]) -> bool {
+    fn is_guard(&self, if_node: &StmtIf<'a>, before: &[Node<'_>]) -> bool {
         let Some(body) = plain_body(if_node) else {
             return false;
         };
@@ -199,6 +199,7 @@ impl<'t, 'a> Function<'t, 'a> {
                 .last()
                 .is_some_and(|previous| assigns_array_literal(previous, array))
             && !self.last_assigned_array(array, before)
+            && !self.is_untouched_array_parameter(array, if_node)
         {
             return false;
         }
@@ -274,6 +275,29 @@ impl<'t, 'a> Function<'t, 'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the if is a top-level statement and checks an array parameter no statement before it mentions, so
+    /// only the foreach itself may write it.
+    fn is_untouched_array_parameter(&self, expr: &Node<'_>, if_node: &StmtIf<'a>) -> bool {
+        let Node::ExprVariable(variable) = expr else {
+            return false;
+        };
+        let Some(name) = nodeutil::identifier_name(variable.name.as_ref()) else {
+            return false;
+        };
+        let Some(index) = self
+            .statements
+            .iter()
+            .position(|statement| matches!(statement, Node::StmtIf(own) if std::ptr::eq(&**own, if_node)))
+        else {
+            return false;
+        };
+        self.parameter(name).is_some_and(is_array_parameter)
+            && !self.is_referenced(name)
+            && !self.statements[..index]
+                .iter()
+                .any(|statement| mentions(statement, name))
     }
 
     /// Whether the last statement before the if in its list that mentions a
@@ -729,6 +753,43 @@ mod tests {
     }
 
     const REQUEST: &str = "<?php namespace Http; class ParameterBag { public function all(?string $key = null): array {} public function get(string $key) {} } final class InputBag extends ParameterBag {} class Request { public InputBag $request { set { $this->request = $value; } } public ?InputBag $files; }";
+
+    #[test]
+    fn unwraps_an_array_parameter_only_its_own_foreach_writes() {
+        check(
+            r#"<?php
+function replace(array $items)
+{
+    if (! empty($items)) {
+        foreach ($items as $search => $items) {
+            run($search, $items);
+        }
+    }
+}"#,
+            r#"<?php
+function replace(array $items)
+{
+    foreach ($items as $search => $items) {
+        run($search, $items);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_an_array_parameter_written_before_the_check() {
+        let source = r#"<?php
+function replace(array $items)
+{
+    $items = load();
+    if (! empty($items)) {
+        foreach ($items as $search => $items) {
+            run($search, $items);
+        }
+    }
+}"#;
+        check(source, source);
+    }
 
     #[test]
     fn unwraps_a_local_last_assigned_a_method_returning_an_array() {

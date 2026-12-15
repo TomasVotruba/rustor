@@ -1,12 +1,16 @@
 //! Passes the caught exception on when a catch block throws a new one:
 //! `throw new RuntimeException('ups')` inside `catch (Throwable $e)` becomes
 //! `throw new RuntimeException('ups', $e->getCode(), $e)`. Only the native
-//! exceptions constructed as `($message, $code, $previous)` are touched.
+//! exceptions constructed as `($message, $code, $previous)` are touched, and
+//! the project classes extending one without a constructor of their own.
+
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprNew, Identifier, IntoNode, Node, Vec as ArenaVec};
 use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk;
@@ -43,7 +47,29 @@ const NATIVE_EXCEPTIONS: [&str; 25] = [
 ];
 
 /// Adds the caught exception as the previous one of a rethrown exception.
-pub struct ThrowWithPreviousException;
+#[derive(Default)]
+pub struct ThrowWithPreviousException {
+    collector: Option<Arc<Collector>>,
+}
+
+impl ThrowWithPreviousException {
+    /// The collector tells which project exceptions inherit a native constructor.
+    pub fn with_collector(collector: Arc<Collector>) -> Self {
+        ThrowWithPreviousException {
+            collector: Some(collector),
+        }
+    }
+
+    fn is_native_constructed(&self, class: &Node<'_>) -> bool {
+        if is_native_exception(class) {
+            return true;
+        }
+        let (Some(collector), Some(name)) = (self.collector.as_deref(), resolved_name(class)) else {
+            return false;
+        };
+        collector.inherits_native_constructor(name, &NATIVE_EXCEPTIONS)
+    }
+}
 
 impl Rule for ThrowWithPreviousException {
     fn name(&self) -> &'static str {
@@ -71,13 +97,21 @@ impl Rule for ThrowWithPreviousException {
                     Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_) | Node::StmtCatch(_) => false,
                     Node::StmtThrow(throw) => {
                         if let Some(Node::ExprNew(new)) = throw.expr.as_mut() {
-                            changed |= refactor_throw(arena, new, caught, name);
+                            changed |= new
+                                .class
+                                .as_ref()
+                                .is_some_and(|class| self.is_native_constructed(class))
+                                && refactor_throw(arena, new, caught, name);
                         }
                         true
                     }
                     Node::ExprThrow(throw) => {
                         if let Some(Node::ExprNew(new)) = throw.expr.as_mut() {
-                            changed |= refactor_throw(arena, new, caught, name);
+                            changed |= new
+                                .class
+                                .as_ref()
+                                .is_some_and(|class| self.is_native_constructed(class))
+                                && refactor_throw(arena, new, caught, name);
                         }
                         true
                     }
@@ -91,9 +125,6 @@ impl Rule for ThrowWithPreviousException {
 }
 
 fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>, caught_name: &str) -> bool {
-    if !new.class.as_ref().is_some_and(is_native_exception) {
-        return false;
-    }
     let argument_count = new.args.as_ref().map_or(0, |args| args.len());
     let separator_count = new.separator_tkns.as_ref().map_or(0, |separators| separators.len());
     if separator_count >= argument_count && argument_count > 0 {
@@ -175,7 +206,32 @@ fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>
     while separators.len() + 1 < argument_count {
         separators.push(tokens::char_token(arena, b','));
     }
+    join_lines(arena, new);
     true
+}
+
+/// Puts the arguments on one line, as Rector prints the whole `new` again.
+fn join_lines<'a>(arena: &'a Arena, new: &mut ExprNew<'a>) {
+    let has_comment = new
+        .args
+        .iter()
+        .flatten()
+        .any(|argument| !nodewalk::comment_text(argument).is_empty())
+        || !nodewalk::token_comments(new.close_parenthesis_tkn).is_empty();
+    if has_comment {
+        return;
+    }
+    for (index, argument) in new.args.iter_mut().flatten().enumerate() {
+        let trivia = if index == 0 {
+            None
+        } else {
+            tokens::whitespace(arena, " ")
+        };
+        nodewalk::set_leading_trivia(arena, argument, trivia);
+    }
+    new.close_parenthesis_tkn = new
+        .close_parenthesis_tkn
+        .map(|token| tokens::with_trivia(arena, token, None));
 }
 
 fn is_native_exception(class: &Node<'_>) -> bool {
@@ -279,11 +335,14 @@ fn new_argument<'a>(arena: &'a Arena, expr: Node<'a>, name: &str, named: bool) -
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::ThrowWithPreviousException;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn assert(source: &str, expected: &str) {
-        assert_rule(&ThrowWithPreviousException, source, expected);
+        assert_rule(&ThrowWithPreviousException::default(), source, expected);
     }
 
     #[test]
@@ -379,6 +438,44 @@ mod tests {
         assert(
             "<?php\ntry {\n} catch (\\Throwable) {\n    throw new \\RuntimeException('ups');\n}",
             "<?php\ntry {\n} catch (\\Throwable) {\n    throw new \\RuntimeException('ups');\n}",
+        );
+    }
+
+    #[test]
+    fn follows_a_project_exception_without_a_constructor() {
+        let declarations = r#"<?php
+class PlainException extends RuntimeException
+{
+}
+class CustomException extends RuntimeException
+{
+    public function __construct(string $reason)
+    {
+    }
+}
+class UnknownException extends VendorException
+{
+}"#;
+        let mut collector = Collector::new();
+        with_root(declarations, |_, root| collector.collect(root));
+        assert_rule(
+            &ThrowWithPreviousException::with_collector(Arc::new(collector)),
+            r#"<?php
+try {
+} catch (Throwable $e) {
+    throw new PlainException(
+        sprintf('ups %s', $e->getMessage())
+    );
+    throw new CustomException('ups');
+    throw new UnknownException('ups');
+}"#,
+            r#"<?php
+try {
+} catch (Throwable $e) {
+    throw new PlainException(sprintf('ups %s', $e->getMessage()), $e->getCode(), $e);
+    throw new CustomException('ups');
+    throw new UnknownException('ups');
+}"#,
         );
     }
 }

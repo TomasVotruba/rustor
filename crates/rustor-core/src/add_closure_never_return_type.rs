@@ -1,5 +1,6 @@
-//! Adds a `never` return type to a closure whose every path throws and whose
-//! body holds no `return`. Requires PHP 8.1+.
+//! Adds a `never` return type to a closure that always throws and whose body
+//! holds no `return`. A body with a branch is left alone, as in Rector.
+//! Requires PHP 8.1+.
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
@@ -8,7 +9,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodnever::is_never_body;
 use rustor_base::rule::internal::methodreturn::type_identifier;
 use rustor_base::rule::internal::nodeutil::has_return_annotation;
-use rustor_base::rule::internal::nodewalk::inspect_mut;
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
 /// Types closures that always throw `never`.
 #[derive(Default)]
@@ -45,7 +46,8 @@ impl Rule for AddClosureNeverReturnType {
             if has_return_annotation(closure.static_tkn) || has_return_annotation(closure.function_tkn) {
                 return true;
             }
-            if is_never_body(closure.stmts.as_deref().unwrap_or_default()) {
+            let statements = closure.stmts.as_deref().unwrap_or_default();
+            if is_never_body(statements) && !has_branch(statements) {
                 closure.return_type = Some(type_identifier(context.arena, "never"));
                 changed = true;
             }
@@ -53,6 +55,31 @@ impl Rule for AddClosureNeverReturnType {
         });
         changed
     }
+}
+
+/// Whether the statements hold a condition, a loop but `for`, or a catch, outside nested functions and classes.
+fn has_branch(statements: &[Node<'_>]) -> bool {
+    let mut found = false;
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            found |= matches!(
+                node,
+                Node::StmtIf(_)
+                    | Node::StmtWhile(_)
+                    | Node::StmtDo(_)
+                    | Node::StmtForeach(_)
+                    | Node::StmtSwitch(_)
+                    | Node::StmtCatch(_)
+                    | Node::ExprMatch(_)
+            );
+            !found
+                && !matches!(
+                    node,
+                    Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_)
+                )
+        });
+    }
+    found
 }
 
 #[cfg(test)]
@@ -76,7 +103,7 @@ $fail = function ($message): never {
     throw new RuntimeException($message);
 };"#,
             ),
-            // types a closure whose branches all throw
+            // leaves a closure with branches alone, though all throw
             (
                 r#"<?php
 $fail = static function ($message) use ($code) {
@@ -87,7 +114,7 @@ $fail = static function ($message) use ($code) {
     }
 };"#,
                 r#"<?php
-$fail = static function ($message) use ($code): never {
+$fail = static function ($message) use ($code) {
     if ($message === null) {
         throw new LogicException();
     } else {

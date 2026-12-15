@@ -3,14 +3,16 @@
 //! compatible return type. The ancestor must be a class declared in a scanned
 //! file - or, when no ancestor class types the method, the scanned interfaces
 //! above the class, all agreeing on one type. A type naming self or parent is
-//! left alone. Requires PHP 7.0+.
+//! left alone. Requires PHP 7.0+. On PHP 8.0+ `__toString()` takes `string`
+//! from `Stringable`, which PHP adds to the class itself, and `jsonSerialize()`
+//! takes `mixed` from an implemented `JsonSerializable`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::Node;
+use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::attributes_resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
@@ -66,17 +68,15 @@ impl Rule for AddReturnTypeFromParentMethod {
             }
         };
 
+        let native_interfaces = self
+            .php_version
+            .is_none_or(|version| !version.less(&Version::new(8, 0)));
         let mut types = HashMap::new();
         inspect(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if class.extends.is_none() && class.implements.as_ref().is_none_or(|implements| implements.is_empty()) {
-                return true;
-            }
-            let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
-                return true;
-            };
+            let class_fqn = attributes_resolved_name(&class.attributes);
             for statement in class.stmts.iter().flatten() {
                 let Node::StmtClassMethod(method) = statement else {
                     continue;
@@ -87,9 +87,18 @@ impl Rule for AddReturnTypeFromParentMethod {
                 let Some(method_name) = identifier_name(method.name.as_ref()) else {
                     continue;
                 };
-                let declared = collector
-                    .inherited_return_type(class_fqn, method_name)
-                    .or_else(|| collector.interface_return_type(class_fqn, method_name));
+                if native_interfaces && let Some(type_name) = native_return_type(class, method_name) {
+                    types.insert(
+                        std::ptr::from_ref(statement.attributes()) as usize,
+                        type_name.to_string(),
+                    );
+                    continue;
+                }
+                let declared = class_fqn.and_then(|class_fqn| {
+                    collector
+                        .inherited_return_type(class_fqn, method_name)
+                        .or_else(|| collector.interface_return_type(class_fqn, method_name))
+                });
                 if let Some(declared) = declared
                     && !declared.source.is_empty()
                 {
@@ -105,6 +114,21 @@ impl Rule for AddReturnTypeFromParentMethod {
         methodreturn::add_types(context.arena, root, &types);
         changed
     }
+}
+
+/// The return type a native interface of the class gives the method.
+fn native_return_type(class: &StmtClass<'_>, method_name: &str) -> Option<&'static str> {
+    if method_name.eq_ignore_ascii_case("__toString") {
+        return Some("string");
+    }
+    let implements_json = || {
+        class
+            .implements
+            .iter()
+            .flatten()
+            .any(|name| resolved_name(name).is_some_and(|name| name.eq_ignore_ascii_case("JsonSerializable")))
+    };
+    (method_name.eq_ignore_ascii_case("jsonSerialize") && implements_json()).then_some("mixed")
 }
 
 #[cfg(test)]
@@ -233,5 +257,40 @@ interface Labelled
     fn unknown_parent() {
         let source = "<?php\nclass Child extends \\Vendor\\Base\n{\n    public function count()\n    {\n        return 1;\n    }\n}";
         check(source, source);
+    }
+
+    #[test]
+    fn types_the_methods_of_native_interfaces() {
+        let source = r#"<?php
+class Label implements \JsonSerializable
+{
+    public function __toString()
+    {
+        return 'a';
+    }
+
+    public function jsonSerialize()
+    {
+        return null;
+    }
+}
+class Plain
+{
+    public function jsonSerialize()
+    {
+        return null;
+    }
+}"#;
+        let expected = source.replacen("__toString()", "__toString(): string", 1).replacen(
+            "jsonSerialize()",
+            "jsonSerialize(): mixed",
+            1,
+        );
+        check(source, &expected);
+        assert_rule(
+            &AddReturnTypeFromParentMethod::new(Some(Version::new(7, 4))),
+            source,
+            source,
+        );
     }
 }

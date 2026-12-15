@@ -1,8 +1,8 @@
 //! Turns `isset($object->property)` into `$object->property !== null`, or into `property_exists($object,
 //! 'property') && $object->property !== null` when the class does not declare the property. The class must
-//! be declared in the same file with no parent, no traits and no `__isset()`, or in another scanned file
-//! with a known chain of parents, none using a trait or declaring `__isset()`, so nothing unseen can declare
-//! the property or answer isset. A negated `!isset($a->x, $a->y)` becomes `$a->x === null || $a->y ===
+//! be declared in the same file without `__isset()` - with a parent or traits only for a declared property
+//! read inside it - or in another scanned file with a known chain of parents, none using a trait or
+//! declaring `__isset()`, so nothing unseen can declare the property or answer isset. A negated `!isset($a->x, $a->y)` becomes `$a->x === null || $a->y ===
 //! null`.
 
 use std::collections::HashMap;
@@ -121,10 +121,14 @@ impl IssetOnPropertyObjectToPropertyExists {
         let Some(class) = object_class(object, scope, resolver, classes) else {
             return self.resolve_scanned_check(variable, fetch, property, scope, resolver);
         };
-        if class.extends.is_some() || has_trait_or_isset(class) {
+        let inherits = class.extends.is_some() || uses_trait(class);
+        if declares_isset(class) || (inherits && self.inherits_isset(class, scope)) {
             return None;
         }
         let Some(declaration) = find_property(class, &format!("${property}")) else {
+            if inherits {
+                return self.resolve_inherited_check(variable, property, scope);
+            }
             return Some(Check {
                 fetch: variable,
                 property,
@@ -138,10 +142,44 @@ impl IssetOnPropertyObjectToPropertyExists {
         let inside = scope
             .class_like
             .is_some_and(|class_like| matches!(class_like, Node::StmtClass(own) if std::ptr::eq(&**own, class)));
-        if !declaration.public && !inside {
+        if (inherits || !declaration.public) && !inside {
             return None;
         }
         Some(Check {
+            fetch: variable,
+            property,
+            declared: true,
+        })
+    }
+
+    /// Whether a scanned parent, or a trait the class uses, is known to declare `__isset()`.
+    fn inherits_isset(&self, class: &StmtClass<'_>, scope: &Scope<'_, '_>) -> bool {
+        let Some(signatures) = self.signatures.as_ref() else {
+            return false;
+        };
+        let used_traits = class.stmts.iter().flatten().filter_map(|statement| match statement {
+            Node::StmtTraitUse(used) => used.traits.as_deref(),
+            _ => None,
+        });
+        !signatures.ancestor_methods(&scope.class_name, "__isset").0.is_empty()
+            || used_traits
+                .flatten()
+                .filter_map(resolved_name)
+                .any(|name| signatures.method(name, "__isset").is_some())
+    }
+
+    /// Proves `$this->name` reads an untyped property a scanned parent declares.
+    fn resolve_inherited_check<'t, 'a>(
+        &self,
+        variable: &'t Node<'a>,
+        property: String,
+        scope: &Scope<'t, 'a>,
+    ) -> Option<Check<'t, 'a>> {
+        let declared_type = self
+            .signatures
+            .as_ref()?
+            .find_property(&scope.class_name, &property)??;
+        declared_type.text.is_empty().then_some(Check {
             fetch: variable,
             property,
             declared: true,
@@ -307,19 +345,19 @@ fn object_class<'t, 'a>(
     classes.get(&name.to_lowercase()).copied()
 }
 
-fn has_trait_or_isset(class: &StmtClass<'_>) -> bool {
-    for statement in class.stmts.iter().flatten() {
-        match statement {
-            Node::StmtTraitUse(_) => return true,
-            Node::StmtClassMethod(method)
-                if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__isset")) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
+fn uses_trait(class: &StmtClass<'_>) -> bool {
+    class
+        .stmts
+        .iter()
+        .flatten()
+        .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
+}
+
+fn declares_isset(class: &StmtClass<'_>) -> bool {
+    class.stmts.iter().flatten().any(|statement| {
+        matches!(statement, Node::StmtClassMethod(method)
+            if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__isset")))
+    })
 }
 
 struct PropertyDeclaration {
@@ -544,7 +582,7 @@ fn space(arena: &Arena) -> Trivia<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&IssetOnPropertyObjectToPropertyExists::default(), source, expected);
@@ -620,8 +658,36 @@ mod tests {
 
     #[test]
     fn skips_a_class_declared_elsewhere_std_class_and_a_parent_class() {
-        let source = "<?php use Source\\SomeClass; final class A extends B { public $x; public function run(SomeClass $some, \\stdClass $value) { return isset($some->property) && isset($value->property) && isset($this->x); } }";
+        let source = "<?php use Source\\SomeClass; final class A extends B { public $x; public function run(SomeClass $some, \\stdClass $value) { return isset($some->property) && isset($value->property) && isset($this->y); } } final class D { public function run(A $other) { return isset($other->x); } }";
         check(source, source);
+    }
+
+    #[test]
+    fn checks_an_own_property_of_a_class_with_a_parent_and_traits() {
+        check(
+            "<?php class A extends B { use C; protected $x; public function run() { return isset($this->x); } }",
+            "<?php class A extends B { use C; protected $x; public function run() { return $this->x !== null; } }",
+        );
+    }
+
+    #[test]
+    fn checks_an_untyped_property_of_a_scanned_parent() {
+        let mut collector = Collector::new();
+        with_root(
+            "<?php class B { protected $x; protected ?int $typed = null; } class D { private $data; public function __isset($name) { return true; } }",
+            |_, root| collector.collect(root),
+        );
+        let child = "<?php class A extends B { public function run() { return isset($this->x) || isset($this->typed) || isset($this->other); } }";
+        let magic = "<?php class E extends D { protected $x; public function run() { return isset($this->x); } }";
+        with_root(child, |_, root| collector.collect(root));
+        with_root(magic, |_, root| collector.collect(root));
+        let rule = IssetOnPropertyObjectToPropertyExists::with_collector(Arc::new(collector));
+        assert_rule(
+            &rule,
+            child,
+            "<?php class A extends B { public function run() { return $this->x !== null || isset($this->typed) || isset($this->other); } }",
+        );
+        assert_rule(&rule, magic, magic);
     }
 
     #[test]
