@@ -52,7 +52,7 @@ use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
-    Members, Php, Scope, TypeResolver, arrow_function_scopes, declared_members, function_call_type,
+    Members, Php, Scope, TypeResolver, array_map_items, arrow_function_scopes, declared_members, function_call_type,
     object_parameter_types, parameter_types, render, untyped_parameters,
 };
 
@@ -113,6 +113,7 @@ impl Rule for AddClosureReturnType {
         };
         let captured = captured_types(root, php, self.collector.as_deref());
         let match_callbacks = match_callbacks(root);
+        let mapped_items = array_map_items(root);
         let no_properties = PropertyTypes::new();
         let mut changed = false;
 
@@ -151,7 +152,7 @@ impl Rule for AddClosureReturnType {
             let matches_parameter = match_callbacks.get(&address).filter(|name| {
                 !hidden_access && reads_only_offsets(statements, name, self.collector.as_deref(), this_class.as_deref())
             });
-            let classifier = ReturnClassifier {
+            let mut classifier = ReturnClassifier {
                 matches_parameter: matches_parameter.cloned(),
                 this_class,
                 parameter_types,
@@ -183,6 +184,10 @@ impl Rule for AddClosureReturnType {
             if let Some(own_captured) = own_captured {
                 resolver.parameter_types.extend(own_captured.scalars.clone());
                 resolver.object_parameters.extend(own_captured.objects.clone());
+            }
+            if let Some(items) = mapped_items.get(&address) {
+                items.type_parameter(&mut classifier.untyped_parameters, &mut classifier.parameter_types);
+                items.type_parameter(&mut resolver.untyped_parameters, &mut resolver.parameter_types);
             }
             let narrowed = narrowed_instance_type(
                 closure,
@@ -2273,6 +2278,15 @@ class Tree
     fn keeps_a_returned_local_passed_on_or_assigned_again() {
         let source = "<?php\n$a = function () {\n    $package = new Package();\n    configure($package);\n\n    return $package;\n};\n$b = function ($other) {\n    $package = new Package();\n    if ($other) {\n        $package = $other;\n    }\n\n    return $package;\n};\n$c = function () use (&$package) {\n    $package = new Package();\n\n    return $package;\n};";
         check(source, source);
+    }
+
+    #[test]
+    fn types_array_map_callbacks_by_their_items() {
+        // the items of `$codes` are known to PHPStan, `array|string` would be too wide
+        check(
+            "<?php\n$codes = ['first', 'second'];\n$a = array_map(function ($name) {\n    return str_replace('a', 'b', $name);\n}, ['first', 'second']);\n$b = array_map(function ($code) {\n    return str_replace('a', 'b', $code);\n}, $codes);\n$c = array_map(function ($name) {\n    return str_replace('a', 'b', $name);\n}, $names);",
+            "<?php\n$codes = ['first', 'second'];\n$a = array_map(function ($name): string {\n    return str_replace('a', 'b', $name);\n}, ['first', 'second']);\n$b = array_map(function ($code) {\n    return str_replace('a', 'b', $code);\n}, $codes);\n$c = array_map(function ($name): array|string {\n    return str_replace('a', 'b', $name);\n}, $names);",
+        );
     }
 
     #[test]

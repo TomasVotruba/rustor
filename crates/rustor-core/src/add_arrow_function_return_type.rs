@@ -107,6 +107,7 @@ impl Rule for AddArrowFunctionReturnType {
         let scopes = arrow_function_scopes(root);
         let shapes = callback_shapes(root);
         let captured = captured_variables(root);
+        let items = array_map_items(root);
         let no_scope = Scope::default();
 
         let mut types = HashMap::new();
@@ -117,9 +118,12 @@ impl Rule for AddArrowFunctionReturnType {
                     arrow_function,
                     in_class_like.contains(&address),
                     php,
-                    shapes.get(&address),
                     scopes.get(&address).unwrap_or(&no_scope),
-                    captured.get(&address),
+                    &KnownVariables {
+                        shape: shapes.get(&address),
+                        captured: captured.get(&address),
+                        items: items.get(&address),
+                    },
                     self.collector.as_deref(),
                 ) {
                     types.insert(address, type_name);
@@ -145,13 +149,19 @@ impl Rule for AddArrowFunctionReturnType {
     }
 }
 
+/// What the surroundings of an arrow function tell of the variables it reads.
+struct KnownVariables<'k> {
+    shape: Option<&'k HashMap<String, String>>,
+    captured: Option<&'k Captured>,
+    items: Option<&'k MappedItems>,
+}
+
 fn arrow_function_type(
     arrow_function: &ExprArrowFunction<'_>,
     relative_allowed: bool,
     php: Php,
-    shape: Option<&HashMap<String, String>>,
     scope: &Scope,
-    captured: Option<&Captured>,
+    known: &KnownVariables<'_>,
     collector: Option<&Collector>,
 ) -> Option<String> {
     if arrow_function.return_type.is_some() || arrow_function.ampersand_tkn.is_some() {
@@ -174,7 +184,7 @@ fn arrow_function_type(
         interface_properties: false,
         collector,
     };
-    if let Some(captured) = captured {
+    if let Some(captured) = known.captured {
         let own = |name: &String| {
             !is_written(expr, name)
                 && !params.iter().any(|parameter| {
@@ -194,12 +204,97 @@ fn arrow_function_type(
             }
         }
     }
-    if let Some(shape) = shape {
+    if let Some(shape) = known.shape {
         resolver.shape_parameter = first_untyped_parameter(arrow_function);
         resolver.shape = shape.clone();
     }
+    if let Some(items) = known.items {
+        items.type_parameter(&mut resolver.untyped_parameters, &mut resolver.parameter_types);
+    }
     let members = resolver.resolve(expr)?;
     render(&members, php)
+}
+
+/// What is known of the items an `array_map()` callback receives in its first parameter.
+pub(crate) struct MappedItems {
+    /// Named with its `$`.
+    parameter: String,
+    /// Set when every item is a string literal, else the items have a type left unresolved.
+    strings: bool,
+}
+
+impl MappedItems {
+    /// Types the untyped parameter as `string`, or stops it from being read as mixed: PHPStan knows the items and
+    /// reports a type declared for a mixed one as too wide.
+    pub(crate) fn type_parameter(&self, untyped: &mut HashSet<String>, types: &mut HashMap<String, String>) {
+        if untyped.remove(&self.parameter) && self.strings {
+            types.insert(self.parameter.clone(), "string".to_string());
+        }
+    }
+}
+
+/// The callbacks, by address, of `array_map(callback, $items)` over an array literal, or over a variable the file
+/// assigns an array literal to.
+pub(crate) fn array_map_items(root: &Node<'_>) -> HashMap<usize, MappedItems> {
+    let mut literals = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::ExprAssign(assign) = node
+            && let (Some(Node::ExprVariable(variable)), Some(Node::ExprArray(array))) = (&assign.var, &assign.expr)
+            && array.items.as_deref().is_some_and(|items| !items.is_empty())
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            literals.insert(name.to_string());
+        }
+        true
+    });
+
+    let mut callbacks = HashMap::new();
+    inspect(root, &mut |node| {
+        let Some(call) = funccall::named(node, "array_map", 2) else {
+            return true;
+        };
+        let (address, params) = match subject(call, 0) {
+            Some(Node::ExprArrowFunction(callback)) => (
+                std::ptr::from_ref::<ExprArrowFunction<'_>>(callback) as usize,
+                callback.params.as_deref(),
+            ),
+            Some(Node::ExprClosure(callback)) => (
+                std::ptr::from_ref::<ExprClosure<'_>>(callback) as usize,
+                callback.params.as_deref(),
+            ),
+            _ => return true,
+        };
+        let strings = match subject(call, 1) {
+            Some(Node::ExprArray(array)) => {
+                let items = array.items.as_deref().unwrap_or_default();
+                !items.is_empty()
+                    && items.iter().all(|item| {
+                        matches!(item, Node::ExprArrayItem(item)
+                            if item.ampersand_tkn.is_none() && matches!(&item.val, Some(Node::ScalarString(_))))
+                    })
+            }
+            Some(Node::ExprVariable(variable))
+                if identifier_name(variable.name.as_ref()).is_some_and(|name| literals.contains(name)) =>
+            {
+                false
+            }
+            _ => return true,
+        };
+        if let Some(Node::Parameter(parameter)) = params.unwrap_or_default().first()
+            && let Some(Node::ExprVariable(variable)) = &parameter.var
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            callbacks.insert(
+                address,
+                MappedItems {
+                    parameter: name.to_string(),
+                    strings,
+                },
+            );
+        }
+        true
+    });
+    callbacks
 }
 
 /// Resolves an expression to the set of types it may evaluate to, "null" among
@@ -1577,6 +1672,34 @@ class Item
                 &source(body),
                 &source(expected),
             );
+        }
+    }
+
+    #[test]
+    fn types_array_map_callbacks_by_their_items() {
+        let cases = [
+            (
+                "array_map(fn ($name) => str_replace('a', 'b', $name), ['first', 'second'])",
+                "array_map(fn ($name): string => str_replace('a', 'b', $name), ['first', 'second'])",
+            ),
+            // the items of `$codes` are known to PHPStan, `array|string` would be too wide
+            (
+                "$codes = ['first', 'second'];\narray_map(fn ($code) => str_replace('a', 'b', $code), $codes)",
+                "$codes = ['first', 'second'];\narray_map(fn ($code) => str_replace('a', 'b', $code), $codes)",
+            ),
+            // mixed items
+            (
+                "array_map(fn ($name) => str_replace('a', 'b', $name), $names)",
+                "array_map(fn ($name): array|string => str_replace('a', 'b', $name), $names)",
+            ),
+            // `string|array|null` would be too wide
+            (
+                "$codes = ['00ad'];\narray_walk($codes, fn (&$code) => $code = preg_replace('/a/', 'b', $code))",
+                "$codes = ['00ad'];\narray_walk($codes, fn (&$code) => $code = preg_replace('/a/', 'b', $code))",
+            ),
+        ];
+        for (body, expected) in cases {
+            check_on(Some(Version::new(8, 2)), body, expected);
         }
     }
 
