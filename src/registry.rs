@@ -1249,7 +1249,6 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(call_user_method_to_call_user_func::CallUserMethodToCallUserFunc::new(
             data.php_version,
         )),
-        Box::new(catch_exception_name_matching_type::CatchExceptionNameMatchingType::new()),
         Box::new(change_array_push_to_array_assign::ChangeArrayPushToArrayAssign::new()),
         Box::new(change_if_else_value_assign_to_early_return::ChangeIfElseValueAssignToEarlyReturn::new()),
         Box::new(chr_arg_modulo::ChrArgModulo::new(data.php_version)),
