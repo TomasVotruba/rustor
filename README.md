@@ -82,7 +82,7 @@ an import clashes. This covers names in code, in added types like `function (): 
 
 The skips of the project's `rector.php` apply too, as Rector reads them: `withSkip()`, `skip()` and `withSkipPath()`
 with rule classes, rules scoped to paths, and paths or `*` patterns. The config is not run, only literals, `__DIR__`,
-concatenation, `X::class`, arrays and variables holding them, a `foreach` over one included.
+concatenation, `X::class`, arrays, `array_fill_keys()` and variables holding them, a `foreach` over one included.
 
 Why the changes are safe
 ------------------------
