@@ -103,14 +103,13 @@ dead code and PHP upgrades, dry run, median of 3 runs on a 24-thread AMD Ryzen A
 
 | Tool | Time | Peak memory | Files changed |
 |---|---:|---:|---:|
-| Rector 2.9.3 | 23.2 s | 389 MB per process | 1082 |
-| reco (`4feeef77f`) | 7.4 s | 3.99 GB | 844 |
-| **rustor** | **2.1 s** | **111 MB** | 894 |
+| Rector dev-main (`2cdf7d4`) | 24.4 s | 426 MB per process | 1069 |
+| reco (`4feeef77f`) | 8.3 s | 3.91 GB | 844 |
+| **rustor** (`668c174`) | **1.5 s** | **126 MB** | 966 |
 
-Rustor is ~11x faster than Rector and ~3.5x faster than reco. Rector runs parallel worker processes, and its memory is
-the largest one of them, not their sum. Rector runs its own `typeDeclarations`, `deadCode` and PHP 8.3 sets, which hold
-different rules than reco's, so its file count is not comparable. Rustor and reco ran the same 282 rules, back when
-rustor had reco's sets, the difference in changed files is yet to be closed.
+Rustor is ~16x faster than Rector and ~5.5x faster than reco. Rector runs parallel worker processes, and its memory is
+the largest one of them, not their sum. Rustor has Rector's sets, the difference in changed files is yet to be closed.
+Reco's sets hold different rules, so its file count is not comparable.
 
 ```bash
 # rector.php: ->withPhpSets()->withPreparedSets(deadCode: true, typeDeclarations: true)
