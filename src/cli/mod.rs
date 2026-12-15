@@ -123,14 +123,10 @@ fn run_config(import_flag: Option<bool>, dry_run: bool, table: bool, paths: Vec<
     for warning in &config.warnings {
         eprintln!("warning: rector.php: {warning}");
     }
-    if config.rules.is_empty() {
-        return Err("rector.php selects no rule rustor runs".to_string());
-    }
     let paths = if paths.is_empty() { config.paths.clone() } else { paths };
     if paths.is_empty() {
         return Err("no paths, add withPaths() to rector.php or pass them".to_string());
     }
-    eprintln!("rules: {} - from rector.php", config.rules.len());
     run_sets(&[], &config.rules, Some(&config), import_flag, dry_run, table, &paths)
 }
 
@@ -200,12 +196,33 @@ fn run_sets(
         project.autoload_vendor(&root);
     }
     let mut data = project.finish();
-    // without --rule, a configured rule only gives a warning of rectorconfig
+    let mut rule_names = rule_names.to_vec();
     let configured = match config {
-        Some(_) => Vec::new(),
-        None => rectorconfigured::named_rules(project_root.as_deref(), rule_names, &data)?,
+        Some(config) => {
+            let mut configured = Vec::new();
+            for rule in rectorconfigured::configured_rules(&config.file, &data) {
+                match rule {
+                    Ok(rule) => configured.push(rule),
+                    // not run without its configuration either
+                    Err(unrunnable) => {
+                        eprintln!("warning: rector.php: {}", unrunnable.reason);
+                        rule_names.retain(|rule| Some(rule.as_str()) != unrunnable.rule);
+                    }
+                }
+            }
+            // after the plain rules, as Rector registers them
+            rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
+            configured
+        }
+        None => rectorconfigured::named_rules(project_root.as_deref(), &rule_names, &data)?,
     };
-    let mut rules = set::rules(set_names, rule_names, configured, &data)?;
+    let mut rules = set::rules(set_names, &rule_names, configured, &data)?;
+    if config.is_some() {
+        if rules.is_empty() {
+            return Err("rector.php selects no rule rustor runs".to_string());
+        }
+        eprintln!("rules: {} - from rector.php", rules.len());
+    }
     if let Some(config) = config
         && !config.polyfilled_rules.is_empty()
     {
