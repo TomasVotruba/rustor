@@ -1,0 +1,71 @@
+name: Rector parity
+
+# fails when rustor writes different PHP than Rector on laravel/framework
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  # one group per commit on main, a shared one would cancel the waiting runs
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          path: rustor
+
+      # php_parser is a path dependency next to this repository
+      - name: checkout php-parser-in-rust
+        uses: actions/checkout@v4
+        with:
+          repository: rectorphp/php-parser-in-rust
+          ref: c2ded3bea0ce9b3be511d4bb3496420f6ef53a4e
+          path: php-parser-in-rust-wt-walk-mut
+
+      - name: checkout laravel framework
+        uses: actions/checkout@v4
+        with:
+          repository: laravel/framework
+          ref: 344efc02ab4ce3506a3773611c7c730ad48af331
+          path: laravel
+
+      - name: install rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cache rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rustor
+          cache-on-failure: true
+
+      - name: install php
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          coverage: none
+
+      - name: install Rector
+        run: |
+          mkdir rector
+          composer require --no-interaction --working-dir=rector rector/rector:2.9.6 phpstan/phpstan:2.4.0
+
+      - name: cargo build
+        working-directory: rustor
+        run: cargo build --release --locked
+
+      - name: compare output
+        run: rustor/scripts/compare_output.py rustor/target/release/rustor rector/vendor/bin/rector laravel
