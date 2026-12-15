@@ -4,7 +4,7 @@
 //! evaluates it once where the `if` evaluated it twice.
 
 use php_parser::ast::{Arena, ExprBinaryCoalesce, ExprBrackets, IntoNode, Node, StmtIf, StmtReturn, Vec};
-use php_parser::token::TokenId;
+use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
@@ -98,8 +98,8 @@ fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
 }
 
 /// Whether statement is the guarding `if` the return after it can absorb.
-/// The return takes over the leading trivia of the `if`; any other comment
-/// in either would be lost, so such a pair is left alone.
+/// The return takes over the leading trivia of the `if` and keeps its own
+/// comments; a comment inside the `if` would be lost, so such a pair is left alone.
 fn can_fold(statement: &Node<'_>, next: &Node<'_>) -> bool {
     let Node::StmtIf(if_statement) = statement else {
         return false;
@@ -120,7 +120,7 @@ fn can_fold(statement: &Node<'_>, next: &Node<'_>) -> bool {
     let Some(fallback_expr) = &fallback.expr else {
         return false;
     };
-    if fallback.return_tkn.is_none() || !token_comments(fallback.return_tkn).is_empty() {
+    if fallback.return_tkn.is_none() {
         return false;
     }
     let Some(Node::ExprIsset(isset)) = &if_statement.cond else {
@@ -208,7 +208,19 @@ fn fold_into<'a>(arena: &'a Arena, mut statement: Node<'a>, next: &mut Node<'a>)
         .node(arena),
     );
     if let Some(return_token) = fallback.return_tkn {
-        fallback.return_tkn = Some(tokens::with_trivia(arena, return_token, if_trivia));
+        let trivia = if token_comments(Some(return_token)).is_empty() {
+            if_trivia
+        } else {
+            let mut own = return_token.free_floating.unwrap_or_default();
+            if own.first().is_some_and(|first| first.id == TokenId::T_WHITESPACE) {
+                own = &own[1..];
+            }
+            let mut combined = if_trivia.unwrap_or_default().to_vec();
+            combined.extend_from_slice(own);
+            let combined: &'a [Token<'a>] = arena.alloc_slice_copy(&combined);
+            Some(combined)
+        };
+        fallback.return_tkn = Some(tokens::with_trivia(arena, return_token, trivia));
     }
 }
 
@@ -320,6 +332,14 @@ mod tests {
         check(
             "<?php\nfunction resolve($value)\n{\n    // cached\n    if (isset($this->cache)) return $this->cache;\n    return null;\n}",
             "<?php\nfunction resolve($value)\n{\n    // cached\n    return $this->cache ?? null;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_the_comments_of_the_if_and_of_the_fallback() {
+        check(
+            "<?php\nfunction resolve($value)\n{\n    // loaded\n    if (isset($this->cache)) {\n        return $this->cache;\n    }\n\n    // not loaded\n    return $this->load();\n}",
+            "<?php\nfunction resolve($value)\n{\n    // loaded\n    // not loaded\n    return $this->cache ?? $this->load();\n}",
         );
     }
 
