@@ -350,6 +350,14 @@ mod tests {
     }
 
     #[test]
+    fn returns_an_or_condition_directly() {
+        check(
+            "<?php\nfunction run($a, $b)\n{\n    if (($a === true) || ($b === true)) {\n        return true;\n    }\n\n    return false;\n}",
+            "<?php\nfunction run($a, $b)\n{\n    return ($a === true) || ($b === true);\n}",
+        );
+    }
+
+    #[test]
     fn drops_the_negation_of_a_negated_condition() {
         check(
             "<?php\nfunction run($a)\n{\n    if (!is_array($a)) {\n        return false;\n    }\n    return true;\n}",
