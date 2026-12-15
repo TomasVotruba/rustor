@@ -4,6 +4,7 @@ pub mod cli;
 pub mod composer;
 pub mod coverage;
 pub mod importnames;
+pub mod rectorconfig;
 pub mod rectorskip;
 pub mod registry;
 pub mod rule;

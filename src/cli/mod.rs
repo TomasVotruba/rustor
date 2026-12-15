@@ -1,4 +1,5 @@
-//! The `rustor` command line: `rustor run --set phpunit-code-quality [--rule <name>] [--dry-run] [--table] <paths...>`.
+//! The `rustor` command line: `rustor run [--dry-run] [--table] [<paths...>]` runs the project's rector.php,
+//! `rustor run --set phpunit-code-quality [--rule <name>] <paths...>` the named sets and rules.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,6 +20,7 @@ use crate::composer;
 use crate::coverage::{self, Counts, Position, Tally};
 use crate::importnames::{self, Convention, FileImports, ImportNames};
 use crate::rector::Rector;
+use crate::rectorconfig::{self, RectorConfig};
 use crate::rectorskip::{self, RuleSkips};
 use crate::registry::ProjectCollector;
 use crate::set;
@@ -35,14 +37,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Applies the rules of the sets to the PHP files under the paths.
+    /// Applies the rules of the project's rector.php, or of the given sets and rules, to the PHP files under the paths.
     Run {
         /// Rector set to apply, e.g. dead-code, type-declaration, php-version-based, phpunit-code-quality or
         /// downgrade-php81, repeat for more
-        #[arg(long = "set", required_unless_present = "rules")]
+        #[arg(long = "set", requires = "paths")]
         sets: Vec<String>,
         /// Single rule to apply, rustor or Rector name, e.g. AddVoidReturnTypeWhereNoReturnRector, repeat for more.
-        #[arg(long = "rule")]
+        #[arg(long = "rule", requires = "paths")]
         rules: Vec<String>,
         /// Import the names rules add, whatever the project does.
         #[arg(long, conflicts_with = "no_import_names")]
@@ -56,8 +58,8 @@ enum Command {
         /// Print a table of the applied rules and their changed files, most first, instead of the diff.
         #[arg(long)]
         table: bool,
-        /// Files or directories, `vendor` directories and paths git ignores are skipped.
-        #[arg(required = true)]
+        /// Files or directories, `vendor` directories and paths git ignores are skipped. The paths of rector.php when
+        /// left out.
         paths: Vec<PathBuf>,
     },
     /// Reports native type coverage of param, return, property and constant, changes nothing.
@@ -84,7 +86,11 @@ pub fn run() -> ExitCode {
                 (_, true) => Some(false),
                 _ => None,
             };
-            run_sets(&sets, &rules, import_flag, dry_run, table, &paths)
+            if sets.is_empty() && rules.is_empty() {
+                run_config(import_flag, dry_run, table, paths)
+            } else {
+                run_sets(&sets, &rules, None, import_flag, dry_run, table, &paths)
+            }
         }
         Command::TypeCoverage { paths } => type_coverage(&paths),
     };
@@ -110,9 +116,27 @@ pub enum Outcome {
     },
 }
 
+/// Runs the rules of the project's rector.php.
+fn run_config(import_flag: Option<bool>, dry_run: bool, table: bool, paths: Vec<PathBuf>) -> Result<(), String> {
+    let config = rectorconfig::read(&paths)?;
+    for warning in &config.warnings {
+        eprintln!("warning: rector.php: {warning}");
+    }
+    if config.rules.is_empty() {
+        return Err("rector.php selects no rule rustor runs".to_string());
+    }
+    let paths = if paths.is_empty() { config.paths.clone() } else { paths };
+    if paths.is_empty() {
+        return Err("no paths, add withPaths() to rector.php or pass them".to_string());
+    }
+    eprintln!("rules: {} - from rector.php", config.rules.len());
+    run_sets(&[], &config.rules, Some(&config), import_flag, dry_run, table, &paths)
+}
+
 fn run_sets(
     set_names: &[String],
     rule_names: &[String],
+    config: Option<&RectorConfig>,
     import_flag: Option<bool>,
     dry_run: bool,
     table: bool,
@@ -159,23 +183,42 @@ fn run_sets(
             },
         );
     let project_root = paths.first().and_then(|path| importnames::project_root(path));
-    let php_version = php_version_root(paths).and_then(|root| composer::min_php_version(&root));
+    let php_version = match config {
+        Some(config) => config.php_version,
+        None => php_version_root(paths).and_then(|root| composer::min_php_version(&root)),
+    };
+    let php_version_source = config
+        .and_then(|config| config.php_version_source)
+        .unwrap_or("require.php in composer.json");
     match php_version {
-        Some(version) => eprintln!("php version: {version} - from require.php in composer.json"),
+        Some(version) => eprintln!("php version: {version} - from {php_version_source}"),
         None => eprintln!("php version: unrestricted - no require.php in composer.json"),
     }
     project.set_php_version(php_version);
     if let Some(root) = paths.first().and_then(|path| importnames::vendor_root(path)) {
         project.autoload_vendor(&root);
     }
-    let data = project.finish();
-    let rules = set::rules(set_names, rule_names, &data)?;
+    let mut data = project.finish();
+    let mut rules = set::rules(set_names, rule_names, &data)?;
+    if let Some(config) = config
+        && !config.polyfilled_rules.is_empty()
+    {
+        data.set_php_version(config.polyfilled_php_version);
+        for polyfilled in set::rules(&[], &config.polyfilled_rules, &data)? {
+            if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == polyfilled.name()) {
+                *rule = polyfilled;
+            }
+        }
+    }
     let known_rules: Vec<&'static str> = rules.iter().map(|rule| rule.name()).collect();
-    let skips = project_root
-        .as_deref()
-        .and_then(rectorskip::read)
-        .map(|skips| skips.resolve(&known_rules))
-        .unwrap_or_default();
+    let skips = match config {
+        Some(config) => config.skips.resolve(&known_rules),
+        None => project_root
+            .as_deref()
+            .and_then(rectorskip::read)
+            .map(|skips| skips.resolve(&known_rules))
+            .unwrap_or_default(),
+    };
     if !skips.is_empty() {
         eprintln!("{}", skips.describe());
     }
@@ -185,7 +228,11 @@ fn run_sets(
             .filter(|rule| !skips.skips_rule(rule.name()))
             .collect(),
     );
-    let decision = import_decision(import_flag, paths, convention);
+    let decision = match (import_flag, config.and_then(|config| config.import_names)) {
+        (None, Some(true)) => ImportNames::Always("rector.php imports names".to_string()),
+        (None, Some(false)) => ImportNames::Never("rector.php does not import names".to_string()),
+        _ => import_decision(import_flag, paths, convention),
+    };
 
     // second pass: apply the rules, results stay in path order
     let outcomes: Vec<Outcome> = sources

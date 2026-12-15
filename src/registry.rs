@@ -120,6 +120,13 @@ pub struct ProjectData {
     php_version: Option<Version>,
 }
 
+impl ProjectData {
+    /// Replaces the PHP version, for rules built after it.
+    pub fn set_php_version(&mut self, php_version: Option<Version>) {
+        self.php_version = php_version;
+    }
+}
+
 /// All phpunit rules, gated by the PHP version of the project. `annotation-with-value-to-attribute` is left out, as it does nothing
 /// without configuration.
 pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {

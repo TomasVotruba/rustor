@@ -27,7 +27,14 @@ Rustor is built and run only locally, on Linux. The release build keeps Cargo de
 ```bash
 cargo build --release
 
-# print the diff, change nothing
+# run the project's rector.php, like vendor/bin/rector process
+target/release/rustor run
+target/release/rustor run --dry-run
+
+# the same rules on other paths
+target/release/rustor run --dry-run tests
+
+# without rector.php, print the diff, change nothing
 target/release/rustor run --set phpunit-code-quality --dry-run tests
 
 # list the rules that would apply and how many files each changes, most first, no diff
@@ -55,7 +62,7 @@ run. Files in `vendor/` are never changed. Without the autoload maps nothing is 
 Sets are exactly Rector's, with the same rules: those of rector-src (`dead-code`, `code-quality`, `type-declaration`,
 `php52` to `php86`, `php-version-based`...) and of its extensions (`phpunit-code-quality`, `symfony-code-quality`,
 `doctrine-code-quality`, `downgrade-php86` to `downgrade-php72`...), named by their config file. CI fails when they
-drift, see `scripts/compare_sets.py`. Repeat `--set` or `--rule` to combine them. There is no config file yet.
+drift, see `scripts/compare_sets.py`. Repeat `--set` or `--rule` to combine them.
 
 `--rule` takes a rustor rule or a Rector rule, as its class, short or fully qualified, or as the class without
 "Rector" in dashes. A Rector rule runs all its rustor ports, e.g. `AddVoidReturnTypeWhereNoReturnRector` runs
@@ -80,9 +87,30 @@ they write them fully qualified. A clashing short name keeps the name fully qual
 written with its imported short name or alias, and a class of the file's own namespace with its short name, unless
 an import clashes. This covers names in code, in added types like `function (): ?Photo` and in new docblocks.
 
-The skips of the project's `rector.php` apply too, as Rector reads them: `withSkip()`, `skip()` and `withSkipPath()`
-with rule classes, rules scoped to paths, and paths or `*` patterns. The config is not run, only literals, `__DIR__`,
-concatenation, `X::class`, arrays, `array_fill_keys()` and variables holding them, a `foreach` over one included.
+Configuration
+-------------
+
+Without `--set` and `--rule`, rustor runs the `rector.php` (or `rector.dist.php`) of the working directory, as
+`RectorConfig::configure()` or as a closure. With `--set` or `--rule` only those run, and paths are required. These
+calls are read, with the meaning they have in Rector dev-main:
+
+- files: `withPaths()`, `withRootFiles()`, `withSkip()`, `withSkipPath()`
+- rules: `withRules()`, `withSets()`, `withPreparedSets()`, `withPhpSets()`, `withAttributesSets()`,
+  `withDowngradeSets()`, `withComposerBased()`
+- levels: `withTypeCoverageLevel()`, `withTypeCoverageDocblockLevel()`, `withDeadCodeLevel()`,
+  `withCodeQualityLevel()`, `withCodingStyleLevel()`, `withPhpLevel()`
+- `withPhpVersion()` and `withImportNames()`, which imports only the names rules add
+- in a closure: `paths()`, `skip()`, `rule()`, `rules()`, `sets()`, `phpVersion()`, `importNames()`
+
+Any other call that changes the result, a rule rustor has no port of, a configured rule, or an argument rustor cannot
+read gives a `warning: rector.php: ...` line. Rules bound to a package version run only when
+`vendor/composer/installed.json` has that version. `scripts/generate_rector_config_data.py` updates the levels and
+package versions from Rector.
+
+With `--set` or `--rule`, the skips of the project's `rector.php` still apply, as Rector reads them: `withSkip()`,
+`skip()` and `withSkipPath()` with rule classes, rules scoped to paths, and paths or `*` patterns. The config is never
+run, only literals, `__DIR__`, concatenation, constants, `X::class`, arrays, `array_fill_keys()` and variables holding
+them, a `foreach` over one included.
 
 Why the changes are safe
 ------------------------

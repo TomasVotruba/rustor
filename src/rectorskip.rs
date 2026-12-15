@@ -87,7 +87,15 @@ impl Skips {
             ..RuleSkips::default()
         };
         for (class_name, paths) in &self.rules {
-            for rule_name in rule_names(class_name, known_rules, &ported) {
+            // the rule named as the class is skipped too, next to the ported ids
+            let short = short_name(class_name);
+            let mut wanted = normalized_ids(class_name, &ported);
+            wanted.push(normalize(short.strip_suffix("Rector").unwrap_or(short)));
+            for rule_name in known_rules
+                .iter()
+                .copied()
+                .filter(|rule| wanted.contains(&normalize(rule)))
+            {
                 match paths {
                     None => resolved.everywhere.push(rule_name),
                     Some(paths) => resolved.by_path.push((rule_name, paths.clone())),
@@ -104,7 +112,7 @@ pub fn read(root: &Path) -> Option<Skips> {
     parse_skips(&source, root)
 }
 
-fn parse_skips(source: &[u8], root: &Path) -> Option<Skips> {
+pub(crate) fn parse_skips(source: &[u8], root: &Path) -> Option<Skips> {
     let arena = Arena::new();
     // the PHP 8 grammar, so named arguments like withPreparedSets(deadCode: true) parse
     let config = Config {
@@ -115,24 +123,29 @@ fn parse_skips(source: &[u8], root: &Path) -> Option<Skips> {
     resolve_names(&arena, &mut root_node);
     let mut reader = Reader {
         dir: root.to_string_lossy().into_owned(),
-        variables: HashMap::new(),
-        skips: Skips::default(),
+        ..Reader::default()
     };
     reader.visit(&root_node);
     Some(reader.skips)
 }
 
 /// A value the config computes.
-#[derive(Debug, Clone)]
-enum Value {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Value {
     String(String),
     Array(Vec<(Option<Value>, Value)>),
+    Bool(bool),
+    Int(u64),
+    Null,
+    /// A class constant, as `Rector\Set\ValueObject\SetList::DEAD_CODE`.
+    Constant(String),
     Other,
 }
 
-struct Reader {
-    dir: String,
-    variables: HashMap<String, Value>,
+#[derive(Default)]
+pub(crate) struct Reader {
+    pub(crate) dir: String,
+    pub(crate) variables: HashMap<String, Value>,
     skips: Skips,
 }
 
@@ -205,7 +218,7 @@ impl Reader {
         }
     }
 
-    fn evaluate(&self, expr: &Node<'_>) -> Value {
+    pub(crate) fn evaluate(&self, expr: &Node<'_>) -> Value {
         match expr {
             Node::ScalarString(_) => string_value(expr)
                 .map(|value| Value::String(String::from_utf8_lossy(&value).into_owned()))
@@ -232,6 +245,28 @@ impl Reader {
                     .map(|name| Value::String(name.to_string()))
                     .unwrap_or(Value::Other)
             }
+            Node::ExprClassConstFetch(fetch) => {
+                match (
+                    fetch.class.as_ref().and_then(resolved_name),
+                    identifier_name(fetch.r#const.as_ref()),
+                ) {
+                    (Some(class_name), Some(name)) => Value::Constant(format!("{class_name}::{name}")),
+                    _ => Value::Other,
+                }
+            }
+            Node::ExprConstFetch(fetch) => {
+                let name = fetch.r#const.as_ref().map(name_text).unwrap_or_default();
+                match name.to_ascii_lowercase().as_str() {
+                    "true" => Value::Bool(true),
+                    "false" => Value::Bool(false),
+                    "null" => Value::Null,
+                    _ => Value::Other,
+                }
+            }
+            Node::ScalarLnumber(number) => text(number.value)
+                .replace('_', "")
+                .parse()
+                .map_or(Value::Other, Value::Int),
             Node::ExprArray(array) => {
                 let mut items = Vec::new();
                 for item in array.items.iter().flatten() {
@@ -242,8 +277,9 @@ impl Reader {
                         continue;
                     };
                     if item.ellipsis_tkn.is_some() {
-                        if let Value::Array(spread) = value {
-                            items.extend(spread);
+                        match value {
+                            Value::Array(spread) => items.extend(spread),
+                            _ => items.push((None, Value::Other)),
                         }
                         continue;
                     }
@@ -277,7 +313,7 @@ impl Reader {
     }
 }
 
-fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
+pub(crate) fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
     match node {
         Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
         _ => None,
@@ -290,7 +326,7 @@ fn is_class_name(element: &str) -> bool {
 }
 
 /// Short Rector class name to the rustor ids ported from it.
-fn ported_ids() -> HashMap<&'static str, Vec<&'static str>> {
+pub(crate) fn ported_ids() -> HashMap<&'static str, Vec<&'static str>> {
     let mut ids: HashMap<&str, Vec<&str>> = HashMap::new();
     for line in RECTOR_CLASSES.lines().filter(|line| !line.starts_with('#')) {
         let mut fields = line.split_whitespace();
@@ -304,11 +340,22 @@ fn ported_ids() -> HashMap<&'static str, Vec<&'static str>> {
     ids
 }
 
-/// The rustor rules of a Rector class: the ported ids, and the rule named as the class without "Rector".
-fn rule_names(class_name: &str, known_rules: &[&'static str], ported: &HashMap<&str, Vec<&str>>) -> Vec<&'static str> {
+/// The normalized ids of a Rector class: the ported ones, else its name without "Rector".
+pub(crate) fn normalized_ids(class_name: &str, ported: &HashMap<&str, Vec<&str>>) -> Vec<String> {
     let short = short_name(class_name);
-    let mut wanted = vec![normalize(short.strip_suffix("Rector").unwrap_or(short))];
-    wanted.extend(ported.get(short).into_iter().flatten().map(|id| normalize(id)));
+    match ported.get(short) {
+        Some(ids) => ids.iter().map(|id| normalize(id)).collect(),
+        None => vec![normalize(short.strip_suffix("Rector").unwrap_or(short))],
+    }
+}
+
+/// The rustor rules of a Rector class.
+pub(crate) fn rule_names(
+    class_name: &str,
+    known_rules: &[&'static str],
+    ported: &HashMap<&str, Vec<&str>>,
+) -> Vec<&'static str> {
+    let wanted = normalized_ids(class_name, ported);
     known_rules
         .iter()
         .copied()
@@ -344,11 +391,11 @@ pub fn is_ported_from_rector(rule_name: &str) -> bool {
         })
 }
 
-fn short_name(class_name: &str) -> &str {
+pub(crate) fn short_name(class_name: &str) -> &str {
     class_name.rsplit('\\').next().unwrap_or(class_name)
 }
 
-fn normalize(rule: &str) -> String {
+pub(crate) fn normalize(rule: &str) -> String {
     rule.replace('-', "").to_lowercase()
 }
 
@@ -395,7 +442,7 @@ fn matches_pattern(file: &str, pattern: &str) -> bool {
 }
 
 /// fnmatch() without flags: `*` matches any run of bytes, `/` included, `?` any one byte.
-fn fnmatch(pattern: &[u8], subject: &[u8]) -> bool {
+pub(crate) fn fnmatch(pattern: &[u8], subject: &[u8]) -> bool {
     let (mut p, mut s) = (0, 0);
     let mut backtrack: Option<(usize, usize)> = None;
     while s < subject.len() {
