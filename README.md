@@ -132,6 +132,9 @@ and PHPStan types. A configuration rustor cannot read, e.g. from a function call
 version, is an error, never applied in part. So is a rule that needs configuration and has none. Sets run their rules
 without it, unless `--rule` names the rule too.
 
+Only `rector.php` itself is read. Rules configured in a file it loads with `import()`, `sets()` or `withSets()`, or in
+one of Rector's sets, are not. A file that is not a set constant of Rector gets a warning.
+
 Why the changes are safe
 ------------------------
 

@@ -335,8 +335,11 @@ fn read(root: &Path) -> Result<Vec<Configuration>, String> {
         return Ok(Vec::new());
     }
     let source = fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
-    let calls =
+    let (calls, loading_lines) =
         rectorskip::configured_calls(&source, root).ok_or_else(|| format!("{}: parse error", file.display()))?;
+    if let Some(warning) = loading_warning(&file, &loading_lines) {
+        eprintln!("{warning}");
+    }
 
     let mut configurations: Vec<Configuration> = Vec::new();
     for call in calls {
@@ -381,6 +384,19 @@ fn read(root: &Path) -> Result<Vec<Configuration>, String> {
         }
     }
     Ok(configurations)
+}
+
+/// One line on the other config files rector.php loads, as rules may be configured there.
+fn loading_warning(file: &Path, loading_lines: &[i32]) -> Option<String> {
+    if loading_lines.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = loading_lines.iter().map(i32::to_string).collect();
+    Some(format!(
+        "warning: {} loads other config files with import() or sets on line {}, rules configured there are not read",
+        file.display(),
+        lines.join(", ")
+    ))
 }
 
 /// The old to new classes of RenameClassRector, which RenameMethodRector also matches by.
@@ -444,6 +460,7 @@ fn build_rule(
         )),
         "annotation-with-value-to-attribute" => configured!(AnnotationWithValueToAttribute::new(php_version)),
         "argument-adder" => configured!(argument_adder::ArgumentAdder::with_collector(
+            php_version,
             Some(registry()),
             Some(signatures()),
         )),
@@ -888,6 +905,43 @@ return $config->withConfiguredRule(SpreadRector::class, [...$base, 'G' => 'H']);
                 "{name}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn warns_about_other_config_files() {
+        let loading_lines = |config: &str| {
+            let source = format!("<?php use Rector\\Set\\ValueObject\\SetList;\n{config};");
+            rectorskip::configured_calls(source.as_bytes(), Path::new("/project"))
+                .expect("parses")
+                .1
+        };
+        for config in [
+            "$config->import(__DIR__ . '/rules.php')",
+            "$config->sets([__DIR__ . '/rules.php'])",
+            "$config->withSets([SetList::DEAD_CODE, __DIR__ . '/rules.php'])",
+            "$config->withSets([\\App\\OwnSetList::RULES])",
+            "$config->withSets(load())",
+            "if (x()) { $config->import('rules.php'); }",
+            "foreach (load() as $set) { $config->import($set); }",
+        ] {
+            assert_eq!(loading_lines(config), [2], "{config}");
+        }
+        for config in [
+            "$config->withSets([SetList::DEAD_CODE])",
+            "$config->import(SetList::DEAD_CODE)",
+            "$config->withSets([])",
+            "$config->withPreparedSets(deadCode: true)",
+        ] {
+            assert!(loading_lines(config).is_empty(), "{config}");
+        }
+
+        assert_eq!(loading_warning(Path::new("rector.php"), &[]), None);
+        assert_eq!(
+            loading_warning(Path::new("rector.php"), &[3, 5]).as_deref(),
+            Some(
+                "warning: rector.php loads other config files with import() or sets on line 3, 5, rules configured there are not read"
+            )
+        );
     }
 
     #[test]

@@ -120,10 +120,11 @@ pub(crate) fn parse_skips(source: &[u8], root: &Path) -> Option<Skips> {
 }
 
 /// The configured rules of a rector.php in the order Rector registers them, None when it does not parse.
-pub(crate) fn configured_calls(source: &[u8], root: &Path) -> Option<Vec<ConfiguredCall>> {
+/// With them the lines loading other config files, which are not read.
+pub(crate) fn configured_calls(source: &[u8], root: &Path) -> Option<(Vec<ConfiguredCall>, Vec<i32>)> {
     read_config(source, root)
         .filter(|reader| !reader.has_errors)
-        .map(|reader| reader.configured)
+        .map(|reader| (reader.configured, reader.loading_lines))
 }
 
 fn read_config(source: &[u8], root: &Path) -> Option<Reader> {
@@ -173,6 +174,7 @@ pub(crate) struct Reader {
     pub(crate) variables: HashMap<String, Value>,
     skips: Skips,
     configured: Vec<ConfiguredCall>,
+    loading_lines: Vec<i32>,
     /// Variables whose value may differ from the one in `variables`, not to configure a rule with.
     uncertain: HashSet<String>,
     /// Whether the visited code may not run, or an unknown number of times.
@@ -331,6 +333,12 @@ impl Reader {
                 | "ruleWithConfigurationComposerVersionBound"
                 | "ruleWithConfigurationPhpVersionBound",
             ) => true,
+            Some("import" | "sets" | "withSets") => {
+                if self.loads_other_files(call) && !self.loading_lines.contains(&line(call)) {
+                    self.loading_lines.push(line(call));
+                }
+                return;
+            }
             _ => return,
         };
         let argument = |index: usize, name: &str| {
@@ -360,13 +368,25 @@ impl Reader {
         self.configured.push(ConfiguredCall {
             class,
             configuration,
-            line: call
-                .method
-                .as_ref()
-                .and_then(leading_token)
-                .and_then(|token| token.position.as_ref())
-                .map_or(0, |position| position.start_line),
+            line: line(call),
         });
+    }
+
+    /// Whether the call loads a file other than the constants of Rector's own set lists.
+    fn loads_other_files(&self, call: &ExprMethodCall<'_>) -> bool {
+        let is_rector_set = |value: &Value| matches!(value, Value::Constant(class, _) if class.starts_with("Rector\\"));
+        call.args.iter().flatten().any(|argument| {
+            let Node::Argument(argument) = argument else {
+                return true;
+            };
+            let Some(expr) = argument.expr.as_ref().filter(|expr| self.is_certain(expr)) else {
+                return true;
+            };
+            match self.evaluate(expr) {
+                Value::Array(sets) => !sets.iter().all(|(_, set)| is_rector_set(set)),
+                file => !is_rector_set(&file),
+            }
+        })
     }
 
     /// Takes the items of a `withSkip()` array as Rector reads them.
@@ -494,6 +514,14 @@ impl Reader {
             _ => Value::Other,
         }
     }
+}
+
+fn line(call: &ExprMethodCall<'_>) -> i32 {
+    call.method
+        .as_ref()
+        .and_then(leading_token)
+        .and_then(|token| token.position.as_ref())
+        .map_or(0, |position| position.start_line)
 }
 
 pub(crate) fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {

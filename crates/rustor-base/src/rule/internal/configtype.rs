@@ -165,6 +165,27 @@ impl Type {
         self.members.iter().all(|member| is_keyword(member))
     }
 
+    /// The source text of the type as a parameter, class names fully qualified, none when it cannot be declared.
+    pub fn param_text(&self, php_version: Option<Version>) -> Option<String> {
+        self.node(&Arena::new(), Position::Param, php_version)?;
+        let members: std::vec::Vec<String> = self
+            .members
+            .iter()
+            .map(|member| {
+                if is_keyword(member) {
+                    member.clone()
+                } else {
+                    format!("\\{member}")
+                }
+            })
+            .collect();
+        Some(match (members.as_slice(), self.nullable) {
+            ([member], true) => format!("?{member}"),
+            (members, true) => format!("{}|null", members.join("|")),
+            (members, false) => members.join("|"),
+        })
+    }
+
     /// Renders the type in the given position, none when the position or the
     /// PHP version cannot declare it. No version means the latest.
     pub fn node<'a>(&self, arena: &'a Arena, position: Position, php_version: Option<Version>) -> Option<Node<'a>> {
