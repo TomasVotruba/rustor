@@ -2,7 +2,7 @@
 //! the condition: `if ($a === $b) { return true; } return false;` becomes `return $a === $b;`. A condition
 //! that is not a bool from its syntax alone is cast with `(bool)`, so the returned value stays the same. The
 //! leading comments of the if and of both returns move above the folded return; a pair with a comment
-//! anywhere else is left alone.
+//! anywhere else is left alone, and so is an `&&` or `||` condition that would have to be negated.
 
 use php_parser::ast::{Arena, Node, Vec};
 use php_parser::token::{Token, TokenId};
@@ -12,7 +12,7 @@ use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, inspect_mut, leading_token, reindent, set_leading_trivia, token_comments, token_text,
 };
 use rustor_base::rule::internal::tokens::{self, Trivia};
-use rustor_base::rule::internal::{blankline, boolexpr, precedence};
+use rustor_base::rule::internal::{blankline, boolexpr};
 
 /// Folds an if-return-bool pair into a direct return of the condition.
 #[derive(Default)]
@@ -111,7 +111,7 @@ fn fold_pair<'a>(arena: &'a Arena, statement: &mut Node<'a>, next: &mut Node<'a>
         .and_then(|leading| leading.free_floating);
     let mut value = match replacement {
         Replacement::Cast => boolexpr::cast(arena, cond),
-        Replacement::Negate => boolexpr::negate(arena, without_redundant_operand_brackets(arena, cond)),
+        Replacement::Negate => boolexpr::negate(arena, cond),
     };
     set_leading_trivia(arena, &mut value, value_trivia);
     next_return.expr = Some(value);
@@ -150,6 +150,10 @@ fn plan(statement: &Node<'_>, next: &Node<'_>) -> Option<Replacement> {
     let replacement = if boolexpr::is_true(inner_expr) && boolexpr::is_false(next_expr) {
         Replacement::Cast
     } else if boolexpr::is_false(inner_expr) && boolexpr::is_true(next_expr) {
+        // a negated `&&` or `||` is harder to read than the early return
+        if is_and_or(cond) {
+            return None;
+        }
         // like Rector, keep a condition with a nested negative comparison rather than wrap it in a double
         // negation
         if !is_negative_comparison(cond) && token_text(cond).contains("!=") {
@@ -170,46 +174,6 @@ fn plan(statement: &Node<'_>, next: &Node<'_>) -> Option<Replacement> {
     }
     leading_token(next_expr)?;
     Some(replacement)
-}
-
-/// Drops the parentheses around an operand of a `||` or `&&` that binds tighter anyway, as Rector does once
-/// the condition is wrapped in a negation: `($a === 1) || ($b === 2)` reads `$a === 1 || $b === 2`.
-fn without_redundant_operand_brackets<'a>(arena: &'a Arena, mut cond: Node<'a>) -> Node<'a> {
-    let level = precedence::level(&cond);
-    let (left, right) = match &mut cond {
-        Node::ExprBinaryBooleanOr(binary) => (&mut binary.left, &mut binary.right),
-        Node::ExprBinaryBooleanAnd(binary) => (&mut binary.left, &mut binary.right),
-        _ => return cond,
-    };
-    for operand in [left, right] {
-        let Some(Node::ExprBrackets(brackets)) = operand else {
-            continue;
-        };
-        let Some(inner) = brackets.expr.as_ref() else {
-            continue;
-        };
-        if !precedence::binds_tighter(inner, level)
-            || has_comment(brackets.open_parenthesis_tkn)
-            || has_comment(brackets.close_parenthesis_tkn)
-        {
-            continue;
-        }
-        let open_parenthesis = brackets.open_parenthesis_tkn;
-        let Some(mut inner) = brackets.expr.take() else {
-            continue;
-        };
-        if let Some(open_parenthesis) = open_parenthesis
-            && leading_token(&inner).is_some()
-        {
-            set_leading_trivia(arena, &mut inner, open_parenthesis.free_floating);
-        }
-        *operand = Some(inner);
-    }
-    cond
-}
-
-fn has_comment(carrier: Option<&Token<'_>>) -> bool {
-    !token_comments(carrier).is_empty()
 }
 
 /// The leading trivia of the folded return: the if's, followed by the comments of the inner and then the next
@@ -269,6 +233,13 @@ fn return_token<'a>(statement: &Node<'a>) -> Option<&'a Token<'a>> {
     }
 }
 
+fn is_and_or(cond: &Node<'_>) -> bool {
+    match cond {
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(is_and_or),
+        _ => matches!(cond, Node::ExprBinaryBooleanAnd(_) | Node::ExprBinaryBooleanOr(_)),
+    }
+}
+
 fn is_negative_comparison(cond: &Node<'_>) -> bool {
     matches!(cond, Node::ExprBinaryNotIdentical(_) | Node::ExprBinaryNotEqual(_))
 }
@@ -299,18 +270,18 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_line_breaks_of_a_negated_condition() {
+    fn keeps_a_multiline_or_returning_false() {
         check(
             "<?php\nfunction run($a, $b)\n{\n    if ($a->one() ||\n        $b->two()) {\n        return false;\n    }\n    return true;\n}",
-            "<?php\nfunction run($a, $b)\n{\n    return !($a->one() ||\n        $b->two());\n}",
+            "<?php\nfunction run($a, $b)\n{\n    if ($a->one() ||\n        $b->two()) {\n        return false;\n    }\n    return true;\n}",
         );
     }
 
     #[test]
-    fn keeps_the_line_breaks_of_a_negated_multiline_condition() {
+    fn keeps_a_multiline_and_returning_false() {
         check(
             "<?php\nclass Filter\n{\n    public function allow(): bool\n    {\n        if ($this->query instanceof Query\n            && $this->query->container instanceof User\n            && !$this->query->container->is($this->query->user)) {\n            // Don't display from another user\n            return false;\n        }\n\n        return true;\n    }\n}",
-            "<?php\nclass Filter\n{\n    public function allow(): bool\n    {\n        // Don't display from another user\n        return !($this->query instanceof Query\n            && $this->query->container instanceof User\n            && !$this->query->container->is($this->query->user));\n    }\n}",
+            "<?php\nclass Filter\n{\n    public function allow(): bool\n    {\n        if ($this->query instanceof Query\n            && $this->query->container instanceof User\n            && !$this->query->container->is($this->query->user)) {\n            // Don't display from another user\n            return false;\n        }\n\n        return true;\n    }\n}",
         );
     }
 
@@ -347,18 +318,34 @@ mod tests {
     }
 
     #[test]
-    fn drops_redundant_operand_parentheses_of_a_negated_or() {
+    fn keeps_an_or_returning_false() {
         check(
             "<?php\nfunction run($a, $b)\n{\n    if (($a === true) || ($b === true)) {\n        return false;\n    }\n    return true;\n}",
-            "<?php\nfunction run($a, $b)\n{\n    return !($a === true || $b === true);\n}",
+            "<?php\nfunction run($a, $b)\n{\n    if (($a === true) || ($b === true)) {\n        return false;\n    }\n    return true;\n}",
         );
     }
 
     #[test]
-    fn keeps_operand_parentheses_a_negated_and_needs() {
+    fn keeps_an_and_returning_false() {
         check(
             "<?php\nfunction run($a, $b, $c)\n{\n    if (($a || $b) && $c) {\n        return false;\n    }\n    return true;\n}",
-            "<?php\nfunction run($a, $b, $c)\n{\n    return !(($a || $b) && $c);\n}",
+            "<?php\nfunction run($a, $b, $c)\n{\n    if (($a || $b) && $c) {\n        return false;\n    }\n    return true;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_nested_and_or_returning_false() {
+        check(
+            "<?php\nfunction run($value)\n{\n    if (is_string($value) && (trim($value) === '' || $value === 'null')) {\n        return false;\n    }\n\n    return true;\n}",
+            "<?php\nfunction run($value)\n{\n    if (is_string($value) && (trim($value) === '' || $value === 'null')) {\n        return false;\n    }\n\n    return true;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_bracketed_or_returning_false() {
+        check(
+            "<?php\nfunction run($a, $b)\n{\n    if (($a || $b)) {\n        return false;\n    }\n    return true;\n}",
+            "<?php\nfunction run($a, $b)\n{\n    if (($a || $b)) {\n        return false;\n    }\n    return true;\n}",
         );
     }
 
