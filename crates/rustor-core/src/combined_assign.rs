@@ -11,9 +11,9 @@ use php_parser::ast::{
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodewalk::{comment_text, replace, token_text};
+use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_text};
 use rustor_base::rule::internal::sideeffect;
-use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::tokens::{self, Trivia};
 
 /// Folds `$x = $x <op> $y` into `$x <op>= $y`.
 #[derive(Default)]
@@ -90,6 +90,25 @@ fn operands<'t, 'a>(expr: &'t Node<'a>) -> Option<(Option<&'t Node<'a>>, Option<
     )
 }
 
+/// The right operand of a binary operator that has a combined-assign form.
+fn right_operand_mut<'t, 'a>(expr: &'t mut Node<'a>) -> Option<&'t mut Node<'a>> {
+    match expr {
+        Node::ExprBinaryPlus(binary) => binary.right.as_mut(),
+        Node::ExprBinaryMinus(binary) => binary.right.as_mut(),
+        Node::ExprBinaryMul(binary) => binary.right.as_mut(),
+        Node::ExprBinaryDiv(binary) => binary.right.as_mut(),
+        Node::ExprBinaryMod(binary) => binary.right.as_mut(),
+        Node::ExprBinaryPow(binary) => binary.right.as_mut(),
+        Node::ExprBinaryConcat(binary) => binary.right.as_mut(),
+        Node::ExprBinaryBitwiseAnd(binary) => binary.right.as_mut(),
+        Node::ExprBinaryBitwiseOr(binary) => binary.right.as_mut(),
+        Node::ExprBinaryBitwiseXor(binary) => binary.right.as_mut(),
+        Node::ExprBinaryShiftLeft(binary) => binary.right.as_mut(),
+        Node::ExprBinaryShiftRight(binary) => binary.right.as_mut(),
+        _ => None,
+    }
+}
+
 fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
     let Node::ExprAssign(assign) = node else {
         return None;
@@ -115,10 +134,14 @@ fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
         id: TokenId::char(b'='),
         value: None,
         position: None,
-        free_floating: assign.equal_tkn.and_then(|equal| equal.free_floating),
+        free_floating: single_space(arena, assign.equal_tkn.and_then(|equal| equal.free_floating)),
     };
     let target = assign.var.take()?;
     let mut binary = assign.expr.take()?;
+    if let Some(right) = right_operand_mut(&mut binary) {
+        let trivia = leading_token(right).and_then(|leading| leading.free_floating);
+        set_leading_trivia(arena, right, single_space(arena, trivia));
+    }
     combined_assign!(arena, &mut binary, target, &equal, &value,
         ExprBinaryPlus => ExprAssignPlus, T_PLUS_EQUAL;
         ExprBinaryMinus => ExprAssignMinus, T_MINUS_EQUAL;
@@ -133,6 +156,14 @@ fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
         ExprBinaryShiftLeft => ExprAssignShiftLeft, T_SL_EQUAL;
         ExprBinaryShiftRight => ExprAssignShiftRight, T_SR_EQUAL;
     )
+}
+
+/// The spacing around a combined operator: one space, as Rector prints it, unless a comment stands there.
+fn single_space<'a>(arena: &'a Arena, trivia: Trivia<'a>) -> Trivia<'a> {
+    if trivia.is_none() || tokens::whitespace_only(trivia) {
+        return tokens::whitespace(arena, " ");
+    }
+    trivia
 }
 
 /// Whether evaluating an assignment target twice is the same as once. On top
@@ -209,6 +240,15 @@ mod tests {
             &CombinedAssign,
             "<?php\n$this->content = $this->content . PHP_EOL;",
             "<?php\n$this->content .= PHP_EOL;",
+        );
+    }
+
+    #[test]
+    fn puts_one_space_around_the_combined_operator() {
+        assert_rule(
+            &CombinedAssign,
+            "<?php\n$match[4] = $match[4].$rest;\n$value   = $value\n    + 5;",
+            "<?php\n$match[4] .= $rest;\n$value += 5;",
         );
     }
 

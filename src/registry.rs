@@ -1394,8 +1394,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             http_vars_to_superglobals::HttpVarsToSuperglobals::with_version,
         )),
         Box::new(if_isset_to_coalescing::IfIssetToCoalescing::new(data.php_version)),
-        Box::new(if_to_null_coalescing_assign::IfToNullCoalescingAssign::new(
+        Box::new(if_to_null_coalescing_assign::IfToNullCoalescingAssign::with_collector(
             data.php_version,
+            Arc::clone(&data.signatures),
         )),
         Box::new(data.php_version.map_or_else(
             if_to_spaceship::IfToSpaceship::new,

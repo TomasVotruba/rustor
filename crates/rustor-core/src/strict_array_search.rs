@@ -47,6 +47,14 @@ mod tests {
     }
 
     #[test]
+    fn adds_true_on_its_own_line_to_a_multiline_call() {
+        assert(
+            "<?php\nreturn array_search(\n    $value,\n    $items\n);",
+            "<?php\nreturn array_search(\n    $value,\n    $items,\n    true\n);",
+        );
+    }
+
+    #[test]
     fn adds_true_to_a_root_qualified_call() {
         assert(
             "<?php\nreturn \\array_search($value, $items);",

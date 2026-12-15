@@ -18,3 +18,8 @@ Rules of reco (`rector/rule/`) and whether rustor has a port.
 rustor has exactly Rector's sets, with the same rules: 53 sets of rector-src, rector-phpunit, rector-symfony,
 rector-doctrine, rector-downgrade-php and rector-pest. Configured rules and imported sets are left out.
 CI checks it with `scripts/compare_sets.py`. Rules in no Rector set still run with `--rule`.
+
+## Output
+
+`scripts/compare_output.py` runs a few rules alone with Rector and with rustor on laravel/framework and compares the
+written files. It fails when any file differs. Rector has to include rector-src#9277, merged after 2.9.6.

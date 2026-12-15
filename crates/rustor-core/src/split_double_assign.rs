@@ -1,13 +1,13 @@
 //! Splits a chained assignment statement into one assignment per variable, so
 //! `$one = $two = 1;` becomes `$one = 1; $two = 1;`.
 
-use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, Vec};
+use php_parser::ast::{Arena, ExprAssign, IntoNode, Node, StmtExpression, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia, token_comments,
 };
-use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::{blankline, tokens};
 
 /// Splits chained assignments to variables and properties. A literal value is
 /// repeated on each line; a call or `new` runs once into the first target and
@@ -29,8 +29,16 @@ impl Rule for SplitDoubleAssign {
             }
             changed = true;
             let all = std::mem::replace(statements, Vec::new_in(arena));
-            for mut statement in all {
-                match splittable(&statement) {
+            // Rector prints the split assigns on the next line after the statement before. A split that opens
+            // the list keeps its gap, the statement after it loses its own.
+            let mut opening = true;
+            for (index, mut statement) in all.into_iter().enumerate() {
+                let split = splittable(&statement);
+                if index > 0 && (opening || split.is_some()) {
+                    blankline::collapse_before(arena, &mut statement);
+                }
+                opening &= split.is_some();
+                match split {
                     Some(call_like) => statements.extend(split_statement(arena, &mut statement, call_like)),
                     None => statements.push(statement),
                 }
@@ -93,6 +101,7 @@ fn split_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>, call_like: bo
         value = rest;
     }
     first.expr = value;
+    space_operator(arena, first);
 
     let mut copies = std::vec::Vec::with_capacity(assigns.len());
     for _ in &assigns {
@@ -118,6 +127,7 @@ fn split_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>, call_like: bo
                 set_leading_trivia(arena, variable, tokens::whitespace(arena, &line_start));
             }
             inner.expr = copy;
+            space_operator(arena, inner);
         }
         split.push(
             StmtExpression {
@@ -132,6 +142,15 @@ fn split_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>, call_like: bo
         last.semi_colon_tkn = original_semicolon;
     }
     split
+}
+
+/// Puts one space on both sides of the `=`, also when the chain was written over several lines.
+fn space_operator<'a>(arena: &'a Arena, assign: &mut ExprAssign<'a>) {
+    let space = tokens::whitespace(arena, " ");
+    assign.equal_tkn = assign.equal_tkn.map(|equal| tokens::with_trivia(arena, equal, space));
+    if let Some(value) = assign.expr.as_mut() {
+        set_leading_trivia(arena, value, space);
+    }
 }
 
 /// Accepts `$name` and property fetches, rejecting `$this`, variable
@@ -197,6 +216,33 @@ mod tests {
             &SplitDoubleAssign,
             "<?php\nfunction run()\n{\n    $one = $two = 1;\n}\n",
             "<?php\nfunction run()\n{\n    $one = 1;\n    $two = 1;\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_the_blank_line_before_the_split() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\nfunction run()\n{\n    echo 1;\n\n    $one = $two = 1;\n\n    echo 2;\n}\n",
+            "<?php\nfunction run()\n{\n    echo 1;\n    $one = 1;\n    $two = 1;\n\n    echo 2;\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_the_blank_line_after_a_split_opening_the_list() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\nfunction run()\n{\n    $one = $two = 1;\n\n    echo 2;\n\n    echo 3;\n}\n",
+            "<?php\nfunction run()\n{\n    $one = 1;\n    $two = 1;\n    echo 2;\n\n    echo 3;\n}\n",
+        );
+    }
+
+    #[test]
+    fn joins_a_chain_written_over_several_lines() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\n$one\n    = $two\n    = null;\n",
+            "<?php\n$one = null;\n$two = null;\n",
         );
     }
 

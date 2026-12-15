@@ -60,6 +60,9 @@ impl Rule for GetClassToClassConstant {
             // The call's leading trivia hangs on the dropped name token, so it
             // moves onto the argument now printed first.
             funccall::adopt_leading_trivia(arena, &mut class, node);
+            if !stands_before_double_colon(&class) {
+                class = nodewalk::bracketed(arena, class);
+            }
             Some(
                 ExprClassConstFetch {
                     class: Some(class),
@@ -122,20 +125,28 @@ fn is_collapsible(node: &Node<'_>) -> bool {
     };
     // A comment written between the parentheses hangs on the argument itself,
     // where the trivia move would overwrite it.
-    stands_before_double_colon(expr) && !carries_comment(leading_token(expr))
+    // `$items[]` cannot be read
+    let appends = matches!(expr, Node::ExprArrayDimFetch(fetch) if fetch.dim.is_none());
+    !appends && !carries_comment(leading_token(expr))
 }
 
 /// Whether an expression may be written to the left of `::` as it stands,
-/// without parentheses.
+/// without brackets.
 fn stands_before_double_colon(expr: &Node<'_>) -> bool {
-    match expr {
-        Node::ExprVariable(_) | Node::ExprStaticPropertyFetch(_) => true,
-        Node::ExprPropertyFetch(fetch) => fetch.var.as_ref().is_some_and(stands_before_double_colon),
-        Node::ExprArrayDimFetch(fetch) => {
-            fetch.dim.is_some() && fetch.var.as_ref().is_some_and(stands_before_double_colon)
-        }
-        _ => false,
-    }
+    matches!(
+        expr,
+        Node::ExprVariable(_)
+            | Node::ExprStaticPropertyFetch(_)
+            | Node::ExprPropertyFetch(_)
+            | Node::ExprNullsafePropertyFetch(_)
+            | Node::ExprArrayDimFetch(_)
+            | Node::ExprFunctionCall(_)
+            | Node::ExprMethodCall(_)
+            | Node::ExprNullsafeMethodCall(_)
+            | Node::ExprStaticCall(_)
+            | Node::ExprClassConstFetch(_)
+            | Node::ExprBrackets(_)
+    )
 }
 
 #[cfg(test)]
@@ -284,21 +295,27 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_method_call_argument_untouched() {
-        let source = r"<?php $name = get_class($this->getHandler());";
-        check(source, source);
+    fn rewrites_a_call_argument() {
+        check(
+            r"<?php $name = get_class($this->getHandler()) . get_class(unserialize($job));",
+            r"<?php $name = $this->getHandler()::class . unserialize($job)::class;",
+        );
     }
 
     #[test]
-    fn leaves_a_new_expression_argument_untouched() {
-        let source = r"<?php $name = get_class(new Handler());";
-        check(source, source);
+    fn brackets_a_new_expression_argument() {
+        check(
+            r"<?php $name = get_class(new Handler());",
+            r"<?php $name = (new Handler())::class;",
+        );
     }
 
     #[test]
-    fn leaves_a_nullsafe_property_fetch_untouched() {
-        let source = r"<?php $name = get_class($this?->handler);";
-        check(source, source);
+    fn rewrites_a_nullsafe_property_fetch() {
+        check(
+            r"<?php $name = get_class($this?->handler);",
+            r"<?php $name = $this?->handler::class;",
+        );
     }
 
     #[test]

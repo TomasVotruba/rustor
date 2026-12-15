@@ -1,12 +1,13 @@
 //! Adds a `void` return type to a closure that never returns a value and is
-//! not a generator. Requires PHP 7.1+.
+//! not a generator, one that always throws included, as Rector does. Requires
+//! PHP 7.1+.
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::type_identifier;
-use rustor_base::rule::internal::methodvoid::is_void_body;
+use rustor_base::rule::internal::methodvoid::returns_value_or_yields;
 use rustor_base::rule::internal::nodeutil::has_return_annotation;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 
@@ -46,7 +47,7 @@ impl Rule for AddClosureVoidReturnType {
             if has_return_annotation(closure.static_tkn) || has_return_annotation(closure.function_tkn) {
                 return true;
             }
-            if is_void_body(closure.stmts.as_deref().unwrap_or_default()) {
+            if !returns_value_or_yields(closure.stmts.as_deref().unwrap_or_default()) {
                 closure.return_type = Some(type_identifier(context.arena, "void"));
                 changed = true;
             }
@@ -146,14 +147,14 @@ $rows = function () {
     yield 1;
 };"#,
             ),
-            // leaves a closure that throws on every path untouched
+            // types a closure that throws on every path
             (
                 r#"<?php
 $fail = function () {
     throw new RuntimeException();
 };"#,
                 r#"<?php
-$fail = function () {
+$fail = function (): void {
     throw new RuntimeException();
 };"#,
             ),
