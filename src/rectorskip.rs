@@ -1,6 +1,7 @@
 //! Reads the skips of the project's rector.php - `withSkip()`, `skip()` and `withSkipPath()` - so rustor leaves the
 //! same rules and paths alone as Rector. The config is not run: string literals, `__DIR__`, concatenation,
-//! `X::class`, arrays and variables holding them are evaluated, a `foreach` over such a variable included.
+//! `X::class`, arrays, `array_fill_keys()` and variables holding them are evaluated, a `foreach` over such a variable
+//! included.
 
 use std::collections::HashMap;
 use std::fs;
@@ -12,7 +13,7 @@ use php_parser::visitor::nsresolver::{resolve_names, resolved_name};
 use php_parser::{Config, parse};
 
 use rustor_base::rule::internal::callarg::string_value;
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::inspect;
 
 /// Rector class to rustor rule ids, `<rule-id> <Rector class FQN>[,<FQN>...]` per line.
@@ -250,6 +251,23 @@ impl Reader {
                 }
                 Value::Array(items)
             }
+            Node::ExprFunctionCall(call)
+                if call
+                    .function
+                    .as_ref()
+                    .is_some_and(|function| name_text(function).eq_ignore_ascii_case("array_fill_keys")) =>
+            {
+                let mut arguments = call.args.iter().flatten().filter_map(|argument| match argument {
+                    Node::Argument(argument) => argument.expr.as_ref().map(|expr| self.evaluate(expr)),
+                    _ => None,
+                });
+                match (arguments.next(), arguments.next()) {
+                    (Some(Value::Array(keys)), Some(value)) => {
+                        Value::Array(keys.into_iter().map(|(_, key)| (Some(key), value.clone())).collect())
+                    }
+                    _ => Value::Other,
+                }
+            }
             Node::ExprVariable(_) => Some(expr)
                 .and_then(|expr| variable_name(Some(expr)))
                 .and_then(|name| self.variables.get(name).cloned())
@@ -470,6 +488,30 @@ return $config;
                     "/project/tests/Fixtures".to_string(),
                 ],
             }
+        );
+    }
+
+    /// laravel/framework skips a list of rules in the same paths.
+    #[test]
+    fn reads_skips_spread_from_array_fill_keys() {
+        let skips = parse_skips(
+            br"<?php
+$testsOnlyRules = [FirstRector::class, SecondRector::class];
+
+return RectorConfig::configure()
+    ->withSkip([
+        ...array_fill_keys($testsOnlyRules, [__DIR__.'/config', __DIR__.'/src']),
+    ]);",
+            Path::new("/project"),
+        )
+        .unwrap();
+        let paths = || Some(vec!["/project/config".to_string(), "/project/src".to_string()]);
+        assert_eq!(
+            skips.rules,
+            vec![
+                ("FirstRector".to_string(), paths()),
+                ("SecondRector".to_string(), paths())
+            ]
         );
     }
 
