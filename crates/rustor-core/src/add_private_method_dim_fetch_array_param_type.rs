@@ -3,8 +3,9 @@
 //! through an offset, unless the body also uses it as something else, its type
 //! at an offset read is a string, a union or an ArrayAccess object, or a
 //! private method's caller passes an ArrayAccess object, or it is a closure
-//! passed to a call or returned, or it is a non-private trait
-//! method. Requires PHP 5.1+.
+//! passed to a call, returned, held in an array or called with a value of an
+//! unknown type, or it is a non-private trait method, or it is documented as
+//! `mixed`. Requires PHP 5.1+.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -88,6 +89,8 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
             };
             // a closure passed to a call or returned gets its arguments from unknown code, e.g. a container passing itself
             let mut callbacks = HashSet::new();
+            // the variable each assigned closure is held in
+            let mut assigned = HashMap::new();
             inspect(root, &mut |node| {
                 match node {
                     Node::Argument(php_parser::ast::Argument {
@@ -100,6 +103,20 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
                     }) => {
                         callbacks.insert(std::ptr::from_ref(callback) as usize);
                     }
+                    // an array item is handed to whatever reads the array
+                    Node::ExprArrayItem(php_parser::ast::ExprArrayItem {
+                        val: Some(callback @ Node::ExprClosure(_)),
+                        ..
+                    }) => {
+                        callbacks.insert(std::ptr::from_ref(callback) as usize);
+                    }
+                    Node::ExprAssign(assign) => {
+                        if let (Some(name), Some(callback @ Node::ExprClosure(_))) =
+                            (variable_name(assign.var.as_ref()), &assign.expr)
+                        {
+                            assigned.insert(std::ptr::from_ref(callback) as usize, name);
+                        }
+                    }
                     Node::StmtClassMethod(method) => {
                         if let Some(Node::StmtStmtList(body)) = &method.stmt {
                             analysis.refactor(node, Some(method), &method.params, &body.stmts, &mut typed);
@@ -109,7 +126,17 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
                         analysis.refactor(node, None, &function.params, &function.stmts, &mut typed);
                     }
                     Node::ExprClosure(closure) if !callbacks.contains(&(std::ptr::from_ref(node) as usize)) => {
-                        analysis.refactor(node, None, &closure.params, &closure.stmts, &mut typed);
+                        let mut accessed = HashSet::new();
+                        analysis.refactor(node, None, &closure.params, &closure.stmts, &mut accessed);
+                        let held_in = assigned.get(&(std::ptr::from_ref(node) as usize)).copied();
+                        for (index, parameter) in closure.params.iter().flatten().enumerate() {
+                            let address = std::ptr::from_ref(parameter) as usize;
+                            if accessed.contains(&address)
+                                && !held_in.is_some_and(|name| is_called_with_unknown(root, name, index))
+                            {
+                                typed.insert(address);
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -213,6 +240,10 @@ impl<'t, 'a> Analysis<'t, 'a, '_> {
             }
             let name = identifier_name(variable.name.as_ref()).unwrap_or_default();
             let doc_type = doc_types.get(name).map(String::as_str).unwrap_or_default();
+            // documented to take anything, an ArrayAccess object included
+            if doc_type.eq_ignore_ascii_case("mixed") {
+                continue;
+            }
             if !self.is_accessed_as_array(statements, name, doc_type) {
                 continue;
             }
@@ -373,6 +404,22 @@ impl<'t, 'a> Analysis<'t, 'a, '_> {
 struct Reassignment {
     end: i32,
     value_type: &'static str,
+}
+
+/// Whether a call of the closure held in the variable passes anything but an
+/// array literal or cast at the position, e.g. a collection.
+fn is_called_with_unknown(root: &Node<'_>, name: &str, position: usize) -> bool {
+    let mut found = false;
+    inspect(root, &mut |node| {
+        if let Node::ExprFunctionCall(call) = node
+            && is_variable(call.function.as_ref(), name)
+            && let Some(Node::Argument(argument)) = call.args.as_deref().unwrap_or_default().get(position)
+        {
+            found |= !matches!(argument.expr, Some(Node::ExprArray(_) | Node::ExprCastArray(_)));
+        }
+        !found
+    });
+    found
 }
 
 fn top_level_reassignments(statements: &[Node<'_>], name: &str) -> Vec<Reassignment> {
@@ -1105,6 +1152,62 @@ class SkipArrayAccess
         return $item['name'];
     }
 }";
+        check(source, source);
+    }
+
+    /// laravel/framework: data_has() gets objects too.
+    #[test]
+    fn skips_a_parameter_documented_as_mixed() {
+        let source = r"<?php
+/**
+ * @param  mixed  $target
+ * @param  string  $key
+ */
+function data_has($target, $key): bool
+{
+    return isset($target['name']);
+}";
+        check(source, source);
+    }
+
+    /// laravel/framework: DatabaseEloquentFactoryTest passes a collection.
+    #[test]
+    fn skips_a_closure_called_with_a_value_of_an_unknown_type() {
+        let source = r"<?php
+$assert = function ($users) {
+    return $users['first']->name;
+};
+
+$assert($class->factory()->create());";
+        check(source, source);
+    }
+
+    #[test]
+    fn types_a_closure_called_with_arrays() {
+        check(
+            r"<?php
+$resolve = function ($item) {
+    return $item['name'];
+};
+
+$resolve(['name' => 'Tom']);",
+            r"<?php
+$resolve = function (array $item) {
+    return $item['name'];
+};
+
+$resolve(['name' => 'Tom']);",
+        );
+    }
+
+    #[test]
+    fn skips_a_closure_held_in_an_array() {
+        let source = r"<?php
+$definition = [
+    'options' => function ($attributes) {
+        return $attributes['name'].'-options';
+    },
+];";
         check(source, source);
     }
 }
