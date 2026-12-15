@@ -923,6 +923,25 @@ class Importer
     }
 }"#,
             ),
+            // types a public method of an extendable class holding only a comment
+            (
+                r#"<?php
+class DatabaseSeeder
+{
+    public function run()
+    {
+        // User::factory(10)->create();
+    }
+}"#,
+                r#"<?php
+class DatabaseSeeder
+{
+    public function run(): void
+    {
+        // User::factory(10)->create();
+    }
+}"#,
+            ),
             // types an empty final public method of an extendable class, which no subclass can override
             (
                 r#"<?php
