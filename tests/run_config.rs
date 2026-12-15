@@ -67,6 +67,35 @@ fn runs_the_config_and_lets_paths_replace_its_paths() {
 }
 
 #[test]
+fn warns_about_a_configured_rule_and_runs_the_others() {
+    let root = project(
+        "configured",
+        &[
+            (
+                "rector.php",
+                "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+                 ->withDeadCodeLevel(0)\n    \
+                 ->withRules([\\Rector\\Php80\\Rector\\Class_\\ClassPropertyAssignToConstructorPromotionRector::class])\n    \
+                 ->withConfiguredRule(\\Rector\\Php80\\Rector\\Class_\\ClassPropertyAssignToConstructorPromotionRector::class, load());\n",
+            ),
+            ("src/A.php", SOURCE),
+        ],
+    );
+    let output = rustor(&root, &[]);
+    let summary = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{summary}");
+    assert!(
+        summary.contains("ClassPropertyAssignToConstructorPromotionRector is not run with its configuration"),
+        "{summary}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("src/A.php")).expect("read file"),
+        SOURCE.replace("$key => ", "")
+    );
+    fs::remove_dir_all(&root).expect("remove directory");
+}
+
+#[test]
 fn fails_without_config() {
     let root = project("none", &[("src/A.php", SOURCE)]);
     let output = rustor(&root, &[]);

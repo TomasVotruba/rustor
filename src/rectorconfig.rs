@@ -658,7 +658,7 @@ impl Selection {
                     self.unreadable(call);
                 }
             }
-            // configured rules plug in here
+            // run only with --rule, see rectorconfigured.rs
             "withConfiguredRule" | "ruleWithConfiguration" | "withComposerBasedRule" => {
                 let rule = match call.argument(0, "rectorClass") {
                     Some(Value::String(class_name)) => short_name(class_name),

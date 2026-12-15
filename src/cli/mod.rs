@@ -200,7 +200,11 @@ fn run_sets(
         project.autoload_vendor(&root);
     }
     let mut data = project.finish();
-    let configured = rectorconfigured::named_rules(project_root.as_deref(), rule_names, &data)?;
+    // without --rule, a configured rule only gives a warning of rectorconfig
+    let configured = match config {
+        Some(_) => Vec::new(),
+        None => rectorconfigured::named_rules(project_root.as_deref(), rule_names, &data)?,
+    };
     let mut rules = set::rules(set_names, rule_names, configured, &data)?;
     if let Some(config) = config
         && !config.polyfilled_rules.is_empty()

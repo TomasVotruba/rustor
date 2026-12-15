@@ -130,7 +130,7 @@ All 25 configurable Rector rules run this way. Configurations of one rule are me
 not run: next to the values above also numbers, `true`, `false`, `null`, the constants and value objects of these rules
 and PHPStan types. A configuration rustor cannot read, e.g. from a function call, under an `if` or bound to a package
 version, is an error, never applied in part. So is a rule that needs configuration and has none. Sets run their rules
-without it, unless `--rule` names the rule too.
+without it, unless `--rule` names the rule too. A run of the whole `rector.php` only warns about them.
 
 Only `rector.php` itself is read. Rules configured in a file it loads with `import()`, `sets()` or `withSets()`, or in
 one of Rector's sets, are not. A file that is not a set constant of Rector gets a warning.
