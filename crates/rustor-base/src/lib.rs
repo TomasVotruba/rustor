@@ -12,4 +12,5 @@ pub mod rule {
 }
 
 #[cfg(any(test, feature = "testing"))]
+#[allow(clippy::expect_used, clippy::panic)]
 pub mod testing;
