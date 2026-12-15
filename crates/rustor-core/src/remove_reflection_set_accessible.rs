@@ -169,23 +169,36 @@ fn typed_parameter(params: &[Node<'_>], name: &str) -> bool {
 }
 
 /// Whether the variable only holds a ReflectionProperty or ReflectionMethod,
-/// and one assignment of it is a top-level statement written before the call.
+/// and one assignment of it is written before the call, in a statement list
+/// around it.
 fn only_holds_reflection<'a>(statements: &[Node<'a>], name: &'a str, call: &Node<'_>) -> bool {
-    let mut assigned_before = false;
+    let assigned_before = |list: &[Node<'a>]| {
+        let Some(position) = list.iter().position(|statement| contains(statement, call)) else {
+            return false;
+        };
+        list[..position].iter().any(|statement| {
+            matches!(statement, Node::StmtExpression(expression)
+                if matches!(&expression.expr, Some(Node::ExprAssign(assign))
+                    if variable_named(assign.var.as_ref(), name)
+                        && is_source(statements, assign.expr.as_ref(), Kind::Member, &mut Vec::new())))
+        })
+    };
+    let mut found = assigned_before(statements);
     for statement in statements {
-        if contains(statement, call) {
-            break;
-        }
-        if let Node::StmtExpression(expression) = statement
-            && let Some(Node::ExprAssign(assign)) = &expression.expr
-            && variable_named(assign.var.as_ref(), name)
-            && is_source(statements, assign.expr.as_ref(), Kind::Member, &mut Vec::new())
-        {
-            assigned_before = true;
-            break;
-        }
+        inspect(statement, &mut |node| {
+            found |= match node {
+                Node::StmtStmtList(list) => assigned_before(slice(&list.stmts)),
+                Node::StmtTry(list) => assigned_before(slice(&list.stmts)),
+                Node::StmtCatch(list) => assigned_before(slice(&list.stmts)),
+                Node::StmtFinally(list) => assigned_before(slice(&list.stmts)),
+                Node::StmtCase(list) => assigned_before(slice(&list.stmts)),
+                Node::StmtDefault(list) => assigned_before(slice(&list.stmts)),
+                _ => false,
+            };
+            !found
+        });
     }
-    assigned_before && holds(statements, name, Kind::Member, &mut Vec::new())
+    found && holds(statements, name, Kind::Member, &mut Vec::new())
 }
 
 /// Whether every mention of the variable in the body is an assignment of a
@@ -719,6 +732,43 @@ function run($object) {
     change($class);
     $property = $class->getProperty('name');
     $property->setAccessible(true);
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_the_call_after_an_assign_inside_a_try_block() {
+        check(
+            "<?php
+test('payload', function (string $class) {
+    try {
+        $method = new ReflectionMethod($class, 'getWebhookData');
+        $method->setAccessible(true);
+        $payload = $method->invoke(new $class());
+    } finally {
+        reset();
+    }
+});",
+            "<?php
+test('payload', function (string $class) {
+    try {
+        $method = new ReflectionMethod($class, 'getWebhookData');
+        $payload = $method->invoke(new $class());
+    } finally {
+        reset();
+    }
+});",
+        );
+    }
+
+    #[test]
+    fn leaves_the_call_after_an_assign_in_another_branch_untouched() {
+        let source = "<?php
+function run($class, $flag) {
+    if ($flag) {
+        $method = new ReflectionMethod($class, 'run');
+    }
+    $method->setAccessible(true);
 }";
         check(source, source);
     }
