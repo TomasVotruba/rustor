@@ -1289,9 +1289,12 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(consistent_implode::ConsistentImplode::new()),
         Box::new(constant_to_dynamic_class_const_fetch::ConstantToDynamicClassConstFetch::new(data.php_version)),
-        Box::new(constructor_property_promotion::ConstructorPropertyPromotion::new(
-            data.php_version,
-        )),
+        Box::new(
+            constructor_property_promotion::ConstructorPropertyPromotion::with_collector(
+                data.php_version,
+                signatures(),
+            ),
+        ),
         Box::new(
             constructor_readonly_assign_to_default::ConstructorReadonlyAssignToDefault {
                 php_version: data.php_version,
