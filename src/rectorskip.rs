@@ -304,13 +304,11 @@ fn ported_ids() -> HashMap<&'static str, Vec<&'static str>> {
     ids
 }
 
-/// The rustor rules of a Rector class: the ported ids, else the rule named as the class without "Rector".
+/// The rustor rules of a Rector class: the ported ids, and the rule named as the class without "Rector".
 fn rule_names(class_name: &str, known_rules: &[&'static str], ported: &HashMap<&str, Vec<&str>>) -> Vec<&'static str> {
     let short = short_name(class_name);
-    let wanted: Vec<String> = match ported.get(short) {
-        Some(ids) => ids.iter().map(|id| normalize(id)).collect(),
-        None => vec![normalize(short.strip_suffix("Rector").unwrap_or(short))],
-    };
+    let mut wanted = vec![normalize(short.strip_suffix("Rector").unwrap_or(short))];
+    wanted.extend(ported.get(short).into_iter().flatten().map(|id| normalize(id)));
     known_rules
         .iter()
         .copied()
@@ -563,6 +561,20 @@ return static function (RectorConfig $rectorConfig): void {
         assert!(!resolved.skips_rule("remove-unused-private-method"));
         assert!(resolved.skips_rule_in("remove-unused-private-method", Path::new("/project/src/Git.php")));
         assert!(!resolved.skips_rule_in("remove-unused-private-method", Path::new("/project/src/Other.php")));
+    }
+
+    #[test]
+    fn resolves_a_rule_named_as_the_class_next_to_its_ported_ids() {
+        let skips = Skips {
+            rules: vec![(
+                r"Rector\DeadCode\Rector\ClassMethod\RemoveUselessReturnTagRector".to_string(),
+                Some(vec!["/project/src/Cache.php".to_string()]),
+            )],
+            paths: Vec::new(),
+        };
+        let resolved = skips.resolve(&["remove-redundant-tags", "remove-useless-return-tag"]);
+        assert!(resolved.skips_rule_in("remove-redundant-tags", Path::new("/project/src/Cache.php")));
+        assert!(resolved.skips_rule_in("remove-useless-return-tag", Path::new("/project/src/Cache.php")));
     }
 
     #[test]

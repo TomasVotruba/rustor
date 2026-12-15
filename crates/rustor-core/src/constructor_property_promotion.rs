@@ -1,6 +1,7 @@
 //! Folds a class's declared properties into the constructor parameters that
 //! assign them, using the promotion syntax PHP 8.0 added, only when the
-//! constructor body is nothing but `$this->x = $y;` assignments. A parameter
+//! constructor body is nothing but `$this->x = $y;` assignments, after an
+//! optional `parent::__construct()` call not reading `$y`. A parameter
 //! named other than its property is renamed to it, along with its `@param`
 //! tag, unless `rename_property: false` is configured. A property with
 //! attributes stays, as they would crowd the signature, and so does one whose
@@ -10,6 +11,7 @@
 //! comma.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Identifier, IntoNode, Node, Nullable, StmtClass, StmtClassMethod, Union, Vec};
 use php_parser::token::{Token, TokenId};
@@ -18,6 +20,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::printer::{Printer, PrinterState};
 use serde_json::Value;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
@@ -26,6 +29,7 @@ use rustor_base::rule::internal::nodewalk::{
 };
 use rustor_base::rule::internal::propertywrite;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
 const VISIBILITY_KEYWORDS: &[&str] = &["public", "protected", "private"];
 
@@ -46,12 +50,22 @@ pub struct ConstructorPropertyPromotion {
     disallow_model_based_classes: bool,
     /// Rector's `rename_property: false`
     keep_parameter_names: bool,
+    collector: Option<Arc<Collector>>,
 }
 
 impl ConstructorPropertyPromotion {
     pub fn new(php_version: Option<Version>) -> Self {
         ConstructorPropertyPromotion {
             php_version,
+            ..Default::default()
+        }
+    }
+
+    /// Knows the properties a parent constructor may write.
+    pub fn with_collector(php_version: Option<Version>, collector: Arc<Collector>) -> Self {
+        ConstructorPropertyPromotion {
+            php_version,
+            collector: Some(collector),
             ..Default::default()
         }
     }
@@ -136,6 +150,8 @@ struct Plan {
     constructor: usize,
     promotions: std::vec::Vec<Promotion>,
     class_indent: String,
+    /// The leading statements of the constructor body that stay
+    kept_statements: usize,
 }
 
 impl ConstructorPropertyPromotion {
@@ -150,11 +166,18 @@ impl ConstructorPropertyPromotion {
         let Some(Node::StmtStmtList(body)) = &constructor.stmt else {
             return None;
         };
-        let statements = slice(&body.stmts);
+        let all_statements = slice(&body.stmts);
+        let parent_call = all_statements.first().filter(|first| is_parent_constructor_call(first));
+        let statements = &all_statements[usize::from(parent_call.is_some())..];
         if statements.is_empty() {
             return None;
         }
         let promotions = self.planned_promotions(node, class, &slice(&class.stmts)[constructor_index], statements)?;
+        if let Some(parent_call) = parent_call
+            && !self.promotes_before_parent_call(class, parent_call, &promotions)
+        {
+            return None;
+        }
         if !keeps_property_order(slice(&class.stmts), constructor_index, &promotions) {
             return None;
         }
@@ -165,7 +188,29 @@ impl ConstructorPropertyPromotion {
             constructor: constructor_index,
             promotions,
             class_indent: indentation(node),
+            kept_statements: usize::from(parent_call.is_some()),
         })
+    }
+
+    /// Whether the properties can be set before the parent constructor runs: the call reads none of the
+    /// parameters, and no parent declares the properties, which its constructor could write.
+    fn promotes_before_parent_call(
+        &self,
+        class: &StmtClass<'_>,
+        parent_call: &Node<'_>,
+        promotions: &[Promotion],
+    ) -> bool {
+        let Some(parent) = class.extends.as_ref().and_then(resolved_name) else {
+            return false;
+        };
+        !has_hidden_access(parent_call)
+            && promotions.iter().all(|promotion| {
+                count_variable(parent_call, &format!("${}", promotion.renamed_from)) == 0
+                    && self
+                        .collector
+                        .as_ref()
+                        .is_none_or(|collector| collector.property_type(parent, &promotion.name, false).is_none())
+            })
     }
 
     /// Pairs every constructor assignment with the parameter and property it
@@ -359,7 +404,13 @@ fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
     if indent_unit.is_empty() {
         indent_unit = "    ".to_string();
     }
-    if let Node::StmtClassMethod(constructor) = &mut statements[plan.constructor] {
+    // a constructor keeping its body keeps its signature too, unless comments move into it
+    let keeps_layout = plan.kept_statements > 0
+        && plan
+            .promotions
+            .iter()
+            .all(|promotion| promotion.comment_texts.is_empty());
+    if !keeps_layout && let Node::StmtClassMethod(constructor) = &mut statements[plan.constructor] {
         lay_out_parameters(arena, constructor, &constructor_indent, &indent_unit);
     }
 
@@ -406,7 +457,11 @@ fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
         }
     }
     if let Some(Node::StmtStmtList(body)) = &mut constructor.stmt {
-        body.stmts = None;
+        if plan.kept_statements == 0 {
+            body.stmts = None;
+        } else if let Some(statements) = &mut body.stmts {
+            statements.truncate(plan.kept_statements);
+        }
         if let Some(close) = body.close_curly_bracket_tkn {
             body.close_curly_bracket_tkn = Some(collapse_blank_lines(arena, close));
         }
@@ -723,6 +778,20 @@ fn sole_constructor(class: &StmtClass<'_>) -> Option<usize> {
         constructor = Some(index);
     }
     constructor
+}
+
+/// Matches `parent::__construct(...);`.
+fn is_parent_constructor_call(statement: &Node<'_>) -> bool {
+    let Node::StmtExpression(expression) = statement else {
+        return false;
+    };
+    let Some(Node::ExprStaticCall(call)) = &expression.expr else {
+        return false;
+    };
+    call.class
+        .as_ref()
+        .is_some_and(|class| token_text(class).trim().eq_ignore_ascii_case("parent"))
+        && identifier_name(call.call.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct"))
 }
 
 /// The property names a constructor body assigns, in order, and the parameter
@@ -2193,6 +2262,80 @@ class Repository
     }
 }"#;
         assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn promotes_after_a_parent_constructor_call() {
+        let source = r#"<?php
+class FormulaException extends Exception
+{
+    protected ?int $position;
+    protected string $errorType;
+
+    public function __construct(string $message, ?int $position = null, string $type = 'error')
+    {
+        parent::__construct($message);
+        $this->position = $position;
+        $this->errorType = $type;
+    }
+}"#;
+        let expected = r#"<?php
+class FormulaException extends Exception
+{
+    public function __construct(string $message, protected ?int $position = null, protected string $errorType = 'error')
+    {
+        parent::__construct($message);
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, expected);
+    }
+
+    #[test]
+    fn leaves_a_parameter_the_parent_call_reads_untouched() {
+        let source = r#"<?php
+class FormulaException extends Exception
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        parent::__construct($name);
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_the_parent_declares_untouched() {
+        let source = r#"<?php
+class Base
+{
+    protected string $name;
+
+    public function __construct()
+    {
+        $this->name = 'base';
+    }
+}
+
+class Child extends Base
+{
+    protected string $name;
+
+    public function __construct(string $name)
+    {
+        parent::__construct();
+        $this->name = $name;
+    }
+}"#;
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &ConstructorPropertyPromotion::with_collector(None, Arc::new(collector)),
+            source,
+            source,
+        );
     }
 
     #[test]

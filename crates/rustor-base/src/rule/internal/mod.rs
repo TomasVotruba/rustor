@@ -33,6 +33,7 @@ pub mod groupsplit;
 pub mod ifunwrap;
 pub mod inarraychain;
 pub mod inferparam;
+pub mod inferreditem;
 pub mod issetcoalesce;
 pub mod jmspropertytype;
 pub mod literalvalue;

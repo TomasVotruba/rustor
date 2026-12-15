@@ -863,7 +863,12 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Arc::new(move |class_name, constant_name| constants.literal_type(class_name, constant_name));
     vec![
         Box::new(absolutize_require_and_include_path::AbsolutizeRequireAndIncludePath),
-        Box::new(add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::new(data.php_version)),
+        Box::new(
+            add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::with_collector(
+                data.php_version,
+                signatures(),
+            ),
+        ),
         Box::new(
             add_array_callback_closure_param_type::AddArrayCallbackClosureParamType::narrow_nullable(data.php_version),
         ),
@@ -1159,6 +1164,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             signatures(),
         )),
         Box::new(add_property_visibility::AddPropertyVisibility::new()),
+        Box::new(add_function_array_literal_return_type::AddFunctionArrayLiteralReturnType::new(data.php_version)),
         Box::new(AddPublicProtectedMethodArrayLiteralReturnType::with_registry(
             data.php_version,
             registry(),
@@ -1289,9 +1295,12 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(consistent_implode::ConsistentImplode::new()),
         Box::new(constant_to_dynamic_class_const_fetch::ConstantToDynamicClassConstFetch::new(data.php_version)),
-        Box::new(constructor_property_promotion::ConstructorPropertyPromotion::new(
-            data.php_version,
-        )),
+        Box::new(
+            constructor_property_promotion::ConstructorPropertyPromotion::with_collector(
+                data.php_version,
+                signatures(),
+            ),
+        ),
         Box::new(
             constructor_readonly_assign_to_default::ConstructorReadonlyAssignToDefault {
                 php_version: data.php_version,

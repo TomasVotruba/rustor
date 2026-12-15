@@ -184,6 +184,15 @@ fn is_eager_safe(value: &Node<'_>) -> bool {
                     Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))
                 )
         }
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| match item {
+            Node::ExprArrayItem(item) => {
+                item.ampersand_tkn.is_none()
+                    && item.ellipsis_tkn.is_none()
+                    && item.key.as_ref().is_none_or(is_eager_safe)
+                    && item.val.as_ref().is_some_and(is_eager_safe)
+            }
+            _ => false,
+        }),
         Node::ExprUnaryMinus(expr) => matches!(expr.expr, Some(Node::ScalarLnumber(_) | Node::ScalarDnumber(_))),
         _ => false,
     }
