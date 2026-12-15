@@ -184,7 +184,6 @@ call-user-func-array-to-variadic Rector\CodingStyle\Rector\FuncCall\CallUserFunc
 call-user-func-to-method-call Rector\CodingStyle\Rector\FuncCall\CallUserFuncToMethodCallRector
 call-user-method-to-call-user-func Rector\Php70\Rector\FuncCall\CallUserMethodRector
 callback-single-assert-to-simpler Rector\PHPUnit\CodeQuality\Rector\MethodCall\CallbackSingleAssertToSimplerRector
-catch-exception-name-matching-type Rector\CodingStyle\Rector\Catch_\CatchExceptionNameMatchingTypeRector
 change-array-push-to-array-assign Rector\CodeQuality\Rector\FuncCall\ChangeArrayPushToArrayAssignRector
 change-collection-type-option-name-from-type-to-entry-type Rector\Symfony\Symfony27\Rector\MethodCall\ChangeCollectionTypeOptionNameFromTypeToEntryTypeRector
 change-if-else-value-assign-to-early-return Rector\EarlyReturn\Rector\If_\ChangeIfElseValueAssignToEarlyReturnRector

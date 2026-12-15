@@ -94,7 +94,6 @@ const CODING_STYLE: &[&str] = &[
     "complete-missing-if-else-bracket",
     "simplify-quote-escape",
     "class-string-to-class-constant",
-    "catch-exception-name-matching-type",
     "split-double-assign",
     "make-inherited-method-access-same-as-parent",
     "call-user-func-array-to-variadic",
