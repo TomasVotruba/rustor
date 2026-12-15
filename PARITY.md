@@ -22,4 +22,9 @@ CI checks it with `scripts/compare_sets.py`. Rules in no Rector set still run wi
 ## Output
 
 `scripts/compare_output.py` runs a few rules alone with Rector and with rustor on laravel/framework and compares the
-written files. It fails when any file differs. Rector has to include rector-src#9277, merged after 2.9.6.
+written files. It fails when any file differs. Always use Rector `dev-main`, releases lag behind:
+
+```bash
+composer require --working-dir=<dir> rector/rector:dev-main
+scripts/compare_output.py target/release/rustor <dir>/vendor/bin/rector <laravel-checkout>
+```
