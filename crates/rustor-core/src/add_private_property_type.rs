@@ -9,8 +9,8 @@
 //! PHPUnit test case, `$this->createMock()`. An append counts as an array
 //! write, a `.=` as a string write, and an arithmetic compound assignment that
 //! may give a float joins `float` to an `int` type. A `null` or missing default makes the type nullable - a missing one
-//! then gets `= null` - unless the constructor of a class that cannot be
-//! extended, or the `setUp()` of a test case no subclass replaces, assigns the
+//! then gets `= null` - unless the constructor of a class that is final
+//! or that no scanned class extends, or the `setUp()` of a test case no subclass replaces, assigns the
 //! property up front. Writes of different types join into a union on PHP
 //! 8.0+. Rector's `inline_public` option types protected and public
 //! properties too. Requires PHP 7.4+.
@@ -137,6 +137,7 @@ impl Rule for AddPrivatePropertyType {
         };
         let typer = Typer {
             class_registry,
+            project_registry: self.class_registry.as_deref(),
             signatures: self.signatures.as_deref(),
             inline_public: self.inline_public,
             union_allowed: self
@@ -160,6 +161,8 @@ impl Rule for AddPrivatePropertyType {
 
 struct Typer<'r> {
     class_registry: &'r Registry,
+    /// The registry of every scanned file, none when only this file is known.
+    project_registry: Option<&'r Registry>,
     signatures: Option<&'r Collector>,
     inline_public: bool,
     union_allowed: bool,
@@ -213,7 +216,7 @@ impl Typer<'_> {
 
         let constant_types = own_constant_types(class);
         let usage = collect_property_usage(class_node, &parameter_writes(class, self.signatures), &constant_types);
-        let mut assigned_up_front = constructor_assigned(class_node);
+        let mut assigned_up_front = constructor_assigned(class_node, self.project_registry);
         if self.set_up_always_runs(class) {
             for name in set_up_assigned(class).unwrap_or_default() {
                 assigned_up_front.get_or_insert_with(HashSet::new).insert(name);
@@ -384,15 +387,17 @@ fn writes_null(write_types: &[String]) -> bool {
 
 /// The properties the constructor assigns on every path before anything could
 /// read them. A subclass constructor could skip the parent one, so the class
-/// must be final or anonymous.
-fn constructor_assigned(class_node: &Node<'_>) -> Option<HashSet<String>> {
+/// must be final, anonymous or extended by no scanned class.
+fn constructor_assigned(class_node: &Node<'_>, project_registry: Option<&Registry>) -> Option<HashSet<String>> {
     let Node::StmtClass(class) = class_node else {
         return None;
     };
     if propertyinit::has_hooks(class) || propertyinit::is_mapped(class_node) {
         return None;
     }
-    if !has_modifier(class.modifiers.as_deref(), "final") && !propertyinit::is_unextended_concrete(class, None) {
+    if !has_modifier(class.modifiers.as_deref(), "final")
+        && !propertyinit::is_unextended_concrete(class, project_registry)
+    {
         return None;
     }
     Some(propertyinit::assigned_on_every_path(class))
@@ -1690,6 +1695,7 @@ mod tests {
     use php_parser::{Config, parse};
 
     use super::AddPrivatePropertyType;
+    use rustor_base::classresolver::Registry;
     use rustor_base::classsignature::Collector;
     use rustor_base::rector::{FileContext, Rule};
     use rustor_base::testing::{apply_and_print, assert_rule, print, with_root};
@@ -2710,6 +2716,45 @@ final class User
         check(
             &constructed("class", "private $name;", "$this->name = $name;"),
             &constructed("class", "private ?string $name = null;", "$this->name = $name;"),
+        );
+    }
+
+    fn check_in_project(project: &str, source: &str, expected: &str) {
+        let mut registry = Registry::new();
+        with_root(source, |_, root| registry.collect(root));
+        with_root(project, |_, root| registry.collect(root));
+        let rule = AddPrivatePropertyType::with_collector(None, Some(Arc::new(registry)), Arc::new(Collector::new()));
+        assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn types_a_property_of_a_class_no_scanned_class_extends_as_not_nullable() {
+        check_in_project(
+            "<?php\nclass Other {}",
+            &constructed("class", "private $name;", "$this->name = $name;"),
+            &constructed("class", "private string $name;", "$this->name = $name;"),
+        );
+    }
+
+    #[test]
+    fn keeps_nullable_in_a_class_a_scanned_class_extends() {
+        check_in_project(
+            "<?php\nclass Child extends Person\n{\n    public function __construct()\n    {\n    }\n}",
+            &constructed("class", "private $name;", "$this->name = $name;"),
+            &constructed("class", "private ?string $name = null;", "$this->name = $name;"),
+        );
+    }
+
+    #[test]
+    fn keeps_nullable_in_an_abstract_class() {
+        check_in_project(
+            "<?php\nclass Other {}",
+            &constructed("abstract class", "private $name;", "$this->name = $name;"),
+            &constructed(
+                "abstract class",
+                "private ?string $name = null;",
+                "$this->name = $name;",
+            ),
         );
     }
 
