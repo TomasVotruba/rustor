@@ -42,6 +42,7 @@ use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::objecttype;
 use rustor_base::rule::internal::propertyinit;
 use rustor_base::rule::internal::propertyinit::has_modifier;
 use rustor_base::rule::internal::propertywrite;
@@ -733,6 +734,7 @@ fn collect_property_usage(
             .unwrap_or_default()
             .trim_start_matches('\\'),
         mocking: is_mocking_test_case(class),
+        own_object_fetches: own_object_fetches(class_node),
     };
     let mut usage = PropertyUsage::default();
     inspect(class_node, &mut |node| {
@@ -751,6 +753,60 @@ struct UsageCollector<'w, 't, 'a> {
     this_writes: HashSet<usize>,
     class_fqn: &'w str,
     mocking: bool,
+    /// The compound assigned fetches on another variable typed as the class, by address
+    own_object_fetches: HashSet<usize>,
+}
+
+/// The addresses of the `$other->name` targets of compound assignments whose variable is typed as the class.
+fn own_object_fetches(class_node: &Node<'_>) -> HashSet<usize> {
+    let mut targets = HashSet::new();
+    inspect(class_node, &mut |node| {
+        let target = match node {
+            Node::ExprAssignDiv(n) => n.var.as_ref(),
+            Node::ExprAssignMinus(n) => n.var.as_ref(),
+            Node::ExprAssignMul(n) => n.var.as_ref(),
+            Node::ExprAssignPlus(n) => n.var.as_ref(),
+            Node::ExprAssignPow(n) => n.var.as_ref(),
+            _ => None,
+        };
+        if let Some(fetch @ Node::ExprPropertyFetch(_)) = target
+            && this_property_name(target).is_none()
+        {
+            targets.insert(address(fetch));
+        }
+        true
+    });
+    let Node::StmtClass(class) = class_node else {
+        return HashSet::new();
+    };
+    let Some(class_name) = attributes_resolved_name(&class.attributes) else {
+        return HashSet::new();
+    };
+    if targets.is_empty() {
+        return targets;
+    }
+    let resolver = objecttype::Resolver::new(class_node, None);
+    let mut own = HashSet::new();
+    objecttype::walk(class_node, &mut |node, scope| {
+        if let Node::ExprPropertyFetch(fetch) = node
+            && targets.contains(&address(node))
+            && let Some(types) = fetch
+                .var
+                .as_ref()
+                .and_then(|object| resolver.object_types(object, scope))
+            && let [only] = &types[..]
+            && only
+                .trim_start_matches('\\')
+                .eq_ignore_ascii_case(class_name.trim_start_matches('\\'))
+        {
+            own.insert(address(node));
+        }
+    });
+    own
+}
+
+fn address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
 }
 
 impl UsageCollector<'_, '_, '_> {
@@ -803,7 +859,10 @@ impl UsageCollector<'_, '_, '_> {
     /// may make it a float unless an int operand keeps it an int; `/=` and
     /// `**=` pass no operand, as they may give a float from ints.
     fn arithmetic(&self, target: Option<&Node<'_>>, int_operand: Option<&Node<'_>>, usage: &mut PropertyUsage) {
-        let Some(name) = self.own_property_name(target) else {
+        let Some(name) = self
+            .own_property_name(target)
+            .or_else(|| self.own_object_property_name(target))
+        else {
             disqualify(target, usage);
             return;
         };
@@ -919,6 +978,16 @@ impl UsageCollector<'_, '_, '_> {
 
     /// The bare name of a property of this class a write target names:
     /// `$this->name`, or `self::$name`, `static::$name` or `ClassName::$name`.
+    /// The bare name of a compound assigned `$other->name` fetch on an object of the class.
+    fn own_object_property_name<'a>(&self, node: Option<&Node<'a>>) -> Option<&'a str> {
+        match node {
+            Some(target @ Node::ExprPropertyFetch(fetch)) if self.own_object_fetches.contains(&address(target)) => {
+                identifier_name(fetch.prop.as_ref())
+            }
+            _ => None,
+        }
+    }
+
     fn own_property_name<'a>(&self, node: Option<&Node<'a>>) -> Option<&'a str> {
         if let Some(name) = this_property_name(node) {
             return Some(name);
@@ -4075,5 +4144,13 @@ final class SkipCompoundAssignToFloatOnPhp74
     }
 }"#;
         assert_rule(&AddPrivatePropertyType::new(Some(Version::new(7, 4))), source, source);
+    }
+
+    #[test]
+    fn adds_float_for_a_compound_assignment_on_another_object_of_the_class() {
+        check(
+            "<?php\nfinal class Foo\n{\n    private $total = 0;\n\n    public function add(self $other)\n    {\n        $other->total += 1.5;\n    }\n}",
+            "<?php\nfinal class Foo\n{\n    private int|float $total = 0;\n\n    public function add(self $other)\n    {\n        $other->total += 1.5;\n    }\n}",
+        );
     }
 }

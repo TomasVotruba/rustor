@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use php_parser::ast::{Arena, IntoNode, Node, Nullable, StmtClassMethod, Union, Vec as NodeVec};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::byrefvariable::ByRefVariables;
 use rustor_base::rule::internal::docblock::{self, method_leading_token, method_leading_token_mut};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::funccall::is_constant;
@@ -59,7 +60,10 @@ impl Rule for NarrowNullableReturnType {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let resolver = nativetype::Resolver::new(root);
-            let narrower = Narrower { resolver: &resolver };
+            let narrower = Narrower {
+                resolver: &resolver,
+                by_ref_variables: ByRefVariables::collect(root),
+            };
             let imports = docclass::collect(root);
             methods_with_return_docblock(root, &mut |node, method, returns| {
                 let (Some(return_type), Some(body)) = (&method.return_type, &method.stmt) else {
@@ -109,6 +113,7 @@ impl Rule for NarrowNullableReturnType {
 
 struct Narrower<'r, 't, 'a> {
     resolver: &'r nativetype::Resolver<'t, 'a>,
+    by_ref_variables: ByRefVariables,
 }
 
 impl Narrower<'_, '_, '_> {
@@ -122,6 +127,14 @@ impl Narrower<'_, '_, '_> {
         body: Option<Body<'_, '_>>,
         allow: &mut Allow<'_>,
     ) -> Option<Plan> {
+        // the value can be changed from outside, e.g. after a closure is created
+        if returns
+            .iter()
+            .flatten()
+            .any(|expr| self.by_ref_variables.mentioned_in(expr))
+        {
+            return None;
+        }
         let falls_through = body.is_some_and(|body| !body.always_terminates());
         match return_type {
             Node::Nullable(nullable) => {
@@ -891,5 +904,11 @@ mod tests {
             "<?php\nfunction data(): int|float|string\n{\n    return 1.5;\n}",
             "<?php\nfunction data(): float\n{\n    return 1.5;\n}",
         );
+    }
+
+    #[test]
+    fn keeps_a_returned_by_reference_variable() {
+        let source = "<?php\nfinal class Foo\n{\n    public function run(string &$name): ?string\n    {\n        return (string) $name;\n    }\n}";
+        rustor_base::testing::assert_rule(&NarrowNullableReturnType::new(), source, source);
     }
 }

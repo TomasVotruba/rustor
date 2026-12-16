@@ -8,6 +8,7 @@ use super::nodeutil::text;
 
 mod parameters;
 mod php80;
+mod pure;
 mod signatures;
 
 /// The single non-bool return type a known native function's PHP 8.0+
@@ -320,6 +321,12 @@ pub fn call_return_changed_in_php80(expr: &Node<'_>) -> bool {
         return false;
     };
     single_name_part(call.function.as_ref()).is_some_and(|part| return_changed_in_php80(text(part.value)))
+}
+
+/// Whether PHPStan knows the native function of a name, case ignored, to have no side effects.
+pub fn has_no_side_effects(name: &str) -> bool {
+    let name = name.strip_prefix('\\').unwrap_or(name).to_lowercase();
+    pure::PURE_FUNCTIONS.binary_search(&name.as_str()).is_ok()
 }
 
 /// The native function of a name, matched case-insensitively with any leading

@@ -13,12 +13,11 @@ use rustor_base::rule::internal::nodewalk::{leading_token, set_leading_trivia};
 use rustor_base::rule::internal::phpunit::{TestClasses, array_items, call_of};
 
 /// The asserts taking the expected value first.
-const FLIPPED_ASSERTS: [&str; 11] = [
+const FLIPPED_ASSERTS: [&str; 10] = [
     "assertSame",
     "assertNotSame",
     "assertNotEquals",
     "assertEquals",
-    "assertStringContainsString",
     "assertEqualsCanonicalizing",
     "assertNotEqualsCanonicalizing",
     "assertEqualsIgnoringCase",
@@ -221,8 +220,8 @@ mod tests {
                 r"$this->assertEquals(['transformations' => $transformations], $model->value);",
             ),
             (
-                r"\PHPUnit\Framework\Assert::assertStringContainsString($result, 'expected');",
-                r"\PHPUnit\Framework\Assert::assertStringContainsString('expected', $result);",
+                r"\PHPUnit\Framework\Assert::assertSame($result, 'expected');",
+                r"\PHPUnit\Framework\Assert::assertSame('expected', $result);",
             ),
         ];
         for (body, expected) in cases {
@@ -253,6 +252,13 @@ mod tests {
         let source = TEMPLATE
             .replacen(" extends \\PHPUnit\\Framework\\TestCase", "", 1)
             .replacen("BODY", r"$this->assertSame($result, 'expected');", 1);
+        assert_rule(&FlipAssert, &source, &source);
+    }
+
+    #[test]
+    fn keeps_a_needle_and_haystack() {
+        let body = r"$this->assertStringContainsString($needle, 'foo bar baz');";
+        let source = TEMPLATE.replacen("BODY", body, 1);
         assert_rule(&FlipAssert, &source, &source);
     }
 }

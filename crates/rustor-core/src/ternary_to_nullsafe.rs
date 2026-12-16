@@ -220,10 +220,20 @@ fn var_text(var: Option<&Node<'_>>) -> String {
     var.map(token_text).unwrap_or_default()
 }
 
+/// Whether an argument is a `?` or `...` placeholder.
+fn has_placeholder(arguments: &[Node<'_>]) -> bool {
+    arguments
+        .iter()
+        .any(|argument| matches!(argument, Node::Argument(argument) if argument.expr.is_none()))
+}
+
 /// Whether a link of a method call or property fetch chain reads from the checked expression.
 fn reads_from(expr: &Node<'_>, checked_text: &str) -> bool {
     let var = match expr {
-        Node::ExprMethodCall(access) => access.var.as_ref(),
+        // `?->` takes no partial application or first-class callable
+        Node::ExprMethodCall(access) if !has_placeholder(access.args.as_deref().unwrap_or_default()) => {
+            access.var.as_ref()
+        }
         Node::ExprPropertyFetch(access) => access.var.as_ref(),
         _ => return false,
     };
@@ -619,5 +629,11 @@ mod tests {
             &with_classes(r" function run(?Item $item) { return null !== $item ? $item->untyped : ''; }"),
             &with_classes(r" function run(?Item $item) { return null !== $item ? $item->untyped : ''; }"),
         );
+    }
+
+    #[test]
+    fn keeps_a_partial_application_and_a_first_class_callable() {
+        let source = "<?php\n$a = $object !== null ? $object->call(?, 1) : null;\n$b = $object !== null ? $object->call(...) : null;\n$c = $object !== null ? $object->chain()->call(?) : null;";
+        assert_rule(&TernaryToNullsafe::new(None), source, source);
     }
 }

@@ -101,6 +101,7 @@ pub struct Method {
     pub is_abstract: bool,
     pub is_final: bool,
     pub by_reference_return: bool,
+    pub has_attributes: bool,
     /// Set when the body can see how many arguments it got, through
     /// func_get_args() and friends.
     pub reads_arguments: bool,
@@ -1174,6 +1175,7 @@ pub fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
         name: name.to_string(),
         visibility: "public".to_string(),
         by_reference_return: node.ampersand_tkn.is_some(),
+        has_attributes: node.attr_groups.as_ref().is_some_and(|groups| !groups.is_empty()),
         return_type: type_of(node.return_type.as_ref()),
         ..Method::default()
     };

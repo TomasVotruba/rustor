@@ -12,6 +12,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_superglobal, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, remove_statements, token_text};
 use rustor_base::rule::internal::sideeffect;
@@ -238,10 +239,10 @@ impl Scope {
         {
             return false;
         }
-        if self.is_pure(next_assign.expr.as_ref()) {
-            return true;
+        if next_assign.expr.as_ref().is_some_and(reads_scope) {
+            return false;
         }
-        !in_try && self.is_private_variable(assign.var.as_ref()) && !next_assign.expr.as_ref().is_some_and(reads_scope)
+        self.is_pure(next_assign.expr.as_ref()) || !in_try && self.is_private_variable(assign.var.as_ref())
     }
 
     /// Whether a target is a local variable of a function scope that nothing
@@ -257,20 +258,16 @@ impl Scope {
             .is_some_and(|name| name != "$this" && !is_superglobal(name) && !unsafe_names.contains(name))
     }
 
-    /// Whether evaluating an expression runs no code of its own: a literal, a
-    /// constant, a fetch, a negated number, an array built from those, or a
-    /// php-parser node built from those.
+    /// Whether evaluating an expression has no side effect, as Rector reads it: operators, fetches and calls of
+    /// native functions PHPStan knows to have none, or a php-parser node or an array built from those.
     fn is_pure(&self, node: Option<&Node<'_>>) -> bool {
         let Some(node) = node else {
             return false;
         };
-        if sideeffect::free(node) {
+        if sideeffect::pure_with(Some(node), &is_native_without_side_effects) {
             return true;
         }
         match node {
-            Node::ExprUnaryMinus(minus) => {
-                matches!(minus.expr, Some(Node::ScalarLnumber(_) | Node::ScalarDnumber(_)))
-            }
             Node::ExprArray(array) => array.items.iter().flatten().all(|item| {
                 let Node::ExprArrayItem(item) = item else {
                     return false;
@@ -294,21 +291,14 @@ impl Scope {
                             && self.is_pure(argument.expr.as_ref()))
                 })
             }
-            // a pure built-in over literals only, which no argument can make throw
-            Node::ExprFunctionCall(call) => {
-                sideeffect::pure(Some(node))
-                    && call.args.iter().flatten().all(|item| {
-                        matches!(item, Node::Argument(argument)
-                        if argument.name.is_none()
-                            && matches!(
-                                argument.expr,
-                                Some(Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_))
-                            ))
-                    })
-            }
             _ => false,
         }
     }
+}
+
+/// Whether a function name is one of a native function without side effects.
+fn is_native_without_side_effects(name: &str) -> bool {
+    nativefunction::has_no_side_effects(name)
 }
 
 fn mark_variable(unsafe_names: &mut HashSet<String>, node: Option<&Node<'_>>) {
@@ -581,13 +571,39 @@ function run()
     }
 
     #[test]
-    fn keeps_a_pure_built_in_call_over_a_variable_which_may_throw() {
-        let source = "<?php
-function run($input)
+    fn drops_nested_built_in_calls_without_side_effects() {
+        check(
+            "<?php
+function run(array $row, string $name)
 {
-    $value = strlen($input);
-    $value = 1;
-    return $value;
+    $title = trim(strtolower($row['title'] . $name));
+    $title = trim((string) $name);
+
+    return $title;
+}",
+            "<?php
+function run(array $row, string $name)
+{
+    $title = trim((string) $name);
+
+    return $title;
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_value_with_a_nested_side_effect() {
+        let source = "<?php
+function run($file, array $parts)
+{
+    $date = $year = null;
+    $date = 1;
+    $line = trim(fgets($file));
+    $line = trim(fgets($file));
+    $version = (int) array_shift($parts);
+    $version = 5;
+
+    return [$date, $year, $line, $version, $parts];
 }";
         check(source, source);
     }

@@ -105,7 +105,7 @@ fn key_asserts<'a>(arena: &'a Arena, statements: &[Node<'a>]) -> Vec<(usize, Nod
         }
         if let Some(arguments) = assert_arguments(expr, "assertArrayHasKey") {
             if let Some((variable, key)) = has_key_arguments(&arguments) {
-                known.insert((variable.to_string(), key.to_string()));
+                known.insert((variable.to_string(), key));
             }
             continue;
         }
@@ -127,9 +127,7 @@ fn key_asserts<'a>(arena: &'a Arena, statements: &[Node<'a>]) -> Vec<(usize, Nod
         let Some(name) = plain_variable_name(variable) else {
             continue;
         };
-        if let Some(key) = string_value(dim)
-            && !known.insert((name.to_string(), key.to_string()))
-        {
+        if !known.insert((name.to_string(), key_text(dim))) {
             continue;
         }
         let Some(mut has_key) = has_key_statement(arena, dim, name) else {
@@ -241,16 +239,21 @@ fn assert_arguments<'t, 'a>(expr: &'t Node<'a>, name: &str) -> Option<Vec<&'t Ar
 }
 
 /// Reads `assertArrayHasKey('key', $variable)` as variable and key.
-fn has_key_arguments<'a>(arguments: &[&Argument<'a>]) -> Option<(&'a str, &'a str)> {
+fn has_key_arguments<'a>(arguments: &[&Argument<'a>]) -> Option<(&'a str, String)> {
     if arguments.len() < 2 {
         return None;
     }
-    let key = string_value(arguments[0].expr.as_ref()?)?;
+    let key = key_text(arguments[0].expr.as_ref()?);
     let variable = arguments[1]
         .expr
         .as_ref()
         .filter(|expr| matches!(expr, Node::ExprVariable(_)))?;
     Some((plain_variable_name(variable)?, key))
+}
+
+/// What identifies a key: a string literal whatever its quotes, any other expression as written.
+fn key_text(expr: &Node<'_>) -> String {
+    string_value(expr).map_or_else(|| token_text(expr), |value| format!("'{value}'"))
 }
 
 /// Reads a plain string literal without escapes or interpolation.
@@ -543,5 +546,26 @@ final class ByReference extends TestCase
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn keeps_already_checked_keys_other_than_strings() {
+        let source = r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SomeTest extends TestCase
+{
+    public function test(string $first): void
+    {
+        $data = $this->getData();
+        $this->assertArrayHasKey(0, $data);
+        $this->assertSame(123, $data[0]);
+        $this->assertArrayHasKey(CURLOPT_URL, $data);
+        $this->assertSame(123, $data[CURLOPT_URL]);
+        $this->assertArrayHasKey($first . '_suffix', $data);
+        $this->assertSame(123, $data[$first . '_suffix']);
+    }
+}"#;
+        assert_rule(&AddKeysExistsAssertForKeyUse, source, source);
     }
 }

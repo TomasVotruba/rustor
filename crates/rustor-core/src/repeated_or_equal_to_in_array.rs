@@ -217,4 +217,12 @@ mod tests {
             "<?php\n$is = $value === 'a' /* first */ || $value === 'b' || $value === 'c';",
         );
     }
+
+    #[test]
+    fn folds_comparisons_of_a_static_property() {
+        check(
+            "<?php\nreturn self::$type === 'a' || self::$type === 'b' || self::$type === 'c';",
+            "<?php\nreturn in_array(self::$type, ['a', 'b', 'c'], true);",
+        );
+    }
 }

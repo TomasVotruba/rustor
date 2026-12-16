@@ -220,7 +220,7 @@ impl Remover {
             let keeps_value = is_value_call(value)
                 || !self.has_no_discard
                     && (!self.has_destructor || ends_body(statements, index))
-                    && !nodewalk::comment_text(statement).contains(name)
+                    && !kept_comment(statement, name).contains(name)
                     && (is_discardable_value(value) || !has_call(value) && has_side_effect(value));
             if keeps_value {
                 replaced.push(index);
@@ -284,6 +284,20 @@ fn keep_value<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>, ind
     .node(arena);
 }
 
+/// The comment of the statement, without the `@var` tag going with the variable.
+fn kept_comment(statement: &Node<'_>, name: &str) -> String {
+    docblock::remove_tag_lines(nodewalk::comment_text(statement).trim_end(), |tag| {
+        is_var_tag_of(tag, name)
+    })
+    .0
+}
+
+/// Whether the tag is a `@var` naming the variable, or naming none.
+fn is_var_tag_of(tag: &docblock::TagLine, name: &str) -> bool {
+    tag.name == "@var"
+        && (tag.variable.is_empty() || tag.variable_name().trim_start_matches('$') == name.trim_start_matches('$'))
+}
+
 /// The trivia without the `@var` tag of the dropped variable, one naming it or
 /// naming no variable, and without the docblock when nothing else is left.
 fn without_var_tag<'a>(arena: &'a Arena, free_floating: &'a [Token<'a>], name: &str) -> Option<&'a [Token<'a>]> {
@@ -291,10 +305,7 @@ fn without_var_tag<'a>(arena: &'a Arena, free_floating: &'a [Token<'a>], name: &
         return Some(free_floating);
     };
     let comment = nodeutil::text(free_floating[doc_index].value);
-    let name = name.trim_start_matches('$');
-    let (new_value, changed) = docblock::remove_tag_lines(comment, |tag| {
-        tag.name == "@var" && (tag.variable.is_empty() || tag.variable_name().trim_start_matches('$') == name)
-    });
+    let (new_value, changed) = docblock::remove_tag_lines(comment, |tag| is_var_tag_of(tag, name));
     if !changed {
         return Some(free_floating);
     }
@@ -1370,13 +1381,13 @@ function run($app)
             r#"<?php
 function run($db)
 {
-    /** @var Result $value */
+    // $value holds the result
     $value = $db->query();
 }"#,
             r#"<?php
 function run($db)
 {
-    /** @var Result $value */
+    // $value holds the result
     $value = $db->query();
 }"#,
         );
@@ -1729,6 +1740,15 @@ final class ClosureWithAssign
     {
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn drops_the_var_tag_naming_the_removed_variable() {
+        assert_rule(
+            &RemoveUnusedVariableAssign,
+            "<?php\nclass Foo\n{\n    public function run()\n    {\n        /** @var \\stdClass $module */\n        $module = $this->getModule('space');\n\n        return 5;\n    }\n}",
+            "<?php\nclass Foo\n{\n    public function run()\n    {\n        $this->getModule('space');\n\n        return 5;\n    }\n}",
         );
     }
 }
