@@ -1,6 +1,5 @@
 //! Splits a comma-separated import into one `use` statement per name, as
-//! PSR-12 requires. Typed group imports (`use function a, b;`) are left
-//! untouched. A class's multi-trait `use A, B;` splits the same way, each
+//! PSR-12 requires, `use function` and `use const` included. A class's multi-trait `use A, B;` splits the same way, each
 //! trait taking the adaptations that name it; a statement with an adaptation
 //! naming no trait, or a trait it does not list, is left alone.
 
@@ -206,19 +205,22 @@ fn written_name(node: &Node<'_>) -> String {
 fn expand_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
     let splittable = |statement: &Node<'_>| {
         matches!(statement, Node::StmtUseList(list)
-            if list.uses.as_ref().is_some_and(|uses| uses.len() > 1) && list.r#type.is_none())
+            if list.uses.as_ref().is_some_and(|uses| uses.len() > 1))
     };
     if !statements.iter().any(splittable) {
         return false;
     }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     let mut remaining = all.into_iter().enumerate().peekable();
-    let mut collapse_pending = false;
+    let mut follows_opening_split = false;
     let mut after_semicolon_namespace = false;
     while let Some((index, mut statement)) = remaining.next() {
-        if collapse_pending {
+        if std::mem::take(&mut follows_opening_split) {
             blankline::collapse_before(arena, &mut statement);
-            collapse_pending = false;
+            // Rector keeps one blank line between the imports and the code
+            if !matches!(statement, Node::StmtUseList(_) | Node::StmtGroupUseList(_)) {
+                blankline::insert_before(arena, &mut statement);
+            }
         }
         let is_semicolon_namespace =
             matches!(&statement, Node::StmtNamespace(namespace) if namespace.open_curly_bracket_tkn.is_none());
@@ -237,7 +239,7 @@ fn expand_statements<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -
                 .peek()
                 .is_some_and(|(_, next)| !matches!(next, Node::StmtNamespace(_)))
             {
-                collapse_pending = true;
+                follows_opening_split = true;
             }
             statements.extend(split);
         } else {
@@ -270,6 +272,7 @@ fn split_use_list<'a>(arena: &'a Arena, use_list: &mut StmtUseList<'a>) -> std::
         list.push(single);
         statements.push(Node::StmtUseList(arena.alloc(StmtUseList {
             use_tkn: use_keyword,
+            r#type: use_list.r#type.as_ref().map(|r#type| clone(arena, r#type)),
             uses: Some(list),
             semi_colon_tkn: semicolon,
             ..Default::default()
@@ -320,10 +323,10 @@ mod tests {
     }
 
     #[test]
-    fn joins_the_statement_after_an_import_opening_the_namespace_on_the_next_line() {
+    fn keeps_the_blank_line_after_an_import_opening_the_namespace() {
         check(
             "<?php\nnamespace App;\n\nuse Foo\\A, Bar\\B;\n\nclass SomeClass\n{\n}\n",
-            "<?php\nnamespace App;\n\nuse Foo\\A;\nuse Bar\\B;\nclass SomeClass\n{\n}\n",
+            "<?php\nnamespace App;\n\nuse Foo\\A;\nuse Bar\\B;\n\nclass SomeClass\n{\n}\n",
         );
     }
 
@@ -425,7 +428,18 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_typed_group_import_untouched() {
-        unchanged("<?php\nuse function foo, bar;\n");
+    fn keeps_the_type_of_function_and_const_imports() {
+        check(
+            "<?php\nuse function foo, bar;\nuse const X, Y;\n",
+            "<?php\nuse function foo;\nuse function bar;\nuse const X;\nuse const Y;\n",
+        );
+    }
+
+    #[test]
+    fn splits_several_imports_of_one_namespace() {
+        check(
+            "<?php\nnamespace App;\n\nuse A, B;\nuse C;\nuse D, E;\n\nclass Foo\n{\n}\n",
+            "<?php\nnamespace App;\n\nuse A;\nuse B;\nuse C;\nuse D;\nuse E;\n\nclass Foo\n{\n}\n",
+        );
     }
 }

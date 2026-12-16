@@ -298,14 +298,9 @@ impl Pruner<'_> {
             return false;
         }
 
-        let new_value = match self.rector {
-            true => {
-                let original = String::from_utf8_lossy(free_floating[doc_index].bytes());
-                rector_remove_lines(&original, &removed_lines(&original, &new_value))
-                    .unwrap_or_else(|| tidy(&new_value))
-            }
-            false => tidy(&new_value),
-        };
+        let original = String::from_utf8_lossy(free_floating[doc_index].bytes());
+        let new_value =
+            rector_remove_lines(&original, &removed_lines(&original, &new_value)).unwrap_or_else(|| tidy(&new_value));
         let trivia = if is_empty(&new_value) {
             remove_comment(free_floating, doc_index)
         } else {
@@ -1726,6 +1721,7 @@ class BookingRowBuilder
 class BookingRowBuilder
 {
     /**
+     *
      * @return (int|string|null|Contact|float)[]
      */
     private function buildRow(RoomReservation $reservation, ScopingService $scoping_service)

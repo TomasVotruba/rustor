@@ -144,7 +144,12 @@ fn plan(
         return None;
     }
     for site in &sites {
-        if !can_drop_arguments(class, call_arguments(site), &unused) {
+        if !can_drop_arguments(
+            class,
+            method.params.as_deref().unwrap_or_default(),
+            call_arguments(site),
+            &unused,
+        ) {
             return None;
         }
     }
@@ -354,14 +359,19 @@ fn is_self_or_static(node: Option<&Node<'_>>) -> bool {
 }
 
 /// Whether the arguments at the dropped positions can go: every argument is
-/// positional and plain, and each dropped one is free of side effects and
+/// plain, positional or named in its own parameter's position, and each dropped one is free of side effects and
 /// comments.
-fn can_drop_arguments(class: &StmtClass<'_>, arguments: &[Node<'_>], drop: &[usize]) -> bool {
-    for argument in arguments {
+fn can_drop_arguments(class: &StmtClass<'_>, params: &[Node<'_>], arguments: &[Node<'_>], drop: &[usize]) -> bool {
+    for (index, argument) in arguments.iter().enumerate() {
         let Node::Argument(argument) = argument else {
             return false;
         };
-        if argument.name.is_some() || argument.variadic_tkn.is_some() || argument.expr.is_none() {
+        if argument.variadic_tkn.is_some() || argument.expr.is_none() {
+            return false;
+        }
+        if let Some(name) = argument.name.as_ref()
+            && params.get(index).and_then(param_name) != nodeutil::identifier_name(Some(name))
+        {
             return false;
         }
     }
@@ -378,6 +388,17 @@ fn can_drop_arguments(class: &StmtClass<'_>, arguments: &[Node<'_>], drop: &[usi
             });
         droppable && nodewalk::comment_text(node).is_empty()
     })
+}
+
+/// The name of a parameter, without `$`.
+fn param_name<'a>(param: &Node<'a>) -> Option<&'a str> {
+    let Node::Parameter(parameter) = param else {
+        return None;
+    };
+    let Some(Node::ExprVariable(variable)) = &parameter.var else {
+        return None;
+    };
+    nodeutil::identifier_name(variable.name.as_ref()).map(|name| name.trim_start_matches('$'))
 }
 
 /// Matches `$this->name(...)` with pure arguments, reaching a method of the
@@ -1158,5 +1179,20 @@ final class LeadingParamWithSideEffectInKeptArg
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn drops_a_named_argument_in_the_position_of_its_parameter() {
+        assert_rule(
+            &RemoveUnusedPrivateMethodParam,
+            "<?php\nclass Foo\n{\n    public function run(bool $param)\n    {\n        $this->isTrue(text: 'test', value: $param);\n    }\n\n    private function isTrue(string $text, $value = true)\n    {\n        return $text === 'test';\n    }\n}",
+            "<?php\nclass Foo\n{\n    public function run(bool $param)\n    {\n        $this->isTrue(text: 'test');\n    }\n\n    private function isTrue(string $text)\n    {\n        return $text === 'test';\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_named_arguments_in_another_order() {
+        let source = "<?php\nclass Foo\n{\n    public function run(bool $param)\n    {\n        $this->isTrue(value: $param, text: 'test');\n    }\n\n    private function isTrue(string $text, $value = true)\n    {\n        return $text === 'test';\n    }\n}";
+        assert_rule(&RemoveUnusedPrivateMethodParam, source, source);
     }
 }

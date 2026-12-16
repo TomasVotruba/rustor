@@ -7,11 +7,13 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 use php_parser::ast::{
-    Arena, ExprBinaryEqual, ExprBinaryIdentical, ExprBinaryNotEqual, ExprBinaryNotIdentical, IntoNode, Node,
+    Arena, ExprBinaryEqual, ExprBinaryIdentical, ExprBinaryNotEqual, ExprBinaryNotIdentical, ExprFunctionCall,
+    IntoNode, Node,
 };
 use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, leading_token, replace_with_parent, set_leading_trivia, token_comments,
 };
@@ -88,7 +90,7 @@ fn match_single_in_array(node: &Node<'_>) -> Option<bool> {
     let call = match funccall::named(node, "in_array", 2) {
         Some(call) => call,
         None => {
-            let call = funccall::named(node, "in_array", 3)?;
+            let call = with_strict_flag(node)?;
             let flag = argument(call.args.as_deref()?, 2)?;
             if funccall::is_constant(flag, "true") {
                 strict = true;
@@ -116,6 +118,27 @@ fn match_single_in_array(node: &Node<'_>) -> Option<bool> {
         return None;
     }
     Some(strict)
+}
+
+/// The `in_array()` call with a third argument, plain or named `strict:`.
+fn with_strict_flag<'t, 'a>(node: &'t Node<'a>) -> Option<&'t ExprFunctionCall<'a>> {
+    if let Some(call) = funccall::named(node, "in_array", 3) {
+        return Some(call);
+    }
+    let Node::ExprFunctionCall(call) = node else {
+        return None;
+    };
+    let part = funccall::single_name_part(call.function.as_ref())?;
+    let [Node::Argument(needle), Node::Argument(haystack), Node::Argument(flag)] = call.args.as_deref()? else {
+        return None;
+    };
+    let is_plain = [needle, haystack, flag]
+        .iter()
+        .all(|argument| argument.variadic_tkn.is_none())
+        && needle.name.is_none()
+        && haystack.name.is_none()
+        && identifier_name(flag.name.as_ref()) == Some("strict");
+    (text(part.value).eq_ignore_ascii_case("in_array") && is_plain).then_some(call)
 }
 
 fn argument<'t, 'a>(arguments: &'t [Node<'a>], index: usize) -> Option<&'t Node<'a>> {
@@ -295,5 +318,20 @@ mod tests {
             "<?php\necho in_array($a, [/* only */ 'b']);",
             "<?php\necho in_array($a, [/* only */ 'b']);",
         );
+    }
+
+    #[test]
+    fn reads_a_named_strict_flag() {
+        assert_rule(
+            &SingleInArrayToCompare,
+            "<?php\n$a = ! in_array($value, [1], strict: false);\n$b = in_array($value, [1], strict: true);",
+            "<?php\n$a = $value != 1;\n$b = $value === 1;",
+        );
+    }
+
+    #[test]
+    fn keeps_a_dynamic_strict_flag() {
+        let source = "<?php\n$a = in_array('1', [1], $strict);\n$b = in_array('1', [1], strict: $strict);\n$c = in_array('1', [1], ...$options);";
+        assert_rule(&SingleInArrayToCompare, source, source);
     }
 }

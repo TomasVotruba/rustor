@@ -43,6 +43,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::class_name;
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
+use rustor_base::rule::internal::byrefvariable::ByRefVariables;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn;
@@ -115,6 +116,7 @@ impl Rule for AddClosureReturnType {
         let match_callbacks = match_callbacks(root);
         let mapped_items = array_map_items(root);
         let no_properties = PropertyTypes::new();
+        let by_ref_variables = ByRefVariables::collect(root);
         let mut changed = false;
 
         inspect_mut(root, &mut |node| {
@@ -134,6 +136,14 @@ impl Rule for AddClosureReturnType {
             }
             let returns: Vec<_> = statements.iter().flat_map(methodreturn::collect_returns).collect();
             if returns.is_empty() || !statements.last().is_some_and(methodreturn::always_returns) {
+                return true;
+            }
+            // the value can be changed from outside, e.g. after the closure is created
+            if returns
+                .iter()
+                .filter_map(|node| node.expr.as_ref())
+                .any(|expr| by_ref_variables.mentioned_in(expr))
+            {
                 return true;
             }
             let relative_allowed = scopes.in_class_like.contains(&address);
@@ -3452,5 +3462,15 @@ class Holder
     }
 }"#;
         check(source, expected);
+    }
+
+    #[test]
+    fn keeps_a_returned_by_reference_variable() {
+        for body in ["return $value;", "return (string) $value;"] {
+            let source = format!(
+                "<?php\nfunction run()\n{{\n    $value = '43s';\n    $callback = function () use (&$value) {{\n        {body}\n    }};\n    $value = null;\n\n    return $callback();\n}}"
+            );
+            check(&source, &source);
+        }
     }
 }

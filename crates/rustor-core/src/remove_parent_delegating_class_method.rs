@@ -103,7 +103,8 @@ impl RemoveParentDelegatingClassMethod {
         let Some(parent_method) = self.collector.parent_method(class_fqn, method_name) else {
             return false;
         };
-        if !same_contract(method, params, parent_method) {
+        // attributes are not inherited, removing the override would expose the parent ones
+        if parent_method.has_attributes || !same_contract(method, params, parent_method) {
             return false;
         }
         // without `return` the child yields null whatever the parent returns
@@ -525,6 +526,30 @@ class SomeCommand extends Command
     public function __construct()
     {
         parent::__construct();
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_method_whose_parent_method_has_attributes() {
+        let source = "<?php
+namespace App;
+
+class ParentWithAttribute
+{
+    #[\\Deprecated]
+    public function run(int $amount): int
+    {
+        return $amount;
+    }
+}
+
+final class Child extends ParentWithAttribute
+{
+    public function run(int $amount): int
+    {
+        return parent::run($amount);
     }
 }";
         check(source, source);

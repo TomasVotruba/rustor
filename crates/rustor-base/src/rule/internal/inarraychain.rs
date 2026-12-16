@@ -82,7 +82,7 @@ pub fn fold<'a>(
 
     // evaluated once instead of once per comparison
     let subject_text = token_text(subjects.last()?.as_ref()?);
-    if !sideeffect::free(subjects.last()?.as_ref()?) {
+    if !is_repeatable(subjects.last()?.as_ref()?) {
         return None;
     }
     for other in &subjects {
@@ -141,6 +141,17 @@ pub fn fold<'a>(
         );
     }
     Some((funccall::new(arena, "in_array", arguments), leading_trivia))
+}
+
+/// Whether reading the subject once is the same as reading it once per comparison.
+fn is_repeatable(subject: &Node<'_>) -> bool {
+    sideeffect::free(subject)
+        || matches!(subject, Node::ExprStaticPropertyFetch(fetch)
+        if matches!(&fetch.prop, Some(Node::ExprVariable(variable)) if matches!(variable.name, Some(Node::Identifier(_))))
+            && matches!(
+                fetch.class,
+                Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_))
+            ))
 }
 
 /// The expression inside any brackets.

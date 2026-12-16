@@ -121,4 +121,12 @@ mod tests {
         let source = "<?php\nclass Env {\n    public static $is = ENV !== 'a' && ENV !== 'b' && ENV !== 'c';\n}";
         check(source, source);
     }
+
+    #[test]
+    fn folds_comparisons_of_a_static_property() {
+        check(
+            "<?php\nreturn self::$type !== 'a' && self::$type !== 'b' && self::$type !== 'c';",
+            "<?php\nreturn !in_array(self::$type, ['a', 'b', 'c'], true);",
+        );
+    }
 }

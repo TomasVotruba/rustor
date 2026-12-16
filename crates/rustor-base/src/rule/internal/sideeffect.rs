@@ -52,6 +52,16 @@ pub fn free(node: &Node<'_>) -> bool {
 /// extended with the operators, literals, casts, isset/empty checks and pure
 /// built-in calls a condition is usually made of. A missing node is pure.
 pub fn pure(node: Option<&Node<'_>>) -> bool {
+    pure_with(node, &|name| {
+        PURE_FUNCTIONS
+            .iter()
+            .any(|function| name.eq_ignore_ascii_case(function))
+    })
+}
+
+/// [`pure`], with the built-ins taken as pure picked by name.
+pub fn pure_with(node: Option<&Node<'_>>, is_pure_function: &dyn Fn(&str) -> bool) -> bool {
+    let pure = |node: Option<&Node<'_>>| pure_with(node, is_pure_function);
     let Some(node) = node else {
         return true;
     };
@@ -94,26 +104,23 @@ pub fn pure(node: Option<&Node<'_>>) -> bool {
                 && pure(item.key.as_ref())
                 && pure(item.val.as_ref())
         }),
-        Node::ExprFunctionCall(call) => is_pure_call(call),
+        Node::ExprFunctionCall(call) => is_pure_call(call, is_pure_function),
         _ => false,
     }
 }
 
 /// Whether a call is to a known pure built-in with plain, pure arguments.
-fn is_pure_call(call: &ExprFunctionCall<'_>) -> bool {
+fn is_pure_call(call: &ExprFunctionCall<'_>, is_pure_function: &dyn Fn(&str) -> bool) -> bool {
     let Some(part) = single_name_part(call.function.as_ref()) else {
         return false;
     };
-    let name = text(part.value);
-    if !PURE_FUNCTIONS
-        .iter()
-        .any(|function| name.eq_ignore_ascii_case(function))
-    {
+    if !is_pure_function(text(part.value)) {
         return false;
     }
     call.args.iter().flatten().all(|argument| {
         matches!(argument, Node::Argument(argument)
-            if argument.variadic_tkn.is_none() && argument.ampersand_tkn.is_none() && pure(argument.expr.as_ref()))
+            if argument.variadic_tkn.is_none() && argument.ampersand_tkn.is_none()
+                && argument.expr.is_some() && pure_with(argument.expr.as_ref(), is_pure_function))
     })
 }
 

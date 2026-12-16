@@ -8,6 +8,7 @@ pub mod arrayvariable;
 pub mod attributeconstructor;
 pub mod blankline;
 pub mod boolexpr;
+pub mod byrefvariable;
 pub mod callarg;
 pub mod carboncall;
 pub mod classmember;

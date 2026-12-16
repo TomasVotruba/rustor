@@ -644,17 +644,26 @@ impl Selection {
             }
             "withCodingStyleLevel" => self.add_level(call, "coding-style"),
             "withPhpLevel" => self.add_level(call, "php-version-based"),
-            "withImportNames" | "importNames" => match call.argument(0, "importNames") {
-                None | Some(Value::Scalar(Json::Bool(true))) => {
-                    self.import_names = Some(true);
+            "withImportNames" | "importNames" => {
+                let position = if call.name == "importNames" { 2 } else { 4 };
+                if call.argument(position, "partialImports").is_some() {
                     self.warn(format!(
-                        "{}() imports only the names rules add, names already in the files and unused imports stay",
+                        "partialImports of {}() is not supported, names are imported in full",
                         call.name
                     ));
                 }
-                Some(Value::Scalar(Json::Bool(false))) => self.import_names = Some(false),
-                _ => self.unreadable(call),
-            },
+                match call.argument(0, "importNames") {
+                    None | Some(Value::Scalar(Json::Bool(true))) => {
+                        self.import_names = Some(true);
+                        self.warn(format!(
+                            "{}() imports only the names rules add, names already in the files and unused imports stay",
+                            call.name
+                        ));
+                    }
+                    Some(Value::Scalar(Json::Bool(false))) => self.import_names = Some(false),
+                    _ => self.unreadable(call),
+                }
+            }
             // read by rectorskip.rs
             "withSkip" | "skip" | "withSkipPath" => {
                 if call.arguments.iter().any(|(_, value)| has_unreadable(value)) {
@@ -1167,6 +1176,20 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
                  which is not supported",
                 "set SetList::OWN is not supported",
             ]
+        );
+    }
+
+    #[test]
+    fn warns_about_partial_imports() {
+        let config = configure(
+            "partial-imports",
+            "->withImportNames(partialImports: ['PhpParser\\Node'])",
+        )
+        .expect("reads");
+        assert_eq!(config.import_names, Some(true));
+        assert_eq!(
+            config.warnings.first().map(String::as_str),
+            Some("partialImports of withImportNames() is not supported, names are imported in full")
         );
     }
 

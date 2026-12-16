@@ -529,8 +529,9 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
         nodes.push((start, index - 1));
     }
 
-    // a tag continued on the next lines has a description, Rector keeps it
-    let is_removed = |&(start, end): &(usize, usize)| removed.contains(&start) && end == start;
+    // a tag continued on the next lines has a description, Rector keeps it; a blank line goes only with a tag
+    let is_removed =
+        |&(start, end): &(usize, usize)| removed.contains(&start) && end == start && !is_rector_blank(lines[start]);
     if nodes
         .iter()
         .all(|node| is_removed(node) || is_rector_blank(lines[node.0]))
@@ -1039,5 +1040,15 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn rector_remove_lines_keeps_a_blank_line_doubled_before() {
+        let comment = "/**\n * Summary\n *\n *\n * More\n *\n * @param string $ip\n * @return bool\n */";
+        let removed = std::collections::HashSet::from([3, 6]);
+        assert_eq!(
+            rector_remove_lines(comment, &removed).as_deref(),
+            Some("/**\n * Summary\n *\n *\n * More\n *\n * @return bool\n */")
+        );
     }
 }

@@ -2,7 +2,7 @@
 //! write to `$x` cannot be observed: the variable is not bound by reference,
 //! a global, a static, a reference alias or captured by reference, and the
 //! scope does not return by reference. A comment above the return stays,
-//! unless it names the variable. One trailing the assignment moves above the
+//! unless it names the variable. A try keeps the variable its finally may read. One trailing the assignment moves above the
 //! return.
 
 use std::collections::HashSet;
@@ -13,7 +13,7 @@ use php_parser::token::TokenId;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::{tokens, variablescope};
 
 /// Folds an assign-then-return pair into a single direct return.
 #[derive(Default)]
@@ -85,6 +85,30 @@ fn fold_tree<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, u
     changed
 }
 
+/// Folds the pairs of one statement list only, not those of its nested blocks.
+fn fold_scope_list<'a>(
+    arena: &'a Arena,
+    statements: &mut Option<Vec<'a, Node<'a>>>,
+    unsafe_names: &HashSet<String>,
+) -> bool {
+    statements
+        .as_mut()
+        .is_some_and(|statements| fold_scope(arena, statements, unsafe_names))
+}
+
+/// The variable the first `return $x;` of a list returns.
+fn returned_name<'a>(statements: &Option<Vec<'a, Node<'a>>>) -> Option<&'a str> {
+    statements.iter().flatten().find_map(|statement| match statement {
+        Node::StmtReturn(return_statement) => return_statement.expr.as_ref().and_then(variable_name),
+        _ => None,
+    })
+}
+
+/// Whether the subtree mentions the variable, or may reach it by a computed name.
+fn may_read(node: &Node<'_>, name: &str) -> bool {
+    variablescope::count_variable(node, name) != 0 || variablescope::has_hidden_access(node)
+}
+
 /// Descends into the block bodies a control-flow statement holds.
 fn fold_nested<'a>(arena: &'a Arena, statement: &mut Node<'a>, unsafe_names: &HashSet<String>) -> bool {
     match statement {
@@ -114,7 +138,23 @@ fn fold_nested<'a>(arena: &'a Arena, statement: &mut Node<'a>, unsafe_names: &Ha
         Node::StmtCase(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
         Node::StmtDefault(node) => fold_tree(arena, &mut node.stmts, unsafe_names),
         Node::StmtTry(node) => {
-            let mut changed = fold_tree(arena, &mut node.stmts, unsafe_names);
+            // finally runs after the return expression, and can still read the variable
+            let read_in_finally = node
+                .finally
+                .as_ref()
+                .and_then(|finally| returned_name(&node.stmts).filter(|name| may_read(finally, name)));
+            let mut changed = match read_in_finally {
+                Some(name) => {
+                    let mut kept = unsafe_names.clone();
+                    kept.insert(name.to_string());
+                    let mut changed = fold_scope_list(arena, &mut node.stmts, &kept);
+                    for statement in node.stmts.iter_mut().flatten() {
+                        changed |= fold_nested(arena, statement, unsafe_names);
+                    }
+                    changed
+                }
+                None => fold_tree(arena, &mut node.stmts, unsafe_names),
+            };
             for catch in node.catches.iter_mut().flatten() {
                 changed |= fold_nested(arena, catch, unsafe_names);
             }
@@ -1387,5 +1427,19 @@ final class SpecialClassNameWithAnonymousClass
     fn keeps_a_top_level_variable_aliased_by_reference() {
         let source = "<?php\n$loader = &$other;\n$loader = load();\nreturn $loader;\n";
         check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_variable_the_finally_reads() {
+        let source = "<?php\nfunction run($next)\n{\n    $response = null;\n\n    try {\n        $response = $next();\n        return $response;\n    } finally {\n        log($response);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn folds_in_a_try_whose_finally_reads_another_variable() {
+        check(
+            "<?php\nfunction run($next)\n{\n    try {\n        $response = $next();\n        return $response;\n    } finally {\n        log($next);\n    }\n}",
+            "<?php\nfunction run($next)\n{\n    try {\n        return $next();\n    } finally {\n        log($next);\n    }\n}",
+        );
     }
 }
