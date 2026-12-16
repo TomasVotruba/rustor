@@ -2,7 +2,8 @@
 //! write to `$x` cannot be observed: the variable is not bound by reference,
 //! a global, a static, a reference alias or captured by reference, and the
 //! scope does not return by reference. A comment above the return stays,
-//! unless it names the variable.
+//! unless it names the variable. One trailing the assignment moves above the
+//! return.
 
 use std::collections::HashSet;
 
@@ -164,9 +165,10 @@ fn fold_scope<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, unsafe_n
             continue;
         };
         move_expr_into_return(arena, return_statement, expr);
-        if index == 0 {
-            // the return moves up to open the body, so it takes the
-            // assignment's leading whitespace rather than keep the gap after it
+        if index == 0 || opens_with_trailing_comment(return_statement) {
+            // the return moves up to open the body, or a comment trailing the
+            // assignment would slide behind the statement before it, so the
+            // return takes the assignment's leading whitespace
             take_leading_whitespace(arena, return_statement, &head[index]);
         }
         dropped.insert(index);
@@ -217,6 +219,19 @@ fn move_expr_into_return<'a>(arena: &'a Arena, return_statement: &mut StmtReturn
         set_leading_trivia(arena, &mut expr, returned_leading.free_floating);
     }
     return_statement.expr = Some(expr);
+}
+
+/// Whether the first comment before the return sits on the line the
+/// assignment ends at.
+fn opens_with_trailing_comment(return_statement: &StmtReturn<'_>) -> bool {
+    let trivia = return_statement
+        .return_tkn
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default();
+    trivia
+        .iter()
+        .find(|trivia| trivia.id != TokenId::T_WHITESPACE || trivia.bytes().contains(&b'\n'))
+        .is_some_and(|trivia| trivia.id != TokenId::T_WHITESPACE)
 }
 
 /// Gives the return the leading whitespace of the dropped assignment in place
@@ -534,6 +549,22 @@ mod tests {
         check(
             "<?php\nfunction run($value)\n{\n    log($value);\n    $result = compute($value);\n    // keep me\n    return $result;\n}",
             "<?php\nfunction run($value)\n{\n    log($value);\n    // keep me\n    return compute($value);\n}",
+        );
+    }
+
+    #[test]
+    fn moves_a_comment_trailing_the_assignment_above_the_return() {
+        check(
+            "<?php\nfunction run($value)\n{\n    log($value);\n\n    $result = compute($value); // keep me\n    return $result;\n}",
+            "<?php\nfunction run($value)\n{\n    log($value);\n\n    // keep me\n    return compute($value);\n}",
+        );
+    }
+
+    #[test]
+    fn moves_a_comment_trailing_an_assignment_that_opens_the_body_above_the_return() {
+        check(
+            "<?php\nfunction run($value)\n{\n    $result = compute($value); // keep me\n    return $result;\n}",
+            "<?php\nfunction run($value)\n{\n    // keep me\n    return compute($value);\n}",
         );
     }
 
