@@ -961,6 +961,14 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     #[test]
+    fn keeps_the_method_indentation_when_a_misindented_docblock_goes() {
+        check(
+            "<?php\nclass A\n{\n    private $a;\n\n        /**\n     * @return string\n     */\n    public function run(): string\n    {\n    }\n}",
+            "<?php\nclass A\n{\n    private $a;\n\n    public function run(): string\n    {\n    }\n}",
+        );
+    }
+
+    #[test]
     fn keeps_a_union_tag_naming_another_class_with_the_same_short_name() {
         assert_rule(
             &RemoveRedundantTags::new(),

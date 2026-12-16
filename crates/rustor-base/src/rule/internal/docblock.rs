@@ -156,8 +156,19 @@ fn is_blank_line(line: &str) -> bool {
 }
 
 /// The trivia without the doc comment at doc_index and one adjoining
-/// whitespace token: the one after it first, else the one before it.
+/// whitespace token. What followed the comment keeps its own indentation.
 pub fn remove_comment<'a>(free_floating: &[Token<'a>], doc_index: usize) -> std::vec::Vec<Token<'a>> {
+    let Some([line_break, indent]) = reindented(free_floating, doc_index) else {
+        return remove_with_whitespace(free_floating, doc_index);
+    };
+    let mut pruned = free_floating.to_vec();
+    pruned.splice(doc_index - 1..=doc_index + 1, [line_break, indent]);
+    pruned
+}
+
+/// The trivia without the doc comment at doc_index and one adjoining
+/// whitespace token: the one after it first, else the one before it.
+fn remove_with_whitespace<'a>(free_floating: &[Token<'a>], doc_index: usize) -> std::vec::Vec<Token<'a>> {
     let (mut remove_from, mut remove_to) = (doc_index, doc_index + 1);
     if free_floating
         .get(remove_to)
@@ -173,6 +184,25 @@ pub fn remove_comment<'a>(free_floating: &[Token<'a>], doc_index: usize) -> std:
         pruned.drain(remove_from..remove_to);
     }
     pruned
+}
+
+/// The line breaks before the comment and the indentation after it, when the
+/// comment stood on its own lines at another indentation than what follows.
+fn reindented<'a>(free_floating: &[Token<'a>], doc_index: usize) -> Option<[Token<'a>; 2]> {
+    let mut line_break = *free_floating.get(doc_index.checked_sub(1)?)?;
+    let mut indent = *free_floating.get(doc_index + 1)?;
+    if line_break.id != TokenId::T_WHITESPACE || indent.id != TokenId::T_WHITESPACE {
+        return None;
+    }
+    let (before, after) = (line_break.value?, indent.value?);
+    let (breaks, old_indent) = before.split_at(before.iter().rposition(|&byte| byte == b'\n')? + 1);
+    let new_indent = &after[after.iter().rposition(|&byte| byte == b'\n')? + 1..];
+    if old_indent == new_indent {
+        return None;
+    }
+    line_break.value = Some(breaks);
+    indent.value = Some(new_indent);
+    Some([line_break, indent])
 }
 
 /// Prints a type node back to its source text.
@@ -561,7 +591,8 @@ pub fn update<'a>(arena: &'a Arena, carrier: &mut &'a Token<'a>, doc_index: usiz
         return;
     }
     let trivia = if is_empty(new_value) {
-        remove_comment(free_floating, doc_index)
+        // an attribute may take the place of the comment, at its indentation
+        remove_with_whitespace(free_floating, doc_index)
     } else {
         let mut trivia = free_floating.to_vec();
         let value: &'a str = arena.alloc_str(new_value);
