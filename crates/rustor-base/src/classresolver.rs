@@ -79,6 +79,7 @@ pub struct Registry {
     anonymous_parents: HashSet<String>,
     extended_names: OnceLock<HashSet<String>>,
     children_by_parent: OnceLock<HashMap<String, Vec<String>>>,
+    users_by_trait: OnceLock<HashMap<String, Vec<String>>>,
 }
 
 impl Registry {
@@ -259,6 +260,7 @@ impl Registry {
     fn invalidate(&mut self) {
         self.extended_names = OnceLock::new();
         self.children_by_parent = OnceLock::new();
+        self.users_by_trait = OnceLock::new();
     }
 
     fn unambiguous(&self, fqn: &str) -> Option<&ClassData> {
@@ -525,30 +527,38 @@ impl Registry {
     /// Whether a subclass of a class using the trait, directly or through another trait, overrides the method.
     pub fn overridden_below_trait_users(&self, trait_fqn: &str, method_name: &str) -> bool {
         let trait_key = key(trait_fqn);
-        self.classes.iter().any(|(class_key, data)| {
-            !data.is_trait
-                && !data.is_interface
-                && self.uses_trait_key(data, &trait_key)
-                && self
-                    .descendant_overrides_besides(class_key, method_name, Some(&trait_key))
+        self.trait_users().get(&trait_key).is_some_and(|users| {
+            users.iter().any(|user| {
+                self.descendant_overrides_besides(user, method_name, Some(&trait_key))
                     .is_none_or(|overrides| !overrides.is_empty())
+            })
         })
     }
 
-    fn uses_trait_key(&self, data: &ClassData, trait_key: &str) -> bool {
-        let mut seen = HashSet::new();
-        let mut pending: Vec<&str> = data.traits.iter().map(String::as_str).collect();
-        while let Some(trait_fqn) = pending.pop() {
-            if key(trait_fqn) == trait_key {
-                return true;
+    /// Lowercased names of collected classes indexed by each lowercased trait they use, directly or through
+    /// another trait.
+    fn trait_users(&self) -> &HashMap<String, Vec<String>> {
+        self.users_by_trait.get_or_init(|| {
+            let mut users: HashMap<String, Vec<String>> = HashMap::new();
+            for (class_key, data) in &self.classes {
+                if data.is_trait || data.is_interface {
+                    continue;
+                }
+                let mut seen = HashSet::new();
+                let mut pending: Vec<&str> = data.traits.iter().map(String::as_str).collect();
+                while let Some(trait_fqn) = pending.pop() {
+                    let trait_key = key(trait_fqn);
+                    if !seen.insert(trait_key.clone()) {
+                        continue;
+                    }
+                    users.entry(trait_key).or_default().push(class_key.clone());
+                    if let Some(used) = self.unambiguous(trait_fqn) {
+                        pending.extend(used.traits.iter().map(String::as_str));
+                    }
+                }
             }
-            if seen.insert(trait_fqn)
-                && let Some(used) = self.unambiguous(trait_fqn)
-            {
-                pending.extend(used.traits.iter().map(String::as_str));
-            }
-        }
-        false
+            users
+        })
     }
 
     /// Visits every descendant of the class until visit returns true. None when
