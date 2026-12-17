@@ -159,7 +159,8 @@ const DEAD_CODE: &[&str] = &[
     "direct-return",
     "remove-dead-zero-and-one-operation",
     "remove-magic-method-void-return-tag",
-    "remove-redundant-tags",
+    "remove-useless-param-tag",
+    "remove-useless-return-tag",
     "remove-mixed-tags-over-native-type",
     "remove-class-over-scalar-tags",
     "remove-useless-union-return-tag",
@@ -1449,6 +1450,16 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
         }
     }
 
+    #[test]
+    fn dead_code_runs_the_tag_rules_matching_rector() {
+        let data = ProjectCollector::default().finish();
+        let picked = rules(&["dead-code".to_string()], &[], Vec::new(), &data).expect("known set");
+        let names: Vec<_> = picked.iter().map(|rule| rule.name()).collect();
+        assert!(names.contains(&"remove-useless-param-tag"));
+        assert!(names.contains(&"remove-useless-return-tag"));
+        assert!(!names.contains(&"remove-redundant-tags"));
+    }
+
     /// Rules with no Rector counterpart, ported from coding standard fixers or written for rustor.
     const NOT_FROM_RECTOR: &[&str] = &[
         "add-constant-visibility",
@@ -1481,6 +1492,7 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
         "remove-mismatching-tags",
         "remove-param-description-duplicate-name",
         "remove-placeholder-docblock-tags",
+        "remove-redundant-tags",
         "remove-useless-comments",
         "short-scalar-cast",
         "short-scalar-docblock-type",
