@@ -1,6 +1,7 @@
 //! Body analysis for a method, function or closure that hands control back on
 //! no path at all: it holds no `return` of its own and every path throws or
 //! exits. Conservative - a loop, a switch or a try is never proven to throw.
+//! A `@return` tag is ignored, as in Rector.
 //!
 //! A method already declaring `void` is narrowed to `never` too, but only in a
 //! final class, and never a public method of a test case.
@@ -10,9 +11,8 @@ use std::collections::HashSet;
 use php_parser::ast::{Arena, Node, StmtClass, StmtClassMethod};
 
 use super::classscope::has_final_modifier;
-use super::docblock::function_leading_token;
 use super::methodreturn::{add_type, collect_returns, contains_yield, type_identifier};
-use super::nodeutil::{has_modifier, has_return_annotation, has_return_docblock, is_return_type_forbidden, text};
+use super::nodeutil::{has_modifier, is_return_type_forbidden, text};
 use super::nodewalk::{inspect, inspect_mut};
 
 /// The statements of a body: a statement list's own, else the body itself.
@@ -53,7 +53,7 @@ fn is_typeable<'a>(
     if matches!(body, Node::StmtNop(_)) || !accept(method) || has_modifier(method, "abstract") {
         return false;
     }
-    if has_return_docblock(method) || is_return_type_forbidden(method) {
+    if is_return_type_forbidden(method) {
         return false;
     }
     let statements = body_statements(body);
@@ -91,7 +91,7 @@ pub fn type_functions<'a>(arena: &'a Arena, root: &mut Node<'a>) {
         let Node::StmtFunction(function) = node else {
             return true;
         };
-        if function.return_type.is_some() || has_return_annotation(function_leading_token(function)) {
+        if function.return_type.is_some() {
             return true;
         }
         let statements = function.stmts.as_deref().unwrap_or_default();

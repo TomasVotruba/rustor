@@ -572,7 +572,7 @@ class Importer
     }
 }"#,
             ),
-            // leaves a method with an @return docblock untouched
+            // types a method whatever its @return tag says
             (
                 r#"<?php
 class Importer
@@ -587,7 +587,7 @@ class Importer
 class Importer
 {
     /** @return void */
-    private function fail($message)
+    private function fail($message): never
     {
         throw new RuntimeException($message);
     }
@@ -1135,7 +1135,7 @@ function check($flag)
     }
 }"#,
             ),
-            // leaves a function with a return tag untouched
+            // types a function whatever its @return tag says
             (
                 r#"<?php
 /** @return void */
@@ -1145,7 +1145,7 @@ function fail()
 }"#,
                 r#"<?php
 /** @return void */
-function fail()
+function fail(): never
 {
     throw new Exception('no');
 }"#,

@@ -436,7 +436,7 @@ class Logger
     }
 }"#,
             ),
-            // leaves a method documented to return something else untouched
+            // types a method documented to return something else
             (
                 r#"<?php
 class Logger
@@ -455,7 +455,7 @@ class Logger
     /**
      * @return string
      */
-    protected function record($message)
+    protected function record($message): void
     {
         $this->messages[] = $message;
     }
@@ -729,7 +729,7 @@ final class Importer
     }
 }"#,
             ),
-            // keeps a method a subclass overrides with a `@return` tag, which keeps the override untyped and void a fatal error
+            // types a method and its override, whatever its @return tag says
             (
                 r#"<?php
 class Session
@@ -753,7 +753,7 @@ class MockSession extends Session
                 r#"<?php
 class Session
 {
-    protected function regenerate($destroy = false)
+    protected function regenerate($destroy = false): void
     {
         $this->regenerated = $destroy;
     }
@@ -764,7 +764,7 @@ class MockSession extends Session
     /**
      * @return bool
      */
-    protected function regenerate($destroy = false)
+    protected function regenerate($destroy = false): void
     {
         $this->didRegenerate = true;
     }

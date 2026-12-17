@@ -404,7 +404,7 @@ class Logger
     }
 }"#,
             ),
-            // leaves a method documented to return something else untouched
+            // types a method documented to return something else
             (
                 r#"<?php
 class Logger
@@ -423,7 +423,7 @@ class Logger
     /**
      * @return string
      */
-    private function record($message)
+    private function record($message): void
     {
         $this->messages[] = $message;
     }

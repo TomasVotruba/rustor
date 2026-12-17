@@ -8,7 +8,6 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::type_identifier;
 use rustor_base::rule::internal::methodvoid::returns_value_or_yields;
-use rustor_base::rule::internal::nodeutil::has_return_annotation;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 
 /// Types closures returning no value `void`.
@@ -42,9 +41,6 @@ impl Rule for AddClosureVoidReturnType {
             };
             // a by-reference closure returning void is deprecated since PHP 8.1
             if closure.return_type.is_some() || closure.ampersand_tkn.is_some() {
-                return true;
-            }
-            if has_return_annotation(closure.static_tkn) || has_return_annotation(closure.function_tkn) {
                 return true;
             }
             if !returns_value_or_yields(closure.stmts.as_deref().unwrap_or_default()) {
@@ -212,5 +208,14 @@ $record = function () {
     echo 1;
 };"#;
         assert_rule(&AddClosureVoidReturnType::new(Some(Version::new(7, 0))), source, source);
+    }
+
+    #[test]
+    fn ignores_a_return_tag() {
+        assert_rule(
+            &AddClosureVoidReturnType::new(None),
+            "<?php\n/** @return int */\nfunction ($value) { echo $value; };",
+            "<?php\n/** @return int */\nfunction ($value): void { echo $value; };",
+        );
     }
 }

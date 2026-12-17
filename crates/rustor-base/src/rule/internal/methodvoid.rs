@@ -1,6 +1,7 @@
 //! Body analysis for the rules adding `void` to a method that never returns a
 //! value. The rules gate on visibility; skipping typed, bodyless, abstract,
-//! non-void `@return`-documented, generator and framework-contract methods lives here.
+//! generator and framework-contract methods lives here. A `@return` tag is
+//! ignored, as in Rector: the body proves it wrong.
 //!
 //! A method throwing on every path is left to the never rules, but a public or
 //! protected method no subclass can override takes `void` first, as Rector does.
@@ -12,7 +13,7 @@ use php_parser::ast::{Arena, Node, StmtClass, StmtClassMethod};
 use super::classscope::has_final_modifier;
 use super::methodnever::{body_statements, extends_short_name, never_returns, yields_in_own_scope};
 use super::methodreturn::{add_type, collect_returns};
-use super::nodeutil::{has_modifier, has_non_void_return_docblock, identifier_name, is_return_type_forbidden};
+use super::nodeutil::{has_modifier, identifier_name, is_return_type_forbidden};
 use super::nodewalk::{inspect, inspect_mut, token_comments};
 use crate::classresolver::{Override, Registry};
 
@@ -49,9 +50,7 @@ fn is_typeable<'a>(method: &StmtClassMethod<'a>, accept: &dyn Fn(&StmtClassMetho
     if !accept(method) || has_modifier(method, "abstract") {
         return false;
     }
-    !has_non_void_return_docblock(method)
-        && !is_return_type_forbidden(method)
-        && !returns_value_or_yields(body_statements(body))
+    !is_return_type_forbidden(method) && !returns_value_or_yields(body_statements(body))
 }
 
 /// Whether the void rules type the method declared in the class, visibility

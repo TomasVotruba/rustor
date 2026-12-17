@@ -5,10 +5,8 @@ use php_parser::ast::Node;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::docblock::function_leading_token;
 use rustor_base::rule::internal::methodreturn::type_identifier;
 use rustor_base::rule::internal::methodvoid::is_void_body;
-use rustor_base::rule::internal::nodeutil::has_return_annotation;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 
 /// Types functions returning no value `void`.
@@ -42,9 +40,6 @@ impl Rule for AddFunctionVoidReturnType {
             };
             // a by-reference function returning void is deprecated since PHP 8.1
             if function.return_type.is_some() || function.ampersand_tkn.is_some() {
-                return true;
-            }
-            if has_return_annotation(function_leading_token(function)) {
                 return true;
             }
             if is_void_body(function.stmts.as_deref().unwrap_or_default()) {
@@ -159,7 +154,7 @@ function fail()
     throw new RuntimeException();
 }"#,
             ),
-            // leaves a function with a return docblock untouched
+            // types a function whatever its @return tag says
             (
                 r#"<?php
 /**
@@ -173,7 +168,7 @@ function restore()
 /**
  * @return mixed
  */
-function restore()
+function restore(): void
 {
     echo 1;
 }"#,
