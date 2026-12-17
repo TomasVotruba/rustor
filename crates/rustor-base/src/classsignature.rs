@@ -129,6 +129,8 @@ pub struct Method {
     /// The position of the parameter typed `class-string<T>` for a `@template T`
     /// the method returns as `@return T`, so a `Foo::class` argument makes it return a Foo.
     pub class_string_param: Option<usize>,
+    /// Set when the `@return` type names a `@template` of the method or its class-like.
+    pub returns_template: bool,
 }
 
 /// A method as an ancestor declares it, with the lowercased fully qualified
@@ -777,7 +779,7 @@ impl Collector {
                 Node::StmtClassMethod(member) => {
                     if let Some(mut method) = method(member) {
                         method.no_named_arguments |= class_no_named_arguments;
-                        record_doc_return(&mut method, member, imports);
+                        record_doc_return(&mut method, member, imports, class_doc.unwrap_or_default());
                         declared.methods.insert(method.name.to_lowercase(), method);
                     }
                     if identifier_name(member.name.as_ref())
@@ -810,7 +812,7 @@ impl Collector {
             match statement {
                 Node::StmtClassMethod(member) => {
                     if let Some(mut method) = method(member) {
-                        record_doc_return(&mut method, member, imports);
+                        record_doc_return(&mut method, member, imports, doc.unwrap_or_default());
                         declared.methods.insert(method.name.to_lowercase(), method);
                     }
                 }

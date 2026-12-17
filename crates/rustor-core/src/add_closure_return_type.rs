@@ -2209,7 +2209,7 @@ class Tree
     fn types_native_calls_php_narrows_by_an_argument() {
         check(
             "<?php\n$clean = function ($val) {\n    return str_replace([\"\\r\", \"\\n\"], '', $val);\n};\n$sum = function (...$args) {\n    return array_sum($args);\n};\n$keys = array_map(function (int|string $field) {\n    return preg_replace('/(\\.\\d+)+$/', '', (string)$field);\n}, $fields);\n$import = function (\\DOMNode $node) {\n    return simplexml_import_dom($node);\n};",
-            "<?php\n$clean = function ($val): array|string {\n    return str_replace([\"\\r\", \"\\n\"], '', $val);\n};\n$sum = function (...$args): int|float {\n    return array_sum($args);\n};\n$keys = array_map(function (int|string $field): ?string {\n    return preg_replace('/(\\.\\d+)+$/', '', (string)$field);\n}, $fields);\n$import = function (\\DOMNode $node): ?\\SimpleXMLElement {\n    return simplexml_import_dom($node);\n};",
+            "<?php\n$clean = function ($val) {\n    return str_replace([\"\\r\", \"\\n\"], '', $val);\n};\n$sum = function (...$args): int|float {\n    return array_sum($args);\n};\n$keys = array_map(function (int|string $field): ?string {\n    return preg_replace('/(\\.\\d+)+$/', '', (string)$field);\n}, $fields);\n$import = function (\\DOMNode $node): ?\\SimpleXMLElement {\n    return simplexml_import_dom($node);\n};",
         );
         check_on(
             Some(Version::new(7, 4)),
@@ -2295,7 +2295,7 @@ class Tree
         // the items of `$codes` are known to PHPStan, `array|string` would be too wide
         check(
             "<?php\n$codes = ['first', 'second'];\n$a = array_map(function ($name) {\n    return str_replace('a', 'b', $name);\n}, ['first', 'second']);\n$b = array_map(function ($code) {\n    return str_replace('a', 'b', $code);\n}, $codes);\n$c = array_map(function ($name) {\n    return str_replace('a', 'b', $name);\n}, $names);",
-            "<?php\n$codes = ['first', 'second'];\n$a = array_map(function ($name): string {\n    return str_replace('a', 'b', $name);\n}, ['first', 'second']);\n$b = array_map(function ($code) {\n    return str_replace('a', 'b', $code);\n}, $codes);\n$c = array_map(function ($name): array|string {\n    return str_replace('a', 'b', $name);\n}, $names);",
+            "<?php\n$codes = ['first', 'second'];\n$a = array_map(function ($name): string {\n    return str_replace('a', 'b', $name);\n}, ['first', 'second']);\n$b = array_map(function ($code) {\n    return str_replace('a', 'b', $code);\n}, $codes);\n$c = array_map(function ($name) {\n    return str_replace('a', 'b', $name);\n}, $names);",
         );
     }
 
