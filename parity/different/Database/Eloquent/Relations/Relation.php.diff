@@ -1,39 +1,6 @@
 --- a/src/Illuminate/Database/Eloquent/Relations/Relation.php
 +++ b/src/Illuminate/Database/Eloquent/Relations/Relation.php
-@@ -346,8 +346,9 @@
-      * Get a relationship join table hash.
-      *
-      * @param  bool  $incrementJoinCount
--     */
--    public function getRelationCountHash($incrementJoinCount = true): string
-+     * @return string
-+     */
-+    public function getRelationCountHash($incrementJoinCount = true)
-     {
-         return 'laravel_reserved_'.($incrementJoinCount ? static::$selfJoinCount++ : static::$selfJoinCount);
-     }
-@@ -441,7 +442,7 @@
-      *
-      * @return class-string<TRelatedModel>
-      */
--    public function getRelatedClass(): string
-+    public function getRelatedClass()
-     {
-         return $this->related::class;
-     }
-@@ -495,8 +496,9 @@
-      * Get the name of the "where in" method for eager loading.
-      *
-      * @param  string  $key
--     */
--    protected function whereInMethod(Model $model, $key): string
-+     * @return string
-+     */
-+    protected function whereInMethod(Model $model, $key)
-     {
-         return $model->getKeyName() === last(explode('.', $key))
-             && in_array($model->getKeyType(), ['int', 'integer'])
-@@ -571,7 +573,7 @@
+@@ -573,7 +573,7 @@
              return $models;
          }
  
@@ -42,25 +9,11 @@
              return (new $model)->getTable();
          }, $models), $models);
      }
-@@ -608,7 +610,7 @@
-      * @param  array  $casts
-      * @return $this
-      */
--    public function withCasts($casts): static
-+    public function withCasts($casts)
-     {
-         $this->query->withCasts($casts);
- 
-@@ -630,11 +632,10 @@
+@@ -632,6 +632,7 @@
      /**
       * Handle dynamic method calls to the relationship.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         if (static::hasMacro($method)) {
-             return $this->macroCall($method, $parameters);
+     public function __call(string $method, array $parameters)

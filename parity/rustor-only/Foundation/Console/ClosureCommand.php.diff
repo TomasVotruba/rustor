@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Console/ClosureCommand.php
++++ b/src/Illuminate/Foundation/Console/ClosureCommand.php
+@@ -88,7 +88,7 @@
+      * @param  string  $description
+      * @return $this
+      */
+-    public function describe($description): static
++    public function describe($description)
+     {
+         $this->setDescription($description);
+ 

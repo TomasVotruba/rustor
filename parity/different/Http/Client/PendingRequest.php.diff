@@ -1,32 +1,5 @@
 --- a/src/Illuminate/Http/Client/PendingRequest.php
 +++ b/src/Illuminate/Http/Client/PendingRequest.php
-@@ -386,7 +386,7 @@
-      *
-      * @return $this
-      */
--    public function bodyFormat(string $format)
-+    public function bodyFormat(string $format): static
-     {
-         $this->bodyFormat = $format;
- 
-@@ -445,7 +445,7 @@
-      *
-      * @return $this
-      */
--    public function withHeaders(array $headers)
-+    public function withHeaders(array $headers): static
-     {
-         $this->options = array_merge_recursive($this->options, [
-             'headers' => $headers,
-@@ -731,7 +731,7 @@
-      * @param  callable  $callback
-      * @return $this
-      */
--    public function beforeSending($callback)
-+    public function beforeSending($callback): static
-     {
-         $this->beforeSendingCallbacks[] = $callback;
- 
 @@ -953,7 +953,7 @@
       * @param  non-negative-int|null  $concurrency
       * @return array<array-key, \Illuminate\Http\Client\Response|\Throwable>
@@ -50,9 +23,8 @@
       * @param  string  $method
       * @param  string  $url
 -     * @return array
--     */
+      */
 -    protected function parseRequestData($method, $url, array $options)
-+     */
 +    protected function parseRequestData($method, $url, array $options): array
      {
          if ($this->bodyFormat === 'body') {
@@ -61,10 +33,9 @@
       * Create new Guzzle client.
       *
       * @param  \GuzzleHttp\HandlerStack  $handlerStack
--     */
--    public function createClient($handlerStack): Client
 +     * @return \GuzzleHttp\Client
-+     */
+      */
+-    public function createClient($handlerStack): \GuzzleHttp\Client
 +    public function createClient($handlerStack)
      {
          return new Client([

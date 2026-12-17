@@ -4,10 +4,9 @@
       * Create a mail attachment from a URL.
       *
       * @param  string  $url
--     */
--    public static function fromUrl($url): static
 +     * @return static
-+     */
+      */
+-    public static function fromUrl($url): static
 +    public static function fromUrl($url)
      {
          if (! Str::isUrl($url, ['http', 'https'])) {
@@ -16,10 +15,9 @@
       * Create a mail attachment from a file on the default storage disk.
       *
       * @param  string  $path
--     */
--    public static function fromStorage($path): static
 +     * @return static
-+     */
+      */
+-    public static function fromStorage($path): static
 +    public static function fromStorage($path)
      {
          return static::fromStorageDisk(null, $path);
@@ -28,10 +26,9 @@
       * Create a mail attachment from a file on the cloud storage disk.
       *
       * @param  string  $path
--     */
--    public static function fromCloudStorage($path): static
 +     * @return static
-+     */
+      */
+-    public static function fromCloudStorage($path): static
 +    public static function fromCloudStorage($path)
      {
          return self::fromStorageDisk(Storage::getDefaultCloudDriver(), $path);

@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Support/Traits/InteractsWithData.php
 +++ b/src/Illuminate/Support/Traits/InteractsWithData.php
-@@ -258,7 +258,7 @@
-      * @param  mixed  $default
-      * @param  bool  $strict
-      */
--    public function string($key, $default = null, $strict = false): Stringable
-+    public function string($key, $default = null, $strict = false): \Illuminate\Support\Stringable
-     {
-         $value = $this->data($key, $default);
- 
 @@ -424,11 +424,10 @@
       * Retrieve data from the instance as a ULID instance.
       *
@@ -22,12 +13,3 @@
      {
          if ($this->isNotFilled($key)) {
              return null;
-@@ -506,7 +505,7 @@
-      *
-      * @param  array|string|null  $key
-      */
--    public function collect($key = null): Collection
-+    public function collect($key = null): \Illuminate\Support\Collection
-     {
-         return new Collection(is_array($key) ? $this->only($key) : $this->data($key));
-     }

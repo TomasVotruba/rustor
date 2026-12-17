@@ -9,23 +9,13 @@
      {
          $file = is_callable(static::$defaultCallback)
              ? call_user_func(static::$defaultCallback)
-@@ -128,7 +128,7 @@
-      *
-      * @param  bool  $allowSvg
-      */
--    public static function image($allowSvg = false): ImageFile
-+    public static function image($allowSvg = false): \Illuminate\Validation\Rules\ImageFile
-     {
-         return new ImageFile($allowSvg);
-     }
 @@ -270,8 +270,9 @@
       *
       * @param  string  $attribute
       * @param  mixed  $value
--     */
--    public function passes($attribute, $value): bool
 +     * @return bool
-+     */
+      */
+-    public function passes($attribute, $value): bool
 +    public function passes($attribute, $value)
      {
          $this->messages = [];

@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Queue/Connectors/SqsConnector.php
 +++ b/src/Illuminate/Queue/Connectors/SqsConnector.php
-@@ -17,7 +17,7 @@
-      *
-      * @return \Illuminate\Contracts\Queue\Queue
-      */
--    public function connect(array $config): SqsQueue
-+    public function connect(array $config): \Illuminate\Queue\SqsQueue
-     {
-         $config = $this->withCredentials(
-             $this->getDefaultConfiguration($config)
 @@ -51,10 +51,8 @@
  
      /**

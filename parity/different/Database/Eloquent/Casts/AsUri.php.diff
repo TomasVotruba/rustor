@@ -1,11 +1,6 @@
 --- a/src/Illuminate/Database/Eloquent/Casts/AsUri.php
 +++ b/src/Illuminate/Database/Eloquent/Casts/AsUri.php
-@@ -13,11 +13,11 @@
-      *
-      * @return \Illuminate\Contracts\Database\Eloquent\CastsAttributes<\Illuminate\Support\Uri, string|Uri>
-      */
--    public static function castUsing(array $arguments): CastsAttributes
-+    public static function castUsing(array $arguments): \Illuminate\Contracts\Database\Eloquent\CastsAttributes
+@@ -17,7 +17,7 @@
      {
          return new class implements CastsAttributes
          {

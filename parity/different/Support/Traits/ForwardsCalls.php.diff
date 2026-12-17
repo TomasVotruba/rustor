@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Support/Traits/ForwardsCalls.php
++++ b/src/Illuminate/Support/Traits/ForwardsCalls.php
+@@ -58,10 +58,11 @@
+      * Throw a bad method call exception for the given method.
+      *
+      * @param  string  $method
++     * @return never
+      *
+      * @throws \BadMethodCallException
+      */
+-    protected static function throwBadMethodCallException($method): never
++    protected static function throwBadMethodCallException($method)
+     {
+         throw new BadMethodCallException(sprintf(
+             'Call to undefined method %s::%s()', static::class, $method

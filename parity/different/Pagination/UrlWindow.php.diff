@@ -1,26 +1,12 @@
 --- a/src/Illuminate/Pagination/UrlWindow.php
 +++ b/src/Illuminate/Pagination/UrlWindow.php
-@@ -33,8 +33,10 @@
- 
-     /**
-      * Get the window of URLs to be shown.
--     */
--    public function get(): array
-+     *
-+     * @return array
-+     */
-+    public function get()
-     {
-         $onEachSide = $this->paginator->onEachSide;
- 
-@@ -61,8 +63,9 @@
+@@ -63,8 +63,9 @@
       * Create a URL slider links.
       *
       * @param  int  $onEachSide
--     */
--    protected function getUrlSlider($onEachSide): array
 +     * @return array
-+     */
+      */
+-    protected function getUrlSlider($onEachSide): array
 +    protected function getUrlSlider($onEachSide)
      {
          $window = $onEachSide + 4;

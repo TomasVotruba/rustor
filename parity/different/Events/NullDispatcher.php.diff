@@ -8,16 +8,11 @@
       */
      public function dispatch($event, $payload = [], $halt = false): void
      {
-@@ -121,11 +122,10 @@
+@@ -121,6 +122,7 @@
      /**
       * Dynamically pass method calls to the underlying dispatcher.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         return $this->forwardDecoratedCallTo($this->dispatcher, $method, $parameters);
-     }
+     public function __call(string $method, array $parameters)

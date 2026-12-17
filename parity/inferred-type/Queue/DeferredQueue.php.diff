@@ -1,4 +1,4 @@
-Rector rules: AddArrowFunctionReturnTypeRector, RemoveUselessReturnTagRector, ReturnTypeFromStrictTypedCallRector
+Rector rules: RemoveUselessReturnTagRector, AddArrowFunctionReturnTypeRector, ReturnTypeFromStrictTypedCallRector
 
 --- a/src/Illuminate/Queue/DeferredQueue.php
 +++ b/src/Illuminate/Queue/DeferredQueue.php

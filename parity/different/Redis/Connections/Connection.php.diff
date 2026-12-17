@@ -1,60 +1,10 @@
 --- a/src/Illuminate/Redis/Connections/Connection.php
 +++ b/src/Illuminate/Redis/Connections/Connection.php
-@@ -119,8 +119,9 @@
-      * Funnel a callback for a maximum number of simultaneous executions.
-      *
-      * @param  string  $name
--     */
--    public function funnel($name): ConcurrencyLimiterBuilder
-+     * @return \Illuminate\Redis\Limiters\ConcurrencyLimiterBuilder
-+     */
-+    public function funnel($name)
-     {
-         return new ConcurrencyLimiterBuilder($this, $name);
-     }
-@@ -129,8 +130,9 @@
-      * Throttle a callback for a maximum number of executions over a given duration.
-      *
-      * @param  string  $name
--     */
--    public function throttle($name): DurationLimiterBuilder
-+     * @return \Illuminate\Redis\Limiters\DurationLimiterBuilder
-+     */
-+    public function throttle($name)
-     {
-         return new DurationLimiterBuilder($this, $name);
-     }
-@@ -202,8 +204,9 @@
-      * Determine whether the command may be safely retried.
-      *
-      * @param  string  $method
--     */
--    protected function isRetryable($method, array $parameters): bool
-+     * @return bool
-+     */
-+    protected function isRetryable($method, array $parameters)
-     {
-         $method = strtolower($method);
- 
-@@ -283,7 +286,7 @@
-      * @param  string  $name
-      * @return $this
-      */
--    public function setName($name): static
-+    public function setName($name)
-     {
-         $this->name = $name;
- 
-@@ -339,11 +342,10 @@
+@@ -342,6 +342,7 @@
      /**
       * Pass other method calls down to the underlying client.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         if (static::hasMacro($method)) {
-             return $this->macroCall($method, $parameters);
+     public function __call(string $method, array $parameters)

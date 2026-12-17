@@ -1,43 +1,15 @@
 --- a/src/Illuminate/Database/Eloquent/ModelInspector.php
 +++ b/src/Illuminate/Database/Eloquent/ModelInspector.php
-@@ -52,7 +52,7 @@
-      *
-      * @throws \Illuminate\Contracts\Container\BindingResolutionException
-      */
--    public function inspect($model, $connection = null): ModelInfo
-+    public function inspect($model, $connection = null): \Illuminate\Database\Eloquent\ModelInfo
-     {
-         $class = $this->qualifyModel($model);
- 
-@@ -159,7 +159,7 @@
-     protected function getRelations($model)
-     {
-         return (new BaseCollection(get_class_methods($model)))
--            ->map(fn ($method): ReflectionMethod => new ReflectionMethod($model, $method))
-+            ->map(fn ($method): \ReflectionMethod => new ReflectionMethod($model, $method))
-             ->reject(
-                 fn (ReflectionMethod $method): bool => $method->isStatic()
-                     || $method->isAbstract()
 @@ -204,8 +204,9 @@
       * Get the first policy associated with this model.
       *
       * @param  \Illuminate\Database\Eloquent\Model  $model
--     */
--    protected function getPolicy($model): ?string
 +     * @return string|null
-+     */
+      */
+-    protected function getPolicy($model): ?string
 +    protected function getPolicy($model)
      {
          $policy = Gate::getPolicyFor($model::class);
- 
-@@ -234,7 +235,7 @@
-      *
-      * @throws \Illuminate\Contracts\Container\BindingResolutionException
-      */
--    protected function getObservers($model): BaseCollection
-+    protected function getObservers($model): \Illuminate\Support\Collection
-     {
-         $listeners = $this->app->make('events')->getRawListeners();
  
 @@ -244,7 +245,7 @@
          }, ARRAY_FILTER_USE_BOTH);

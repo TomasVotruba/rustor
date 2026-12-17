@@ -5,9 +5,8 @@
       *
       * @param  string  $attribute
 -     * @return string
--     */
+      */
 -    protected function getAttributeType($attribute)
-+     */
 +    protected function getAttributeType($attribute): string
      {
          // We assume that the attributes present in the file array are files so that
@@ -26,9 +25,8 @@
       * @param  string  $message
       * @param  string  $value
 -     * @return string
--     */
+      */
 -    protected function replaceAttributePlaceholder($message, $value)
-+     */
 +    protected function replaceAttributePlaceholder($message, $value): string
      {
          return strtr($message, [
@@ -42,15 +40,23 @@
          );
      }
  
+@@ -426,7 +424,7 @@
+         }
+ 
+         return $this->replaceIndexOrPositionPlaceholder(
+-            $message, $attribute, 'ordinal-position', fn ($segment) => Number::ordinal($segment + 1)
++            $message, $attribute, 'ordinal-position', fn ($segment): string|false => Number::ordinal($segment + 1)
+         );
+     }
+ 
 @@ -472,10 +470,8 @@
  
      /**
       * Get the word for a index or position segment.
 -     *
 -     * @return string
--     */
+      */
 -    protected function numberToIndexOrPositionWord(int $value)
-+     */
 +    protected function numberToIndexOrPositionWord(int $value): string
      {
          return [

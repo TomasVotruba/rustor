@@ -12,12 +12,3 @@
      {
          return static::formatForConsole(static::quotes()->random());
      }
-@@ -60,7 +62,7 @@
-     /**
-      * Get the collection of inspiring quotes.
-      */
--    public static function quotes(): Collection
-+    public static function quotes(): \Illuminate\Support\Collection
-     {
-         return new Collection([
-             'Act only according to that maxim whereby you can, at the same time, will that it should become a universal law. - Immanuel Kant',

@@ -9,16 +9,11 @@
      {
          if (! isset($this->connectors[$driver])) {
              throw new InvalidArgumentException("No connector for [$driver].");
-@@ -493,11 +493,10 @@
+@@ -493,6 +493,7 @@
      /**
       * Dynamically pass calls to the default connection.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         return $this->connection()->$method(...$parameters);
-     }
+     public function __call(string $method, array $parameters)

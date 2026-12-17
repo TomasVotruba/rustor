@@ -1,6 +1,19 @@
 --- a/src/Illuminate/Console/Scheduling/CallbackEvent.php
 +++ b/src/Illuminate/Console/Scheduling/CallbackEvent.php
-@@ -161,10 +161,8 @@
+@@ -90,9 +90,11 @@
+     /**
+      * Indicate that the callback should run in the background.
+      *
++     * @return void
++     *
+      * @throws \RuntimeException
+      */
+-    public function runInBackground(): never
++    public function runInBackground()
+     {
+         throw new RuntimeException('Scheduled closures can not be run in the background.');
+     }
+@@ -161,10 +163,8 @@
  
      /**
       * Get the summary of the event for display.

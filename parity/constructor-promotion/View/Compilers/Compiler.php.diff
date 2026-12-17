@@ -1,0 +1,77 @@
+Rector rules: ClassPropertyAssignToConstructorPromotionRector
+
+--- a/src/Illuminate/View/Compilers/Compiler.php
++++ b/src/Illuminate/View/Compilers/Compiler.php
+@@ -24,34 +24,6 @@
+     protected $cachePath;
+ 
+     /**
+-     * The base path that should be removed from paths before hashing.
+-     *
+-     * @var string
+-     */
+-    protected $basePath;
+-
+-    /**
+-     * Determines if compiled views should be cached.
+-     *
+-     * @var bool
+-     */
+-    protected $shouldCache;
+-
+-    /**
+-     * The compiled view file extension.
+-     *
+-     * @var string
+-     */
+-    protected $compiledExtension = 'php';
+-
+-    /**
+-     * Indicates if view cache timestamps should be checked.
+-     *
+-     * @var bool
+-     */
+-    protected $shouldCheckTimestamps;
+-
+-    /**
+      * Create a new compiler instance.
+      *
+      * @param  string  $cachePath
+@@ -65,10 +37,22 @@
+     public function __construct(
+         Filesystem $files,
+         $cachePath,
+-        $basePath = '',
+-        $shouldCache = true,
+-        $compiledExtension = 'php',
+-        $shouldCheckTimestamps = true,
++        /**
++         * The base path that should be removed from paths before hashing.
++         */
++        protected $basePath = '',
++        /**
++         * Determines if compiled views should be cached.
++         */
++        protected $shouldCache = true,
++        /**
++         * The compiled view file extension.
++         */
++        protected $compiledExtension = 'php',
++        /**
++         * Indicates if view cache timestamps should be checked.
++         */
++        protected $shouldCheckTimestamps = true,
+     ) {
+         if (! $cachePath) {
+             throw new InvalidArgumentException('Please provide a valid cache path.');
+@@ -76,10 +60,6 @@
+ 
+         $this->files = $files;
+         $this->cachePath = $cachePath;
+-        $this->basePath = $basePath;
+-        $this->shouldCache = $shouldCache;
+-        $this->compiledExtension = $compiledExtension;
+-        $this->shouldCheckTimestamps = $shouldCheckTimestamps;
+     }
+ 
+     /**

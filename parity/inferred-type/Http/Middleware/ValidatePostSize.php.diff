@@ -1,4 +1,4 @@
-Rector rules: NumericReturnTypeFromStrictReturnsRector, RemoveUselessReturnTagRector
+Rector rules: RemoveUselessReturnTagRector, NumericReturnTypeFromStrictReturnsRector
 
 --- a/src/Illuminate/Http/Middleware/ValidatePostSize.php
 +++ b/src/Illuminate/Http/Middleware/ValidatePostSize.php

@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Auth/AuthServiceProvider.php
 +++ b/src/Illuminate/Auth/AuthServiceProvider.php
-@@ -32,7 +32,7 @@
-      */
-     protected function registerAuthenticator()
-     {
--        $this->app->singleton('auth', fn ($app): AuthManager => new AuthManager($app));
-+        $this->app->singleton('auth', fn ($app): \Illuminate\Auth\AuthManager => new AuthManager($app));
- 
-         $this->app->singleton('auth.driver', fn ($app) => $app['auth']->guard());
-     }
 @@ -44,7 +44,7 @@
       */
      protected function registerUserResolver()
@@ -18,13 +9,11 @@
      }
  
      /**
-@@ -54,8 +54,8 @@
-      */
+@@ -55,7 +55,7 @@
      protected function registerAccessGate()
      {
--        $this->app->singleton(GateContract::class, function ($app): Gate {
+         $this->app->singleton(GateContract::class, function ($app): \Illuminate\Auth\Access\Gate {
 -            return new Gate($app, fn () => call_user_func($app['auth']->userResolver()));
-+        $this->app->singleton(GateContract::class, function ($app): \Illuminate\Auth\Access\Gate {
 +            return new Gate($app, fn (): mixed => call_user_func($app['auth']->userResolver()));
          });
      }
@@ -33,7 +22,7 @@
       */
      protected function registerRequirePassword()
      {
--        $this->app->bind(RequirePassword::class, function ($app): RequirePassword {
+-        $this->app->bind(RequirePassword::class, function ($app): \Illuminate\Auth\Middleware\RequirePassword {
 +        $this->app->bind(RequirePassword::class, function (array $app): \Illuminate\Auth\Middleware\RequirePassword {
              return new RequirePassword(
                  $app[ResponseFactory::class],

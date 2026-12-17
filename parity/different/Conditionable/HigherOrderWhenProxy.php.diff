@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Conditionable/HigherOrderWhenProxy.php
 +++ b/src/Illuminate/Conditionable/HigherOrderWhenProxy.php
-@@ -69,10 +69,8 @@
- 
-     /**
-      * Proxy accessing an attribute onto the target.
--     *
--     * @return mixed
-      */
--    public function __get(string $key)
-+    public function __get(string $key): mixed
-     {
-         if (! $this->hasCondition) {
-             $condition = $this->target->{$key};
-@@ -88,6 +86,7 @@
+@@ -86,6 +86,7 @@
      /**
       * Proxy a method call on the target.
       *

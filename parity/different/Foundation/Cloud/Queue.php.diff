@@ -6,9 +6,8 @@
       * Long-poll the cloud-agent's runtime socket and wrap the next message in a CloudJob.
 -     *
 -     * @return \Illuminate\Foundation\Cloud\CloudJob|null
--     */
+      */
 -    protected function popFromAgent()
-+     */
 +    protected function popFromAgent(): ?\Illuminate\Foundation\Cloud\CloudJob
      {
          $data = $this->requestNextJobFromAgent();
@@ -34,16 +33,11 @@
      {
          $queues = $this->config['queues'] ?? [];
  
-@@ -583,11 +580,10 @@
+@@ -583,6 +580,7 @@
      /**
       * Dynamically pass method calls to the underlying queue.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         return $this->forwardDecoratedCallTo($this->queue, $method, $parameters);
-     }
+     public function __call(string $method, array $parameters)

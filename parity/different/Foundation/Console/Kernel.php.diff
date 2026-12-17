@@ -6,28 +6,9 @@
       * Get an output that writes to the Laravel Cloud log socket, if the command should log its output there.
 -     *
 -     * @return \Symfony\Component\Console\Output\StreamOutput|null
--     */
+      */
 -    protected function cloudLogOutput()
-+     */
 +    protected function cloudLogOutput(): ?\Symfony\Component\Console\Output\StreamOutput
      {
          if (! laravel_cloud() || ! ($_SERVER['__LARAVEL_CLOUD_LOG_OUTPUT'] ?? getenv('__LARAVEL_CLOUD_LOG_OUTPUT'))) {
              return null;
-@@ -351,7 +349,7 @@
-      *
-      * @param  string  $signature
-      */
--    public function command($signature, Closure $callback): ClosureCommand
-+    public function command($signature, Closure $callback): \Illuminate\Foundation\Console\ClosureCommand
-     {
-         $command = new ClosureCommand($signature, $callback);
- 
-@@ -389,7 +387,7 @@
- 
-             $possibleCommands[$file] = $commandClassName;
- 
--            $command = rescue(fn (): ReflectionClass => new ReflectionClass($commandClassName), null, false);
-+            $command = rescue(fn (): \ReflectionClass => new ReflectionClass($commandClassName), null, false);
- 
-             return $command instanceof ReflectionClass
-                 && $command->isSubClassOf(Command::class)

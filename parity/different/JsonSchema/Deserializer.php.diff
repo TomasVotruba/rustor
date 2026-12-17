@@ -5,10 +5,9 @@
       * @throws \InvalidArgumentException
       */
 -    protected function applyNumericBounds(Types\IntegerType|Types\NumberType $type, array $schema, ?callable $cast = null): Types\IntegerType|Types\NumberType
--    {
--        $cast ??= static fn (int|float $value) => $value;
 +    protected function applyNumericBounds(Types\IntegerType|Types\NumberType $type, array $schema, ?callable $cast = null): \Illuminate\JsonSchema\Types\IntegerType|\Illuminate\JsonSchema\Types\NumberType
-+    {
+     {
+-        $cast ??= static fn (int|float $value) => $value;
 +        $cast ??= static fn (int|float $value): int|float => $value;
  
          foreach (['minimum' => 'min', 'maximum' => 'max', 'multipleOf' => 'multipleOf'] as $keyword => $method) {

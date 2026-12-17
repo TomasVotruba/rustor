@@ -1,66 +1,25 @@
 --- a/src/Illuminate/Foundation/Configuration/Middleware.php
 +++ b/src/Illuminate/Foundation/Configuration/Middleware.php
-@@ -210,7 +210,7 @@
-      *
-      * @return $this
-      */
--    public function replace(string $search, array|string $replace)
-+    public function replace(string $search, array|string $replace): static
-     {
-         $this->replacements[$search] = $replace;
- 
-@@ -317,7 +317,7 @@
-      *
-      * @return $this
-      */
--    public function replaceInGroup(string $group, string $search, array|string $replace)
-+    public function replaceInGroup(string $group, string $search, array|string $replace): static
-     {
-         $this->groupReplacements[$group][$search] = $replace;
- 
-@@ -375,7 +375,7 @@
-      *
-      * @return $this
-      */
--    protected function modifyGroup(string $group, array|string $append, array|string $prepend, array|string $remove, array $replace)
-+    protected function modifyGroup(string $group, array|string $append, array|string $prepend, array|string $remove, array $replace): static
-     {
-         if (! empty($append)) {
-             $this->appendToGroup($group, $append);
 @@ -491,10 +491,8 @@
  
      /**
       * Get the middleware groups.
 -     *
 -     * @return array
--     */
+      */
 -    public function getMiddlewareGroups()
-+     */
 +    public function getMiddlewareGroups(): array
      {
          $middleware = [
              'web' => array_values(array_filter([
-@@ -570,10 +568,10 @@
-      *
-      * @return $this
+@@ -572,8 +570,8 @@
       */
--    public function redirectTo(callable|string|null $guests = null, callable|string|null $users = null)
--    {
+     public function redirectTo(callable|string|null $guests = null, callable|string|null $users = null): static
+     {
 -        $guests = is_string($guests) ? fn () => $guests : $guests;
 -        $users = is_string($users) ? fn () => $users : $users;
-+    public function redirectTo(callable|string|null $guests = null, callable|string|null $users = null): static
-+    {
 +        $guests = is_string($guests) ? fn (): string => $guests : $guests;
 +        $users = is_string($users) ? fn (): string => $users : $users;
  
          if ($guests) {
              Authenticate::redirectUsing($guests);
-@@ -606,7 +604,7 @@
-      *
-      * @return $this
-      */
--    public function preventRequestForgery(array $except = [], bool $originOnly = false, bool $allowSameSite = false)
-+    public function preventRequestForgery(array $except = [], bool $originOnly = false, bool $allowSameSite = false): static
-     {
-         if (! empty($except)) {
-             PreventRequestForgery::except($except);

@@ -4,10 +4,9 @@
       * Add a new callback event to the schedule.
       *
       * @param  string|callable  $callback
--     */
--    public function call($callback, array $parameters = []): CallbackEvent
 +     * @return \Illuminate\Console\Scheduling\CallbackEvent
-+     */
+      */
+-    public function call($callback, array $parameters = []): \Illuminate\Console\Scheduling\CallbackEvent
 +    public function call($callback, array $parameters = [])
      {
          $this->events[] = $event = new CallbackEvent(
@@ -16,10 +15,9 @@
       * @param  object|string  $job
       * @param  \UnitEnum|string|null  $queue
       * @param  \UnitEnum|string|null  $connection
--     */
--    public function job($job, $queue = null, $connection = null): CallbackEvent
 +     * @return \Illuminate\Console\Scheduling\CallbackEvent
-+     */
+      */
+-    public function job($job, $queue = null, $connection = null): \Illuminate\Console\Scheduling\CallbackEvent
 +    public function job($job, $queue = null, $connection = null)
      {
          $jobName = $job;
@@ -28,10 +26,9 @@
       * Add a new command event to the schedule.
       *
       * @param  string  $command
--     */
--    public function exec($command, array $parameters = []): Event
 +     * @return \Illuminate\Console\Scheduling\Event
-+     */
+      */
+-    public function exec($command, array $parameters = []): \Illuminate\Console\Scheduling\Event
 +    public function exec($command, array $parameters = [])
      {
          if ($parameters !== []) {
@@ -45,18 +42,11 @@
          ));
      }
  
-@@ -589,13 +592,12 @@
+@@ -589,6 +592,7 @@
      /**
       * Dynamically handle calls into the schedule instance.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       *
       * @throws \BadMethodCallException
-      */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         if (static::hasMacro($method)) {
-             return $this->macroCall($method, $parameters);

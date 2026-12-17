@@ -18,44 +18,29 @@
      {
          $contents = '';
  
-@@ -156,11 +156,10 @@
-      * Get the contents of a file one line at a time.
-      *
-      * @param  string  $path
--     * @return \Illuminate\Support\LazyCollection
-      *
-      * @throws \Illuminate\Contracts\Filesystem\FileNotFoundException
-      */
--    public function lines($path)
-+    public function lines($path): \Illuminate\Support\LazyCollection
-     {
-         if (! $this->isFile($path)) {
-             throw new FileNotFoundException(
-@@ -184,9 +183,8 @@
+@@ -183,9 +183,8 @@
       *
       * @param  string  $path
       * @param  string  $algorithm
 -     * @return string|false
--     */
+      */
 -    public function hash($path, $algorithm = 'md5')
-+     */
 +    public function hash($path, $algorithm = 'md5'): string|false
      {
          return hash_file($algorithm, $path);
      }
-@@ -197,9 +195,8 @@
+@@ -196,9 +195,8 @@
       * @param  string  $path
       * @param  string  $contents
       * @param  bool  $lock
 -     * @return int|bool
--     */
+      */
 -    public function put($path, $contents, $lock = false)
-+     */
 +    public function put($path, $contents, $lock = false): int|false
      {
          return file_put_contents($path, $contents, $lock ? LOCK_EX : 0);
      }
-@@ -268,7 +265,7 @@
+@@ -267,7 +265,7 @@
       * @param  bool  $lock
       * @return int
       */
@@ -64,31 +49,29 @@
      {
          return file_put_contents($path, $data, FILE_APPEND | ($lock ? LOCK_EX : 0));
      }
-@@ -443,9 +440,8 @@
+@@ -442,9 +440,8 @@
       * Get the file type of a given file.
       *
       * @param  string  $path
 -     * @return string|false
--     */
+      */
 -    public function type($path)
-+     */
 +    public function type($path): string|false
      {
          return filetype($path);
      }
-@@ -454,9 +450,8 @@
+@@ -453,9 +450,8 @@
       * Get the MIME type of a given file.
       *
       * @param  string  $path
 -     * @return string|false
--     */
+      */
 -    public function mimeType($path)
-+     */
 +    public function mimeType($path): string|false
      {
          return finfo_file(finfo_open(FILEINFO_MIME_TYPE), $path);
      }
-@@ -467,7 +462,7 @@
+@@ -466,7 +462,7 @@
       * @param  string  $path
       * @return int
       */
@@ -97,7 +80,7 @@
      {
          return filesize($path);
      }
-@@ -478,7 +473,7 @@
+@@ -477,7 +473,7 @@
       * @param  string  $path
       * @return int
       */
@@ -106,7 +89,7 @@
      {
          return filemtime($path);
      }
-@@ -576,7 +571,7 @@
+@@ -575,7 +571,7 @@
       * @param  int  $flags
       * @return array
       */
@@ -115,7 +98,7 @@
      {
          return glob($pattern, $flags);
      }
-@@ -603,7 +598,7 @@
+@@ -602,7 +598,7 @@
       * @param  bool  $hidden
       * @return \Symfony\Component\Finder\SplFileInfo[]
       */
@@ -124,7 +107,7 @@
      {
          return $this->files($directory, $hidden, []);
      }
-@@ -677,7 +672,7 @@
+@@ -676,7 +672,7 @@
              return false;
          }
  
@@ -133,14 +116,13 @@
      }
  
      /**
-@@ -792,8 +787,9 @@
+@@ -791,8 +787,9 @@
       * Empty the specified directory of all files and folders.
       *
       * @param  string  $directory
--     */
--    public function cleanDirectory($directory): bool
 +     * @return bool
-+     */
+      */
+-    public function cleanDirectory($directory): bool
 +    public function cleanDirectory($directory)
      {
          return $this->deleteDirectory($directory, true);

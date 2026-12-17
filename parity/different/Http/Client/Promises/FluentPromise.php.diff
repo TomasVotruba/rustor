@@ -1,0 +1,10 @@
+--- a/src/Illuminate/Http/Client/Promises/FluentPromise.php
++++ b/src/Illuminate/Http/Client/Promises/FluentPromise.php
+@@ -72,6 +72,7 @@
+     /**
+      * Proxy requests to the underlying promise interface and update the local promise.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)

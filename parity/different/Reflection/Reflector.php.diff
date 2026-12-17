@@ -5,9 +5,8 @@
       * @param  mixed  $var
       * @param  bool  $syntaxOnly
 -     * @return bool
--     */
+      */
 -    public static function isCallable($var, $syntaxOnly = false)
-+     */
 +    public static function isCallable($var, $syntaxOnly = false): bool
      {
          if (! is_array($var)) {

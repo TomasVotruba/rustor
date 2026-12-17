@@ -33,11 +33,6 @@
       * @param  string  $relationName
       */
 -    public function __construct(Builder $query, Model $child, $foreignKey, $ownerKey, $relationName)
--    {
--        $this->ownerKey = $ownerKey;
--        $this->relationName = $relationName;
--        $this->foreignKey = $foreignKey;
--
 +    public function __construct(Builder $query, Model $child, /**
 +     * The foreign key of the parent model.
 +     */
@@ -48,7 +43,11 @@
 +     * The name of the relationship.
 +     */
 +    protected $relationName)
-+    {
+     {
+-        $this->ownerKey = $ownerKey;
+-        $this->relationName = $relationName;
+-        $this->foreignKey = $foreignKey;
+-
          // In the underlying base relationship class, this variable is referred to as
          // the "parent" since most relationships are not inversed. But, since this
          // one is we will create a "child" variable for much better readability.

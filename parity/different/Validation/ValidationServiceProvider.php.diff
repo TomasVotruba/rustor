@@ -4,7 +4,7 @@
       */
      protected function registerValidationFactory()
      {
--        $this->app->singleton('validator', function ($app): Factory {
+-        $this->app->singleton('validator', function ($app): \Illuminate\Validation\Factory {
 +        $this->app->singleton('validator', function (array $app): \Illuminate\Validation\Factory {
              $validator = new Factory($app['translator'], $app);
  
@@ -13,7 +13,7 @@
       */
      protected function registerPresenceVerifier()
      {
--        $this->app->singleton('validation.presence', function ($app): DatabasePresenceVerifier {
+-        $this->app->singleton('validation.presence', function ($app): \Illuminate\Validation\DatabasePresenceVerifier {
 +        $this->app->singleton('validation.presence', function (array $app): \Illuminate\Validation\DatabasePresenceVerifier {
              return new DatabasePresenceVerifier($app['db']);
          });
@@ -22,7 +22,7 @@
       */
      protected function registerUncompromisedVerifier()
      {
--        $this->app->singleton(UncompromisedVerifier::class, function ($app): NotPwnedVerifier {
+-        $this->app->singleton(UncompromisedVerifier::class, function ($app): \Illuminate\Validation\NotPwnedVerifier {
 +        $this->app->singleton(UncompromisedVerifier::class, function (array $app): \Illuminate\Validation\NotPwnedVerifier {
              return new NotPwnedVerifier($app[HttpFactory::class]);
          });

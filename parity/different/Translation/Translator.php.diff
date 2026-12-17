@@ -4,10 +4,9 @@
       *
       * @param  string  $key
       * @param  string|null  $locale
--     */
--    public function hasForLocale($key, $locale = null): bool
 +     * @return bool
-+     */
+      */
+-    public function hasForLocale($key, $locale = null): bool
 +    public function hasForLocale($key, $locale = null)
      {
          return $this->has($key, $locale, false);

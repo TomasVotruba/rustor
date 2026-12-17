@@ -17,10 +17,9 @@
       * @param  \Illuminate\Routing\Route  $route
       * @param  string  $domain
       * @param  array  $parameters
--     */
--    protected function replaceRootParameters($route, $domain, &$parameters): string
 +     * @return string
-+     */
+      */
+-    protected function replaceRootParameters($route, $domain, &$parameters): string
 +    protected function replaceRootParameters($route, $domain, &$parameters)
      {
          $scheme = $this->getRouteScheme($route);
@@ -39,10 +38,9 @@
       * @return string
       */
 -    protected function replaceNamedParameters($path, &$parameters)
--    {
--        return preg_replace_callback('/\{(.*?)(\?)?\}/', function ($m) use (&$parameters) {
 +    protected function replaceNamedParameters($path, &$parameters): ?string
-+    {
+     {
+-        return preg_replace_callback('/\{(.*?)(\?)?\}/', function ($m) use (&$parameters) {
 +        return preg_replace_callback('/\{(.*?)(\?)?\}/', function (array $m) use (&$parameters) {
              if (isset($parameters[$m[1]]) && $parameters[$m[1]] !== '') {
                  return $this->encodeParameter(Arr::pull($parameters, $m[1]));

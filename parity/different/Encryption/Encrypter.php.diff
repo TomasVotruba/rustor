@@ -5,9 +5,8 @@
       *
       * @param  string  $cipher
 -     * @return string
--     */
+      */
 -    public static function generateKey($cipher)
-+     */
 +    public static function generateKey($cipher): string
      {
          return random_bytes(self::$supportedCiphers[strtolower($cipher)]['size'] ?? 32);
@@ -30,9 +29,8 @@
       * @param  mixed  $value
       * @param  string  $key
 -     * @return string
--     */
+      */
 -    protected function hash(#[\SensitiveParameter] $iv, #[\SensitiveParameter] $value, #[\SensitiveParameter] $key)
-+     */
 +    protected function hash(#[\SensitiveParameter] $iv, #[\SensitiveParameter] $value, #[\SensitiveParameter] $key): string
      {
          return hash_hmac('sha256', $iv.$value, $key);
@@ -41,11 +39,10 @@
  
      /**
       * Determine if the MAC for the given payload is valid for the primary key.
--     */
--    protected function validMac(array $payload): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    protected function validMac(array $payload): bool
 +    protected function validMac(array $payload)
      {
          return $this->validMacForKey($payload, $this->key);

@@ -4,15 +4,13 @@
  
      /**
       * Remove unnecessary columns from the routes.
--     */
--    protected function pluckColumns(array $routes): array
--    {
--        return array_map(function ($route) {
 +     *
 +     * @return array
-+     */
+      */
+-    protected function pluckColumns(array $routes): array
 +    protected function pluckColumns(array $routes)
-+    {
+     {
+-        return array_map(function ($route) {
 +        return array_map(function ($route): array {
              return Arr::only($route, $this->getColumns());
          }, $routes);
@@ -34,42 +32,34 @@
  
      /**
       * Determine if the route has been defined outside of the application.
--     */
--    protected function isVendorRoute(Route $route): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    protected function isVendorRoute(Route $route): bool
 +    protected function isVendorRoute(Route $route)
      {
          if ($route->action['uses'] instanceof Closure) {
              $path = (new ReflectionFunction($route->action['uses']))
-@@ -285,12 +291,14 @@
+@@ -285,8 +291,10 @@
  
      /**
       * Determine if the route uses a framework controller.
--     */
--    protected function isFrameworkController(Route $route): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    protected function isFrameworkController(Route $route): bool
 +    protected function isFrameworkController(Route $route)
      {
          return in_array($route->getControllerClass(), [
              \Illuminate\Routing\RedirectController::class,
--            ViewController::class,
-+            \Illuminate\Routing\ViewController::class,
-         ], true);
-     }
- 
 @@ -335,16 +343,20 @@
  
      /**
       * Get the column names to show (lowercase table headers).
--     */
--    protected function getColumns(): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getColumns(): array
 +    protected function getColumns()
      {
          return array_map(strtolower(...), $this->headers);
@@ -77,11 +67,10 @@
  
      /**
       * Parse the column list.
--     */
--    protected function parseColumns(array $columns): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function parseColumns(array $columns): array
 +    protected function parseColumns(array $columns)
      {
          $results = [];
@@ -99,10 +88,9 @@
       *
       * @param  \Illuminate\Support\Collection  $routes
       * @param  int  $terminalWidth
--     */
--    protected function determineRouteCountOutput($routes, $terminalWidth): string
 +     * @return string
-+     */
+      */
+-    protected function determineRouteCountOutput($routes, $terminalWidth): string
 +    protected function determineRouteCountOutput($routes, $terminalWidth)
      {
          $routeCountText = 'Showing ['.$routes->count().'] routes';

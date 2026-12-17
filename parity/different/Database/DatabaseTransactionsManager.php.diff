@@ -5,9 +5,8 @@
       *
       * @param  int  $level
 -     * @return bool
--     */
+      */
 -    public function afterCommitCallbacksShouldBeExecuted($level)
-+     */
 +    public function afterCommitCallbacksShouldBeExecuted($level): bool
      {
          return $level === 0;

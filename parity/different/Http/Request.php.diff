@@ -9,15 +9,14 @@
      {
          return $this;
      }
-@@ -114,24 +114,30 @@
+@@ -114,16 +114,20 @@
  
      /**
       * Get the root URL for the application.
--     */
--    public function root(): string
 +     *
 +     * @return string
-+     */
+      */
+-    public function root(): string
 +    public function root()
      {
          return rtrim($this->getSchemeAndHttpHost().$this->getBaseUrl(), '/');
@@ -25,87 +24,58 @@
  
      /**
       * Get the URL (no query string) for the request.
--     */
--    public function url(): string
 +     *
 +     * @return string
-+     */
+      */
+-    public function url(): string
 +    public function url()
      {
          return rtrim(preg_replace('/\?.*/', '', $this->getUri()), '/');
      }
- 
-     /**
-      * Get the full URL for the request.
--     */
--    public function fullUrl(): string
-+     *
-+     * @return string
-+     */
-+    public function fullUrl()
-     {
-         $query = $this->getQueryString();
- 
-@@ -142,8 +148,10 @@
+@@ -144,8 +148,10 @@
  
      /**
       * Get the full URL for the request with the added query string parameters.
--     */
--    public function fullUrlWithQuery(array $query): string
 +     *
 +     * @return string
-+     */
+      */
+-    public function fullUrlWithQuery(array $query): string
 +    public function fullUrlWithQuery(array $query)
      {
          $question = $this->getBaseUrl().$this->getPathInfo() === '/' ? '/?' : '?';
  
-@@ -156,8 +164,9 @@
-      * Get the full URL for the request without the given query string parameters.
-      *
-      * @param  array|string  $keys
--     */
--    public function fullUrlWithoutQuery($keys): string
-+     * @return string
-+     */
-+    public function fullUrlWithoutQuery($keys)
-     {
-         $query = Arr::except($this->query(), $keys);
- 
-@@ -170,8 +179,10 @@
+@@ -173,8 +179,10 @@
  
      /**
       * Get the current path info for the request.
--     */
--    public function path(): string
 +     *
 +     * @return string
-+     */
+      */
+-    public function path(): string
 +    public function path()
      {
          $pattern = trim($this->getPathInfo(), '/');
  
-@@ -180,8 +191,10 @@
+@@ -183,8 +191,10 @@
  
      /**
       * Get the current decoded path info for the request.
--     */
--    public function decodedPath(): string
 +     *
 +     * @return string
-+     */
+      */
+-    public function decodedPath(): string
 +    public function decodedPath()
      {
          return rawurldecode($this->path());
      }
-@@ -200,12 +213,14 @@
+@@ -203,12 +213,14 @@
  
      /**
       * Get all of the segments for the request path.
--     */
--    public function segments(): array
 +     *
 +     * @return array
-+     */
+      */
+-    public function segments(): array
 +    public function segments()
      {
          $segments = explode('/', $this->decodedPath());
@@ -115,27 +85,25 @@
              return $value !== '';
          }));
      }
-@@ -226,8 +241,9 @@
+@@ -229,8 +241,9 @@
       * Determine if the route name matches a given pattern.
       *
       * @param  mixed  ...$patterns
--     */
--    public function routeIs(...$patterns): bool
 +     * @return bool
-+     */
+      */
+-    public function routeIs(...$patterns): bool
 +    public function routeIs(...$patterns)
      {
          return $this->route() && $this->route()->named(...$patterns);
      }
-@@ -286,16 +302,20 @@
+@@ -289,16 +302,20 @@
  
      /**
       * Determine if the request is the result of a PJAX call.
--     */
--    public function pjax(): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    public function pjax(): bool
 +    public function pjax()
      {
          return $this->headers->get('X-PJAX') == true;
@@ -143,16 +111,15 @@
  
      /**
       * Determine if the request is the result of a prefetch call.
--     */
--    public function prefetch(): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    public function prefetch(): bool
 +    public function prefetch()
      {
          return strcasecmp($this->server->get('HTTP_X_MOZ') ?? '', 'prefetch') === 0 ||
                 strcasecmp($this->headers->get('Purpose') ?? '', 'prefetch') === 0 ||
-@@ -397,7 +417,7 @@
+@@ -400,7 +417,7 @@
       *
       * @return $this
       */
@@ -161,20 +128,19 @@
      {
          $this->getInputSource()->replace($input);
  
-@@ -507,8 +527,10 @@
+@@ -510,8 +527,10 @@
  
      /**
       * Create an Illuminate request from a Symfony instance.
--     */
--    public static function createFromBase(SymfonyRequest $request): static
 +     *
 +     * @return static
-+     */
+      */
+-    public static function createFromBase(SymfonyRequest $request): static
 +    public static function createFromBase(SymfonyRequest $request)
      {
          $newRequest = new static(
              $request->query->all(), $request->request->all(), $request->attributes->all(),
-@@ -657,9 +679,11 @@
+@@ -660,9 +679,11 @@
      /**
       * Get a unique fingerprint for the request / route / IP address.
       *
@@ -187,7 +153,7 @@
      {
          if (! $route = $this->route()) {
              throw new RuntimeException('Unable to generate fingerprint. Route unavailable.');
-@@ -677,7 +701,7 @@
+@@ -680,7 +701,7 @@
       * @param  \Symfony\Component\HttpFoundation\InputBag  $json
       * @return $this
       */
@@ -196,7 +162,7 @@
      {
          $this->json = $json;
  
-@@ -701,7 +725,7 @@
+@@ -704,7 +725,7 @@
       *
       * @return $this
       */
@@ -205,7 +171,7 @@
      {
          $this->userResolver = $callback;
  
-@@ -725,7 +749,7 @@
+@@ -728,7 +749,7 @@
       *
       * @return $this
       */
@@ -214,15 +180,3 @@
      {
          $this->routeResolver = $callback;
  
-@@ -790,8 +814,9 @@
-      * Check if an input element is set on the request.
-      *
-      * @param  string  $key
--     */
--    public function __isset($key): bool
-+     * @return bool
-+     */
-+    public function __isset($key)
-     {
-         return ! is_null($this->__get($key));
-     }

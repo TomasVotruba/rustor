@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Database/Eloquent/Collection.php
 +++ b/src/Illuminate/Database/Eloquent/Collection.php
-@@ -116,7 +116,7 @@
-      * @param  string|null  $function
-      * @return $this
-      */
--    public function loadAggregate($relations, $column, $function = null)
-+    public function loadAggregate($relations, $column, $function = null): static
-     {
-         if ($this->isEmpty()) {
-             return $this;
 @@ -326,7 +326,7 @@
      {
          $this->pluck($relation)

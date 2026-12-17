@@ -4,10 +4,9 @@
       *
       * @param  string  $key
       * @param  \DateTimeInterface|\DateInterval|int  $decaySeconds
--     */
--    public function hit($key, $decaySeconds = 60): int
 +     * @return int
-+     */
+      */
+-    public function hit($key, $decaySeconds = 60): int
 +    public function hit($key, $decaySeconds = 60)
      {
          return $this->increment($key, $decaySeconds);
@@ -16,10 +15,9 @@
       * @param  string  $key
       * @param  \DateTimeInterface|\DateInterval|int  $decaySeconds
       * @param  int  $amount
--     */
--    public function decrement($key, $decaySeconds = 60, $amount = 1): int
 +     * @return int
-+     */
+      */
+-    public function decrement($key, $decaySeconds = 60, $amount = 1): int
 +    public function decrement($key, $decaySeconds = 60, $amount = 1)
      {
          return $this->increment($key, $decaySeconds, $amount * -1);

@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Auth/Access/Response.php
 +++ b/src/Illuminate/Auth/Access/Response.php
-@@ -156,7 +156,7 @@
-      * @param  null|int  $status
-      * @return $this
-      */
--    public function withStatus($status)
-+    public function withStatus($status): static
-     {
-         $this->status = $status;
- 
 @@ -185,8 +185,6 @@
  
      /**

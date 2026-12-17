@@ -1,117 +1,17 @@
 --- a/src/Illuminate/Database/Eloquent/Concerns/HasRelationships.php
 +++ b/src/Illuminate/Database/Eloquent/Concerns/HasRelationships.php
-@@ -240,7 +240,7 @@
-      * @param  string  $localKey
-      * @return \Illuminate\Database\Eloquent\Relations\HasOne<TRelatedModel, TDeclaringModel>
-      */
--    protected function newHasOne(Builder $query, Model $parent, $foreignKey, $localKey): HasOne
-+    protected function newHasOne(Builder $query, Model $parent, $foreignKey, $localKey): \Illuminate\Database\Eloquent\Relations\HasOne
-     {
-         return new HasOne($query, $parent, $foreignKey, $localKey);
-     }
-@@ -294,7 +294,7 @@
-      * @param  string  $secondLocalKey
-      * @return \Illuminate\Database\Eloquent\Relations\HasOneThrough<TRelatedModel, TIntermediateModel, TDeclaringModel>
-      */
--    protected function newHasOneThrough(Builder $query, Model $farParent, Model $throughParent, $firstKey, $secondKey, $localKey, $secondLocalKey): HasOneThrough
-+    protected function newHasOneThrough(Builder $query, Model $farParent, Model $throughParent, $firstKey, $secondKey, $localKey, $secondLocalKey): \Illuminate\Database\Eloquent\Relations\HasOneThrough
-     {
-         return new HasOneThrough($query, $farParent, $throughParent, $firstKey, $secondKey, $localKey, $secondLocalKey);
-     }
-@@ -335,7 +335,7 @@
-      * @param  string  $localKey
-      * @return \Illuminate\Database\Eloquent\Relations\MorphOne<TRelatedModel, TDeclaringModel>
-      */
--    protected function newMorphOne(Builder $query, Model $parent, $type, $id, $localKey): MorphOne
-+    protected function newMorphOne(Builder $query, Model $parent, $type, $id, $localKey): \Illuminate\Database\Eloquent\Relations\MorphOne
-     {
-         return new MorphOne($query, $parent, $type, $id, $localKey);
-     }
-@@ -388,7 +388,7 @@
-      * @param  string  $relation
-      * @return \Illuminate\Database\Eloquent\Relations\BelongsTo<TRelatedModel, TDeclaringModel>
-      */
--    protected function newBelongsTo(Builder $query, Model $child, $foreignKey, $ownerKey, $relation): BelongsTo
-+    protected function newBelongsTo(Builder $query, Model $child, $foreignKey, $ownerKey, $relation): \Illuminate\Database\Eloquent\Relations\BelongsTo
-     {
-         return new BelongsTo($query, $child, $foreignKey, $ownerKey, $relation);
-     }
-@@ -472,7 +472,7 @@
-      * @param  string  $relation
-      * @return \Illuminate\Database\Eloquent\Relations\MorphTo<TRelatedModel, TDeclaringModel>
-      */
--    protected function newMorphTo(Builder $query, Model $parent, $foreignKey, $ownerKey, $type, $relation): MorphTo
-+    protected function newMorphTo(Builder $query, Model $parent, $foreignKey, $ownerKey, $type, $relation): \Illuminate\Database\Eloquent\Relations\MorphTo
-     {
-         return new MorphTo($query, $parent, $foreignKey, $ownerKey, $type, $relation);
-     }
 @@ -502,10 +502,8 @@
  
      /**
       * Guess the "belongs to" relationship name.
 -     *
 -     * @return string
--     */
+      */
 -    protected function guessBelongsToRelation()
-+     */
 +    protected function guessBelongsToRelation(): string
      {
          [, , $caller] = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
  
-@@ -528,7 +526,7 @@
-      *     )
-      * )
-      */
--    public function through($relationship): PendingHasThroughRelationship
-+    public function through($relationship): \Illuminate\Database\Eloquent\PendingHasThroughRelationship
-     {
-         if (is_string($relationship)) {
-             $relationship = $this->{$relationship}();
-@@ -572,7 +570,7 @@
-      * @param  string  $localKey
-      * @return \Illuminate\Database\Eloquent\Relations\HasMany<TRelatedModel, TDeclaringModel>
-      */
--    protected function newHasMany(Builder $query, Model $parent, $foreignKey, $localKey): HasMany
-+    protected function newHasMany(Builder $query, Model $parent, $foreignKey, $localKey): \Illuminate\Database\Eloquent\Relations\HasMany
-     {
-         return new HasMany($query, $parent, $foreignKey, $localKey);
-     }
-@@ -626,7 +624,7 @@
-      * @param  string  $secondLocalKey
-      * @return \Illuminate\Database\Eloquent\Relations\HasManyThrough<TRelatedModel, TIntermediateModel, TDeclaringModel>
-      */
--    protected function newHasManyThrough(Builder $query, Model $farParent, Model $throughParent, $firstKey, $secondKey, $localKey, $secondLocalKey): HasManyThrough
-+    protected function newHasManyThrough(Builder $query, Model $farParent, Model $throughParent, $firstKey, $secondKey, $localKey, $secondLocalKey): \Illuminate\Database\Eloquent\Relations\HasManyThrough
-     {
-         return new HasManyThrough($query, $farParent, $throughParent, $firstKey, $secondKey, $localKey, $secondLocalKey);
-     }
-@@ -670,7 +668,7 @@
-      * @param  string  $localKey
-      * @return \Illuminate\Database\Eloquent\Relations\MorphMany<TRelatedModel, TDeclaringModel>
-      */
--    protected function newMorphMany(Builder $query, Model $parent, $type, $id, $localKey): MorphMany
-+    protected function newMorphMany(Builder $query, Model $parent, $type, $id, $localKey): \Illuminate\Database\Eloquent\Relations\MorphMany
-     {
-         return new MorphMany($query, $parent, $type, $id, $localKey);
-     }
-@@ -756,7 +754,7 @@
-         $parentKey,
-         $relatedKey,
-         $relationName = null,
--    ): BelongsToMany {
-+    ): \Illuminate\Database\Eloquent\Relations\BelongsToMany {
-         return new BelongsToMany($query, $parent, $table, $foreignPivotKey, $relatedPivotKey, $parentKey, $relatedKey, $relationName);
-     }
- 
-@@ -852,7 +850,7 @@
-         $relatedKey,
-         $relationName = null,
-         $inverse = false,
--    ): MorphToMany {
-+    ): \Illuminate\Database\Eloquent\Relations\MorphToMany {
-         return new MorphToMany(
-             $query,
-             $parent,
 @@ -919,7 +917,7 @@
       */
      protected function guessBelongsToManyRelation()

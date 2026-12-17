@@ -1,77 +1,13 @@
 --- a/src/Illuminate/Queue/DatabaseQueue.php
 +++ b/src/Illuminate/Queue/DatabaseQueue.php
-@@ -198,7 +198,7 @@
-             ->whereNull('reserved_at')
-             ->where('available_at', '<=', $this->currentTime())
-             ->get()
--            ->map(fn ($record): InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-+            ->map(fn ($record): \Illuminate\Queue\Jobs\InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-     }
- 
-     /**
-@@ -214,7 +214,7 @@
-             ->whereNull('reserved_at')
-             ->where('available_at', '>', $this->currentTime())
-             ->get()
--            ->map(fn ($record): InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-+            ->map(fn ($record): \Illuminate\Queue\Jobs\InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-     }
- 
-     /**
-@@ -229,7 +229,7 @@
-             ->where('queue', $this->getQueue($queue))
-             ->whereNotNull('reserved_at')
-             ->get()
--            ->map(fn ($record): InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-+            ->map(fn ($record): \Illuminate\Queue\Jobs\InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-     }
- 
-     /**
-@@ -243,7 +243,7 @@
-             ->whereNull('reserved_at')
-             ->where('available_at', '<=', $this->currentTime())
-             ->get()
--            ->map(fn ($record): InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-+            ->map(fn ($record): \Illuminate\Queue\Jobs\InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-     }
- 
-     /**
-@@ -257,7 +257,7 @@
-             ->whereNull('reserved_at')
-             ->where('available_at', '>', $this->currentTime())
-             ->get()
--            ->map(fn ($record): InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-+            ->map(fn ($record): \Illuminate\Queue\Jobs\InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-     }
- 
-     /**
-@@ -270,7 +270,7 @@
-         return $this->database->table($this->table)
-             ->whereNotNull('reserved_at')
-             ->get()
--            ->map(fn ($record): InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-+            ->map(fn ($record): \Illuminate\Queue\Jobs\InspectedJob => InspectedJob::fromPayload($record->payload, $record->attempts, $record->queue));
-     }
- 
-     /**
 @@ -498,9 +498,8 @@
       * Get the next available job for the queue.
       *
       * @param  string|null  $queue
 -     * @return \Illuminate\Queue\Jobs\DatabaseJobRecord|null
--     */
+      */
 -    protected function getNextAvailableJob($queue)
-+     */
 +    protected function getNextAvailableJob($queue): ?\Illuminate\Queue\Jobs\DatabaseJobRecord
      {
          $job = $this->database->table($this->table)
              ->lock($this->getLockForPopping())
-@@ -587,7 +586,7 @@
-      * @param  string  $queue
-      * @param  \Illuminate\Queue\Jobs\DatabaseJobRecord  $job
-      */
--    protected function marshalJob($queue, $job): DatabaseJob
-+    protected function marshalJob($queue, $job): \Illuminate\Queue\Jobs\DatabaseJob
-     {
-         return new DatabaseJob(
-             $this->container,

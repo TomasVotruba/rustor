@@ -9,21 +9,3 @@
  
              if (! is_null($callback)) {
                  $callback($middleware);
-@@ -437,7 +437,7 @@
-      *
-      * @return $this
-      */
--    public function registered(callable $callback)
-+    public function registered(callable $callback): static
-     {
-         $this->app->registered($callback);
- 
-@@ -471,7 +471,7 @@
-     /**
-      * Get the application instance.
-      */
--    public function create(): Application
-+    public function create(): \Illuminate\Foundation\Application
-     {
-         return $this->app;
-     }

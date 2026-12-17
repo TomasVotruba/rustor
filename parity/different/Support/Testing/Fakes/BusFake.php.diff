@@ -1,14 +1,23 @@
 --- a/src/Illuminate/Support/Testing/Fakes/BusFake.php
 +++ b/src/Illuminate/Support/Testing/Fakes/BusFake.php
-@@ -474,7 +474,7 @@
-      *
-      * @param  \Closure(\Illuminate\Bus\PendingBatch): bool  $callback
+@@ -351,7 +351,7 @@
+ 
+             $command = ChainedBatch::class;
+ 
+-            $callback = fn ($job) => $instance($job->toPendingBatch());
++            $callback = fn ($job): bool => $instance($job->toPendingBatch());
+         } elseif (! is_string($command)) {
+             $instance = $command;
+ 
+@@ -486,7 +486,7 @@
       */
--    public function chainedBatch(Closure $callback): ChainedBatchTruthTest
-+    public function chainedBatch(Closure $callback): \Illuminate\Support\Testing\Fakes\ChainedBatchTruthTest
+     public function assertBatched(callable|array $callback): void
      {
-         return new ChainedBatchTruthTest($callback);
-     }
+-        $callback = is_array($callback) ? fn (PendingBatchFake $batch) => $batch->hasJobs($callback) : $callback;
++        $callback = is_array($callback) ? fn (PendingBatchFake $batch): bool => $batch->hasJobs($callback) : $callback;
+ 
+         PHPUnit::assertTrue(
+             $this->batched($callback)->isNotEmpty(),
 @@ -512,7 +512,7 @@
      public function assertNothingBatched(): void
      {
@@ -45,175 +54,14 @@
  
          return (new Collection($this->commandsAfterResponse[$command]))->filter(fn ($command) => $callback($command));
      }
-@@ -722,7 +722,7 @@
-      * @param  \Illuminate\Support\Collection|array|null  $jobs
-      * @return \Illuminate\Foundation\Bus\PendingChain
-      */
--    public function chain($jobs = null): PendingChainFake
-+    public function chain($jobs = null): \Illuminate\Support\Testing\Fakes\PendingChainFake
-     {
-         $jobs = Collection::wrap($jobs);
-         $jobs = ChainedBatch::prepareNestedBatches($jobs);
-@@ -746,7 +746,7 @@
-      * @param  \Illuminate\Support\Collection|array  $jobs
-      * @return \Illuminate\Bus\PendingBatch
-      */
--    public function batch($jobs): PendingBatchFake
-+    public function batch($jobs): \Illuminate\Support\Testing\Fakes\PendingBatchFake
-     {
-         return new PendingBatchFake($this, Collection::wrap($jobs));
-     }
-@@ -830,95 +830,94 @@
+@@ -830,9 +830,8 @@
       * Serialize and unserialize the command to simulate the queueing process.
       *
       * @param  mixed  $command
-+     */
-+    protected function serializeAndRestoreCommand($command): mixed
-+    {
-+        return unserialize(serialize($command));
-+    }
-+
-+    /**
-+     * Return the command representation that should be stored.
-+     *
-+     * @param  mixed  $command
-      * @return mixed
+-     * @return mixed
       */
 -    protected function serializeAndRestoreCommand($command)
--    {
--        return unserialize(serialize($command));
--    }
--
--    /**
--     * Return the command representation that should be stored.
-+    protected function getCommandRepresentation($command)
-+    {
-+        return $this->serializeAndRestore ? $this->serializeAndRestoreCommand($command) : $command;
-+    }
-+
-+    /**
-+     * Set the pipes commands should be piped through before dispatching.
-+     *
-+     * @return $this
-+     */
-+    public function pipeThrough(array $pipes): static
-+    {
-+        $this->dispatcher->pipeThrough($pipes);
-+
-+        return $this;
-+    }
-+
-+    /**
-+     * Determine if the given command has a handler.
-+     *
-+     * @param  mixed  $command
-+     * @return bool
-+     */
-+    public function hasCommandHandler($command)
-+    {
-+        return $this->dispatcher->hasCommandHandler($command);
-+    }
-+
-+    /**
-+     * Retrieve the handler for a command.
-      *
-      * @param  mixed  $command
-      * @return mixed
-      */
--    protected function getCommandRepresentation($command)
--    {
--        return $this->serializeAndRestore ? $this->serializeAndRestoreCommand($command) : $command;
--    }
--
--    /**
--     * Set the pipes commands should be piped through before dispatching.
-+    public function getCommandHandler($command)
-+    {
-+        return $this->dispatcher->getCommandHandler($command);
-+    }
-+
-+    /**
-+     * Map a command to a handler.
-      *
-      * @return $this
-      */
--    public function pipeThrough(array $pipes): static
--    {
--        $this->dispatcher->pipeThrough($pipes);
-+    public function map(array $map): static
-+    {
-+        $this->dispatcher->map($map);
- 
-         return $this;
++    protected function serializeAndRestoreCommand($command): mixed
+     {
+         return unserialize(serialize($command));
      }
- 
-     /**
--     * Determine if the given command has a handler.
--     *
--     * @param  mixed  $command
--     * @return bool
--     */
--    public function hasCommandHandler($command)
--    {
--        return $this->dispatcher->hasCommandHandler($command);
--    }
--
--    /**
--     * Retrieve the handler for a command.
--     *
--     * @param  mixed  $command
--     * @return mixed
--     */
--    public function getCommandHandler($command)
--    {
--        return $this->dispatcher->getCommandHandler($command);
--    }
--
--    /**
--     * Map a command to a handler.
-+     * Allow dispatching after responses.
-      *
-      * @return $this
-      */
--    public function map(array $map): static
--    {
--        $this->dispatcher->map($map);
-+    public function withDispatchingAfterResponses(): static
-+    {
-+        $this->dispatcher->withDispatchingAfterResponses();
- 
-         return $this;
-     }
- 
-     /**
--     * Allow dispatching after responses.
-+     * Disable dispatching after responses.
-      *
-      * @return $this
-      */
--    public function withDispatchingAfterResponses(): static
--    {
--        $this->dispatcher->withDispatchingAfterResponses();
-+    public function withoutDispatchingAfterResponses(): static
-+    {
-+        $this->dispatcher->withoutDispatchingAfterResponses();
- 
-         return $this;
-     }
- 
-     /**
--     * Disable dispatching after responses.
--     *
--     * @return $this
--     */
--    public function withoutDispatchingAfterResponses(): static
--    {
--        $this->dispatcher->withoutDispatchingAfterResponses();
--
--        return $this;
--    }
--
--    /**
-      * Get the batches that have been dispatched.
-      *
-      * @return array

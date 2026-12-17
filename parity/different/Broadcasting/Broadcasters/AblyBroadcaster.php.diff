@@ -5,9 +5,8 @@
       * @param  string  $socketId
       * @param  array|null  $userData
 -     * @return string
--     */
+      */
 -    public function generateAblySignature($channelName, $socketId, $userData = null)
-+     */
 +    public function generateAblySignature($channelName, $socketId, $userData = null): string
      {
          return hash_hmac(

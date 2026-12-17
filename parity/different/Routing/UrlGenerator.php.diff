@@ -4,11 +4,10 @@
  
      /**
       * Determine if the given request has a valid signature for a relative URL.
--     */
--    public function hasValidRelativeSignature(Request $request, Closure|array $ignoreQuery = []): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    public function hasValidRelativeSignature(Request $request, Closure|array $ignoreQuery = []): bool
 +    public function hasValidRelativeSignature(Request $request, Closure|array $ignoreQuery = [])
      {
          return $this->hasValidSignature($request, false, $ignoreQuery);
@@ -26,19 +25,7 @@
      {
          return $this->routeUrl()->to(
              $route, $parameters, $absolute
-@@ -592,9 +593,8 @@
-      * Format the array of URL parameters.
-      *
-      * @param  mixed  $parameters
--     * @return array
--     */
--    public function formatParameters($parameters)
-+     */
-+    public function formatParameters($parameters): array
-     {
-         $parameters = Arr::wrap($parameters);
- 
-@@ -631,7 +631,7 @@
+@@ -631,7 +632,7 @@
       * @param  string|null  $root
       * @return string
       */

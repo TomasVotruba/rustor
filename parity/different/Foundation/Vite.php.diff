@@ -86,11 +86,9 @@
       *
       * @param  'waterfall'|'aggressive'|null  $strategy
 -     * @param  array  $config
--     * @return $this
--     */
+      * @return $this
+      */
 -    public function usePrefetchStrategy($strategy, $config = [])
-+     * @return $this
-+     */
 +    public function usePrefetchStrategy($strategy, array $config = []): static
      {
          $this->prefetchStrategy = $strategy;
@@ -104,23 +102,13 @@
                      return (new Collection([
                          ...$this->resolvePreloadTagAttributes(
                              $chunk['src'] ?? null,
-@@ -520,7 +519,7 @@
-                 ->reject(fn ($attributes): bool => isset($this->preloadedAssets[$attributes['href']])))
-             ->unique('href')
-             ->values()
--            ->pipe(fn ($assets) => with(Js::from($assets), fn ($assets): HtmlString => match ($this->prefetchStrategy) {
-+            ->pipe(fn ($assets) => with(Js::from($assets), fn ($assets): \Illuminate\Support\HtmlString => match ($this->prefetchStrategy) {
-                 'waterfall' => new HtmlString($base.<<<HTML
- 
-                     <script{$this->nonceAttribute()}>
 @@ -627,9 +626,8 @@
       * @param  string  $url
       * @param  array  $chunk
       * @param  array  $manifest
 -     * @return string
--     */
+      */
 -    protected function makePreloadTagForChunk($src, $url, $chunk, $manifest)
-+     */
 +    protected function makePreloadTagForChunk($src, $url, $chunk, $manifest): string
      {
          $attributes = $this->resolvePreloadTagAttributes($src, $url, $chunk, $manifest);
@@ -130,9 +118,8 @@
       * @param  array|null  $chunk
       * @param  array|null  $manifest
 -     * @return array
--     */
+      */
 -    protected function resolveScriptTagAttributes($src, $url, $chunk, $manifest)
-+     */
 +    protected function resolveScriptTagAttributes($src, $url, array $chunk, $manifest): array
      {
          $attributes = $this->integrityKey !== false
@@ -142,9 +129,8 @@
       * @param  array|null  $chunk
       * @param  array|null  $manifest
 -     * @return array
--     */
+      */
 -    protected function resolveStylesheetTagAttributes($src, $url, $chunk, $manifest)
-+     */
 +    protected function resolveStylesheetTagAttributes($src, $url, array $chunk, $manifest): array
      {
          $attributes = $this->integrityKey !== false
@@ -167,9 +153,8 @@
       * @param  string  $url
       * @param  array  $attributes
 -     * @return string
--     */
+      */
 -    protected function makeScriptTagWithAttributes($url, $attributes)
-+     */
 +    protected function makeScriptTagWithAttributes($url, $attributes): string
      {
          $attributes = $this->parseAttributes(array_merge([
@@ -179,9 +164,8 @@
       * @param  string  $url
       * @param  array  $attributes
 -     * @return string
--     */
+      */
 -    protected function makeStylesheetTagWithAttributes($url, $attributes)
-+     */
 +    protected function makeStylesheetTagWithAttributes($url, $attributes): string
      {
          $attributes = $this->parseAttributes(array_merge([
@@ -191,9 +175,8 @@
       *
       * @param  string  $path
 -     * @return bool
--     */
+      */
 -    protected function isCssPath($path)
-+     */
 +    protected function isCssPath($path): bool
      {
          return preg_match('/\.(css|less|sass|scss|styl|stylus|pcss|postcss)(\?[^\.]*)?$/', $path) === 1;
@@ -204,9 +187,8 @@
       * Get the path to a given asset when running in HMR mode.
 -     *
 -     * @return string
--     */
+      */
 -    protected function hotAsset($asset)
-+     */
 +    protected function hotAsset($asset): string
      {
          return $this->devServerUrl().'/'.$asset;
@@ -216,9 +198,8 @@
       * Get the URL of the running Vite development server.
 -     *
 -     * @return string|null
--     */
+      */
 -    public function devServerUrl()
-+     */
 +    public function devServerUrl(): ?string
      {
          if (! $this->isRunningHot()) {
@@ -237,9 +218,8 @@
       *
       * @param  string  $path
 -     * @return string
--     */
+      */
 -    protected function publicPath($path)
-+     */
 +    protected function publicPath($path): string
      {
          return public_path($path);
@@ -249,9 +229,8 @@
       *
       * @param  string  $buildDirectory
 -     * @return string
--     */
+      */
 -    protected function manifestPath($buildDirectory)
-+     */
 +    protected function manifestPath($buildDirectory): string
      {
          return public_path($buildDirectory.'/'.$this->manifestFilename);
@@ -261,9 +240,8 @@
       *
       * @param  string|null  $buildDirectory
 -     * @return string|null
--     */
+      */
 -    public function manifestHash($buildDirectory = null)
-+     */
 +    public function manifestHash($buildDirectory = null): ?string
      {
          $buildDirectory ??= $this->buildDirectory;
@@ -277,9 +255,8 @@
 -     * @param  array  $chunk
 -     * @param  array  $seen
 -     * @return array
--     */
+      */
 -    protected function collectImports($manifest, $chunk, &$seen)
-+     */
 +    protected function collectImports(array $manifest, array $chunk, array &$seen): array
      {
          $imports = [];
@@ -305,9 +282,8 @@
       * Get the nonce attribute for the prefetch script tags.
 -     *
 -     * @return \Illuminate\Support\HtmlString
--     */
+      */
 -    protected function nonceAttribute()
-+     */
 +    protected function nonceAttribute(): \Illuminate\Support\HtmlString
      {
          if ($this->cspNonce() === null) {
@@ -330,9 +306,8 @@
       *
       * @param  list<array<string, string>>  $preloads
 -     * @return string
--     */
+      */
 -    protected function renderFontPreloads($preloads)
-+     */
 +    protected function renderFontPreloads($preloads): string
      {
          $tags = [];
@@ -351,9 +326,8 @@
       * @param  array<string, mixed>  $manifest
       * @param  list<string>|null  $aliases
 -     * @return string
--     */
+      */
 -    protected function renderFontStyle($manifest, $aliases)
-+     */
 +    protected function renderFontStyle($manifest, $aliases): string
      {
          $css = $this->viteFonts()->resolveStyleContent($manifest, $aliases, $this->buildDirectory);
@@ -373,9 +347,8 @@
       * Determine if the HMR server is running.
 -     *
 -     * @return bool
--     */
+      */
 -    public function isRunningHot()
-+     */
 +    public function isRunningHot(): bool
      {
          return is_file($this->hotFile());
@@ -386,9 +359,8 @@
       * Flush state.
 -     *
 -     * @return void
--     */
+      */
 -    public function flush()
-+     */
 +    public function flush(): void
      {
          $this->preloadedAssets = [];

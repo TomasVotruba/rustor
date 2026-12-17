@@ -16,40 +16,69 @@
       */
      public function except($keys): static
      {
-@@ -278,9 +280,8 @@
+@@ -142,8 +144,9 @@
+      * Return a bag of attributes that have keys starting with the given value / pattern.
       *
-      * @param  bool  $escape
-      * @param  mixed  $value
--     * @return bool
--     */
--    protected function shouldEscapeAttributeValue($escape, $value)
-+     */
-+    protected function shouldEscapeAttributeValue($escape, $value): bool
+      * @param  string|string[]  $needles
++     * @return static
+      */
+-    public function whereStartsWith($needles): static
++    public function whereStartsWith($needles)
      {
-         if (! $escape) {
-             return false;
-@@ -301,9 +302,8 @@
-      * Create a new appendable attribute value.
+         return $this->filter(function ($value, $key) use ($needles) {
+             return Str::startsWith($key, $needles);
+@@ -154,8 +157,9 @@
+      * Return a bag of attributes with keys that do not start with the given value / pattern.
       *
-      * @param  mixed  $value
--     * @return \Illuminate\View\AppendableAttributeValue
--     */
--    public function prepends($value)
-+     */
-+    public function prepends($value): \Illuminate\View\AppendableAttributeValue
+      * @param  string|string[]  $needles
++     * @return static
+      */
+-    public function whereDoesntStartWith($needles): static
++    public function whereDoesntStartWith($needles)
      {
-         return new AppendableAttributeValue($value);
+         return $this->filter(function ($value, $key) use ($needles): bool {
+             return ! Str::startsWith($key, $needles);
+@@ -177,8 +181,9 @@
+      * Only include the given attribute from the attribute array.
+      *
+      * @param  mixed  $keys
++     * @return static
+      */
+-    public function onlyProps($keys): static
++    public function onlyProps($keys)
+     {
+         return $this->only(static::extractPropNames($keys));
      }
-@@ -395,10 +395,8 @@
+@@ -187,8 +192,9 @@
+      * Exclude the given attribute from the attribute array.
+      *
+      * @param  mixed  $keys
++     * @return static
+      */
+-    public function exceptProps($keys): static
++    public function exceptProps($keys)
+     {
+         return $this->except(static::extractPropNames($keys));
+     }
+@@ -197,8 +203,9 @@
+      * Conditionally merge classes into the attribute bag.
+      *
+      * @param  mixed  $classList
++     * @return static
+      */
+-    public function class($classList): static
++    public function class($classList)
+     {
+         $classList = Arr::wrap($classList);
  
-     /**
-      * Merge additional attributes / values into the attribute bag.
--     *
--     * @return \Illuminate\Support\HtmlString
--     */
--    public function __invoke(array $attributeDefaults = [])
-+     */
-+    public function __invoke(array $attributeDefaults = []): \Illuminate\Support\HtmlString
+@@ -209,8 +216,9 @@
+      * Conditionally merge styles into the attribute bag.
+      *
+      * @param  mixed  $styleList
++     * @return static
+      */
+-    public function style($styleList): static
++    public function style($styleList)
      {
-         return new HtmlString((string) $this->merge($attributeDefaults));
-     }
+         $styleList = Arr::wrap($styleList);
+ 

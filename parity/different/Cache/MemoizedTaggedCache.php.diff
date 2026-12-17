@@ -21,24 +21,21 @@
 -     * Create a new memoized tagged cache.
 -     */
 -    public function __construct(TaggedCache $taggedCache, MemoizedStore $memoizedStore)
--    {
++    protected MemoizedStore $memoizedStore)
+     {
 -        $this->taggedCache = $taggedCache;
 -        $this->memoizedStore = $memoizedStore;
 -
 -        parent::__construct($taggedCache->getStore(), $taggedCache->getTags());
--
++        parent::__construct($this->taggedCache->getStore(), $this->taggedCache->getTags());
+ 
 -        $this->config = ['store' => $taggedCache->getName()];
 -        $this->default = $taggedCache->getDefaultCacheTime();
--
--        if (! is_null($taggedCache->getEventDispatcher())) {
--            $this->setEventDispatcher($taggedCache->getEventDispatcher());
-+    protected MemoizedStore $memoizedStore)
-+    {
-+        parent::__construct($this->taggedCache->getStore(), $this->taggedCache->getTags());
-+
 +        $this->config = ['store' => $this->taggedCache->getName()];
 +        $this->default = $this->taggedCache->getDefaultCacheTime();
-+
+ 
+-        if (! is_null($taggedCache->getEventDispatcher())) {
+-            $this->setEventDispatcher($taggedCache->getEventDispatcher());
 +        if (! is_null($this->taggedCache->getEventDispatcher())) {
 +            $this->setEventDispatcher($this->taggedCache->getEventDispatcher());
          }
@@ -50,9 +47,8 @@
       * Remove all items from the cache.
 -     *
 -     * @return bool
--     */
+      */
 -    public function flush()
-+     */
 +    public function flush(): bool
      {
          $this->memoizedStore->flushTagged();

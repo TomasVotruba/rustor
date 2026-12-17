@@ -8,52 +8,28 @@
       *
       * @throws \InvalidArgumentException
       */
--    public static function psr7Response($body = null, $status = 200, array $headers = []): Psr7Response
+-    public static function psr7Response($body = null, $status = 200, array $headers = []): \GuzzleHttp\Psr7\Response
 +    public static function psr7Response($body = null, $status = 200, array $headers = [])
      {
          if (is_array($body)) {
              try {
-@@ -281,7 +282,7 @@
-      * @param  int  $status
-      * @param  array  $headers
-      */
--    public static function failedRequest($body = null, $status = 200, $headers = []): RequestException
-+    public static function failedRequest($body = null, $status = 200, $headers = []): \Illuminate\Http\Client\RequestException
-     {
-         return new RequestException(new Response(static::psr7Response($body, $status, $headers)));
-     }
-@@ -318,7 +319,7 @@
-      * @param  callable|array<string, mixed>|null  $callback
-      * @return $this
-      */
--    public function fake($callback = null)
-+    public function fake($callback = null): static
-     {
-         $this->record();
- 
 @@ -593,10 +594,8 @@
  
      /**
       * Instantiate a new pending request instance for this factory.
 -     *
 -     * @return \Illuminate\Http\Client\PendingRequest
--     */
+      */
 -    protected function newPendingRequest()
-+     */
 +    protected function newPendingRequest(): \Illuminate\Http\Client\PendingRequest
      {
          return (new PendingRequest($this, $this->globalMiddleware))->withOptions(value($this->globalOptions));
      }
-@@ -624,11 +623,10 @@
+@@ -624,6 +623,7 @@
      /**
       * Execute a method against a new pending request instance.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         if (static::hasMacro($method)) {
-             return $this->macroCall($method, $parameters);
+     public function __call(string $method, array $parameters)

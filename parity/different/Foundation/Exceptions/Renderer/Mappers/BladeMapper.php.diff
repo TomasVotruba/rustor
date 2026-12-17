@@ -15,9 +15,8 @@
       * Find the closest line number mapping in the given source map.
 -     *
 -     * @return int
--     */
+      */
 -    protected function findClosestLineNumberMapping(string $map, int $compiledLineNumber)
-+     */
 +    protected function findClosestLineNumberMapping(string $map, int $compiledLineNumber): int
      {
          $map = explode("\n", $map);

@@ -26,15 +26,6 @@
      {
          if (! $this->isHiddenStackable($key) || empty($this->hidden[$key])) {
              throw new RuntimeException("Unable to pop value from hidden context stack for key [{$key}].");
-@@ -428,7 +426,7 @@
-      *
-      * @return $this
-      */
--    public function increment(string $key, int $amount = 1)
-+    public function increment(string $key, int $amount = 1): static
-     {
-         $this->add(
-             $key,
 @@ -638,7 +636,7 @@
       *
       * @throws \RuntimeException

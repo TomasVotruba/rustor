@@ -26,12 +26,3 @@
      }
  
      /**
-@@ -37,7 +32,7 @@
-      *
-      * @return \Illuminate\Contracts\Queue\Queue
-      */
--    public function connect(array $config): RedisQueue
-+    public function connect(array $config): \Illuminate\Queue\RedisQueue
-     {
-         return new RedisQueue(
-             $this->redis, $config['queue'],

@@ -40,10 +40,6 @@
       * @param  string  $secondLocalKey
       */
 -    public function __construct(Builder $query, Model $farParent, Model $throughParent, $firstKey, $secondKey, $localKey, $secondLocalKey)
--    {
--        $this->localKey = $localKey;
--        $this->firstKey = $firstKey;
--        $this->secondKey = $secondKey;
 +    public function __construct(Builder $query, Model $farParent, Model $throughParent, /**
 +     * The near key on the relationship.
 +     */
@@ -57,50 +53,13 @@
 +     * The local key on the intermediary model.
 +     */
 +    protected $secondLocalKey)
-+    {
+     {
+-        $this->localKey = $localKey;
+-        $this->firstKey = $firstKey;
+-        $this->secondKey = $secondKey;
          $this->farParent = $farParent;
          $this->throughParent = $throughParent;
 -        $this->secondLocalKey = $secondLocalKey;
  
          parent::__construct($query, $throughParent);
      }
-@@ -157,7 +137,7 @@
-      *
-      * @return $this
-      */
--    public function withTrashedParents(): static
-+    public function withTrashedParents()
-     {
-         $this->query->withoutGlobalScope('SoftDeletableHasManyThrough');
- 
-@@ -183,7 +163,7 @@
-      * @param  \Illuminate\Database\Eloquent\Collection<int, TRelatedModel>  $results
-      * @return array<array<array-key, TRelatedModel>>
-      */
--    protected function buildDictionary(EloquentCollection $results): array
-+    protected function buildDictionary(EloquentCollection $results)
-     {
-         $dictionary = [];
- 
-@@ -602,8 +582,10 @@
- 
-     /**
-      * Set the select clause for the relation query.
--     */
--    protected function shouldSelect(array $columns = ['*']): array
-+     *
-+     * @return array
-+     */
-+    protected function shouldSelect(array $columns = ['*'])
-     {
-         if ($columns == ['*']) {
-             $columns = [$this->related->qualifyColumn('*')];
-@@ -744,7 +726,7 @@
-      * @param  int  $count
-      * @return \Illuminate\Support\Collection<int, TReturn>
-      */
--    public function chunkMap(callable $callback, $count = 1000): BaseCollection
-+    public function chunkMap(callable $callback, $count = 1000)
-     {
-         $collection = new BaseCollection;
- 

@@ -1,22 +1,12 @@
 --- a/src/Illuminate/Routing/RouteRegistrar.php
 +++ b/src/Illuminate/Routing/RouteRegistrar.php
-@@ -115,7 +115,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public function attribute($key, $value)
-+    public function attribute($key, $value): static
-     {
-         if (! in_array($key, $this->allowedAttributes)) {
-             throw new InvalidArgumentException("Attribute [{$key}] does not exist.");
 @@ -165,9 +165,8 @@
       *
       * @param  string  $name
       * @param  string  $controller
 -     * @return \Illuminate\Routing\PendingResourceRegistration
--     */
+      */
 -    public function resource($name, $controller, array $options = [])
-+     */
 +    public function resource($name, $controller, array $options = []): \Illuminate\Routing\PendingResourceRegistration
      {
          return $this->router->resource($name, $controller, $this->attributes + $options);
@@ -26,29 +16,21 @@
       * @param  string  $name
       * @param  string  $controller
 -     * @return \Illuminate\Routing\PendingSingletonResourceRegistration
--     */
+      */
 -    public function singleton($name, $controller, array $options = [])
-+     */
 +    public function singleton($name, $controller, array $options = []): \Illuminate\Routing\PendingSingletonResourceRegistration
      {
          return $this->router->singleton($name, $controller, $this->attributes + $options);
      }
-@@ -306,12 +304,12 @@
+@@ -306,6 +304,7 @@
      /**
       * Dynamically handle calls into the route registrar.
       *
--     * @param  string  $method
 +     * @param  array  $parameters
       * @return \Illuminate\Routing\Route|$this
       *
       * @throws \BadMethodCallException
-      */
--    public function __call($method, array $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         if (static::hasMacro($method)) {
-             return $this->macroCall($method, $parameters);
-@@ -330,7 +328,7 @@
+@@ -329,7 +328,7 @@
                  return $this->attribute($method, [$parameters]);
              }
  

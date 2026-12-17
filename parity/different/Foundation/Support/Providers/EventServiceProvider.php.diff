@@ -22,9 +22,8 @@
       * Get the base path to be used during event discovery.
 -     *
 -     * @return string
--     */
+      */
 -    protected function eventDiscoveryBasePath()
-+     */
 +    protected function eventDiscoveryBasePath(): string
      {
          return base_path();

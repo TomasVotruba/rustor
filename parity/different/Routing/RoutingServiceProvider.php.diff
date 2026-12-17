@@ -4,29 +4,11 @@
       */
      protected function registerRouter()
      {
--        $this->app->singleton('router', function ($app): Router {
+-        $this->app->singleton('router', function ($app): \Illuminate\Routing\Router {
 +        $this->app->singleton('router', function (array $app): \Illuminate\Routing\Router {
              return new Router($app['events'], $app);
          });
      }
-@@ -50,7 +50,7 @@
-      */
-     protected function registerUrlGenerator()
-     {
--        $this->app->singleton('url', function ($app): UrlGenerator {
-+        $this->app->singleton('url', function ($app): \Illuminate\Routing\UrlGenerator {
-             $routes = $app['router']->getRoutes();
- 
-             // The URL generator needs the route collection that exists on the router.
-@@ -65,7 +65,7 @@
-             );
-         });
- 
--        $this->app->extend('url', function (UrlGeneratorContract $url, $app): UrlGeneratorContract {
-+        $this->app->extend('url', function (UrlGeneratorContract $url, $app): \Illuminate\Contracts\Routing\UrlGenerator {
-             // Next we will set a few service resolvers on the URL generator so it can
-             // get the information it needs to function. This just provides some of
-             // the convenience features to this URL generator like "signed" URLs.
 @@ -82,7 +82,7 @@
              // If the route collection is "rebound", for example, when the routes stay
              // cached for the application, we will need to rebind the routes on the
@@ -49,7 +31,7 @@
       */
      protected function registerRedirector()
      {
--        $this->app->singleton('redirect', function ($app): Redirector {
+-        $this->app->singleton('redirect', function ($app): \Illuminate\Routing\Redirector {
 +        $this->app->singleton('redirect', function (array $app): \Illuminate\Routing\Redirector {
              $redirector = new Redirector($app['url']);
  
@@ -58,26 +40,8 @@
       */
      protected function registerResponseFactory()
      {
--        $this->app->singleton(ResponseFactoryContract::class, function ($app): ResponseFactory {
+-        $this->app->singleton(ResponseFactoryContract::class, function ($app): \Illuminate\Routing\ResponseFactory {
 +        $this->app->singleton(ResponseFactoryContract::class, function (array $app): \Illuminate\Routing\ResponseFactory {
              return new ResponseFactory($app[ViewFactoryContract::class], $app['redirect']);
-         });
-     }
-@@ -187,7 +187,7 @@
-      */
-     protected function registerCallableDispatcher()
-     {
--        $this->app->singleton(CallableDispatcherContract::class, function ($app): CallableDispatcher {
-+        $this->app->singleton(CallableDispatcherContract::class, function ($app): \Illuminate\Routing\CallableDispatcher {
-             return new CallableDispatcher($app);
-         });
-     }
-@@ -199,7 +199,7 @@
-      */
-     protected function registerControllerDispatcher()
-     {
--        $this->app->singleton(ControllerDispatcherContract::class, function ($app): ControllerDispatcher {
-+        $this->app->singleton(ControllerDispatcherContract::class, function ($app): \Illuminate\Routing\ControllerDispatcher {
-             return new ControllerDispatcher($app);
          });
      }

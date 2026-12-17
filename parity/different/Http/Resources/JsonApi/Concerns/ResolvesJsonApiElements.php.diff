@@ -9,15 +9,6 @@
          ];
      }
  
-@@ -197,7 +197,7 @@
-         $sparseIncluded = $this->requestedResourceRelationships($request);
- 
-         $resourceRelationships = (new Collection($this->toRelationships($request)))
--            ->transform(fn ($value, $key): RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
-+            ->transform(fn ($value, $key): \Illuminate\Http\Resources\JsonApi\RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
-             ->mapWithKeys(fn ($relationResolver): array => [$relationResolver->relationName => $relationResolver])
-             ->only($sparseIncluded);
- 
 @@ -291,7 +291,7 @@
              return;
          }
@@ -27,12 +18,9 @@
  
          $relatedResource->requestedRelationships = $requestedRelationships;
  
-@@ -350,9 +350,9 @@
-             $relatedModels = new EloquentCollection($relatedModels->all());
- 
+@@ -352,7 +352,7 @@
              $resourceRelationships = (new Collection($relatedResource->toRelationships($request)))
--                ->map(fn ($value, $key): RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
-+                ->map(fn ($value, $key): \Illuminate\Http\Resources\JsonApi\RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
+                 ->map(fn ($value, $key): \Illuminate\Http\Resources\JsonApi\RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
                  ->keyBy(fn ($relationResolver) => $relationResolver->relationName)
 -                ->only(array_map(fn ($relationship) => explode('.', $relationship, 2)[0], $requestedRelationships));
 +                ->only(array_map(fn ($relationship): string => explode('.', $relationship, 2)[0], $requestedRelationships));

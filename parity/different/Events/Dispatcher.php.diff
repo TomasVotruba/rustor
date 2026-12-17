@@ -45,9 +45,8 @@
       * Get the queue implementation from the resolver.
 -     *
 -     * @return \Illuminate\Contracts\Queue\Queue
--     */
+      */
 -    protected function resolveQueue()
-+     */
 +    protected function resolveQueue(): \Illuminate\Contracts\Queue\Queue
      {
          return call_user_func($this->queueResolver);

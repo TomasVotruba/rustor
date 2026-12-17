@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Filesystem/FilesystemServiceProvider.php
 +++ b/src/Illuminate/Filesystem/FilesystemServiceProvider.php
-@@ -34,7 +34,7 @@
-      */
-     protected function registerNativeFilesystem()
-     {
--        $this->app->singleton('files', function (): Filesystem {
-+        $this->app->singleton('files', function (): \Illuminate\Filesystem\Filesystem {
-             return new Filesystem;
-         });
-     }
 @@ -48,11 +48,11 @@
      {
          $this->registerManager();
@@ -21,15 +12,6 @@
 -        $this->app->singleton('filesystem.cloud', function ($app) {
 +        $this->app->singleton('filesystem.cloud', function (array $app) {
              return $app['filesystem']->disk($this->getCloudDriver());
-         });
-     }
-@@ -64,7 +64,7 @@
-      */
-     protected function registerManager()
-     {
--        $this->app->singleton('filesystem', function ($app): FilesystemManager {
-+        $this->app->singleton('filesystem', function ($app): \Illuminate\Filesystem\FilesystemManager {
-             return new FilesystemManager($app);
          });
      }
 @@ -112,7 +112,7 @@

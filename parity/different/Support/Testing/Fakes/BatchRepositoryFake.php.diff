@@ -1,25 +1,20 @@
 --- a/src/Illuminate/Support/Testing/Fakes/BatchRepositoryFake.php
 +++ b/src/Illuminate/Support/Testing/Fakes/BatchRepositoryFake.php
-@@ -75,16 +75,20 @@
+@@ -75,6 +75,8 @@
  
      /**
       * Decrement the total number of pending jobs for the batch.
 +     *
 +     * @return \Illuminate\Bus\UpdatedBatchJobCounts
       */
--    public function decrementPendingJobs(string $batchId, string $jobId): UpdatedBatchJobCounts
-+    public function decrementPendingJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+     public function decrementPendingJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
      {
-         return new UpdatedBatchJobCounts;
-     }
+@@ -83,6 +85,8 @@
  
      /**
       * Increment the total number of failed jobs for the batch.
 +     *
 +     * @return \Illuminate\Bus\UpdatedBatchJobCounts
       */
--    public function incrementFailedJobs(string $batchId, string $jobId): UpdatedBatchJobCounts
-+    public function incrementFailedJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+     public function incrementFailedJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
      {
-         return new UpdatedBatchJobCounts;
-     }

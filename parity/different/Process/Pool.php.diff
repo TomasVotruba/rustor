@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Process/Pool.php
 +++ b/src/Illuminate/Process/Pool.php
-@@ -58,7 +58,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public function start(?callable $output = null): InvokedProcessPool
-+    public function start(?callable $output = null): \Illuminate\Process\InvokedProcessPool
-     {
-         call_user_func($this->callback, $this);
- 
 @@ -90,10 +90,8 @@
  
      /**

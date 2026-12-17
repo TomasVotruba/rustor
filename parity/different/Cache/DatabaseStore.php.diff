@@ -98,27 +98,14 @@
       * @param  string  $key
       * @param  mixed  $value
       * @param  int  $seconds
--     */
--    public function put($key, $value, $seconds): bool
 +     * @return bool
-+     */
+      */
+-    public function put($key, $value, $seconds): bool
 +    public function put($key, $value, $seconds)
      {
          return $this->putMany([$key => $value], $seconds);
      }
-@@ -319,8 +290,9 @@
-      *
-      * @param  string  $key
-      * @param  mixed  $value
--     */
--    public function forever($key, $value): bool
-+     * @return bool
-+     */
-+    public function forever($key, $value)
-     {
-         return $this->put($key, $value, 315360000);
-     }
-@@ -332,7 +304,7 @@
+@@ -333,7 +304,7 @@
       *
       * @internal
       */
@@ -127,56 +114,44 @@
      {
          $results = [];
  
-@@ -352,7 +324,7 @@
-      * @param  string|null  $owner
-      * @return \Illuminate\Contracts\Cache\Lock
-      */
--    public function lock($name, $seconds = 0, $owner = null): DatabaseLock
-+    public function lock($name, $seconds = 0, $owner = null): \Illuminate\Cache\DatabaseLock
-     {
-         return new DatabaseLock(
-             $this->lockConnection ?? $this->connection,
-@@ -372,7 +344,7 @@
+@@ -373,7 +344,7 @@
       * @param  string  $owner
       * @return \Illuminate\Contracts\Cache\Lock
       */
--    public function restoreLock($name, $owner): DatabaseLock
+-    public function restoreLock($name, $owner): \Illuminate\Cache\DatabaseLock
 +    public function restoreLock($name, $owner)
      {
          return $this->lock($name, 0, $owner);
      }
-@@ -395,8 +367,9 @@
+@@ -396,8 +367,9 @@
       * Remove an item from the cache.
       *
       * @param  string  $key
--     */
--    public function forget($key): bool
 +     * @return bool
-+     */
+      */
+-    public function forget($key): bool
 +    public function forget($key)
      {
          return $this->forgetMany([$key]);
      }
-@@ -421,8 +394,9 @@
+@@ -422,8 +394,9 @@
       * Remove an item from the cache if it is expired.
       *
       * @param  string  $key
--     */
--    public function forgetIfExpired($key): bool
 +     * @return bool
-+     */
+      */
+-    public function forgetIfExpired($key): bool
 +    public function forgetIfExpired($key)
      {
          return $this->forgetManyIfExpired([$key]);
      }
-@@ -593,9 +567,8 @@
+@@ -594,9 +567,8 @@
       * Unserialize the given value.
       *
       * @param  string  $value
 -     * @return mixed
--     */
+      */
 -    protected function unserialize($value)
-+     */
 +    protected function unserialize($value): mixed
      {
          if (($this->connection instanceof PostgresConnection ||
