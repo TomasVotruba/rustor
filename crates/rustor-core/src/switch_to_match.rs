@@ -1164,12 +1164,12 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
         if subject_kind == NativeKind::String {
             return has_int_arm;
         }
+        // an unknown subject: true == 'a', 1 == '1' or '1' == 1 would stop matching
+        if (has_int_arm || !string_arms.is_empty()) && subject_kind != NativeKind::Int {
+            return true;
+        }
         if string_arms.is_empty() {
             return false;
-        }
-        // an unknown subject: true == 'a' or 1 == '1' would stop matching
-        if subject_kind != NativeKind::Int {
-            return true;
         }
         // one (string) cast cannot fit both string and non-string arms
         if has_non_string_arm {
@@ -1983,7 +1983,7 @@ class Report
     }
 }"#,
             ),
-            // rewrites int cases on an untyped subject, as Rector does
+            // leaves int cases over an untyped subject untouched, '1' loosely equalling 1
             (
                 r#"<?php
 class Report
@@ -2005,11 +2005,14 @@ class Report
 {
     public function label($code): string
     {
-        return match ($code) {
-            1 => 'one',
-            2 => 'two',
-            default => 'other',
-        };
+        switch ($code) {
+            case 1:
+                return 'one';
+            case 2:
+                return 'two';
+            default:
+                return 'other';
+        }
     }
 }"#,
             ),
@@ -2043,7 +2046,7 @@ class Report
     }
 }"#,
             ),
-            // rewrites int cases on a reassigned int parameter, as Rector does
+            // leaves int cases over a parameter reassigned to an unknown value untouched
             (
                 r#"<?php
 class Report
@@ -2067,15 +2070,18 @@ class Report
     public function label(int $code): string
     {
         $code = $this->normalize($code);
-        return match ($code) {
-            1 => 'one',
-            2 => 'two',
-            default => 'other',
-        };
+        switch ($code) {
+            case 1:
+                return 'one';
+            case 2:
+                return 'two';
+            default:
+                return 'other';
+        }
     }
 }"#,
             ),
-            // rewrites int cases on a nullable int parameter, as Rector does
+            // leaves int cases over a nullable int parameter untouched, null loosely equalling 0
             (
                 r#"<?php
 class Report
@@ -2097,11 +2103,14 @@ class Report
 {
     public function label(?int $code): string
     {
-        return match ($code) {
-            0 => 'zero',
-            1 => 'one',
-            default => 'other',
-        };
+        switch ($code) {
+            case 0:
+                return 'zero';
+            case 1:
+                return 'one';
+            default:
+                return 'other';
+        }
     }
 }"#,
             ),
@@ -2636,10 +2645,10 @@ function label(string $status, array $labels)
     }
 }"#,
             ),
-            // rewrites int cases assigned on an untyped subject, as Rector does
+            // rewrites int cases assigned over an int subject
             (
                 r#"<?php
-function label($code)
+function label(int $code)
 {
     switch ($code) {
         case 1:
@@ -2651,7 +2660,7 @@ function label($code)
     return $label;
 }"#,
                 r#"<?php
-function label($code)
+function label(int $code)
 {
     $label = match ($code) {
         1 => 'bad',
