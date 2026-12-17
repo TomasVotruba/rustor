@@ -35,17 +35,14 @@
      {
          return match ((string) $value) {
              'Infinity' => INF,
-@@ -1612,9 +1608,8 @@
+@@ -1612,7 +1608,6 @@
       * Determine if the given value is a standard date format.
       *
       * @param  string  $value
 -     * @return bool
       */
--    protected function isStandardDateFormat($value)
-+    protected function isStandardDateFormat($value): int|false
+     protected function isStandardDateFormat($value): int|false
      {
-         return preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $value);
-     }
 @@ -2042,9 +2037,8 @@
       *
       * @param  string  $key

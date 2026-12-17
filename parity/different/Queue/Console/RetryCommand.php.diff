@@ -18,3 +18,16 @@
      {
          $payload = json_decode($payload, true);
  
+@@ -256,10 +256,11 @@
+      * Get the job instance from the given payload.
+      *
+      * @param  array  $payload
++     * @return mixed
+      *
+      * @throws \RuntimeException
+      */
+-    protected function getInstanceFromPayload($payload): mixed
++    protected function getInstanceFromPayload($payload)
+     {
+         if (str_starts_with($payload['data']['command'], 'O:')) {
+             return unserialize($payload['data']['command']);

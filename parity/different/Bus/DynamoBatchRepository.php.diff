@@ -29,14 +29,3 @@
      {
          return $this->factory->make(
              $this,
-@@ -479,9 +482,8 @@
-      * Unserialize the given value.
-      *
-      * @param  string  $serialized
--     * @return mixed
-      */
--    protected function unserialize($serialized)
-+    protected function unserialize($serialized): mixed
-     {
-         return unserialize($serialized);
-     }

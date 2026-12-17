@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Console/ConfigShowCommand.php
++++ b/src/Illuminate/Foundation/Console/ConfigShowCommand.php
+@@ -88,7 +88,7 @@
+      * @param  string  $key
+      * @return string
+      */
+-    protected function formatKey($key): ?string
++    protected function formatKey($key)
+     {
+         return preg_replace_callback(
+             '/(.*)\.(.*)$/', fn ($matches): string => sprintf(

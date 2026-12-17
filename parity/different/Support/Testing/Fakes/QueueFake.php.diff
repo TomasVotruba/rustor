@@ -104,14 +104,3 @@
      {
          return $this->allReservedJobs()->count();
      }
-@@ -865,9 +854,8 @@
-      * Serialize and unserialize the job to simulate the queueing process.
-      *
-      * @param  mixed  $job
--     * @return mixed
-      */
--    protected function serializeAndRestoreJob($job)
-+    protected function serializeAndRestoreJob($job): mixed
-     {
-         return unserialize(serialize($job));
-     }

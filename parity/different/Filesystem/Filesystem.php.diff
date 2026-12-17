@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Filesystem/Filesystem.php
 +++ b/src/Illuminate/Filesystem/Filesystem.php
-@@ -70,7 +70,7 @@
-      *
-      * @throws \Illuminate\Contracts\Filesystem\FileNotFoundException
-      */
--    public function json($path, $flags = 0, $lock = false)
-+    public function json($path, $flags = 0, $lock = false): mixed
-     {
-         return json_decode($this->get($path, $lock), true, 512, $flags);
-     }
 @@ -81,7 +81,7 @@
       * @param  string  $path
       * @return string
@@ -18,49 +9,16 @@
      {
          $contents = '';
  
-@@ -183,9 +183,8 @@
-      *
-      * @param  string  $path
-      * @param  string  $algorithm
--     * @return string|false
-      */
--    public function hash($path, $algorithm = 'md5')
-+    public function hash($path, $algorithm = 'md5'): string|false
-     {
-         return hash_file($algorithm, $path);
-     }
-@@ -196,9 +195,8 @@
-      * @param  string  $path
-      * @param  string  $contents
-      * @param  bool  $lock
--     * @return int|bool
-      */
--    public function put($path, $contents, $lock = false)
-+    public function put($path, $contents, $lock = false): int|false
-     {
-         return file_put_contents($path, $contents, $lock ? LOCK_EX : 0);
-     }
-@@ -267,7 +265,7 @@
-      * @param  bool  $lock
+@@ -248,7 +248,7 @@
+      * @param  string  $data
       * @return int
       */
--    public function append($path, $data, $lock = false)
-+    public function append($path, $data, $lock = false): int|false
+-    public function prepend($path, $data): int|false
++    public function prepend($path, $data)
      {
-         return file_put_contents($path, $data, FILE_APPEND | ($lock ? LOCK_EX : 0));
-     }
-@@ -442,9 +440,8 @@
-      * Get the file type of a given file.
-      *
-      * @param  string  $path
--     * @return string|false
-      */
--    public function type($path)
-+    public function type($path): string|false
-     {
-         return filetype($path);
-     }
-@@ -453,9 +450,8 @@
+         if ($this->exists($path)) {
+             return $this->put($path, $data.$this->get($path));
+@@ -450,9 +450,8 @@
       * Get the MIME type of a given file.
       *
       * @param  string  $path
@@ -71,34 +29,7 @@
      {
          return finfo_file(finfo_open(FILEINFO_MIME_TYPE), $path);
      }
-@@ -466,7 +462,7 @@
-      * @param  string  $path
-      * @return int
-      */
--    public function size($path)
-+    public function size($path): int|false
-     {
-         return filesize($path);
-     }
-@@ -477,7 +473,7 @@
-      * @param  string  $path
-      * @return int
-      */
--    public function lastModified($path)
-+    public function lastModified($path): int|false
-     {
-         return filemtime($path);
-     }
-@@ -575,7 +571,7 @@
-      * @param  int  $flags
-      * @return array
-      */
--    public function glob($pattern, $flags = 0)
-+    public function glob($pattern, $flags = 0): array|false
-     {
-         return glob($pattern, $flags);
-     }
-@@ -602,7 +598,7 @@
+@@ -599,7 +598,7 @@
       * @param  bool  $hidden
       * @return \Symfony\Component\Finder\SplFileInfo[]
       */
@@ -107,7 +38,7 @@
      {
          return $this->files($directory, $hidden, []);
      }
-@@ -676,7 +672,7 @@
+@@ -673,7 +672,7 @@
              return false;
          }
  
@@ -116,7 +47,7 @@
      }
  
      /**
-@@ -791,8 +787,9 @@
+@@ -788,8 +787,9 @@
       * Empty the specified directory of all files and folders.
       *
       * @param  string  $directory

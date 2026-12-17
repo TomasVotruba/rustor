@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Validation/Validator.php
 +++ b/src/Illuminate/Validation/Validator.php
-@@ -414,10 +414,8 @@
- 
-     /**
-      * Replace the placeholders in the given string.
--     *
--     * @return string
-      */
--    protected function replacePlaceholderInString(string $value)
-+    protected function replacePlaceholderInString(string $value): string
-     {
-         return str_replace(
-             ['__dot__'.static::$placeholderHash, '__asterisk__'.static::$placeholderHash],
-@@ -645,9 +643,11 @@
+@@ -643,9 +643,11 @@
      /**
       * Get the attributes and values that were validated.
       *
@@ -25,7 +13,7 @@
      {
          if (! $this->messages) {
              $this->passes();
-@@ -863,8 +863,9 @@
+@@ -861,8 +863,9 @@
       * @param  object|string  $rule
       * @param  string  $attribute
       * @param  mixed  $value
@@ -36,7 +24,7 @@
      {
          if (is_string($value) && trim($value) === '') {
              return $this->isImplicit($rule);
-@@ -1104,7 +1105,7 @@
+@@ -1102,7 +1105,7 @@
      protected function attributesThatHaveMessages()
      {
          return (new Collection($this->messages()->toArray()))
@@ -45,30 +33,7 @@
              ->unique()
              ->flip()
              ->all();
-@@ -1705,20 +1706,16 @@
- 
-     /**
-      * Encode the attribute with the placeholder hash.
--     *
--     * @return string
-      */
--    protected static function encodeAttributeWithPlaceholder(string $attribute)
-+    protected static function encodeAttributeWithPlaceholder(string $attribute): string
-     {
-         return str_replace('\.', '__dot__'.static::$placeholderHash, $attribute);
-     }
- 
-     /**
-      * Decode an attribute with a placeholder hash.
--     *
--     * @return string
-      */
--    protected static function decodeAttributeWithPlaceholder(string $attribute)
-+    protected static function decodeAttributeWithPlaceholder(string $attribute): string
-     {
-         return str_replace('__dot__'.static::$placeholderHash, '\\.', $attribute);
-     }
-@@ -1745,6 +1742,7 @@
+@@ -1739,6 +1742,7 @@
      /**
       * Handle dynamic calls to class methods.
       *

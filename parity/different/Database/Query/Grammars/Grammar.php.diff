@@ -401,15 +401,6 @@
      {
          return 'ROLLBACK TO SAVEPOINT '.$name;
      }
-@@ -1471,7 +1426,7 @@
-      * @param  string  $value
-      * @return string
-      */
--    protected function removeLeadingBoolean($value)
-+    protected function removeLeadingBoolean($value): ?string
-     {
-         return preg_replace('/and |or /i', '', $value, 1);
-     }
 @@ -1481,9 +1436,8 @@
       *
       * @param  string  $sql

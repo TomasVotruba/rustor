@@ -39,18 +39,7 @@
      {
          return $this->timestampsTz($precision);
      }
-@@ -1785,9 +1783,8 @@
-      * Create a default index name for the table.
-      *
-      * @param  string  $type
--     * @return string
-      */
--    protected function createIndexName($type, array $columns)
-+    protected function createIndexName($type, array $columns): string
-     {
-         $table = $this->table;
- 
-@@ -1862,11 +1859,11 @@
+@@ -1861,11 +1859,11 @@
       */
      public function removeColumn($name): static
      {
@@ -64,7 +53,7 @@
              return ! $c instanceof ColumnDefinition || $c['name'] != $name;
          }));
  
-@@ -1963,7 +1960,7 @@
+@@ -1962,7 +1960,7 @@
       */
      public function getAddedColumns(): array
      {
@@ -73,7 +62,7 @@
              return ! $column->change;
          });
      }
-@@ -1977,7 +1974,7 @@
+@@ -1976,7 +1974,7 @@
       */
      public function getChangedColumns(): array
      {

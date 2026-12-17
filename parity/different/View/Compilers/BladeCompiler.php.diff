@@ -20,28 +20,27 @@
              )
              {
              }
-@@ -410,7 +409,7 @@
-      * @param  string  $value
-      * @return string
+@@ -425,7 +424,7 @@
       */
--    protected function storeVerbatimBlocks($value)
-+    protected function storeVerbatimBlocks($value): ?string
-     {
-         return preg_replace_callback('/(?<!@)@verbatim(\s*)(.*?)@endverbatim/s', function ($matches): string {
-             return $matches[1].$this->storeRawBlock($matches[2]);
-@@ -423,9 +422,9 @@
-      * @param  string  $value
-      * @return string
-      */
--    protected function storePhpBlocks($value)
-+    protected function storePhpBlocks($value): ?string
+     protected function storePhpBlocks($value): ?string
      {
 -        return preg_replace_callback('/(?<!@)@php(.*?)@endphp/s', function ($matches) {
 +        return preg_replace_callback('/(?<!@)@php(.*?)@endphp/s', function (array $matches) {
              return $this->storeRawBlock("<?php{$matches[1]}?>");
          }, $value);
      }
-@@ -466,9 +465,9 @@
+@@ -434,8 +433,9 @@
+      * Store a raw block and return a unique raw placeholder.
+      *
+      * @param  string  $value
++     * @return string
+      */
+-    protected function storeRawBlock($value): string
++    protected function storeRawBlock($value)
+     {
+         return $this->getRawPlaceholder(
+             array_push($this->rawBlocks, $value) - 1
+@@ -465,9 +465,9 @@
       * @param  string  $result
       * @return string
       */
@@ -53,18 +52,7 @@
              return $this->rawBlocks[$matches[1]];
          }, $result);
  
-@@ -481,9 +480,8 @@
-      * Get a placeholder to temporarily mark the position of raw blocks.
-      *
-      * @param  int|string  $replace
--     * @return string
-      */
--    protected function getRawPlaceholder($replace)
-+    protected function getRawPlaceholder($replace): string
-     {
-         return str_replace('#', $replace, '@__raw_block_#__@');
-     }
-@@ -648,10 +646,9 @@
+@@ -646,10 +646,9 @@
      /**
       * Compile a single Blade @ statement.
       *
@@ -76,7 +64,7 @@
      {
          if (str_contains($match[1], '@')) {
              $match[0] = isset($match[3]) ? $match[1].$match[3] : $match[1];
-@@ -673,7 +670,7 @@
+@@ -671,7 +670,7 @@
       * @param  string|null  $value
       * @return string
       */
@@ -85,7 +73,7 @@
      {
          $value ??= '';
  
-@@ -756,7 +753,7 @@
+@@ -754,7 +753,7 @@
       * @param  mixed  ...$parameters
       * @return bool
       */

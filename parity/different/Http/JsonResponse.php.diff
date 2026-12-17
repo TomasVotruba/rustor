@@ -1,6 +1,17 @@
 --- a/src/Illuminate/Http/JsonResponse.php
 +++ b/src/Illuminate/Http/JsonResponse.php
-@@ -94,8 +94,9 @@
+@@ -56,8 +56,9 @@
+      *
+      * @param  bool  $assoc
+      * @param  int  $depth
++     * @return mixed
+      */
+-    public function getData($assoc = false, $depth = 512): mixed
++    public function getData($assoc = false, $depth = 512)
+     {
+         return json_decode($this->data, $assoc, $depth);
+     }
+@@ -93,8 +94,9 @@
       * Determine if an error occurred during JSON encoding.
       *
       * @param  int  $jsonError
@@ -11,7 +22,7 @@
      {
          if ($jsonError === JSON_ERROR_NONE) {
              return true;
-@@ -124,8 +125,9 @@
+@@ -123,8 +125,9 @@
       * Determine if a JSON encoding option is set.
       *
       * @param  int  $option

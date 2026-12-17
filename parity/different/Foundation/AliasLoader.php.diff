@@ -11,14 +11,3 @@
      {
          if (is_file($path = storage_path('framework/cache/facade-'.sha1($alias).'.php'))) {
              return $path;
-@@ -124,9 +123,8 @@
-      *
-      * @param  string  $alias
-      * @param  string  $stub
--     * @return string
-      */
--    protected function formatFacadeStub($alias, $stub)
-+    protected function formatFacadeStub($alias, $stub): string
-     {
-         $replacements = [
-             str_replace('/', '\\', dirname(str_replace('\\', '/', $alias))),

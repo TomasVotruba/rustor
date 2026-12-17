@@ -1,17 +1,6 @@
 --- a/src/Illuminate/Encryption/Encrypter.php
 +++ b/src/Illuminate/Encryption/Encrypter.php
-@@ -82,9 +82,8 @@
-      * Create a new encryption key for the given cipher.
-      *
-      * @param  string  $cipher
--     * @return string
-      */
--    public static function generateKey($cipher)
-+    public static function generateKey($cipher): string
-     {
-         return random_bytes(self::$supportedCiphers[strtolower($cipher)]['size'] ?? 32);
-     }
-@@ -130,10 +129,11 @@
+@@ -129,10 +129,11 @@
       * Encrypt a string without serialization.
       *
       * @param  string  $value
@@ -24,18 +13,7 @@
      {
          return $this->encrypt($value, false);
      }
-@@ -218,9 +218,8 @@
-      * @param  string  $iv
-      * @param  mixed  $value
-      * @param  string  $key
--     * @return string
-      */
--    protected function hash(#[\SensitiveParameter] $iv, #[\SensitiveParameter] $value, #[\SensitiveParameter] $key)
-+    protected function hash(#[\SensitiveParameter] $iv, #[\SensitiveParameter] $value, #[\SensitiveParameter] $key): string
-     {
-         return hash_hmac('sha256', $iv.$value, $key);
-     }
-@@ -277,8 +276,10 @@
+@@ -275,8 +276,10 @@
  
      /**
       * Determine if the MAC for the given payload is valid for the primary key.
@@ -47,7 +25,7 @@
      {
          return $this->validMacForKey($payload, $this->key);
      }
-@@ -286,10 +287,9 @@
+@@ -284,10 +287,9 @@
      /**
       * Determine if the MAC is valid for the given payload and key.
       *

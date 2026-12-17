@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Macroable/Traits/Macroable.php
++++ b/src/Illuminate/Macroable/Traits/Macroable.php
+@@ -56,9 +56,8 @@
+      * Checks if macro is registered.
+      *
+      * @param  string  $name
+-     * @return bool
+      */
+-    public static function hasMacro($name)
++    public static function hasMacro($name): bool
+     {
+         return isset(static::$macros[$name]);
+     }

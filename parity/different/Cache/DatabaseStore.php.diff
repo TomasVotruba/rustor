@@ -145,14 +145,3 @@
      {
          return $this->forgetManyIfExpired([$key]);
      }
-@@ -594,9 +567,8 @@
-      * Unserialize the given value.
-      *
-      * @param  string  $value
--     * @return mixed
-      */
--    protected function unserialize($value)
-+    protected function unserialize($value): mixed
-     {
-         if (($this->connection instanceof PostgresConnection ||
-              $this->connection instanceof SQLiteConnection) &&

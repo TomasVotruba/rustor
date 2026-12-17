@@ -13,14 +13,3 @@
          UserProvider $provider,
          Session $session,
          ?Request $request = null,
-@@ -625,9 +623,8 @@
-      * Create a HMAC of the password hash for storage in cookies.
-      *
-      * @param  string|null  $passwordHash
--     * @return string
-      */
--    public function hashPasswordForCookie($passwordHash)
-+    public function hashPasswordForCookie($passwordHash): string
-     {
-         return hash_hmac(
-             'sha256',
