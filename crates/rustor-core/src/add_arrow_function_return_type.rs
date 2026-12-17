@@ -921,6 +921,22 @@ pub(crate) fn function_call_type(expr: &Node<'_>) -> Option<Members> {
         }
         return Some(members);
     }
+    if let Some(type_name) = nativefunction::call_return_type(expr)
+        && !text(part.value).eq_ignore_ascii_case("json_decode")
+    {
+        let (nullable, type_name) = match type_name.strip_prefix('?') {
+            Some(type_name) => (true, type_name),
+            None => (false, type_name),
+        };
+        let mut members = Members::default();
+        for member in type_name.split('|') {
+            members.insert(member.to_string());
+        }
+        if nullable {
+            members.insert("null".to_string());
+        }
+        return Some(members);
+    }
     if !text(part.value).eq_ignore_ascii_case("json_decode")
         || is_first_class_callable(call.args.as_deref().unwrap_or_default())
     {

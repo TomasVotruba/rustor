@@ -23,6 +23,7 @@ use rustor_base::rule::internal::methodreturn::{
 use rustor_base::rule::internal::nativetype::{self, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::replacecall::returned_replacement_types;
 use rustor_base::rule::internal::{funccall, nativefunction};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,7 +72,12 @@ impl Rule for AddMethodStrictStringReturnType {
             return false;
         }
         let parameter_types = method_parameter_types(root);
-        let (native_strings, array_concats) = native_strings(root);
+        let (mut native_strings, array_concats) = native_strings(root);
+        native_strings.extend(
+            returned_replacement_types(root)
+                .into_iter()
+                .filter_map(|(address, type_name)| (type_name == "string").then_some(address)),
+        );
         let no_types = HashMap::new();
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -139,7 +145,9 @@ fn native_strings(root: &Node<'_>) -> (HashSet<usize>, HashSet<usize>) {
         {
             if concats_array(expr, &resolver) {
                 array_concats.insert(std::ptr::from_ref(expr).addr());
-            } else if resolver.kind(expr) == nativetype::Kind::String {
+            } else if resolver.kind(expr) == nativetype::Kind::String
+                || nativefunction::call_return_type(expr) == Some("string")
+            {
                 strings.insert(std::ptr::from_ref(expr).addr());
             }
         }
