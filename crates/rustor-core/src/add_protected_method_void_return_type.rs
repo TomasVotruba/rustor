@@ -1,48 +1,23 @@
 //! Adds a `void` return type to a protected method that never returns a value
-//! and is not a generator. Requires PHP 7.1+.
-//!
-//! A method is held back when a subclass overrides it returning a value, when
-//! its subclasses cannot be proven, when it is an empty hook of an extendable
-//! class, and when a trait declares it and it is not final.
+//! and is not a generator. As in Rector, only to a final method or one of a
+//! final class. Requires PHP 7.1+.
 
-use std::collections::HashSet;
-use std::sync::Arc;
-
-use php_parser::ast::{Node, StmtClass, StmtClassMethod};
+use php_parser::ast::Node;
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::attributes_resolved_name;
 
-use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodreturn::file_registry;
-use rustor_base::rule::internal::methodvoid::{
-    is_overridable_hook, is_protected, override_keeps_void, type_methods, unresolved_trait_may_declare,
-};
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
+use rustor_base::rule::internal::methodvoid::{is_protected, type_methods};
 use rustor_base::rule::internal::nodewalk::inspect;
 
 /// Types protected methods returning no value `void`.
 #[derive(Default)]
 pub struct AddProtectedMethodVoidReturnType {
     php_version: Option<Version>,
-    class_registry: Option<Arc<Registry>>,
 }
 
 impl AddProtectedMethodVoidReturnType {
     pub fn new(php_version: Option<Version>) -> Self {
-        AddProtectedMethodVoidReturnType {
-            php_version,
-            class_registry: None,
-        }
-    }
-
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
-    pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
-        AddProtectedMethodVoidReturnType {
-            php_version,
-            class_registry: Some(class_registry),
-        }
+        AddProtectedMethodVoidReturnType { php_version }
     }
 }
 
@@ -58,19 +33,8 @@ impl Rule for AddProtectedMethodVoidReturnType {
         {
             return false;
         }
-        let file_wide;
-        let class_registry = match self.class_registry.as_deref() {
-            Some(class_registry) => class_registry,
-            None => {
-                file_wide = file_registry(root);
-                &file_wide
-            }
-        };
-        let overridden = overridden_methods(root, class_registry);
         let typed_before = typed_method_count(root);
-        type_methods(context.arena, root, &|method| {
-            is_protected(method) && !overridden.contains(&std::ptr::from_ref(method))
-        });
+        type_methods(context.arena, root, &|method| is_protected(method));
         typed_method_count(root) != typed_before
     }
 }
@@ -89,78 +53,6 @@ fn typed_method_count(root: &Node<'_>) -> usize {
     count
 }
 
-/// The protected methods a subclass overrides returning a value, those whose
-/// subclasses cannot be proven, and those a trait declares, unless final, as
-/// in Rector.
-fn overridden_methods<'a>(root: &Node<'a>, class_registry: &Registry) -> HashSet<*const StmtClassMethod<'a>> {
-    let mut overridden = HashSet::new();
-    inspect(root, &mut |node| {
-        match node {
-            Node::StmtTrait(node) => {
-                for statement in node.stmts.iter().flatten() {
-                    if let Node::StmtClassMethod(method) = statement
-                        && has_modifier(method, "protected")
-                        && !has_modifier(method, "final")
-                    {
-                        overridden.insert(std::ptr::from_ref(&**method));
-                    }
-                }
-            }
-            // an anonymous class cannot be extended
-            Node::StmtClass(class) if class.name.is_some() => collect_class(class, class_registry, &mut overridden),
-            _ => {}
-        }
-        true
-    });
-    overridden
-}
-
-fn collect_class<'a>(
-    class: &StmtClass<'a>,
-    class_registry: &Registry,
-    overridden: &mut HashSet<*const StmtClassMethod<'a>>,
-) {
-    let class_fqn = attributes_resolved_name(&class.attributes);
-    for statement in class.stmts.iter().flatten() {
-        let Node::StmtClassMethod(method) = statement else {
-            continue;
-        };
-        if !has_modifier(method, "protected") {
-            continue;
-        }
-        if !override_safe(class, method, class_fqn, class_registry) {
-            overridden.insert(std::ptr::from_ref(&**method));
-        }
-    }
-}
-
-/// Whether no subclass, scanned or not, can clash with a `void` on the method.
-/// An override that is `void` already, or gets it in the same run, is safe.
-fn override_safe(
-    class: &StmtClass<'_>,
-    method: &StmtClassMethod<'_>,
-    class_fqn: Option<&str>,
-    class_registry: &Registry,
-) -> bool {
-    // an empty method of an extendable class is a hook for subclasses
-    if is_overridable_hook(class, method) {
-        return false;
-    }
-    let (Some(class_fqn), Some(method_name)) = (class_fqn, identifier_name(method.name.as_ref())) else {
-        return false;
-    };
-    if unresolved_trait_may_declare(class_registry, class_fqn, method_name) {
-        return false;
-    }
-    class_registry
-        .descendant_overrides(class_fqn, method_name)
-        .is_some_and(|overrides| {
-            overrides.iter().all(|r#override| {
-                override_keeps_void(r#override, class_registry, |visibility| visibility == "protected")
-            })
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use php_parser::version::Version;
@@ -176,7 +68,7 @@ mod tests {
                 r#"<?php
 class Logger
 {
-    protected function record($message)
+    final protected function record($message)
     {
         $this->messages[] = $message;
     }
@@ -184,7 +76,7 @@ class Logger
                 r#"<?php
 class Logger
 {
-    protected function record($message): void
+    final protected function record($message): void
     {
         $this->messages[] = $message;
     }
@@ -195,7 +87,7 @@ class Logger
                 r#"<?php
 class Logger
 {
-    protected static function record($message)
+    final protected static function record($message)
     {
         self::$messages[] = $message;
     }
@@ -203,7 +95,7 @@ class Logger
                 r#"<?php
 class Logger
 {
-    protected static function record($message): void
+    final protected static function record($message): void
     {
         self::$messages[] = $message;
     }
@@ -214,7 +106,7 @@ class Logger
                 r#"<?php
 class Logger
 {
-    protected function record($message)
+    final protected function record($message)
     {
         if ($message === null) {
             return;
@@ -225,7 +117,7 @@ class Logger
                 r#"<?php
 class Logger
 {
-    protected function record($message): void
+    final protected function record($message): void
     {
         if ($message === null) {
             return;
@@ -296,7 +188,7 @@ final class Logger
                 r#"<?php
 class Logger
 {
-    protected function record($message)
+    final protected function record($message)
     {
         if ($message === null) {
             throw new LogicException();
@@ -307,7 +199,7 @@ class Logger
                 r#"<?php
 class Logger
 {
-    protected function record($message): void
+    final protected function record($message): void
     {
         if ($message === null) {
             throw new LogicException();
@@ -419,7 +311,7 @@ class Logger
     /**
      * @return void
      */
-    protected function record($message)
+    final protected function record($message)
     {
         $this->messages[] = $message;
     }
@@ -430,7 +322,7 @@ class Logger
     /**
      * @return void
      */
-    protected function record($message): void
+    final protected function record($message): void
     {
         $this->messages[] = $message;
     }
@@ -444,7 +336,7 @@ class Logger
     /**
      * @return string
      */
-    protected function record($message)
+    final protected function record($message)
     {
         $this->messages[] = $message;
     }
@@ -455,7 +347,7 @@ class Logger
     /**
      * @return string
      */
-    protected function record($message): void
+    final protected function record($message): void
     {
         $this->messages[] = $message;
     }
@@ -509,7 +401,7 @@ class StandardController extends CommonController
     }
 }"#,
             ),
-            // types a method a subclass overrides without returning a value, typing the override too
+            // leaves a method a subclass overrides without returning a value
             (
                 r#"<?php
 class CommonController
@@ -530,7 +422,7 @@ class StandardController extends CommonController
                 r#"<?php
 class CommonController
 {
-    protected function setListFilters($name = null): void
+    protected function setListFilters($name = null)
     {
         $this->session->set($name);
     }
@@ -538,13 +430,13 @@ class CommonController
 
 class StandardController extends CommonController
 {
-    protected function setListFilters($name = null): void
+    protected function setListFilters($name = null)
     {
         parent::setListFilters($name);
     }
 }"#,
             ),
-            // types a method a subclass leaves alone
+            // leaves a method a subclass may override
             (
                 r#"<?php
 class Logger
@@ -565,7 +457,7 @@ class FileLogger extends Logger
                 r#"<?php
 class Logger
 {
-    protected function record($message): void
+    protected function record($message)
     {
         $this->messages[] = $message;
     }
@@ -573,7 +465,7 @@ class Logger
 
 class FileLogger extends Logger
 {
-    protected function flush(): void
+    protected function flush()
     {
         $this->messages = [];
     }
@@ -645,7 +537,7 @@ class ImportCommand extends \Symfony\Component\Console\Command\Command
                 r#"<?php
 class Runner
 {
-    protected function execute($input)
+    final protected function execute($input)
     {
         $this->doWork();
     }
@@ -653,7 +545,7 @@ class Runner
                 r#"<?php
 class Runner
 {
-    protected function execute($input): void
+    final protected function execute($input): void
     {
         $this->doWork();
     }
@@ -729,7 +621,7 @@ final class Importer
     }
 }"#,
             ),
-            // types a method and its override, whatever its @return tag says
+            // leaves a method and its override with a `@return` tag
             (
                 r#"<?php
 class Session
@@ -753,7 +645,7 @@ class MockSession extends Session
                 r#"<?php
 class Session
 {
-    protected function regenerate($destroy = false): void
+    protected function regenerate($destroy = false)
     {
         $this->regenerated = $destroy;
     }
@@ -764,13 +656,13 @@ class MockSession extends Session
     /**
      * @return bool
      */
-    protected function regenerate($destroy = false): void
+    protected function regenerate($destroy = false)
     {
         $this->didRegenerate = true;
     }
 }"#,
             ),
-            // types a method a subclass overrides with `void` already
+            // leaves a method a subclass overrides with `void` already
             (
                 r#"<?php
 class Session
@@ -791,7 +683,7 @@ class MockSession extends Session
                 r#"<?php
 class Session
 {
-    protected function regenerate($destroy = false): void
+    protected function regenerate($destroy = false)
     {
         $this->regenerated = $destroy;
     }
@@ -805,7 +697,7 @@ class MockSession extends Session
     }
 }"#,
             ),
-            // types an override in a class using an unscanned trait along with its parent, the trait binds to the parent
+            // leaves an override in a class using an unscanned trait
             (
                 r#"<?php
 class MailableTestCase
@@ -828,7 +720,7 @@ class MailableTest extends MailableTestCase
                 r#"<?php
 class MailableTestCase
 {
-    protected function defineEnvironment($app): void
+    protected function defineEnvironment($app)
     {
         $app->boot();
     }
@@ -838,7 +730,7 @@ class MailableTest extends MailableTestCase
 {
     use RefreshDatabase;
 
-    protected function defineEnvironment($app): void
+    protected function defineEnvironment($app)
     {
         parent::defineEnvironment($app);
     }

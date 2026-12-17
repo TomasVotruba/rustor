@@ -1345,8 +1345,32 @@ pub fn rules(
             take(rule_name, &mut rules);
         }
     }
+    move_never_after_void(&mut rules);
     Ok(rules)
 }
+
+/// Runs the never rules for methods after the void ones, whatever the sets'
+/// order: Rector adds `void` on the class, before it visits its methods.
+fn move_never_after_void(rules: &mut Vec<Box<dyn Rule>>) {
+    let Some(last_void) = rules.iter().rposition(|rule| METHOD_VOID_RULES.contains(&rule.name())) else {
+        return;
+    };
+    let (never, others): (Vec<_>, Vec<_>) = rules
+        .drain(..=last_void)
+        .partition(|rule| METHOD_NEVER_RULES.contains(&rule.name()));
+    rules.splice(0..0, others.into_iter().chain(never));
+}
+
+const METHOD_VOID_RULES: [&str; 3] = [
+    "add-private-method-void-return-type",
+    "add-protected-method-void-return-type",
+    "add-public-method-void-return-type",
+];
+
+const METHOD_NEVER_RULES: [&str; 2] = [
+    "add-private-method-never-return-type",
+    "add-public-protected-method-never-return-type",
+];
 
 #[cfg(test)]
 mod tests {
@@ -1447,6 +1471,19 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
                 ],
                 "{rector_rule}"
             );
+        }
+    }
+
+    #[test]
+    fn runs_the_method_never_rules_after_the_void_ones() {
+        let data = ProjectCollector::default().finish();
+        let set_names = ["php81".to_string(), "type-declaration".to_string()];
+        let picked = rules(&set_names, &[], Vec::new(), &data).expect("known sets");
+        let position = |name: &str| picked.iter().position(|rule| rule.name() == name);
+        for never in METHOD_NEVER_RULES {
+            for void in METHOD_VOID_RULES {
+                assert!(position(never) > position(void), "{never} runs before {void}");
+            }
         }
     }
 

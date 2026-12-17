@@ -14,7 +14,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodreturn::{file_registry, is_magic_besides_invoke};
+use rustor_base::rule::internal::methodreturn::file_registry;
 use rustor_base::rule::internal::methodvoid::{
     is_overridable_hook, is_public, override_keeps_void, type_methods, unresolved_trait_may_declare,
 };
@@ -90,8 +90,8 @@ fn typed_method_count(root: &Node<'_>) -> usize {
 }
 
 /// The public methods a subclass overrides returning a value, those whose
-/// subclasses cannot be proven, the magic ones of a trait, and its empty ones,
-/// a hook the using class may override returning a value.
+/// subclasses cannot be proven, and the empty ones of a trait, a hook the
+/// using class may override returning a value.
 fn overridden_methods<'a>(root: &Node<'a>, class_registry: &Registry) -> HashSet<*const StmtClassMethod<'a>> {
     let mut overridden = HashSet::new();
     inspect(root, &mut |node| {
@@ -100,7 +100,8 @@ fn overridden_methods<'a>(root: &Node<'a>, class_registry: &Registry) -> HashSet
                 for statement in node.stmts.iter().flatten() {
                     if let Node::StmtClassMethod(method) = statement
                         && is_public(method)
-                        && (is_magic_besides_invoke(method) || !has_modifier(method, "final") && is_empty_body(method))
+                        && !has_modifier(method, "final")
+                        && is_empty_body(method)
                     {
                         overridden.insert(std::ptr::from_ref(&**method));
                     }
@@ -423,7 +424,7 @@ $logger = new class {
     }
 };"#,
             ),
-            // leaves a method that always exits to the never rule
+            // types a method that always exits
             (
                 r#"<?php
 class Logger
@@ -436,7 +437,7 @@ class Logger
                 r#"<?php
 class Logger
 {
-    public function stop()
+    public function stop(): void
     {
         exit(1);
     }
@@ -1078,6 +1079,26 @@ class Logger
             &AddPublicMethodVoidReturnType::new(Some(Version::new(7, 0))),
             source,
             source,
+        );
+    }
+
+    #[test]
+    fn leaves_methods_rector_does() {
+        for source in [
+            "<?php\nabstract class Logger { public function add() { echo 1; } }",
+            "<?php\nclass Logger { public function __set($name, $value) { echo 1; } }",
+            "<?php\nclass Logger { public function fail() { throw new Exception(); } }",
+        ] {
+            assert_rule(&AddPublicMethodVoidReturnType::new(None), source, source);
+        }
+    }
+
+    #[test]
+    fn types_a_final_method_of_an_abstract_class() {
+        assert_rule(
+            &AddPublicMethodVoidReturnType::new(None),
+            "<?php\nabstract class Logger { final public function add() { echo 1; } }",
+            "<?php\nabstract class Logger { final public function add(): void { echo 1; } }",
         );
     }
 }

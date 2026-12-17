@@ -102,8 +102,8 @@ pub fn type_functions<'a>(arena: &'a Arena, root: &mut Node<'a>) {
     });
 }
 
-/// Whether the statements throw on every path and hold no `return` of their
-/// own: a single return is enough for control to leave.
+/// Whether the statements end in a throw or exit and hold no `return` of their
+/// own. A body with a branch is left to `void`, as in Rector.
 pub fn never_returns(statements: &[Node<'_>]) -> bool {
     if statements
         .iter()
@@ -111,7 +111,32 @@ pub fn never_returns(statements: &[Node<'_>]) -> bool {
     {
         return false;
     }
-    last_always_throws(statements)
+    last_always_throws(statements) && !has_branch(statements)
+}
+
+/// Whether the statements hold a condition, a loop but `for`, or a catch, outside nested functions and classes.
+fn has_branch(statements: &[Node<'_>]) -> bool {
+    let mut found = false;
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            found |= matches!(
+                node,
+                Node::StmtIf(_)
+                    | Node::StmtWhile(_)
+                    | Node::StmtDo(_)
+                    | Node::StmtForeach(_)
+                    | Node::StmtSwitch(_)
+                    | Node::StmtCatch(_)
+                    | Node::ExprMatch(_)
+            );
+            !found
+                && !matches!(
+                    node,
+                    Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_)
+                )
+        });
+    }
+    found
 }
 
 /// Whether a closure or function body earns `never`: no generator, and it

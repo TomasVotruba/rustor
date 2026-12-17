@@ -283,7 +283,7 @@ class Importer
     }
 }"#,
             ),
-            // types a method that throws through every branch
+            // leaves a method with a branch to the void rule
             (
                 r#"<?php
 class Importer
@@ -300,7 +300,7 @@ class Importer
                 r#"<?php
 class Importer
 {
-    private function fail($message): never
+    private function fail($message)
     {
         if ($message === null) {
             throw new InvalidArgumentException();

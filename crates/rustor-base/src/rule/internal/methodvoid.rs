@@ -3,16 +3,17 @@
 //! generator and framework-contract methods lives here. A `@return` tag is
 //! ignored, as in Rector: the body proves it wrong.
 //!
-//! A method throwing on every path is left to the never rules, but a public or
-//! protected method no subclass can override takes `void` first, as Rector does.
+//! As in Rector, `void` comes before `never`, and a method a subclass can
+//! override is held back when it is protected, a lone `throw` or in an
+//! abstract class.
 
 use std::collections::HashSet;
 
 use php_parser::ast::{Arena, Node, StmtClass, StmtClassMethod};
 
-use super::classscope::has_final_modifier;
+use super::classscope::{has_abstract_modifier, has_final_modifier};
 use super::methodnever::{body_statements, extends_short_name, never_returns, yields_in_own_scope};
-use super::methodreturn::{add_type, collect_returns};
+use super::methodreturn::{add_type, collect_returns, is_magic_besides_invoke};
 use super::nodeutil::{has_modifier, identifier_name, is_return_type_forbidden};
 use super::nodewalk::{inspect, inspect_mut, token_comments};
 use crate::classresolver::{Override, Registry};
@@ -25,14 +26,11 @@ const FRAMEWORK_CONTRACTS: &[(&str, &[&str])] = &[("Command", &["execute"])];
 /// accept decides on visibility; the remaining gating is handled here.
 pub fn type_methods<'a>(arena: &'a Arena, root: &mut Node<'a>, accept: &dyn Fn(&StmtClassMethod<'a>) -> bool) {
     let contract_methods = contract_methods(root);
-    let sealed_methods = sealed_methods(root);
+    let held_methods = held_methods(root);
     inspect_mut(root, &mut |node| {
         if let Node::StmtClassMethod(method) = node {
             let address = std::ptr::from_ref(&**method);
-            if is_typeable(method, accept)
-                && !contract_methods.contains(&address)
-                && !throws_unless_sealed(method, &sealed_methods)
-            {
+            if is_typeable(method, accept) && !contract_methods.contains(&address) && !held_methods.contains(&address) {
                 add_type(arena, method, "void");
             }
         }
@@ -59,12 +57,7 @@ pub fn takes_void(class: &StmtClass<'_>, method: &StmtClassMethod<'_>) -> bool {
     if !is_typeable(method, &|_| true) || is_overridable_hook(class, method) || is_contract_method(class, method) {
         return false;
     }
-    let sealed = has_final_modifier(class) || has_modifier(method, "final");
-    sealed
-        || method
-            .stmt
-            .as_ref()
-            .is_none_or(|body| !never_returns(body_statements(body)))
+    !is_held(method, Some(class))
 }
 
 /// Whether a subclass override keeps `void` on its parent legal: it declares
@@ -86,37 +79,55 @@ pub fn unresolved_trait_may_declare(class_registry: &Registry, class_fqn: &str, 
         && !class_registry.overrides_inherited_method(class_fqn, method_name)
 }
 
-/// Whether a method throwing on every path belongs to the never rules: any
-/// private method, and any other one a subclass may override.
-fn throws_unless_sealed<'a>(
-    method: &StmtClassMethod<'a>,
-    sealed_methods: &HashSet<*const StmtClassMethod<'a>>,
-) -> bool {
-    let Some(body) = &method.stmt else {
+/// Whether the body is a single `throw` statement.
+fn is_lone_throw(statements: &[Node<'_>]) -> bool {
+    let [statement] = statements else {
         return false;
     };
-    never_returns(body_statements(body))
-        && (is_private(method) || !sealed_methods.contains(&std::ptr::from_ref(method)))
+    match statement {
+        Node::StmtThrow(_) => true,
+        Node::StmtExpression(node) => matches!(node.expr, Some(Node::ExprThrow(_))),
+        _ => false,
+    }
 }
 
-/// The class methods no subclass can override: declared `final`, or of a
-/// final class.
-fn sealed_methods<'a>(root: &Node<'a>) -> HashSet<*const StmtClassMethod<'a>> {
+/// The methods of classes and traits Rector never types `void`.
+fn held_methods<'a>(root: &Node<'a>) -> HashSet<*const StmtClassMethod<'a>> {
     let mut methods = HashSet::new();
     inspect(root, &mut |node| {
-        if let Node::StmtClass(class) = node {
-            let class_sealed = has_final_modifier(class);
-            for statement in class.stmts.iter().flatten() {
-                if let Node::StmtClassMethod(method) = statement
-                    && (class_sealed || has_modifier(method, "final"))
-                {
-                    methods.insert(std::ptr::from_ref(&**method));
-                }
+        let (statements, class) = match node {
+            Node::StmtClass(class) => (class.stmts.as_deref(), Some(&**class)),
+            Node::StmtTrait(declaration) => (declaration.stmts.as_deref(), None),
+            _ => return true,
+        };
+        for statement in statements.unwrap_or_default() {
+            if let Node::StmtClassMethod(method) = statement
+                && is_held(method, class)
+            {
+                methods.insert(std::ptr::from_ref(&**method));
             }
         }
         true
     });
     methods
+}
+
+/// Whether Rector leaves the method of a class, or of a trait without one,
+/// untyped: a magic one, and unless final a protected one, a lone `throw` and
+/// any of an abstract class.
+fn is_held(method: &StmtClassMethod<'_>, class: Option<&StmtClass<'_>>) -> bool {
+    if is_magic_besides_invoke(method) {
+        return true;
+    }
+    if has_modifier(method, "final") || class.is_some_and(has_final_modifier) {
+        return false;
+    }
+    is_protected(method)
+        || class.is_some_and(has_abstract_modifier)
+        || method
+            .stmt
+            .as_ref()
+            .is_some_and(|body| is_lone_throw(body_statements(body)))
 }
 
 /// The methods overriding a framework contract that fixes a non-void return

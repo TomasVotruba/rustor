@@ -167,7 +167,7 @@ class Logger
     }
 }"#,
             ),
-            // leaves a method that always throws in a final class to the never rule
+            // types a lone throw of a final class, which the never rule narrows
             (
                 r#"<?php
 final class Logger
@@ -180,13 +180,13 @@ final class Logger
                 r#"<?php
 final class Logger
 {
-    private function fail($message)
+    private function fail($message): void
     {
         throw new RuntimeException($message);
     }
 }"#,
             ),
-            // leaves a method whose branches all throw untouched
+            // types a method whose branches all throw
             (
                 r#"<?php
 class Logger
@@ -203,7 +203,7 @@ class Logger
                 r#"<?php
 class Logger
 {
-    private function fail($message)
+    private function fail($message): void
     {
         if ($message === null) {
             throw new LogicException();

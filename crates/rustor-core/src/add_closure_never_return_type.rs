@@ -8,7 +8,7 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodnever::is_never_body;
 use rustor_base::rule::internal::methodreturn::type_identifier;
-use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::nodewalk::inspect_mut;
 
 /// Types closures that always throw `never`.
 #[derive(Default)]
@@ -43,7 +43,7 @@ impl Rule for AddClosureNeverReturnType {
                 return true;
             }
             let statements = closure.stmts.as_deref().unwrap_or_default();
-            if is_never_body(statements) && !has_branch(statements) {
+            if is_never_body(statements) {
                 closure.return_type = Some(type_identifier(context.arena, "never"));
                 changed = true;
             }
@@ -51,31 +51,6 @@ impl Rule for AddClosureNeverReturnType {
         });
         changed
     }
-}
-
-/// Whether the statements hold a condition, a loop but `for`, or a catch, outside nested functions and classes.
-fn has_branch(statements: &[Node<'_>]) -> bool {
-    let mut found = false;
-    for statement in statements {
-        inspect(statement, &mut |node| {
-            found |= matches!(
-                node,
-                Node::StmtIf(_)
-                    | Node::StmtWhile(_)
-                    | Node::StmtDo(_)
-                    | Node::StmtForeach(_)
-                    | Node::StmtSwitch(_)
-                    | Node::StmtCatch(_)
-                    | Node::ExprMatch(_)
-            );
-            !found
-                && !matches!(
-                    node,
-                    Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_)
-                )
-        });
-    }
-    found
 }
 
 #[cfg(test)]

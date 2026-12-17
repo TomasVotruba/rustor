@@ -160,6 +160,13 @@ pub fn has_final_modifier(class: &StmtClass<'_>) -> bool {
     })
 }
 
+/// Whether the class is declared `abstract`.
+pub fn has_abstract_modifier(class: &StmtClass<'_>) -> bool {
+    class.modifiers.iter().flatten().any(|modifier| {
+        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
+    })
+}
+
 /// Builds the `self` or `static` class reference, its token carrying the
 /// trivia.
 pub fn keyword<'a>(arena: &'a Arena, keyword: &str, trivia: Trivia<'a>) -> Node<'a> {
