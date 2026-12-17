@@ -545,7 +545,8 @@ pub fn overridden_methods_in<'a>(
                     if let Node::StmtClassMethod(method) = statement
                         && (is_magic_besides_invoke(method)
                             || returns_untyped_this(method)
-                            || is_trait_locked(method, trait_fqn, class_registry))
+                            || is_trait_locked(method, trait_fqn, class_registry)
+                            || is_overridden_below_trait_users(method, trait_fqn, class_registry))
                     {
                         overridden.insert(std::ptr::from_ref(&**method));
                     }
@@ -578,6 +579,18 @@ pub fn overridden_methods_in<'a>(
 pub fn is_magic_besides_invoke(method: &StmtClassMethod<'_>) -> bool {
     identifier_name(method.name.as_ref())
         .is_some_and(|name| name.starts_with("__") && !name.eq_ignore_ascii_case("__invoke"))
+}
+
+/// Whether a subclass of a class using the trait overrides the method, which a return type would break.
+fn is_overridden_below_trait_users(
+    method: &StmtClassMethod<'_>,
+    trait_fqn: Option<&str>,
+    class_registry: &crate::classresolver::Registry,
+) -> bool {
+    !has_modifier(method, "private")
+        && trait_fqn
+            .zip(identifier_name(method.name.as_ref()))
+            .is_some_and(|(trait_fqn, name)| class_registry.overridden_below_trait_users(trait_fqn, name))
 }
 
 /// Whether a used trait declares the method abstract with a native return type, which Rector leaves alone.

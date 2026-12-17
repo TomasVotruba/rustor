@@ -53,6 +53,9 @@ struct ClassData {
     traits: Vec<String>,
     /// Lowercased names of the abstract methods a trait declares with a native return type.
     typed_abstract_methods: HashSet<String>,
+    is_trait: bool,
+    /// Lowercased names of the methods a trait declares.
+    trait_methods: HashSet<String>,
     /// Property names declared here (without $), promotion included.
     properties: HashSet<String>,
     /// Property name -> "public"/"protected"/"private".
@@ -76,6 +79,7 @@ pub struct Registry {
     anonymous_parents: HashSet<String>,
     extended_names: OnceLock<HashSet<String>>,
     children_by_parent: OnceLock<HashMap<String, Vec<String>>>,
+    users_by_trait: OnceLock<HashMap<String, Vec<String>>>,
 }
 
 impl Registry {
@@ -216,6 +220,14 @@ impl Registry {
         };
         let stmts = node.stmts.as_deref().unwrap_or_default();
         let data = ClassData {
+            is_trait: true,
+            trait_methods: stmts
+                .iter()
+                .filter_map(|stmt| match stmt {
+                    Node::StmtClassMethod(method) => identifier_name(method.name.as_ref()).map(str::to_lowercase),
+                    _ => None,
+                })
+                .collect(),
             traits: trait_fqns(stmts),
             properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
             typed_abstract_methods: stmts
@@ -248,6 +260,7 @@ impl Registry {
     fn invalidate(&mut self) {
         self.extended_names = OnceLock::new();
         self.children_by_parent = OnceLock::new();
+        self.users_by_trait = OnceLock::new();
     }
 
     fn unambiguous(&self, fqn: &str) -> Option<&ClassData> {
@@ -467,15 +480,85 @@ impl Registry {
     /// Every collected class below the class declaring the method, or None when
     /// unresolvable under the same conditions as
     /// [`Registry::descendant_declares_method`].
+    /// Also None when a descendant draws the method in from a trait, which records no declaration.
     pub fn descendant_overrides(&self, class_fqn: &str, method_name: &str) -> Option<Vec<&Override>> {
+        self.descendant_overrides_besides(class_fqn, method_name, None)
+    }
+
+    /// [`Registry::descendant_overrides`], where drawing the method in from `own_trait_key` again is no override.
+    fn descendant_overrides_besides(
+        &self,
+        class_fqn: &str,
+        method_name: &str,
+        own_trait_key: Option<&str>,
+    ) -> Option<Vec<&Override>> {
         let mut overrides = Vec::new();
+        let mut from_trait = false;
+        let method_key = method_name.to_lowercase();
         self.walk_descendants(class_fqn, |child| {
             if let Some(method) = child.overrides.get(method_name) {
                 overrides.push(method);
+            } else if self.draws_trait_method(child, &method_key, own_trait_key) {
+                from_trait = true;
             }
-            false
+            from_trait
         })?;
-        Some(overrides)
+        (!from_trait).then_some(overrides)
+    }
+
+    /// Whether a trait the class or trait uses, directly or through another trait, declares the lowercased method.
+    fn draws_trait_method(&self, data: &ClassData, method_key: &str, own_trait_key: Option<&str>) -> bool {
+        let mut seen = HashSet::new();
+        let mut pending: Vec<&str> = data.traits.iter().map(String::as_str).collect();
+        while let Some(trait_fqn) = pending.pop() {
+            if !seen.insert(trait_fqn) || own_trait_key == Some(key(trait_fqn).as_str()) {
+                continue;
+            }
+            if let Some(used) = self.unambiguous(trait_fqn) {
+                if used.trait_methods.contains(method_key) {
+                    return true;
+                }
+                pending.extend(used.traits.iter().map(String::as_str));
+            }
+        }
+        false
+    }
+
+    /// Whether a subclass of a class using the trait, directly or through another trait, overrides the method.
+    pub fn overridden_below_trait_users(&self, trait_fqn: &str, method_name: &str) -> bool {
+        let trait_key = key(trait_fqn);
+        self.trait_users().get(&trait_key).is_some_and(|users| {
+            users.iter().any(|user| {
+                self.descendant_overrides_besides(user, method_name, Some(&trait_key))
+                    .is_none_or(|overrides| !overrides.is_empty())
+            })
+        })
+    }
+
+    /// Lowercased names of collected classes indexed by each lowercased trait they use, directly or through
+    /// another trait.
+    fn trait_users(&self) -> &HashMap<String, Vec<String>> {
+        self.users_by_trait.get_or_init(|| {
+            let mut users: HashMap<String, Vec<String>> = HashMap::new();
+            for (class_key, data) in &self.classes {
+                if data.is_trait || data.is_interface {
+                    continue;
+                }
+                let mut seen = HashSet::new();
+                let mut pending: Vec<&str> = data.traits.iter().map(String::as_str).collect();
+                while let Some(trait_fqn) = pending.pop() {
+                    let trait_key = key(trait_fqn);
+                    if !seen.insert(trait_key.clone()) {
+                        continue;
+                    }
+                    users.entry(trait_key).or_default().push(class_key.clone());
+                    if let Some(used) = self.unambiguous(trait_fqn) {
+                        pending.extend(used.traits.iter().map(String::as_str));
+                    }
+                }
+            }
+            users
+        })
     }
 
     /// Visits every descendant of the class until visit returns true. None when
@@ -1076,6 +1159,23 @@ class Child extends Base
 }"#,
         );
         assert_eq!(registry.descendant_declares_method("Base", "setFilters"), (true, true));
+    }
+
+    #[test]
+    fn descendant_overrides_unresolvable_when_trait_draws_method() {
+        let registry = registry(
+            "<?php\ntrait Formats\n{\n    public function handle() {}\n}\nclass Base\n{\n    public function handle() {}\n}\nclass Child extends Base\n{\n    use Formats;\n}",
+        );
+        assert!(registry.descendant_overrides("Base", "handle").is_none());
+    }
+
+    #[test]
+    fn overridden_below_trait_users() {
+        let registry = registry(
+            "<?php\ntrait Formats\n{\n    public function handle() {}\n    public function other() {}\n}\nclass Base\n{\n    use Formats;\n}\nclass Child extends Base\n{\n    use Formats;\n    public function handle() {}\n}",
+        );
+        assert!(registry.overridden_below_trait_users("Formats", "handle"));
+        assert!(!registry.overridden_below_trait_users("Formats", "other"));
     }
 
     #[test]
