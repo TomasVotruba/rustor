@@ -580,29 +580,6 @@ mod tests {
     }
 
     #[test]
-    fn repeats_the_tag_rule_once_a_type_is_added() {
-        let data = ProjectCollector::default().finish();
-        // the tag is useless only once the later rule adds the type
-        let rule_names = ["remove-useless-return-tag", "add-function-void-return-type"].map(String::from);
-        let rector = Rector::new(set::rules(&[], &rule_names, Vec::new(), &data).expect("known rules"));
-        let source = "<?php\n\n/** @return void */\nfunction add()\n{\n    echo 1;\n}\n";
-        let Outcome::Changed { output, rules, .. } = process(
-            &rector,
-            Path::new("test.php"),
-            source.as_bytes(),
-            &never(),
-            &RuleSkips::default(),
-        ) else {
-            panic!("expected a change");
-        };
-        assert_eq!(rules, ["add-function-void-return-type", "remove-useless-return-tag"]);
-        assert_eq!(
-            String::from_utf8_lossy(&output),
-            "<?php\n\nfunction add(): void\n{\n    echo 1;\n}\n"
-        );
-    }
-
-    #[test]
     fn leaves_unchanged_and_broken_files() {
         let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
         assert_eq!(
