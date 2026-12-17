@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # types of one file feed the next run, so a few passes are expected
-MAX_CHANGING_PASSES=3
+MAX_CHANGING_PASSES=4
 
 binary=$(realpath "$1")
 cd "$2"
