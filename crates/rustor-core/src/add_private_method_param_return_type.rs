@@ -733,12 +733,12 @@ class SomeClass
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
             &public_resolve(
-                "class SomeClass extends \\ArrayObject",
+                "class SomeClass extends \\Acme\\Missing",
                 "public function resolve(int $item)",
                 "",
             ),
             &public_resolve(
-                "class SomeClass extends \\ArrayObject",
+                "class SomeClass extends \\Acme\\Missing",
                 "public function resolve(int $item)",
                 "",
             ),
@@ -746,7 +746,7 @@ class SomeClass
     }
 
     #[test]
-    fn public_protected_leaves_a_method_of_a_class_with_an_unknown_interface_untouched() {
+    fn public_protected_types_a_method_of_a_class_with_an_interface() {
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
             &public_resolve(
@@ -756,7 +756,7 @@ class SomeClass
             ),
             &public_resolve(
                 "class SomeClass implements \\Countable",
-                "public function resolve(int $item)",
+                "public function resolve(int $item): int",
                 "",
             ),
         );

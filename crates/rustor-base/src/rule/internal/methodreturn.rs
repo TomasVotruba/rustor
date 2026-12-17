@@ -9,6 +9,8 @@ use php_parser::token::TokenId;
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use super::classscope::has_abstract_modifier;
+use super::nativeclass;
 use super::nodeutil::{has_modifier, identifier_name, is_boolean_constant, text};
 use super::nodewalk::inspect;
 use super::tokens;
@@ -504,21 +506,19 @@ pub fn every_return<'a>(
 }
 
 /// Like [`type_methods_matching`] for methods of any visibility: a public or
-/// protected method is held back when a subclass overrides it or its hierarchy
-/// cannot be proven, and so are the constructor, destructor and `__clone`.
+/// protected method passes [`overridable_gate`] first, and the constructor,
+/// destructor and `__clone` are held back.
 pub fn type_overridable_methods<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
     class_registry: &crate::classresolver::Registry,
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) {
-    let overridden = overridden_methods_in(root, class_registry);
+    let is_typable = overridable_gate(root, class_registry);
     type_methods_matching(
         arena,
         root,
-        &mut |method| {
-            !super::nodeutil::is_return_type_forbidden(method) && !overridden.contains(&std::ptr::from_ref(method))
-        },
+        &mut |method| !super::nodeutil::is_return_type_forbidden(method) && is_typable(method),
         resolve,
     );
 }
@@ -656,20 +656,43 @@ fn assigns_untyped_this(body: &Node<'_>, name: &str, depth: usize) -> bool {
 #[derive(Default)]
 struct MethodOwner {
     in_trait: bool,
+    is_abstract: bool,
     is_anonymous: bool,
     has_parents: bool,
-    class_fqn: Option<String>,
     parent_fqn: Option<String>,
     has_extends: bool,
 }
 
 /// The method gate of a rule typing public and protected class methods.
-/// Beyond [`overridden_methods_in`] it holds back magic methods but
-/// `__invoke()`, methods of a class with an ancestor or interface the registry
-/// does not hold, and methods outside a class.
+/// As Rector, beyond [`overridden_methods_in`] it holds back magic methods but
+/// `__invoke()`, methods of an abstract class, methods a native parent declares, methods of a class with a
+/// parent that is neither in the registry nor native, and methods outside a class.
 pub fn public_protected_gate<'a, 'r>(
     root: &Node<'a>,
     class_registry: &'r crate::classresolver::Registry,
+) -> impl Fn(&StmtClassMethod<'a>) -> bool + use<'a, 'r>
+where
+    'a: 'r,
+{
+    gate(root, class_registry, false)
+}
+
+/// [`public_protected_gate`] letting private methods and those of a class with an unknown parent through.
+pub fn overridable_gate<'a, 'r>(
+    root: &Node<'a>,
+    class_registry: &'r crate::classresolver::Registry,
+) -> impl Fn(&StmtClassMethod<'a>) -> bool + use<'a, 'r>
+where
+    'a: 'r,
+{
+    let gate = gate(root, class_registry, true);
+    move |method| has_modifier(method, "private") || gate(method)
+}
+
+fn gate<'a, 'r>(
+    root: &Node<'a>,
+    class_registry: &'r crate::classresolver::Registry,
+    unknown_parent_allowed: bool,
 ) -> impl Fn(&StmtClassMethod<'a>) -> bool + use<'a, 'r>
 where
     'a: 'r,
@@ -695,13 +718,13 @@ where
             if let Node::StmtClassMethod(method) = statement {
                 let owner = MethodOwner {
                     in_trait: false,
+                    is_abstract: has_abstract_modifier(class),
                     is_anonymous: class.name.is_none(),
                     has_parents: class.extends.is_some()
                         || class
                             .implements
                             .as_ref()
                             .is_some_and(|implements| !implements.is_empty()),
-                    class_fqn: attributes_resolved_name(&class.attributes).map(str::to_string),
                     parent_fqn: class
                         .extends
                         .as_ref()
@@ -731,40 +754,59 @@ where
         if owner.in_trait {
             return true;
         }
+        if owner.is_abstract {
+            return false;
+        }
         // an anonymous class has no name to look its ancestors up by
         if owner.is_anonymous {
-            return !owner.has_parents;
+            return !owner.has_parents || unknown_parent_allowed;
         }
-        ancestors_known(owner, method_name, class_registry)
+        match ancestry(owner, method_name, class_registry) {
+            Ancestry::Free => true,
+            Ancestry::Native => false,
+            Ancestry::Unknown => unknown_parent_allowed,
+        }
     }
 }
 
-/// Whether every ancestor class and interface that could declare the method is
-/// held by the registry.
-fn ancestors_known(owner: &MethodOwner, method_name: &str, class_registry: &crate::classresolver::Registry) -> bool {
-    let Some(class_fqn) = &owner.class_fqn else {
-        return false;
-    };
-    if !class_registry
-        .interfaces_of(class_fqn)
-        .iter()
-        .all(|interface_fqn| class_registry.is_interface(interface_fqn))
-    {
-        return false;
-    }
+/// What the parent classes outside the project tell about a method.
+enum Ancestry {
+    /// Every parent is known, and no native one declares the method.
+    Free,
+    /// A native class declares it, so its return type comes from there.
+    Native,
+    /// A parent is neither in the registry nor native.
+    Unknown,
+}
+
+fn ancestry(owner: &MethodOwner, method_name: &str, class_registry: &crate::classresolver::Registry) -> Ancestry {
     if !owner.has_extends {
-        return true;
+        return Ancestry::Free;
     }
     let Some(parent_fqn) = &owner.parent_fqn else {
-        return false;
+        return Ancestry::Unknown;
     };
     // PHPUnit's TestCase declares no test method of its own
     if parent_fqn.eq_ignore_ascii_case("PHPUnit\\Framework\\TestCase") && method_name.to_lowercase().starts_with("test")
     {
-        return true;
+        return Ancestry::Free;
     }
     let (found, resolvable) = class_registry.inherits_visible_method(parent_fqn, method_name);
-    found || resolvable
+    if found || resolvable {
+        return Ancestry::Free;
+    }
+    let outside = class_registry
+        .parent_names(parent_fqn)
+        .last()
+        .copied()
+        .unwrap_or(parent_fqn);
+    if nativeclass::lookup_method(outside, method_name).is_some() {
+        Ancestry::Native
+    } else if nativeclass::exists(outside) {
+        Ancestry::Free
+    } else {
+        Ancestry::Unknown
+    }
 }
 
 /// [`is_written`] with `++` and `--` left out: they keep a number a number.

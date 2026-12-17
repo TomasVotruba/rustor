@@ -23,9 +23,7 @@ use rustor_base::rule::internal::arrayvariable::{
     ArrayMethods, add_return_doc_with_array_methods, resolve_return_type_with_array_methods,
 };
 use rustor_base::rule::internal::docblock;
-use rustor_base::rule::internal::methodreturn::{
-    file_registry, is_written, overridden_methods_in, type_methods_matching,
-};
+use rustor_base::rule::internal::methodreturn::{file_registry, is_written, overridable_gate, type_methods_matching};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_return_type_forbidden, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
@@ -116,7 +114,7 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
                 &built
             }
         };
-        let overridden = overridden_methods_in(root, class_registry);
+        let is_typable = overridable_gate(root, class_registry);
         let (array_methods_by_body, parameters_by_body) = collect_array_methods(root);
         let empty = ArrayMethods::new();
 
@@ -126,10 +124,7 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
             root,
             &mut |method| {
                 // no visibility modifier means public; the constructor family cannot carry a return type
-                if has_modifier(method, "private")
-                    || is_return_type_forbidden(method)
-                    || overridden.contains(&std::ptr::from_ref(method))
-                {
+                if has_modifier(method, "private") || is_return_type_forbidden(method) || !is_typable(method) {
                     return false;
                 }
                 candidates.insert(std::ptr::from_ref(method));

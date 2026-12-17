@@ -545,10 +545,17 @@ class Subscriber
 }"#
                 .to_string(),
             ),
+            // leaves a method of an abstract class untouched
+            (
+                "<?php\nabstract class Subscriber\n{\n    public function start()\n    {\n        return $this;\n    }\n}"
+                    .to_string(),
+                "<?php\nabstract class Subscriber\n{\n    public function start()\n    {\n        return $this;\n    }\n}"
+                    .to_string(),
+            ),
             // types static when the caller documents no $this return
             (
                 r#"<?php
-abstract class Subscriber
+class Subscriber
 {
     protected function addContactRepositories(array $names)
     {
@@ -562,7 +569,7 @@ abstract class Subscriber
 }"#
                 .to_string(),
                 r#"<?php
-abstract class Subscriber
+class Subscriber
 {
     protected function addContactRepositories(array $names)
     {
