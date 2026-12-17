@@ -586,6 +586,10 @@ impl TypeResolver<'_> {
     /// the called class when that class declares the method itself.
     fn declared_return_type(&self, method: &Method, class: &str, method_name: &str) -> Option<Members> {
         let collector = self.collector?;
+        // PHPStan resolves a template `@return`, generics are not resolved here
+        if method.returns_template {
+            return None;
+        }
         if method.returns_self || method.return_type.text.eq_ignore_ascii_case("static") {
             if collector
                 .parent_method(class, method_name)
@@ -1557,6 +1561,25 @@ class Item
     public static function create(): self { return new self(); }
     public static function count(): int { return 0; }
 }
+
+/**
+ * @template-covariant TParent of NodeParentInterface|null = null
+ */
+class NodeDefinition
+{
+    /** @return TParent */
+    public function end(): ?NodeParentInterface { return null; }
+}
+
+interface NodeParentInterface
+{
+}
+
+class NodeBuilder implements NodeParentInterface
+{
+    /** @return NodeDefinition<$this> */
+    public function arrayNode(string $name): NodeDefinition { return new NodeDefinition(); }
+}
 "#;
 
     fn check_on(php_version: Option<Version>, body: &str, expected: &str) {
@@ -1742,6 +1765,15 @@ class Item
             (
                 "fn (array $parts) => str_replace('/', '%2f', $parts)",
                 "fn (array $parts) => str_replace('/', '%2f', $parts)",
+            ),
+            // a template return type PHPStan resolves
+            (
+                "fn () => (new NodeBuilder())->arrayNode('default_context')->end()",
+                "fn () => (new NodeBuilder())->arrayNode('default_context')->end()",
+            ),
+            (
+                "fn () => (new NodeBuilder())->arrayNode('default_context')",
+                "fn (): \\App\\NodeDefinition => (new NodeBuilder())->arrayNode('default_context')",
             ),
             // throw
             (
