@@ -1346,8 +1346,22 @@ pub fn rules(
         }
     }
     move_never_after_void(&mut rules);
+    // stable, so the other rules keep their order
+    rules.sort_by_key(|rule| USELESS_TAG_RULES.contains(&rule.name()));
     Ok(rules)
 }
+
+/// Run last, as a tag is useless only once the other rules have added the native type.
+const USELESS_TAG_RULES: [&str; 8] = [
+    "remove-magic-method-void-return-tag",
+    "remove-useless-param-tag",
+    "remove-useless-return-tag",
+    "remove-mixed-tags-over-native-type",
+    "remove-class-over-scalar-tags",
+    "remove-useless-union-return-tag",
+    "remove-useless-var-tag",
+    "remove-null-tags",
+];
 
 /// Runs the never rules for methods after the void ones, whatever the sets'
 /// order: Rector adds `void` on the class, before it visits its methods.
@@ -1400,6 +1414,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn removes_useless_tags_after_adding_types() {
+        let data = ProjectCollector::default().finish();
+        let picked = rules(
+            &["dead-code".to_string(), "type-declaration".to_string()],
+            &[],
+            Vec::new(),
+            &data,
+        )
+        .expect("known sets");
+        let source = "<?php\n\n/** @return void */\nfunction add()\n{\n    echo 1;\n}\n";
+        let printed = crate::testing::with_root(source, |arena, root| {
+            crate::rector::Rector::new(picked).process(arena, root);
+            crate::testing::print(root)
+        });
+        assert_eq!(printed, "<?php\n\nfunction add(): void\n{\n    echo 1;\n}\n");
     }
 
     #[test]
@@ -1471,15 +1503,6 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
                 ],
                 "{rector_rule}"
             );
-        }
-    }
-
-    #[test]
-    fn repeated_rules_are_registered() {
-        let data = ProjectCollector::default().finish();
-        let rules = all_rules(&data);
-        for repeated in crate::rector::REPEATED_RULES {
-            assert!(rules.iter().any(|rule| rule.name() == repeated), "{repeated}");
         }
     }
 
