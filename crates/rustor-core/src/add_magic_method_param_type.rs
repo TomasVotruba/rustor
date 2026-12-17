@@ -2,9 +2,9 @@
 //! `string` name of `__call()`, `__callStatic()`, `__get()`, `__set()`,
 //! `__isset()` and `__unset()`, the `array` arguments of `__call()` and
 //! `__callStatic()`, and on PHP 8.0+ the `mixed` value of `__set()` and the
-//! `mixed` return of a final `__get()`. Requires PHP 7.0+.
+//! `mixed` return of `__get()`. Requires PHP 7.0+.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
@@ -13,13 +13,11 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::localcallee::strict_types;
 use rustor_base::rule::internal::methodparam::{add_type, is_typeable};
 use rustor_base::rule::internal::methodreturn;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::parentmethod::method_address;
-use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// The type PHP passes at each parameter position of a lowercased magic method.
 fn magic_parameter_types(name: &str) -> Option<&'static [&'static str]> {
@@ -46,8 +44,8 @@ impl AddMagicMethodParamType {
         }
     }
 
-    /// Reads the scanned classes and interfaces, so a class with ancestors
-    /// that leave the magic method undeclared is typed too.
+    /// Reads the scanned classes, so a class with parents, interfaces or
+    /// traits that leave the magic method undeclared is typed too.
     pub fn with_collector(php_version: Option<Version>, signatures: Arc<Collector>) -> Self {
         AddMagicMethodParamType {
             php_version,
@@ -78,12 +76,11 @@ impl Rule for AddMagicMethodParamType {
         let mixed_allowed = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
-        let called_by_name = directly_called_methods(root);
 
         let mut decisions: HashMap<usize, Decision> = HashMap::new();
         inspect(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                self.decide_class(class, mixed_allowed, &called_by_name, &mut decisions);
+                self.decide_class(class, mixed_allowed, &mut decisions);
             }
             true
         });
@@ -113,30 +110,21 @@ impl Rule for AddMagicMethodParamType {
 }
 
 impl AddMagicMethodParamType {
-    fn decide_class(
-        &self,
-        class: &StmtClass<'_>,
-        mixed_allowed: bool,
-        called_by_name: &HashSet<String>,
-        decisions: &mut HashMap<usize, Decision>,
-    ) {
-        let has_ancestors = class.extends.is_some() || !class.implements.as_deref().unwrap_or_default().is_empty();
-        if has_ancestors && self.signatures.is_none() {
-            return;
-        }
-        let class_fqn = attributes_resolved_name(&class.attributes);
-        if has_ancestors && class_fqn.is_none() {
-            return;
-        }
+    fn decide_class(&self, class: &StmtClass<'_>, mixed_allowed: bool, decisions: &mut HashMap<usize, Decision>) {
         let statements = class.stmts.as_deref().unwrap_or_default();
-        if statements
-            .iter()
-            .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
-        {
+        let has_parents = class.extends.is_some()
+            || !class.implements.as_deref().unwrap_or_default().is_empty()
+            || statements
+                .iter()
+                .any(|statement| matches!(statement, Node::StmtTraitUse(_)));
+        let scanned = self
+            .signatures
+            .as_deref()
+            .zip(attributes_resolved_name(&class.attributes));
+        if has_parents && scanned.is_none() {
             return;
         }
 
-        let final_class = is_final(class);
         for statement in statements {
             let Node::StmtClassMethod(method) = statement else {
                 continue;
@@ -148,12 +136,8 @@ impl AddMagicMethodParamType {
             let Some(parameter_types) = magic_parameter_types(&lowered) else {
                 continue;
             };
-            if called_by_name.contains(&lowered) {
-                continue;
-            }
-            if has_ancestors
-                && let (Some(signatures), Some(class_fqn)) = (&self.signatures, class_fqn)
-                && signatures.ancestor_declares_method(class_fqn, name) != Some(false)
+            if has_parents
+                && scanned.is_some_and(|(signatures, class_fqn)| signatures.has_parent_method(class_fqn, name))
             {
                 continue;
             }
@@ -170,10 +154,7 @@ impl AddMagicMethodParamType {
                     parameters.push((index, *type_name));
                 }
             }
-            let mixed_return = lowered == "__get"
-                && mixed_allowed
-                && method.return_type.is_none()
-                && (final_class || has_modifier(method, "final"));
+            let mixed_return = lowered == "__get" && mixed_allowed && method.return_type.is_none();
             if !parameters.is_empty() || mixed_return {
                 decisions.insert(
                     method_address(method),
@@ -185,103 +166,6 @@ impl AddMagicMethodParamType {
             }
         }
     }
-}
-
-fn is_final(class: &StmtClass<'_>) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
-    })
-}
-
-/// The lowercased names of the methods the file calls by name, like
-/// `parent::__call()` or `$object->__get()`, with a first argument the added
-/// `string` might reject. Without strict_types an int or float literal, or the
-/// key of an enclosing foreach, coerces to string; a string literal always fits.
-fn directly_called_methods(root: &Node<'_>) -> HashSet<String> {
-    let strict = strict_types(root);
-    let coercible_keys = if strict {
-        HashSet::new()
-    } else {
-        foreach_key_calls(root)
-    };
-    let mut called = HashSet::new();
-    inspect(root, &mut |node| {
-        let (name, arguments) = match node {
-            Node::ExprMethodCall(call) => (call.method.as_ref(), call.args.as_deref()),
-            Node::ExprNullsafeMethodCall(call) => (call.method.as_ref(), call.args.as_deref()),
-            Node::ExprStaticCall(call) => (call.call.as_ref(), call.args.as_deref()),
-            _ => return true,
-        };
-        let first = first_argument(arguments);
-        let fits = first.is_some_and(|first| {
-            is_string_value(first)
-                || (!strict
-                    && (matches!(first, Node::ScalarLnumber(_) | Node::ScalarDnumber(_))
-                        || coercible_keys.contains(&(std::ptr::from_ref(node) as usize))))
-        });
-        if !fits && let Some(name) = identifier_name(name) {
-            called.insert(name.to_lowercase());
-        }
-        true
-    });
-    called
-}
-
-/// The plain positional first argument of a call.
-fn first_argument<'t, 'a>(arguments: Option<&'t [Node<'a>]>) -> Option<&'t Node<'a>> {
-    let Some(Node::Argument(argument)) = arguments?.first() else {
-        return None;
-    };
-    if argument.name.is_some() || argument.variadic_tkn.is_some() {
-        return None;
-    }
-    argument.expr.as_ref()
-}
-
-fn is_string_value(expr: &Node<'_>) -> bool {
-    matches!(
-        expr,
-        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) | Node::ExprBinaryConcat(_)
-    )
-}
-
-/// The calls, by address, inside a foreach body whose first argument is the
-/// foreach key, an int or string, when the body never writes the key.
-fn foreach_key_calls(root: &Node<'_>) -> HashSet<usize> {
-    let mut calls = HashSet::new();
-    inspect(root, &mut |node| {
-        let Node::StmtForeach(foreach) = node else {
-            return true;
-        };
-        let Some(Node::ExprVariable(key)) = &foreach.key else {
-            return true;
-        };
-        let Some(key_name) = identifier_name(key.name.as_ref()) else {
-            return true;
-        };
-        let Some(body) = &foreach.stmt else {
-            return true;
-        };
-        if methodreturn::is_written(body, key_name) || has_hidden_access(body) {
-            return true;
-        }
-        inspect(body, &mut |inner| {
-            let arguments = match inner {
-                Node::ExprMethodCall(call) => call.args.as_deref(),
-                Node::ExprNullsafeMethodCall(call) => call.args.as_deref(),
-                Node::ExprStaticCall(call) => call.args.as_deref(),
-                _ => return true,
-            };
-            if let Some(Node::ExprVariable(variable)) = first_argument(arguments)
-                && identifier_name(variable.name.as_ref()) == Some(key_name)
-            {
-                calls.insert(std::ptr::from_ref(inner) as usize);
-            }
-            true
-        });
-        true
-    });
-    calls
 }
 
 #[cfg(test)]
@@ -359,10 +243,10 @@ mod tests {
     }
 
     #[test]
-    fn leaves_the_get_return_of_a_class_that_can_be_extended() {
+    fn types_the_get_return_of_a_class_that_can_be_extended() {
         check(
             "<?php\nclass SomeClass\n{\n    public function __get($name)\n    {\n    }\n}",
-            "<?php\nclass SomeClass\n{\n    public function __get(string $name)\n    {\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function __get(string $name): mixed\n    {\n    }\n}",
         );
     }
 
@@ -410,18 +294,26 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_method_called_by_name_untouched() {
-        let source = &class(
-            "",
-            "public function __get($name)\n    {\n    }\n\n    public function run($id)\n    {\n        return $this->__get($id);\n    }",
-        );
-        check(source, source);
+    fn types_a_method_called_by_name() {
+        let source = |parameter: &str, return_type: &str| {
+            class(
+                "",
+                &format!(
+                    "public function __get({parameter}){return_type}\n    {{\n    }}\n\n    public function run($id)\n    {{\n        return $this->__get($id);\n    }}"
+                ),
+            )
+        };
+        check(&source("$name", ""), &source("string $name", ": mixed"));
     }
 
     #[test]
-    fn leaves_a_method_called_by_name_with_an_int_under_strict_types_untouched() {
-        let source = "<?php\ndeclare(strict_types=1);\n\nfinal class SomeClass\n{\n    public function __get($name)\n    {\n    }\n\n    public function run()\n    {\n        return $this->__get(1);\n    }\n}";
-        check(source, source);
+    fn types_a_method_called_by_name_with_an_int_under_strict_types() {
+        let source = |parameter: &str, return_type: &str| {
+            format!(
+                "<?php\ndeclare(strict_types=1);\n\nfinal class SomeClass\n{{\n    public function __get({parameter}){return_type}\n    {{\n    }}\n\n    public function run()\n    {{\n        return $this->__get(1);\n    }}\n}}"
+            )
+        };
+        check(&source("$name", ""), &source("string $name", ": mixed"));
     }
 
     #[test]
@@ -439,9 +331,39 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_method_called_by_name_with_a_rewritten_foreach_key_untouched() {
-        let source = "<?php\nclass FeedItem\n{\n    public function fill(array $items)\n    {\n        foreach ($items as $key => $value) {\n            $key = null;\n            $this->__set($key, $value);\n        }\n    }\n\n    public function __set($name, $value)\n    {\n    }\n}";
-        assert_rule(&AddMagicMethodParamType::new(Some(Version::new(7, 4))), source, source);
+    fn types_a_class_with_a_native_or_unknown_interface() {
+        for interface in ["\\ArrayAccess", "Unknown"] {
+            let declaration = format!(" implements {interface}");
+            check_scanned(
+                &class(&declaration, "public function __get($name)\n    {\n    }"),
+                &class(&declaration, "public function __get(string $name): mixed\n    {\n    }"),
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_a_method_an_interface_or_a_native_parent_declares() {
+        for source in [
+            "<?php\ninterface Contract\n{\n    public function __get($name);\n}\nclass SomeClass implements Contract\n{\n    public function __get($name)\n    {\n    }\n}",
+            "<?php\nclass SomeClass extends \\SoapClient\n{\n    public function __call($name, $args)\n    {\n    }\n}",
+        ] {
+            check_scanned(source, source);
+        }
+    }
+
+    #[test]
+    fn types_a_class_using_a_trait_unless_its_method_is_abstract() {
+        let source = |modifier: &str, body: &str, parameter: &str, return_type: &str| {
+            format!(
+                "<?php\ntrait SomeTrait\n{{\n    {modifier}public function __get($name){body}\n}}\nclass SomeClass\n{{\n    use SomeTrait;\n\n    public function __get({parameter}){return_type}\n    {{\n    }}\n}}"
+            )
+        };
+        check_scanned(
+            &source("", " {}", "$name", ""),
+            &source("", " {}", "string $name", ": mixed"),
+        );
+        let untouched = source("abstract ", ";", "$name", "");
+        check_scanned(&untouched, &untouched);
     }
 
     #[test]

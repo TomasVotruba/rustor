@@ -48,6 +48,11 @@ pub fn is_subclass_of(class_name: &str, ancestor: &str) -> bool {
     false
 }
 
+/// Whether the methods of the native class are known.
+pub fn has_known_methods(class_name: &str) -> bool {
+    class(&normalize(class_name)).is_some()
+}
+
 /// The method a native class declares or inherits from a native parent,
 /// matched case-insensitively.
 pub fn lookup_method(class_name: &str, method_name: &str) -> Option<&'static Method> {
