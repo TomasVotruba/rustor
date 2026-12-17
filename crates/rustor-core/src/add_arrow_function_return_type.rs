@@ -361,7 +361,7 @@ impl TypeResolver<'_> {
                     return Some(Members::from([type_name.to_string()]));
                 }
             }
-            Node::ExprNew(node) => return Some(Members::from([self.classify_new(expr, node)?])),
+            Node::ExprNew(node) => return Some(Members::from([self.classify_new(node)?])),
             Node::ExprThrow(_) => return Some(Members::from(["never".to_string()])),
             Node::ExprMethodCall(call) => return self.method_call_type(call),
             Node::ExprPropertyFetch(fetch) => return self.property_fetch_type(fetch),
@@ -669,7 +669,7 @@ impl TypeResolver<'_> {
     /// Resolves `new Foo()` to `Foo`, `new \Foo\Bar()` to `\Foo\Bar`, an
     /// anonymous class to `object`, and - inside a class-like - `new self`,
     /// `new parent` and `new static` to that keyword.
-    fn classify_new(&self, expr: &Node<'_>, node: &ExprNew<'_>) -> Option<String> {
+    fn classify_new(&self, node: &ExprNew<'_>) -> Option<String> {
         match node.class.as_ref()? {
             Node::StmtClass(_) => Some("object".to_string()),
             class @ Node::NameFullyQualified(_) => type_text(class),
@@ -679,9 +679,6 @@ impl TypeResolver<'_> {
                     .then(|| "static".to_string())
             }
             class @ Node::Name(_) => {
-                if let Some(type_name) = expression_type(expr) {
-                    return Some(type_name.to_string());
-                }
                 if let Some(class_name) = class_name(class) {
                     return Some(class_name);
                 }
@@ -1926,7 +1923,7 @@ class Item
             // new of a plain class
             (
                 "static fn ($id) => new Item($id)",
-                "static fn ($id): Item => new Item($id)",
+                "static fn ($id): \\Item => new Item($id)",
             ),
             // integer literal overflowing to float
             ("fn () => 9223372036854775808", "fn (): float => 9223372036854775808"),

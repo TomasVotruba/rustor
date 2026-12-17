@@ -87,6 +87,9 @@ they write them fully qualified. A clashing short name keeps the name fully qual
 written with its imported short name or alias, and a class of the file's own namespace with its short name, unless
 an import clashes. This covers names in code, in added types like `function (): ?Photo` and in new docblocks.
 
+With the rules of `rector.php`, names follow its `withImportNames()` instead: without it every added name stays fully
+qualified, as Rector writes it.
+
 Configuration
 -------------
 

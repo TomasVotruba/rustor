@@ -16,6 +16,8 @@ use crate::rule::internal::tokens::{with_trivia, with_value};
 pub enum ImportNames {
     Always(String),
     Never(String),
+    /// Every added name stays fully qualified, also one the file imports, as Rector writes it.
+    Qualified(String),
     /// Per namespace, by what the project's files do.
     Convention(Convention),
 }
@@ -24,7 +26,7 @@ impl ImportNames {
     pub fn imports(&self, namespace: &str) -> bool {
         match self {
             ImportNames::Always(_) => true,
-            ImportNames::Never(_) => false,
+            ImportNames::Never(_) | ImportNames::Qualified(_) => false,
             ImportNames::Convention(convention) => convention.prefers_import(namespace),
         }
     }
@@ -33,7 +35,9 @@ impl ImportNames {
     pub fn describe(&self, namespaces: &[String]) -> Vec<String> {
         match self {
             ImportNames::Always(reason) => vec![format!("import names: yes - {reason}")],
-            ImportNames::Never(reason) => vec![format!("import names: no - {reason}")],
+            ImportNames::Never(reason) | ImportNames::Qualified(reason) => {
+                vec![format!("import names: no - {reason}")]
+            }
             ImportNames::Convention(convention) => namespaces
                 .iter()
                 .map(|namespace| {
@@ -215,6 +219,9 @@ pub fn import_added_names<'a>(
     decision: &ImportNames,
 ) -> FileImports {
     let mut result = FileImports::default();
+    if matches!(decision, ImportNames::Qualified(_)) {
+        return result;
+    }
     let added = added_names(root, source);
     let mut any_wanted = false;
     for name in &added {
@@ -900,6 +907,14 @@ mod tests {
         let output = add_types(&source, "?\\App\\Models\\Photo", None, &never());
         assert!(output.contains("function (): ?Photo {"));
         assert_eq!(output.matches("use ").count(), 1);
+    }
+
+    #[test]
+    fn keeps_an_already_imported_type_qualified_as_rector() {
+        let source = format!("<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n{CLOSURE_CLASS}");
+        let decision = ImportNames::Qualified("test".to_string());
+        let output = add_types(&source, "?\\App\\Models\\Photo", None, &decision);
+        assert!(output.contains("function (): ?\\App\\Models\\Photo {"));
     }
 
     #[test]

@@ -139,6 +139,27 @@ fn runs_configured_rules_next_to_the_others() {
 }
 
 #[test]
+fn shortens_added_names_only_when_the_config_imports_names() {
+    let source = "<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n\n$make = fn () => new Photo();\n";
+    let config = |calls: &str| {
+        format!(
+            "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+             ->withPreparedSets(typeDeclarations: true){calls};\n"
+        )
+    };
+    for (name, calls, type_name) in [
+        ("qualified", "", "\\App\\Models\\Photo"),
+        ("imported", "\n    ->withImportNames()", "Photo"),
+    ] {
+        let root = project(name, &[("rector.php", &config(calls)), ("src/A.php", source)]);
+        assert!(rustor(&root, &[]).status.success());
+        let output = fs::read_to_string(root.join("src/A.php")).expect("read file");
+        assert_eq!(output, source.replace("fn ()", &format!("fn (): {type_name}")));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+}
+
+#[test]
 fn fails_without_config() {
     let root = project("none", &[("src/A.php", SOURCE)]);
     let output = rustor(&root, &[]);
