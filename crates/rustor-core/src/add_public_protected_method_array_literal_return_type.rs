@@ -55,7 +55,7 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
                 &built
             }
         };
-        let overridden = methodreturn::overridden_methods_in(root, class_registry);
+        let is_typable = methodreturn::overridable_gate(root, class_registry);
         let mut every = methodreturn::every_return(|expr| matches!(expr?, Node::ExprArray(_)).then_some("array"));
         let mut changed = false;
         let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
@@ -67,11 +67,7 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
             context.arena,
             root,
             // no visibility modifier means public; the constructor family cannot carry a return type
-            &mut |method| {
-                !has_modifier(method, "private")
-                    && !is_return_type_forbidden(method)
-                    && !overridden.contains(&std::ptr::from_ref(method))
-            },
+            &mut |method| !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method),
             &mut resolve,
         );
         changed
@@ -104,6 +100,13 @@ class Repository
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn leaves_a_method_of_an_abstract_class_untouched() {
+        let source =
+            "<?php\nabstract class Repository\n{\n    public function items()\n    {\n        return [1];\n    }\n}";
+        assert_rule(&AddPublicProtectedMethodArrayLiteralReturnType::new(), source, source);
     }
 
     #[test]

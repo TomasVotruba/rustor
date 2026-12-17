@@ -325,7 +325,7 @@ final class ChildLimits extends Limits
     }
 
     #[test]
-    fn public_protected_leaves_a_method_of_a_class_with_an_unknown_interface_untouched() {
+    fn public_protected_types_a_method_of_a_class_with_an_interface() {
         assert_rule(
             &AddPrivateMethodIntFloatReturnType::public_protected(None, None),
             r#"<?php
@@ -339,7 +339,7 @@ final class Limits implements \Countable
             r#"<?php
 final class Limits implements \Countable
 {
-    public function count()
+    public function count(): int
     {
         return 5;
     }

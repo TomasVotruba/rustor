@@ -69,7 +69,7 @@ impl Rule for AddMethodNullableReturnType {
         };
         let mut types = HashMap::new();
         {
-            let overridden = methodreturn::overridden_methods_in(root, class_registry);
+            let is_typable = methodreturn::overridable_gate(root, class_registry);
             let options = nativetype::Options {
                 native_functions: true,
                 typed_properties: true,
@@ -85,7 +85,7 @@ impl Rule for AddMethodNullableReturnType {
                 };
                 if method.return_type.is_some()
                     || is_return_type_forbidden(method)
-                    || overridden.contains(&std::ptr::from_ref(&**method))
+                    || !is_typable(method)
                     || methodreturn::contains_yield(body)
                 {
                     return true;

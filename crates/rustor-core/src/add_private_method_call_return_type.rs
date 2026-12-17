@@ -838,7 +838,7 @@ mod tests {
     fn public_protected_leaves_a_method_of_a_class_with_an_unknown_parent_untouched() {
         let source = public_handle("public function handle()", "").replacen(
             "class Repository",
-            "class Repository extends \\ArrayObject",
+            "class Repository extends \\Acme\\Missing",
             1,
         );
         check_public_protected(&source, &source);
@@ -860,13 +860,30 @@ mod tests {
     }
 
     #[test]
-    fn public_protected_leaves_a_method_of_a_class_with_an_unknown_interface_untouched() {
-        let source = public_handle("public function handle()", "").replacen(
-            "class Repository",
+    fn public_protected_types_a_method_no_native_ancestor_declares() {
+        for class in [
+            "class Repository extends \\ArrayObject",
             "class Repository implements \\Countable",
-            1,
-        );
-        check_public_protected(&source, &source);
+        ] {
+            let source = public_handle("public function handle()", "").replacen("class Repository", class, 1);
+            let expected = public_handle("public function handle(): array", "").replacen("class Repository", class, 1);
+            check_public_protected(&source, &expected);
+        }
+    }
+
+    #[test]
+    fn public_protected_leaves_a_method_of_an_abstract_class_or_a_native_parent_untouched() {
+        let sources = [
+            public_handle("public function handle()", "").replacen("class Repository", "abstract class Repository", 1),
+            public_handle("public function getArrayCopy()", "").replacen(
+                "class Repository",
+                "class Repository extends \\ArrayObject",
+                1,
+            ),
+        ];
+        for source in sources {
+            check_public_protected(&source, &source);
+        }
     }
 
     /// A class whose handle() returns per body, beside a constant and two typed

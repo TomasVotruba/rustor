@@ -65,15 +65,12 @@ impl Rule for AddGeneratorReturnType {
                 &built
             }
         };
-        let overridden = methodreturn::overridden_methods_in(root, class_registry);
+        let is_typable = methodreturn::overridable_gate(root, class_registry);
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
                 Node::StmtClassMethod(method) => {
-                    if method.return_type.is_some()
-                        || overridden.contains(&std::ptr::from_ref(&**method))
-                        || is_return_type_forbidden(method)
-                    {
+                    if method.return_type.is_some() || !is_typable(method) || is_return_type_forbidden(method) {
                         return true;
                     }
                     let Some(Node::StmtStmtList(body)) = &method.stmt else {

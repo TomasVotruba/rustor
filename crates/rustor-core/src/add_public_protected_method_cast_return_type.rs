@@ -67,18 +67,14 @@ impl Rule for AddPublicProtectedMethodCastReturnType {
                 &built
             }
         };
-        let overridden = methodreturn::overridden_methods_in(root, class_registry);
+        let is_typable = methodreturn::overridable_gate(root, class_registry);
         let mut resolve = methodreturn::every_return(|expr| classify_cast_return(expr?, object_type_allowed));
         let mut changed = false;
         methodreturn::type_methods_matching(
             context.arena,
             root,
             // no visibility modifier means public; the constructor family cannot carry a return type
-            &mut |method| {
-                !has_modifier(method, "private")
-                    && !is_return_type_forbidden(method)
-                    && !overridden.contains(&std::ptr::from_ref(method))
-            },
+            &mut |method| !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method),
             &mut |returns, body| {
                 let type_name = resolve(returns, body);
                 changed |= type_name.is_some();
