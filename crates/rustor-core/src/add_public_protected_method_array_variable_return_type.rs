@@ -628,7 +628,7 @@ class SpecialRepository extends Repository
     }
 
     #[test]
-    fn leaves_a_protected_method_a_trait_declares_untouched() {
+    fn types_a_protected_method_a_trait_declares() {
         assert_rule(
             &AddPublicProtectedMethodArrayVariableReturnType::default(),
             r#"<?php
@@ -643,7 +643,7 @@ trait RepositoryTrait
             r#"<?php
 trait RepositoryTrait
 {
-    protected function items()
+    protected function items(): array
     {
         $values = [];
         return $values;

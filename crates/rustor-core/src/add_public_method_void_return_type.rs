@@ -14,7 +14,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodreturn::file_registry;
+use rustor_base::rule::internal::methodreturn::{file_registry, is_magic_besides_invoke};
 use rustor_base::rule::internal::methodvoid::{
     is_overridable_hook, is_public, override_keeps_void, type_methods, unresolved_trait_may_declare,
 };
@@ -90,8 +90,8 @@ fn typed_method_count(root: &Node<'_>) -> usize {
 }
 
 /// The public methods a subclass overrides returning a value, those whose
-/// subclasses cannot be proven, and the empty ones of a trait, a hook the
-/// using class may override returning a value.
+/// subclasses cannot be proven, the magic ones of a trait, and its empty ones,
+/// a hook the using class may override returning a value.
 fn overridden_methods<'a>(root: &Node<'a>, class_registry: &Registry) -> HashSet<*const StmtClassMethod<'a>> {
     let mut overridden = HashSet::new();
     inspect(root, &mut |node| {
@@ -100,8 +100,7 @@ fn overridden_methods<'a>(root: &Node<'a>, class_registry: &Registry) -> HashSet
                 for statement in node.stmts.iter().flatten() {
                     if let Node::StmtClassMethod(method) = statement
                         && is_public(method)
-                        && !has_modifier(method, "final")
-                        && is_empty_body(method)
+                        && (is_magic_besides_invoke(method) || !has_modifier(method, "final") && is_empty_body(method))
                     {
                         overridden.insert(std::ptr::from_ref(&**method));
                     }

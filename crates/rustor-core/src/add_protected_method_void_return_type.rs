@@ -3,7 +3,7 @@
 //!
 //! A method is held back when a subclass overrides it returning a value, when
 //! its subclasses cannot be proven, when it is an empty hook of an extendable
-//! class, and when a trait declares it.
+//! class, and when a trait declares it and it is not final.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -90,8 +90,8 @@ fn typed_method_count(root: &Node<'_>) -> usize {
 }
 
 /// The protected methods a subclass overrides returning a value, those whose
-/// subclasses cannot be proven, and those a trait declares, whose composing
-/// classes the registry does not track.
+/// subclasses cannot be proven, and those a trait declares, unless final, as
+/// in Rector.
 fn overridden_methods<'a>(root: &Node<'a>, class_registry: &Registry) -> HashSet<*const StmtClassMethod<'a>> {
     let mut overridden = HashSet::new();
     inspect(root, &mut |node| {
@@ -100,6 +100,7 @@ fn overridden_methods<'a>(root: &Node<'a>, class_registry: &Registry) -> HashSet
                 for statement in node.stmts.iter().flatten() {
                     if let Node::StmtClassMethod(method) = statement
                         && has_modifier(method, "protected")
+                        && !has_modifier(method, "final")
                     {
                         overridden.insert(std::ptr::from_ref(&**method));
                     }
@@ -886,6 +887,15 @@ class Logger
             &AddProtectedMethodVoidReturnType::new(Some(Version::new(7, 0))),
             source,
             source,
+        );
+    }
+
+    #[test]
+    fn types_a_final_protected_method_of_a_trait() {
+        assert_rule(
+            &AddProtectedMethodVoidReturnType::default(),
+            "<?php\ntrait Logs\n{\n    final protected function log()\n    {\n        echo 1;\n    }\n}",
+            "<?php\ntrait Logs\n{\n    final protected function log(): void\n    {\n        echo 1;\n    }\n}",
         );
     }
 }

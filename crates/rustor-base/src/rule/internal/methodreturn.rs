@@ -527,6 +527,7 @@ pub fn file_registry(root: &Node<'_>) -> crate::classresolver::Registry {
 }
 
 /// [`overridden_methods`] against a project-wide registry.
+/// Follows Rector in a trait: only a magic method, a value read from `$this` and a typed contract hold one back.
 pub fn overridden_methods_in<'a>(
     root: &Node<'a>,
     class_registry: &crate::classresolver::Registry,
@@ -535,8 +536,15 @@ pub fn overridden_methods_in<'a>(
     inspect(root, &mut |node| {
         match node {
             Node::StmtTrait(node) => {
-                for method in public_methods(node.stmts.as_deref()) {
-                    overridden.insert(std::ptr::from_ref(method));
+                let trait_fqn = attributes_resolved_name(&node.attributes);
+                for statement in node.stmts.iter().flatten() {
+                    if let Node::StmtClassMethod(method) = statement
+                        && (is_magic_besides_invoke(method)
+                            || returns_untyped_this(method)
+                            || is_trait_locked(method, trait_fqn, class_registry))
+                    {
+                        overridden.insert(std::ptr::from_ref(&**method));
+                    }
                 }
             }
             Node::StmtClass(node) if node.name.is_some() => {
@@ -562,8 +570,88 @@ pub fn overridden_methods_in<'a>(
     overridden
 }
 
+/// Whether PHP calls the method by itself. Rector adds no return type to one, except `__invoke()`.
+pub fn is_magic_besides_invoke(method: &StmtClassMethod<'_>) -> bool {
+    identifier_name(method.name.as_ref())
+        .is_some_and(|name| name.starts_with("__") && !name.eq_ignore_ascii_case("__invoke"))
+}
+
+/// Whether a used trait declares the method abstract with a native return type, which Rector leaves alone.
+pub fn is_trait_locked(
+    method: &StmtClassMethod<'_>,
+    trait_fqn: Option<&str>,
+    class_registry: &crate::classresolver::Registry,
+) -> bool {
+    !has_modifier(method, "private")
+        && trait_fqn
+            .zip(identifier_name(method.name.as_ref()))
+            .is_some_and(|(trait_fqn, name)| class_registry.used_trait_types_abstract_method(trait_fqn, name))
+}
+
+/// Whether a trait method returns a value read from `$this`, which Rector takes for mixed in a trait.
+pub fn returns_untyped_this(method: &StmtClassMethod<'_>) -> bool {
+    let Some(body) = &method.stmt else {
+        return false;
+    };
+    collect_returns(body)
+        .iter()
+        .filter_map(|statement| statement.expr.as_ref())
+        .any(|expr| is_untyped_this(expr, body, 0))
+}
+
+fn is_untyped_this(expr: &Node<'_>, body: &Node<'_>, depth: usize) -> bool {
+    if depth > 8 {
+        return false;
+    }
+    let is_untyped = |node: &Option<Node<'_>>| node.as_ref().is_some_and(|node| is_untyped_this(node, body, depth + 1));
+    match expr {
+        Node::ExprVariable(variable) => match identifier_name(variable.name.as_ref()) {
+            Some("$this") => true,
+            Some(name) => assigns_untyped_this(body, name, depth),
+            None => false,
+        },
+        Node::ExprBrackets(node) => is_untyped(&node.expr),
+        Node::ExprClone(node) => is_untyped(&node.expr),
+        Node::ExprPropertyFetch(node) => is_untyped(&node.var),
+        Node::ExprNullsafePropertyFetch(node) => is_untyped(&node.var),
+        Node::ExprMethodCall(node) => is_untyped(&node.var),
+        Node::ExprNullsafeMethodCall(node) => is_untyped(&node.var),
+        Node::ExprArrayDimFetch(node) => is_untyped(&node.var),
+        Node::ExprStaticCall(node) => is_untyped(&node.class),
+        Node::ExprClassConstFetch(node) => is_untyped(&node.class),
+        Node::ExprTernary(node) => {
+            is_untyped(&node.if_false)
+                || is_untyped(if node.if_true.is_some() {
+                    &node.if_true
+                } else {
+                    &node.cond
+                })
+        }
+        Node::ExprBinaryCoalesce(node) => is_untyped(&node.left) || is_untyped(&node.right),
+        _ => false,
+    }
+}
+
+/// Whether the body assigns the variable, named with its `$`, a value read from `$this`.
+fn assigns_untyped_this(body: &Node<'_>, name: &str, depth: usize) -> bool {
+    let mut found = false;
+    inspect(body, &mut |node| {
+        if let Node::ExprAssign(assign) = node
+            && let Some(Node::ExprVariable(variable)) = &assign.var
+            && identifier_name(variable.name.as_ref()) == Some(name)
+            && let Some(value) = &assign.expr
+        {
+            found |= is_untyped_this(value, body, depth + 1);
+        }
+        !found && !matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_))
+    });
+    found
+}
+
 /// What the public-protected gate needs to know of a method's class.
+#[derive(Default)]
 struct MethodOwner {
+    in_trait: bool,
     is_anonymous: bool,
     has_parents: bool,
     class_fqn: Option<String>,
@@ -585,12 +673,24 @@ where
     let overridden = overridden_methods_in(root, class_registry);
     let mut owners = std::collections::HashMap::new();
     inspect(root, &mut |node| {
+        if let Node::StmtTrait(declaration) = node {
+            for statement in declaration.stmts.iter().flatten() {
+                if let Node::StmtClassMethod(method) = statement {
+                    let owner = MethodOwner {
+                        in_trait: true,
+                        ..MethodOwner::default()
+                    };
+                    owners.insert(std::ptr::from_ref(&**method), owner);
+                }
+            }
+        }
         let Node::StmtClass(class) = node else {
             return true;
         };
         for statement in class.stmts.iter().flatten() {
             if let Node::StmtClassMethod(method) = statement {
                 let owner = MethodOwner {
+                    in_trait: false,
                     is_anonymous: class.name.is_none(),
                     has_parents: class.extends.is_some()
                         || class
@@ -624,6 +724,9 @@ where
         let Some(owner) = owners.get(&std::ptr::from_ref(method)) else {
             return false;
         };
+        if owner.in_trait {
+            return true;
+        }
         // an anonymous class has no name to look its ancestors up by
         if owner.is_anonymous {
             return !owner.has_parents;
@@ -1137,6 +1240,54 @@ mod tests {
                 true
             });
             assert_eq!(names, ["overridden", "fromTrait", "b"]);
+        });
+    }
+
+    #[test]
+    fn holds_back_trait_methods_as_rector() {
+        let source = "<?php
+            trait Contract { abstract public function locked(): int; abstract public function free(); }
+            trait T {
+                use Contract;
+                public function locked() { return 'a'; }
+                public function free() { return 'a'; }
+                public function literal() { return 'a'; }
+                public function concat() { return 'a' . $this->name; }
+                public function fluent() { return $this; }
+                private function ownFluent() { return $this; }
+                public function property() { return $this->name; }
+                public function call() { return $this->name()->first(); }
+                public function branch($x) { return $x ? 1 : $this->count; }
+                public function fallback() { return $this->count ?: 1; }
+                public function variable() { $count = $this->count; return $count; }
+                public function __get($name) { return 'a'; }
+                public function __invoke() { return 'a'; }
+            }";
+        with_root(source, |_, root| {
+            let overridden = overridden_methods_in(root, &file_registry(root));
+            let mut names = Vec::new();
+            inspect(root, &mut |node| {
+                if let Node::StmtClassMethod(method) = node
+                    && overridden.contains(&std::ptr::from_ref(&**method))
+                {
+                    names.push(identifier_name(method.name.as_ref()).unwrap_or_default());
+                }
+                true
+            });
+            assert_eq!(
+                names,
+                [
+                    "locked",
+                    "fluent",
+                    "ownFluent",
+                    "property",
+                    "call",
+                    "branch",
+                    "fallback",
+                    "variable",
+                    "__get"
+                ]
+            );
         });
     }
 }

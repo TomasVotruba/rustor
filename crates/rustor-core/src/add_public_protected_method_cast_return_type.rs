@@ -274,7 +274,7 @@ class SpecialRepository extends Repository
     }
 
     #[test]
-    fn leaves_a_protected_method_a_trait_declares_untouched() {
+    fn types_a_protected_method_a_trait_declares() {
         assert_rule(
             &AddPublicProtectedMethodCastReturnType::new(),
             r#"<?php
@@ -288,7 +288,7 @@ trait NumberTrait
             r#"<?php
 trait NumberTrait
 {
-    protected function number()
+    protected function number(): int
     {
         return (int) $x;
     }

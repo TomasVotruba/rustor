@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtClass, StmtPropertyList, StmtReturn};
+use php_parser::ast::{Node, StmtClass, StmtPropertyList, StmtReturn, StmtTrait};
 use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
@@ -288,11 +288,13 @@ impl ClassInfo {
 fn collect_classes<'a>(root: &Node<'a>) -> HashMap<*const Node<'a>, Arc<ClassInfo>> {
     let mut classes = HashMap::new();
     inspect(root, &mut |node| {
-        let Node::StmtClass(class) = node else {
-            return true;
+        let (info, statements) = match node {
+            Node::StmtClass(class) => (class_info(class), &class.stmts),
+            Node::StmtTrait(declaration) => (trait_info(declaration), &declaration.stmts),
+            _ => return true,
         };
-        let info = Arc::new(class_info(class));
-        for statement in class.stmts.iter().flatten() {
+        let info = Arc::new(info);
+        for statement in statements.iter().flatten() {
             if let Node::StmtClassMethod(method) = statement
                 && let Some(body) = &method.stmt
             {
@@ -302,6 +304,18 @@ fn collect_classes<'a>(root: &Node<'a>) -> HashMap<*const Node<'a>, Arc<ClassInf
         true
     });
     classes
+}
+
+/// The static properties of a trait. Rector takes `$this` for mixed there, so instance ones stay out.
+fn trait_info(declaration: &StmtTrait<'_>) -> ClassInfo {
+    let mut info = ClassInfo::default();
+    for statement in declaration.stmts.iter().flatten() {
+        if let Node::StmtPropertyList(member) = statement {
+            info.add_property_list(member);
+        }
+    }
+    info.instance_types.clear();
+    info
 }
 
 fn class_info(class: &StmtClass<'_>) -> ClassInfo {
@@ -960,6 +974,15 @@ class Person
             &AddPrivateMethodPropertyReturnType::with_version(Version::new(7, 4)),
             &source,
             &source,
+        );
+    }
+
+    #[test]
+    fn types_only_a_static_property_read_in_a_trait() {
+        assert_rule(
+            &AddPrivateMethodPropertyReturnType::public_protected(None, None),
+            "<?php\ntrait Counts\n{\n    private static int $all = 0;\n    private int $own = 0;\n    public function all()\n    {\n        return self::$all;\n    }\n    public function own()\n    {\n        return $this->own;\n    }\n}",
+            "<?php\ntrait Counts\n{\n    private static int $all = 0;\n    private int $own = 0;\n    public function all(): int\n    {\n        return self::$all;\n    }\n    public function own()\n    {\n        return $this->own;\n    }\n}",
         );
     }
 }

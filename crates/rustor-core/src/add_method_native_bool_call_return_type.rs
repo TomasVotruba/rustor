@@ -1116,7 +1116,7 @@ class SpecialRepository extends Repository
     }
 
     #[test]
-    fn leaves_a_protected_method_a_trait_declares_untouched() {
+    fn types_a_protected_method_a_trait_declares() {
         check(
             r#"<?php
 trait HasTrait
@@ -1129,7 +1129,7 @@ trait HasTrait
             r#"<?php
 trait HasTrait
 {
-    protected function has($field)
+    protected function has($field): bool
     {
         return is_string($field);
     }

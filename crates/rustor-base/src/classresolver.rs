@@ -16,7 +16,7 @@ use crate::classsignature::{self, Method};
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use crate::rule::internal::methodreturn::collect_returns;
 use crate::rule::internal::methodvoid::takes_void;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
 
 /// A method a descendant class declares, as [`Registry::descendant_overrides`]
@@ -51,6 +51,8 @@ struct ClassData {
     doc_returns: HashMap<String, String>,
     /// Fully qualified names of the traits used here.
     traits: Vec<String>,
+    /// Lowercased names of the abstract methods a trait declares with a native return type.
+    typed_abstract_methods: HashSet<String>,
     /// Property names declared here (without $), promotion included.
     properties: HashSet<String>,
     /// Property name -> "public"/"protected"/"private".
@@ -216,6 +218,17 @@ impl Registry {
         let data = ClassData {
             traits: trait_fqns(stmts),
             properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
+            typed_abstract_methods: stmts
+                .iter()
+                .filter_map(|stmt| match stmt {
+                    Node::StmtClassMethod(method)
+                        if method.return_type.is_some() && has_modifier(method, "abstract") =>
+                    {
+                        identifier_name(method.name.as_ref()).map(str::to_lowercase)
+                    }
+                    _ => None,
+                })
+                .collect(),
             ..ClassData::default()
         };
         self.add(trait_fqn, data);
@@ -283,6 +296,15 @@ impl Registry {
     pub fn trait_declares_property(&self, class_fqn: &str, property_name: &str) -> bool {
         self.any_used_trait(class_fqn, &mut HashSet::new(), &|data| {
             data.properties.contains(property_name)
+        })
+    }
+
+    /// Whether a trait used by the trait, directly or through another one, declares the method abstract with a
+    /// native return type.
+    pub fn used_trait_types_abstract_method(&self, trait_fqn: &str, method_name: &str) -> bool {
+        let method_name = method_name.to_lowercase();
+        self.any_used_trait(trait_fqn, &mut HashSet::new(), &|data| {
+            data.typed_abstract_methods.contains(&method_name)
         })
     }
 
