@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Http/UploadedFile.php
++++ b/src/Illuminate/Http/UploadedFile.php
+@@ -99,9 +99,11 @@
+     /**
+      * Get the contents of the uploaded file.
+      *
++     * @return false|string
++     *
+      * @throws \Illuminate\Contracts\Filesystem\FileNotFoundException
+      */
+-    public function get(): string|false
++    public function get()
+     {
+         if (! $this->isValid()) {
+             throw new FileNotFoundException("File does not exist at path {$this->getPathname()}.");

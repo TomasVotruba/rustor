@@ -1,0 +1,32 @@
+--- a/src/Illuminate/Support/Testing/Fakes/NotificationFake.php
++++ b/src/Illuminate/Support/Testing/Fakes/NotificationFake.php
+@@ -225,7 +225,7 @@
+     {
+         $actualCount = (new Collection($this->notifications))
+             ->flatten(1)
+-            ->reduce(fn ($count, $sent) => $count + count($sent[$notification] ?? []), 0);
++            ->reduce(fn ($count, $sent): int|float => $count + count($sent[$notification] ?? []), 0);
+ 
+         PHPUnit::assertSame(
+             $expectedCount, $actualCount,
+@@ -266,7 +266,7 @@
+             return new Collection;
+         }
+ 
+-        $callback = $this->resolveTruthTest($callback) ?: fn (): bool => true;
++        $callback = $this->resolveTruthTest($callback) ?: fn (): true => true;
+ 
+         $notifications = new Collection($this->notificationsFor($notifiable, $notification));
+ 
+@@ -393,9 +393,8 @@
+      * Serialize and unserialize the notification to simulate the queueing process.
+      *
+      * @param  mixed  $notification
+-     * @return mixed
+-     */
+-    protected function serializeAndRestoreNotification($notification)
++     */
++    protected function serializeAndRestoreNotification($notification): mixed
+     {
+         return unserialize(serialize($notification));
+     }

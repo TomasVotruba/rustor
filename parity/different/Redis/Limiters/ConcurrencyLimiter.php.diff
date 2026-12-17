@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Redis/Limiters/ConcurrencyLimiter.php
++++ b/src/Illuminate/Redis/Limiters/ConcurrencyLimiter.php
+@@ -106,9 +106,8 @@
+      * Attempt to acquire the lock.
+      *
+      * @param  string  $id  A unique identifier for this lock
+-     * @return mixed
+      */
+-    protected function acquire($id)
++    protected function acquire($id): mixed
+     {
+         $prefix = $this->getPrefix();
+ 

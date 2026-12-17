@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Process/FakeProcessSequence.php
++++ b/src/Illuminate/Process/FakeProcessSequence.php
+@@ -53,7 +53,7 @@
+      *
+      * @return $this
+      */
+-    public function whenEmpty(ProcessResultContract|FakeProcessDescription|array|string $process)
++    public function whenEmpty(ProcessResultContract|FakeProcessDescription|array|string $process): static
+     {
+         $this->failWhenEmpty = false;
+         $this->emptyProcess = $this->toProcessResult($process);
+@@ -63,10 +63,8 @@
+ 
+     /**
+      * Convert the given result into an actual process result or description.
+-     *
+-     * @return \Illuminate\Contracts\Process\ProcessResult|\Illuminate\Process\FakeProcessDescription
+      */
+-    protected function toProcessResult(ProcessResultContract|FakeProcessDescription|array|string $process)
++    protected function toProcessResult(ProcessResultContract|FakeProcessDescription|array|string $process): \Illuminate\Contracts\Process\ProcessResult|\Illuminate\Process\FakeProcessDescription
+     {
+         return is_array($process) || is_string($process)
+             ? new FakeProcessResult(output: $process)

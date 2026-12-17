@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Routing/RedirectController.php
++++ b/src/Illuminate/Routing/RedirectController.php
+@@ -12,7 +12,7 @@
+     /**
+      * Invoke the controller method.
+      */
+-    public function __invoke(Request $request, UrlGenerator $url): RedirectResponse
++    public function __invoke(Request $request, UrlGenerator $url): \Illuminate\Http\RedirectResponse
+     {
+         $parameters = new Collection($request->route()->parameters());
+ 

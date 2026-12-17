@@ -1,0 +1,38 @@
+--- a/src/Illuminate/Http/RedirectResponse.php
++++ b/src/Illuminate/Http/RedirectResponse.php
+@@ -42,7 +42,7 @@
+      * @param  mixed  $value
+      * @return $this
+      */
+-    public function with($key, $value = null): static
++    public function with($key, $value = null)
+     {
+         $key = is_array($key) ? $key : [$key => $value];
+ 
+@@ -114,7 +114,7 @@
+      * @param  string  $key
+      * @return $this
+      */
+-    public function withErrors($provider, $key = 'default'): static
++    public function withErrors($provider, $key = 'default')
+     {
+         $value = $this->parseErrors($provider);
+ 
+@@ -220,7 +220,7 @@
+      *
+      * @return $this
+      */
+-    public function setRequest(Request $request): static
++    public function setRequest(Request $request)
+     {
+         $this->request = $request;
+ 
+@@ -242,7 +242,7 @@
+      *
+      * @return $this
+      */
+-    public function setSession(SessionStore $session): static
++    public function setSession(SessionStore $session)
+     {
+         $this->session = $session;
+ 

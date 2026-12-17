@@ -1,0 +1,15 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnTypeFromStrictTernaryRector
+
+--- a/src/Illuminate/Cache/MemcachedConnector.php
++++ b/src/Illuminate/Cache/MemcachedConnector.php
+@@ -57,9 +57,8 @@
+      * Create the Memcached instance.
+      *
+      * @param  string|null  $connectionId
+-     * @return \Memcached
+      */
+-    protected function createMemcachedInstance($connectionId)
++    protected function createMemcachedInstance($connectionId): \Memcached
+     {
+         return empty($connectionId) ? new Memcached : new Memcached($connectionId);
+     }

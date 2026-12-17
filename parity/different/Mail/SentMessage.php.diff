@@ -1,0 +1,26 @@
+--- a/src/Illuminate/Mail/SentMessage.php
++++ b/src/Illuminate/Mail/SentMessage.php
+@@ -41,19 +41,20 @@
+     /**
+      * Dynamically pass missing methods to the Symfony instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->forwardCallTo($this->sentMessage, $method, $parameters);
+     }
+ 
+     /**
+      * Get the serializable representation of the object.
++     *
++     * @return array
+      */
+-    public function __serialize(): array
++    public function __serialize()
+     {
+         $hasAttachments = (new Collection($this->sentMessage->getOriginalMessage()->getAttachments()))->isNotEmpty();
+ 

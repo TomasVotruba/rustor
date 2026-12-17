@@ -1,0 +1,79 @@
+--- a/src/Illuminate/Database/Eloquent/Relations/HasOneOrMany.php
++++ b/src/Illuminate/Database/Eloquent/Relations/HasOneOrMany.php
+@@ -23,20 +23,6 @@
+     use InteractsWithDictionary, SupportsInverseRelations;
+ 
+     /**
+-     * The foreign key of the parent model.
+-     *
+-     * @var string
+-     */
+-    protected $foreignKey;
+-
+-    /**
+-     * The local key of the parent model.
+-     *
+-     * @var string
+-     */
+-    protected $localKey;
+-
+-    /**
+      * Create a new has one or many relationship instance.
+      *
+      * @param  \Illuminate\Database\Eloquent\Builder<TRelatedModel>  $query
+@@ -44,11 +30,14 @@
+      * @param  string  $foreignKey
+      * @param  string  $localKey
+      */
+-    public function __construct(Builder $query, Model $parent, $foreignKey, $localKey)
+-    {
+-        $this->localKey = $localKey;
+-        $this->foreignKey = $foreignKey;
+-
++    public function __construct(Builder $query, Model $parent, /**
++     * The foreign key of the parent model.
++     */
++    protected $foreignKey, /**
++     * The local key of the parent model.
++     */
++    protected $localKey)
++    {
+         parent::__construct($query, $parent);
+     }
+ 
+@@ -119,7 +108,7 @@
+      * @param  string  $relation
+      * @return array<int, TDeclaringModel>
+      */
+-    public function matchOne(array $models, EloquentCollection $results, $relation): array
++    public function matchOne(array $models, EloquentCollection $results, $relation)
+     {
+         return $this->matchOneOrMany($models, $results, $relation, 'one');
+     }
+@@ -132,7 +121,7 @@
+      * @param  string  $relation
+      * @return array<int, TDeclaringModel>
+      */
+-    public function matchMany(array $models, EloquentCollection $results, $relation): array
++    public function matchMany(array $models, EloquentCollection $results, $relation)
+     {
+         return $this->matchOneOrMany($models, $results, $relation, 'many');
+     }
+@@ -146,7 +135,7 @@
+      * @param  string  $type
+      * @return array<int, TDeclaringModel>
+      */
+-    protected function matchOneOrMany(array $models, EloquentCollection $results, $relation, $type): array
++    protected function matchOneOrMany(array $models, EloquentCollection $results, $relation, $type)
+     {
+         $dictionary = $this->buildDictionary($results);
+ 
+@@ -191,7 +180,7 @@
+      * @param  \Illuminate\Database\Eloquent\Collection<int, TRelatedModel>  $results
+      * @return array<array<array-key, TRelatedModel>>
+      */
+-    protected function buildDictionary(EloquentCollection $results): array
++    protected function buildDictionary(EloquentCollection $results)
+     {
+         $foreign = $this->getForeignKeyName();
+ 

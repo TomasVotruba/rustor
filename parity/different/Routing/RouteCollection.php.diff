@@ -1,0 +1,24 @@
+--- a/src/Illuminate/Routing/RouteCollection.php
++++ b/src/Illuminate/Routing/RouteCollection.php
+@@ -54,7 +54,7 @@
+      *
+      * @return \Illuminate\Routing\Route
+      */
+-    public function add(Route $route)
++    public function add(Route $route): Route
+     {
+         $this->addToCollections($route);
+ 
+@@ -118,11 +118,10 @@
+     /**
+      * Add a route to the controller action dictionary.
+      *
+-     * @param  array  $action
+      * @param  \Illuminate\Routing\Route  $route
+      * @return void
+      */
+-    protected function addToActionList($action, $route)
++    protected function addToActionList(array $action, $route)
+     {
+         $this->actionList[trim($action['controller'], '\\')] = $route;
+     }

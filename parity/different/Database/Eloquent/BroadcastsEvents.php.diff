@@ -1,0 +1,34 @@
+--- a/src/Illuminate/Database/Eloquent/BroadcastsEvents.php
++++ b/src/Illuminate/Database/Eloquent/BroadcastsEvents.php
+@@ -144,7 +144,7 @@
+     /**
+      * Create a new broadcastable model event for the model.
+      */
+-    protected function newBroadcastableEvent(string $event): BroadcastableModelEventOccurred
++    protected function newBroadcastableEvent(string $event): \Illuminate\Database\Eloquent\BroadcastableModelEventOccurred
+     {
+         return new BroadcastableModelEventOccurred($this, $event);
+     }
+@@ -162,20 +162,16 @@
+ 
+     /**
+      * Get the queue connection that should be used to broadcast model events.
+-     *
+-     * @return string|null
+      */
+-    public function broadcastConnection()
++    public function broadcastConnection(): void
+     {
+         //
+     }
+ 
+     /**
+      * Get the queue that should be used to broadcast model events.
+-     *
+-     * @return string|null
+      */
+-    public function broadcastQueue()
++    public function broadcastQueue(): void
+     {
+         //
+     }

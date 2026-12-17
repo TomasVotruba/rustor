@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Queue/Connectors/DatabaseConnector.php
++++ b/src/Illuminate/Queue/Connectors/DatabaseConnector.php
+@@ -27,7 +27,7 @@
+      *
+      * @return \Illuminate\Contracts\Queue\Queue
+      */
+-    public function connect(array $config): DatabaseQueue
++    public function connect(array $config): \Illuminate\Queue\DatabaseQueue
+     {
+         return new DatabaseQueue(
+             $this->connections->connection($config['connection'] ?? null),

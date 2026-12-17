@@ -1,0 +1,37 @@
+--- a/src/Illuminate/Queue/Connectors/RedisConnector.php
++++ b/src/Illuminate/Queue/Connectors/RedisConnector.php
+@@ -15,21 +15,16 @@
+     protected $redis;
+ 
+     /**
+-     * The connection name.
+-     *
+-     * @var string|null
+-     */
+-    protected $connection;
+-
+-    /**
+      * Create a new Redis queue connector instance.
+      *
+      * @param  string|null  $connection
+      */
+-    public function __construct(Redis $redis, $connection = null)
++    public function __construct(Redis $redis, /**
++     * The connection name.
++     */
++    protected $connection = null)
+     {
+         $this->redis = $redis;
+-        $this->connection = $connection;
+     }
+ 
+     /**
+@@ -37,7 +32,7 @@
+      *
+      * @return \Illuminate\Contracts\Queue\Queue
+      */
+-    public function connect(array $config): RedisQueue
++    public function connect(array $config): \Illuminate\Queue\RedisQueue
+     {
+         return new RedisQueue(
+             $this->redis, $config['queue'],

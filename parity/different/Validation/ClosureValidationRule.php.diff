@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Validation/ClosureValidationRule.php
++++ b/src/Illuminate/Validation/ClosureValidationRule.php
+@@ -58,7 +58,7 @@
+     {
+         $this->failed = false;
+ 
+-        $this->callback->__invoke($attribute, $value, function ($attribute, $message = null) {
++        $this->callback->__invoke($attribute, $value, function ($attribute, $message = null): \Illuminate\Translation\PotentiallyTranslatedString {
+             $this->failed = true;
+ 
+             return $this->pendingPotentiallyTranslatedString($attribute, $message);

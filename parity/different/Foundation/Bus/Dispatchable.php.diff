@@ -1,0 +1,42 @@
+--- a/src/Illuminate/Foundation/Bus/Dispatchable.php
++++ b/src/Illuminate/Foundation/Bus/Dispatchable.php
+@@ -12,8 +12,9 @@
+      * Dispatch the job with the given arguments.
+      *
+      * @param  mixed  ...$arguments
++     * @return \Illuminate\Foundation\Bus\PendingDispatch
+      */
+-    public static function dispatch(...$arguments): PendingDispatch
++    public static function dispatch(...$arguments)
+     {
+         return static::newPendingDispatch(new static(...$arguments));
+     }
+@@ -79,9 +80,8 @@
+      * Dispatch a command to its appropriate handler after the current process.
+      *
+      * @param  mixed  ...$arguments
+-     * @return mixed
+      */
+-    public static function dispatchAfterResponse(...$arguments)
++    public static function dispatchAfterResponse(...$arguments): \Illuminate\Foundation\Bus\PendingDispatch
+     {
+         return self::dispatch(...$arguments)->afterResponse();
+     }
+@@ -91,7 +91,7 @@
+      *
+      * @param  array  $chain
+      */
+-    public static function withChain($chain): PendingChain
++    public static function withChain($chain): \Illuminate\Foundation\Bus\PendingChain
+     {
+         return new PendingChain(static::class, $chain);
+     }
+@@ -101,7 +101,7 @@
+      *
+      * @param  mixed  $job
+      */
+-    protected static function newPendingDispatch($job): PendingDispatch
++    protected static function newPendingDispatch($job): \Illuminate\Foundation\Bus\PendingDispatch
+     {
+         return new PendingDispatch($job);
+     }

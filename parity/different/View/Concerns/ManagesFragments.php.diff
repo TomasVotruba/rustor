@@ -1,0 +1,11 @@
+--- a/src/Illuminate/View/Concerns/ManagesFragments.php
++++ b/src/Illuminate/View/Concerns/ManagesFragments.php
+@@ -39,7 +39,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    public function stopFragment()
++    public function stopFragment(): string|false
+     {
+         if (empty($this->fragmentStack)) {
+             throw new InvalidArgumentException('Cannot end a fragment without first starting one.');

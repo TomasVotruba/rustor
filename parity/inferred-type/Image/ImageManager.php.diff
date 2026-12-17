@@ -1,0 +1,22 @@
+Rector rules: AddArrowFunctionReturnTypeRector
+
+--- a/src/Illuminate/Image/ImageManager.php
++++ b/src/Illuminate/Image/ImageManager.php
+@@ -40,7 +40,7 @@
+     public function fromStream(mixed $stream): Image
+     {
+         return new Image(
+-            fn () => stream_get_contents($stream) ?: throw new ImageException('Invalid stream image data.'),
++            fn (): string => stream_get_contents($stream) ?: throw new ImageException('Invalid stream image data.'),
+         );
+     }
+ 
+@@ -50,7 +50,7 @@
+     public function fromBase64(string $base64): Image
+     {
+         return new Image(
+-            fn () => base64_decode($base64, true) ?: throw new ImageException('Invalid base64 image data.'),
++            fn (): string => base64_decode($base64, true) ?: throw new ImageException('Invalid base64 image data.'),
+         );
+     }
+ 

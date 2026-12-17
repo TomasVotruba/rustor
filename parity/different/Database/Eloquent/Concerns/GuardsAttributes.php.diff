@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Eloquent/Concerns/GuardsAttributes.php
++++ b/src/Illuminate/Database/Eloquent/Concerns/GuardsAttributes.php
+@@ -289,7 +289,7 @@
+      * @param  array<string, mixed>  $attributes
+      * @return array<string, mixed>
+      */
+-    protected function fillableFromArray(array $attributes)
++    protected function fillableFromArray(array $attributes): array
+     {
+         if (count($this->getFillable()) > 0 && ! static::$unguarded) {
+             return array_intersect_key($attributes, array_flip($this->getFillable()));

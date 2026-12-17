@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Notifications/Events/BroadcastNotificationCreated.php
++++ b/src/Illuminate/Notifications/Events/BroadcastNotificationCreated.php
+@@ -51,7 +51,7 @@
+         }
+ 
+         return (new Collection($channels))
+-            ->map(fn ($channel): PrivateChannel => new PrivateChannel($channel))
++            ->map(fn ($channel): \Illuminate\Broadcasting\PrivateChannel => new PrivateChannel($channel))
+             ->all();
+     }
+ 

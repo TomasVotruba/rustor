@@ -1,0 +1,24 @@
+--- a/src/Illuminate/Http/Client/Request.php
++++ b/src/Illuminate/Http/Client/Request.php
+@@ -63,10 +63,8 @@
+ 
+     /**
+      * Get the request URI as a URI instance.
+-     *
+-     * @return \Illuminate\Support\Uri
+-     */
+-    public function uri()
++     */
++    public function uri(): \Illuminate\Support\Uri
+     {
+         return Uri::of($this->url());
+     }
+@@ -149,7 +147,7 @@
+             return false;
+         }
+ 
+-        return (new Collection($this->data))->contains(function ($file) use ($name, $value, $filename): bool {
++        return (new Collection($this->data))->contains(function (array $file) use ($name, $value, $filename): bool {
+             return $file['name'] == $name &&
+                 (! $value || $file['contents'] == $value) &&
+                 (! $filename || $file['filename'] == $filename);

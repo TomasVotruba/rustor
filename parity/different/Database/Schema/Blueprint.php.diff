@@ -1,0 +1,448 @@
+--- a/src/Illuminate/Database/Schema/Blueprint.php
++++ b/src/Illuminate/Database/Schema/Blueprint.php
+@@ -122,10 +122,8 @@
+ 
+     /**
+      * Get the raw SQL statements for the blueprint.
+-     *
+-     * @return array
+-     */
+-    public function toSql()
++     */
++    public function toSql(): array
+     {
+         $this->addImpliedCommands();
+ 
+@@ -194,7 +192,7 @@
+ 
+         if (! $this->creating()) {
+             $this->commands = array_map(
+-                fn ($command) => $command instanceof ColumnDefinition
++                fn (\Illuminate\Support\Fluent $command) => $command instanceof ColumnDefinition
+                     ? $this->createCommand($command->change ? 'change' : 'add', ['column' => $command])
+                     : $command,
+                 $this->commands
+@@ -324,8 +322,10 @@
+ 
+     /**
+      * Indicate that the table needs to be created.
+-     */
+-    public function create(): Fluent
++     *
++     * @return \Illuminate\Support\Fluent
++     */
++    public function create()
+     {
+         return $this->addCommand('create');
+     }
+@@ -378,16 +378,20 @@
+ 
+     /**
+      * Indicate that the table should be dropped.
+-     */
+-    public function drop(): Fluent
++     *
++     * @return \Illuminate\Support\Fluent
++     */
++    public function drop()
+     {
+         return $this->addCommand('drop');
+     }
+ 
+     /**
+      * Indicate that the table should be dropped if it exists.
+-     */
+-    public function dropIfExists(): Fluent
++     *
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropIfExists()
+     {
+         return $this->addCommand('dropIfExists');
+     }
+@@ -396,8 +400,9 @@
+      * Indicate that the given columns should be dropped.
+      *
+      * @param  mixed  $columns
+-     */
+-    public function dropColumn($columns): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropColumn($columns)
+     {
+         $columns = is_array($columns) ? $columns : func_get_args();
+ 
+@@ -409,8 +414,9 @@
+      *
+      * @param  string  $from
+      * @param  string  $to
+-     */
+-    public function renameColumn($from, $to): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function renameColumn($from, $to)
+     {
+         return $this->addCommand('renameColumn', ['from' => $from, 'to' => $to]);
+     }
+@@ -419,8 +425,9 @@
+      * Indicate that the given primary key should be dropped.
+      *
+      * @param  string|array|null  $index
+-     */
+-    public function dropPrimary($index = null): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropPrimary($index = null)
+     {
+         return $this->dropIndexCommand('dropPrimary', 'primary', $index);
+     }
+@@ -429,8 +436,9 @@
+      * Indicate that the given unique key should be dropped.
+      *
+      * @param  string|array  $index
+-     */
+-    public function dropUnique($index): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropUnique($index)
+     {
+         return $this->dropIndexCommand('dropUnique', 'unique', $index);
+     }
+@@ -439,8 +447,9 @@
+      * Indicate that the given index should be dropped.
+      *
+      * @param  string|array  $index
+-     */
+-    public function dropIndex($index): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropIndex($index)
+     {
+         return $this->dropIndexCommand('dropIndex', 'index', $index);
+     }
+@@ -449,8 +458,9 @@
+      * Indicate that the given fulltext index should be dropped.
+      *
+      * @param  string|array  $index
+-     */
+-    public function dropFullText($index): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropFullText($index)
+     {
+         return $this->dropIndexCommand('dropFullText', 'fulltext', $index);
+     }
+@@ -459,8 +469,9 @@
+      * Indicate that the given spatial index should be dropped.
+      *
+      * @param  string|array  $index
+-     */
+-    public function dropSpatialIndex($index): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropSpatialIndex($index)
+     {
+         return $this->dropIndexCommand('dropSpatialIndex', 'spatialIndex', $index);
+     }
+@@ -469,8 +480,9 @@
+      * Indicate that the given vector index should be dropped.
+      *
+      * @param  string|array  $index
+-     */
+-    public function dropVectorIndex($index): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropVectorIndex($index)
+     {
+         return $this->dropIndexCommand('dropVectorIndex', 'vectorIndex', $index);
+     }
+@@ -479,8 +491,9 @@
+      * Indicate that the given foreign key should be dropped.
+      *
+      * @param  string|array  $index
+-     */
+-    public function dropForeign($index): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropForeign($index)
+     {
+         return $this->dropIndexCommand('dropForeign', 'foreign', $index);
+     }
+@@ -489,8 +502,9 @@
+      * Indicate that the given column and foreign key should be dropped.
+      *
+      * @param  string  $column
+-     */
+-    public function dropConstrainedForeignId($column): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropConstrainedForeignId($column)
+     {
+         $this->dropForeign([$column]);
+ 
+@@ -502,8 +516,9 @@
+      *
+      * @param  \Illuminate\Database\Eloquent\Model|string  $model
+      * @param  string|null  $column
+-     */
+-    public function dropForeignIdFor($model, $column = null): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropForeignIdFor($model, $column = null)
+     {
+         if (is_string($model)) {
+             $model = new $model;
+@@ -517,8 +532,9 @@
+      *
+      * @param  \Illuminate\Database\Eloquent\Model|string  $model
+      * @param  string|null  $column
+-     */
+-    public function dropConstrainedForeignIdFor($model, $column = null): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function dropConstrainedForeignIdFor($model, $column = null)
+     {
+         if (is_string($model)) {
+             $model = new $model;
+@@ -532,8 +548,9 @@
+      *
+      * @param  string  $from
+      * @param  string  $to
+-     */
+-    public function renameIndex($from, $to): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function renameIndex($from, $to)
+     {
+         return $this->addCommand('renameIndex', ['from' => $from, 'to' => $to]);
+     }
+@@ -599,8 +616,9 @@
+      * Rename the table to a given name.
+      *
+      * @param  string  $to
+-     */
+-    public function rename($to): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function rename($to)
+     {
+         return $this->addCommand('rename', ['to' => $to]);
+     }
+@@ -613,7 +631,7 @@
+      * @param  string|null  $algorithm
+      * @return \Illuminate\Database\Schema\IndexDefinition
+      */
+-    public function primary($columns, $name = null, $algorithm = null): Fluent
++    public function primary($columns, $name = null, $algorithm = null)
+     {
+         return $this->indexCommand('primary', $columns, $name, $algorithm);
+     }
+@@ -626,7 +644,7 @@
+      * @param  string|null  $algorithm
+      * @return \Illuminate\Database\Schema\IndexDefinition
+      */
+-    public function unique($columns, $name = null, $algorithm = null): Fluent
++    public function unique($columns, $name = null, $algorithm = null)
+     {
+         return $this->indexCommand('unique', $columns, $name, $algorithm);
+     }
+@@ -639,7 +657,7 @@
+      * @param  string|null  $algorithm
+      * @return \Illuminate\Database\Schema\IndexDefinition
+      */
+-    public function index($columns, $name = null, $algorithm = null): Fluent
++    public function index($columns, $name = null, $algorithm = null)
+     {
+         return $this->indexCommand('index', $columns, $name, $algorithm);
+     }
+@@ -652,7 +670,7 @@
+      * @param  string|null  $algorithm
+      * @return \Illuminate\Database\Schema\IndexDefinition
+      */
+-    public function fullText($columns, $name = null, $algorithm = null): Fluent
++    public function fullText($columns, $name = null, $algorithm = null)
+     {
+         return $this->indexCommand('fulltext', $columns, $name, $algorithm);
+     }
+@@ -665,7 +683,7 @@
+      * @param  string|null  $operatorClass
+      * @return \Illuminate\Database\Schema\IndexDefinition
+      */
+-    public function spatialIndex($columns, $name = null, $operatorClass = null): Fluent
++    public function spatialIndex($columns, $name = null, $operatorClass = null)
+     {
+         return $this->indexCommand('spatialIndex', $columns, $name, null, $operatorClass);
+     }
+@@ -677,7 +695,7 @@
+      * @param  string|null  $name
+      * @return \Illuminate\Database\Schema\IndexDefinition
+      */
+-    public function vectorIndex($column, $name = null): Fluent
++    public function vectorIndex($column, $name = null)
+     {
+         [$algorithm, $operatorClass] = $this->grammar instanceof MariaDbGrammar
+             ? [null, 'M=6 DISTANCE=cosine']
+@@ -693,7 +711,7 @@
+      * @param  string  $name
+      * @return \Illuminate\Database\Schema\IndexDefinition
+      */
+-    public function rawIndex($expression, $name): Fluent
++    public function rawIndex($expression, $name)
+     {
+         return $this->index([new Expression($expression)], $name);
+     }
+@@ -704,7 +722,7 @@
+      * @param  string|array  $columns
+      * @param  string|null  $name
+      */
+-    public function foreign($columns, $name = null): ForeignKeyDefinition
++    public function foreign($columns, $name = null): \Illuminate\Database\Schema\ForeignKeyDefinition
+     {
+         $command = new ForeignKeyDefinition(
+             $this->indexCommand('foreign', $columns, $name)->getAttributes()
+@@ -1272,7 +1290,7 @@
+      * @param  int|null  $precision
+      * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
+      */
+-    public function timestamps($precision = null): Collection
++    public function timestamps($precision = null): \Illuminate\Support\Collection
+     {
+         return new Collection([
+             $this->timestamp('created_at', $precision)->nullable(),
+@@ -1288,7 +1306,7 @@
+      * @param  int|null  $precision
+      * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
+      */
+-    public function nullableTimestamps($precision = null): Collection
++    public function nullableTimestamps($precision = null)
+     {
+         return $this->timestamps($precision);
+     }
+@@ -1299,7 +1317,7 @@
+      * @param  int|null  $precision
+      * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
+      */
+-    public function timestampsTz($precision = null): Collection
++    public function timestampsTz($precision = null): \Illuminate\Support\Collection
+     {
+         return new Collection([
+             $this->timestampTz('created_at', $precision)->nullable(),
+@@ -1315,7 +1333,7 @@
+      * @param  int|null  $precision
+      * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
+      */
+-    public function nullableTimestampsTz($precision = null): Collection
++    public function nullableTimestampsTz($precision = null)
+     {
+         return $this->timestampsTz($precision);
+     }
+@@ -1326,7 +1344,7 @@
+      * @param  int|null  $precision
+      * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
+      */
+-    public function datetimes($precision = null): Collection
++    public function datetimes($precision = null): \Illuminate\Support\Collection
+     {
+         return new Collection([
+             $this->datetime('created_at', $precision)->nullable(),
+@@ -1708,8 +1726,9 @@
+      * Add a comment to the table.
+      *
+      * @param  string  $comment
+-     */
+-    public function comment($comment): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    public function comment($comment)
+     {
+         return $this->addCommand('tableComment', ['comment' => $comment]);
+     }
+@@ -1722,8 +1741,9 @@
+      * @param  string  $index
+      * @param  string|null  $algorithm
+      * @param  string|null  $operatorClass
+-     */
+-    protected function indexCommand($type, $columns, $index, $algorithm = null, $operatorClass = null): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    protected function indexCommand($type, $columns, $index, $algorithm = null, $operatorClass = null)
+     {
+         $columns = (array) $columns;
+ 
+@@ -1743,8 +1763,9 @@
+      * @param  string  $command
+      * @param  string  $type
+      * @param  string|array  $index
+-     */
+-    protected function dropIndexCommand($command, $type, $index): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    protected function dropIndexCommand($command, $type, $index)
+     {
+         $columns = [];
+ 
+@@ -1762,9 +1783,8 @@
+      * Create a default index name for the table.
+      *
+      * @param  string  $type
+-     * @return string
+-     */
+-    protected function createIndexName($type, array $columns)
++     */
++    protected function createIndexName($type, array $columns): string
+     {
+         $table = $this->table;
+ 
+@@ -1839,11 +1859,11 @@
+      */
+     public function removeColumn($name): static
+     {
+-        $this->columns = array_values(array_filter($this->columns, function ($c) use ($name): bool {
++        $this->columns = array_values(array_filter($this->columns, function (\Illuminate\Database\Schema\ColumnDefinition $c) use ($name): bool {
+             return $c['name'] != $name;
+         }));
+ 
+-        $this->commands = array_values(array_filter($this->commands, function ($c) use ($name): bool {
++        $this->commands = array_values(array_filter($this->commands, function (\Illuminate\Support\Fluent $c) use ($name): bool {
+             return ! $c instanceof ColumnDefinition || $c['name'] != $name;
+         }));
+ 
+@@ -1854,8 +1874,9 @@
+      * Add a new command to the blueprint.
+      *
+      * @param  string  $name
+-     */
+-    protected function addCommand($name, array $parameters = []): Fluent
++     * @return \Illuminate\Support\Fluent
++     */
++    protected function addCommand($name, array $parameters = [])
+     {
+         $this->commands[] = $command = $this->createCommand($name, $parameters);
+ 
+@@ -1867,7 +1888,7 @@
+      *
+      * @param  string  $name
+      */
+-    protected function createCommand($name, array $parameters = []): Fluent
++    protected function createCommand($name, array $parameters = []): \Illuminate\Support\Fluent
+     {
+         return new Fluent(array_merge(['name' => $name], $parameters));
+     }
+@@ -1939,7 +1960,7 @@
+      */
+     public function getAddedColumns(): array
+     {
+-        return array_filter($this->columns, function ($column): bool {
++        return array_filter($this->columns, function (\Illuminate\Database\Schema\ColumnDefinition $column): bool {
+             return ! $column->change;
+         });
+     }
+@@ -1953,7 +1974,7 @@
+      */
+     public function getChangedColumns(): array
+     {
+-        return array_filter($this->columns, function ($column): bool {
++        return array_filter($this->columns, function (\Illuminate\Database\Schema\ColumnDefinition $column): bool {
+             return (bool) $column->change;
+         });
+     }

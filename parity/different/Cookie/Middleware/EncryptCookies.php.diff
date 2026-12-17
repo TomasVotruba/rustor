@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Cookie/Middleware/EncryptCookies.php
++++ b/src/Illuminate/Cookie/Middleware/EncryptCookies.php
+@@ -63,8 +63,9 @@
+      * Handle an incoming request.
+      *
+      * @param  \Illuminate\Http\Request  $request
+-     */
+-    public function handle($request, Closure $next): Response
++     * @return \Symfony\Component\HttpFoundation\Response
++     */
++    public function handle($request, Closure $next)
+     {
+         return $this->encrypt($next($this->decrypt($request)));
+     }

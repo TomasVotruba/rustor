@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Http/Resources/CollectsResources.php
++++ b/src/Illuminate/Http/Resources/CollectsResources.php
+@@ -55,7 +55,7 @@
+      *
+      * @throws \LogicException
+      */
+-    protected function collects()
++    protected function collects(): \Illuminate\Http\Resources\Json\JsonResource|string|null
+     {
+         $collects = null;
+ 

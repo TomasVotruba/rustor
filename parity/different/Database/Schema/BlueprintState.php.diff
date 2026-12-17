@@ -1,0 +1,55 @@
+--- a/src/Illuminate/Database/Schema/BlueprintState.php
++++ b/src/Illuminate/Database/Schema/BlueprintState.php
+@@ -63,7 +63,7 @@
+         $schema = $connection->getSchemaBuilder();
+         $table = $blueprint->getTable();
+ 
+-        $this->columns = (new Collection($schema->getColumns($table)))->map(fn ($column): ColumnDefinition => new ColumnDefinition([
++        $this->columns = (new Collection($schema->getColumns($table)))->map(fn ($column): \Illuminate\Database\Schema\ColumnDefinition => new ColumnDefinition([
+             'name' => $column['name'],
+             'type' => $column['type_name'],
+             'full_type_definition' => $column['type'],
+@@ -80,7 +80,7 @@
+                 : null,
+         ]))->all();
+ 
+-        [$primary, $indexes] = (new Collection($schema->getIndexes($table)))->map(fn ($index): IndexDefinition => new IndexDefinition([
++        [$primary, $indexes] = (new Collection($schema->getIndexes($table)))->map(fn ($index): \Illuminate\Database\Schema\IndexDefinition => new IndexDefinition([
+             'name' => match (true) {
+                 $index['primary'] => 'primary',
+                 $index['unique'] => 'unique',
+@@ -93,7 +93,7 @@
+         $this->indexes = $indexes->all();
+         $this->primaryKey = $primary->first();
+ 
+-        $this->foreignKeys = (new Collection($schema->getForeignKeys($table)))->map(fn ($foreignKey): ForeignKeyDefinition => new ForeignKeyDefinition([
++        $this->foreignKeys = (new Collection($schema->getForeignKeys($table)))->map(fn ($foreignKey): \Illuminate\Database\Schema\ForeignKeyDefinition => new ForeignKeyDefinition([
+             'columns' => $foreignKey['columns'],
+             'on' => new Expression($connection->getSchemaGrammar()->wrap($foreignKey['foreign_table'])),
+             'references' => $foreignKey['foreign_columns'],
+@@ -190,7 +190,7 @@
+ 
+             case 'dropColumn':
+                 $this->columns = array_values(
+-                    array_filter($this->columns, fn ($column): bool => ! in_array($column->name, $command->columns))
++                    array_filter($this->columns, fn (\Illuminate\Database\Schema\ColumnDefinition $column): bool => ! in_array($column->name, $command->columns))
+                 );
+ 
+                 break;
+@@ -225,14 +225,14 @@
+             case 'dropIndex':
+             case 'dropUnique':
+                 $this->indexes = array_values(
+-                    array_filter($this->indexes, fn ($index): bool => $index->index !== $command->index)
++                    array_filter($this->indexes, fn (\Illuminate\Database\Schema\IndexDefinition $index): bool => $index->index !== $command->index)
+                 );
+ 
+                 break;
+ 
+             case 'dropForeign':
+                 $this->foreignKeys = array_values(
+-                    array_filter($this->foreignKeys, fn ($fk): bool => $fk->columns !== $command->columns)
++                    array_filter($this->foreignKeys, fn (\Illuminate\Database\Schema\ForeignKeyDefinition $fk): bool => $fk->columns !== $command->columns)
+                 );
+ 
+                 break;

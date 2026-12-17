@@ -1,0 +1,29 @@
+--- a/src/Illuminate/Image/Image.php
++++ b/src/Illuminate/Image/Image.php
+@@ -254,7 +254,7 @@
+      */
+     public function quality(int $quality): static
+     {
+-        return $this->withOutput(fn (ImageOutputOptions $output) => $output->quality = max(1, min(100, $quality)));
++        return $this->withOutput(fn (ImageOutputOptions $output): mixed => $output->quality = max(1, min(100, $quality)));
+     }
+ 
+     /**
+@@ -342,7 +342,7 @@
+ 
+         $format = $format === 'heif' ? 'heic' : $format;
+ 
+-        return $this->withOutput(fn (ImageOutputOptions $output) => $output->format = $format);
++        return $this->withOutput(fn (ImageOutputOptions $output): string => $output->format = $format);
+     }
+ 
+     /**
+@@ -479,7 +479,7 @@
+      */
+     public function mimeType(): string
+     {
+-        return once(function () {
++        return once(function (): string|false {
+             return (new finfo(FILEINFO_MIME_TYPE))->buffer($this->toBytes());
+         });
+     }

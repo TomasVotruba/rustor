@@ -1,0 +1,53 @@
+--- a/src/Illuminate/Cache/ArrayStore.php
++++ b/src/Illuminate/Cache/ArrayStore.php
+@@ -150,8 +150,9 @@
+      *
+      * @param  string  $key
+      * @param  mixed  $value
+-     */
+-    public function forever($key, $value): bool
++     * @return bool
++     */
++    public function forever($key, $value)
+     {
+         return $this->put($key, $value, 0);
+     }
+@@ -252,7 +253,7 @@
+      * @param  int  $seconds
+      * @return float
+      */
+-    protected function toTimestamp($seconds)
++    protected function toTimestamp($seconds): int|float
+     {
+         return $seconds > 0 ? (Carbon::now()->getPreciseTimestamp(3) / 1000) + $seconds : 0;
+     }
+@@ -265,7 +266,7 @@
+      * @param  string|null  $owner
+      * @return \Illuminate\Contracts\Cache\Lock
+      */
+-    public function lock($name, $seconds = 0, $owner = null): ArrayLock
++    public function lock($name, $seconds = 0, $owner = null): \Illuminate\Cache\ArrayLock
+     {
+         return new ArrayLock($this, $name, $seconds, $owner);
+     }
+@@ -277,7 +278,7 @@
+      * @param  string  $owner
+      * @return \Illuminate\Contracts\Cache\Lock
+      */
+-    public function restoreLock($name, $owner): ArrayLock
++    public function restoreLock($name, $owner)
+     {
+         return $this->lock($name, 0, $owner);
+     }
+@@ -294,9 +295,8 @@
+      * Unserialize the given value.
+      *
+      * @param  string  $value
+-     * @return mixed
+-     */
+-    protected function unserialize($value)
++     */
++    protected function unserialize($value): mixed
+     {
+         if ($this->serializableClasses !== null) {
+             return unserialize($value, ['allowed_classes' => $this->serializableClasses]);

@@ -1,0 +1,28 @@
+--- a/src/Illuminate/Queue/Capsule/Manager.php
++++ b/src/Illuminate/Queue/Capsule/Manager.php
+@@ -159,11 +159,10 @@
+     /**
+      * Pass dynamic instance methods to the manager.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->manager->$method(...$parameters);
+     }
+@@ -171,11 +170,10 @@
+     /**
+      * Dynamically pass methods to the default connection.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public static function __callStatic($method, $parameters)
++    public static function __callStatic(string $method, array $parameters)
+     {
+         return static::connection()->$method(...$parameters);
+     }

@@ -1,0 +1,100 @@
+--- a/src/Illuminate/Console/Scheduling/Event.php
++++ b/src/Illuminate/Console/Scheduling/Event.php
+@@ -125,11 +125,9 @@
+     /**
+      * Run the given event.
+      *
+-     * @return void
+-     *
+      * @throws \Throwable
+      */
+-    public function run(Container $container)
++    public function run(Container $container): void
+     {
+         $this->skippedBecauseOverlapping = false;
+ 
+@@ -150,10 +148,8 @@
+ 
+     /**
+      * Determine if the event should skip because another process is overlapping.
+-     *
+-     * @return bool
+-     */
+-    public function shouldSkipDueToOverlapping()
++     */
++    public function shouldSkipDueToOverlapping(): bool
+     {
+         return $this->withoutOverlapping && ! $this->mutex->create($this);
+     }
+@@ -199,6 +195,7 @@
+     /**
+      * Run the command process.
+      *
++     * @param  \Illuminate\Contracts\Container\Container  $container
+      * @return int
+      */
+     protected function execute(array $container)
+@@ -218,13 +215,13 @@
+         );
+ 
+         if (! laravel_cloud() || $this->runInBackground) {
+-            return $process->run(fn (): bool => true);
++            return $process->run(fn (): true => true);
+         }
+ 
+         $socket = @stream_socket_client(CloudBootstrapper::socket(), timeout: 2) ?: STDOUT;
+ 
+         try {
+-            return $process->run(fn ($type, $output) => @fwrite($socket, $output));
++            return $process->run(fn ($type, $output): int|false => @fwrite($socket, $output));
+         } finally {
+             if ($socket !== STDOUT) {
+                 fclose($socket);
+@@ -348,7 +345,7 @@
+     {
+         $this->lastChecked = Date::now();
+ 
+-        return array_all($this->filters, fn ($callback) => $this->callEventCallback($app, $callback))
++        return array_all($this->filters, fn ($callback): mixed => $this->callEventCallback($app, $callback))
+             && array_all($this->rejects, fn ($callback): bool => ! $this->callEventCallback($app, $callback));
+     }
+ 
+@@ -371,7 +368,7 @@
+      * @param  bool  $append
+      * @return $this
+      */
+-    public function sendOutputTo($location, $append = false)
++    public function sendOutputTo($location, $append = false): static
+     {
+         $this->output = $location;
+ 
+@@ -619,7 +616,7 @@
+      *
+      * @return $this
+      */
+-    public function before(Closure $callback)
++    public function before(Closure $callback): static
+     {
+         $this->beforeCallbacks[] = $callback;
+ 
+@@ -857,7 +854,7 @@
+      */
+     public function createMutexNameUsing(Closure|string $mutexName): static
+     {
+-        $this->mutexNameResolver = is_string($mutexName) ? fn () => $mutexName : $mutexName;
++        $this->mutexNameResolver = is_string($mutexName) ? fn (): string => $mutexName : $mutexName;
+ 
+         return $this;
+     }
+@@ -902,9 +899,8 @@
+      * Format the given command string with a normalized PHP binary path.
+      *
+      * @param  string  $command
+-     * @return string
+-     */
+-    public static function normalizeCommand($command)
++     */
++    public static function normalizeCommand($command): string
+     {
+         return str_replace([
+             Application::phpBinary(),

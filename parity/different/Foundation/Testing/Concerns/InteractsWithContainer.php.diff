@@ -1,0 +1,138 @@
+--- a/src/Illuminate/Foundation/Testing/Concerns/InteractsWithContainer.php
++++ b/src/Illuminate/Foundation/Testing/Concerns/InteractsWithContainer.php
+@@ -130,7 +130,7 @@
+ 
+         $this->swap(Vite::class, new class extends Vite
+         {
+-            public function __invoke($entrypoints, $buildDirectory = null)
++            public function __invoke($entrypoints, $buildDirectory = null): \Illuminate\Support\HtmlString
+             {
+                 return new HtmlString('');
+             }
+@@ -145,42 +145,42 @@
+                 return '';
+             }
+ 
+-            public function useIntegrityKey($key): self
+-            {
+-                return $this;
+-            }
+-
+-            public function useBuildDirectory($path): self
+-            {
+-                return $this;
+-            }
+-
+-            public function useHotFile($path): self
+-            {
+-                return $this;
+-            }
+-
+-            public function withEntryPoints($entryPoints): self
+-            {
+-                return $this;
+-            }
+-
+-            public function useScriptTagAttributes($attributes): self
+-            {
+-                return $this;
+-            }
+-
+-            public function useStyleTagAttributes($attributes): self
+-            {
+-                return $this;
+-            }
+-
+-            public function usePreloadTagAttributes($attributes): self
+-            {
+-                return $this;
+-            }
+-
+-            public function useFontsManifestFilename($filename): self
++            public function useIntegrityKey($key): static
++            {
++                return $this;
++            }
++
++            public function useBuildDirectory($path): static
++            {
++                return $this;
++            }
++
++            public function useHotFile($path): static
++            {
++                return $this;
++            }
++
++            public function withEntryPoints($entryPoints): static
++            {
++                return $this;
++            }
++
++            public function useScriptTagAttributes($attributes): static
++            {
++                return $this;
++            }
++
++            public function useStyleTagAttributes($attributes): static
++            {
++                return $this;
++            }
++
++            public function usePreloadTagAttributes($attributes): static
++            {
++                return $this;
++            }
++
++            public function useFontsManifestFilename($filename): static
+             {
+                 return $this;
+             }
+@@ -190,22 +190,22 @@
+                 return [];
+             }
+ 
+-            public function reactRefresh()
+-            {
+-                return '';
+-            }
+-
+-            public function content($asset, $buildDirectory = null)
+-            {
+-                return '';
+-            }
+-
+-            public function asset($asset, $buildDirectory = null)
+-            {
+-                return '';
+-            }
+-
+-            public function fonts($aliases = null)
++            public function reactRefresh(): string
++            {
++                return '';
++            }
++
++            public function content($asset, $buildDirectory = null): string|false
++            {
++                return '';
++            }
++
++            public function asset($asset, $buildDirectory = null): string
++            {
++                return '';
++            }
++
++            public function fonts($aliases = null): \Illuminate\Support\HtmlString
+             {
+                 return new HtmlString('');
+             }
+@@ -239,7 +239,7 @@
+             $this->originalMix = app(Mix::class);
+         }
+ 
+-        $this->swap(Mix::class, function (): HtmlString {
++        $this->swap(Mix::class, function (): \Illuminate\Support\HtmlString {
+             return new HtmlString('');
+         });
+ 

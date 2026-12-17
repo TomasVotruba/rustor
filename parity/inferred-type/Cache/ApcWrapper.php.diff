@@ -1,0 +1,59 @@
+Rector rules: BoolReturnTypeFromBooleanStrictReturnsRector, RemoveUselessReturnTagRector, RemoveUselessUnionReturnDocblockRector, ReturnTypeFromStrictNativeCallRector
+
+--- a/src/Illuminate/Cache/ApcWrapper.php
++++ b/src/Illuminate/Cache/ApcWrapper.php
+@@ -23,9 +23,8 @@
+      * @param  string  $key
+      * @param  mixed  $value
+      * @param  int  $seconds
+-     * @return bool
+      */
+-    public function put($key, $value, $seconds)
++    public function put($key, $value, $seconds): bool
+     {
+         return apcu_store($key, $value, $seconds);
+     }
+@@ -35,9 +34,8 @@
+      *
+      * @param  string  $key
+      * @param  int  $value
+-     * @return int|false
+      */
+-    public function increment($key, $value)
++    public function increment($key, $value): false|int
+     {
+         return apcu_inc($key, $value);
+     }
+@@ -47,9 +45,8 @@
+      *
+      * @param  string  $key
+      * @param  int  $value
+-     * @return int|false
+      */
+-    public function decrement($key, $value)
++    public function decrement($key, $value): false|int
+     {
+         return apcu_dec($key, $value);
+     }
+@@ -58,19 +55,16 @@
+      * Remove an item from the cache.
+      *
+      * @param  string  $key
+-     * @return bool
+      */
+-    public function delete($key)
++    public function delete($key): bool
+     {
+         return apcu_delete($key);
+     }
+ 
+     /**
+      * Remove all items from the cache.
+-     *
+-     * @return bool
+      */
+-    public function flush()
++    public function flush(): bool
+     {
+         return apcu_clear_cache();
+     }

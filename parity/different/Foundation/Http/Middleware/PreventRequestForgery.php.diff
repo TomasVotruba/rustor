@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Http/Middleware/PreventRequestForgery.php
++++ b/src/Illuminate/Foundation/Http/Middleware/PreventRequestForgery.php
+@@ -224,8 +224,9 @@
+      * Create a new "XSRF-TOKEN" cookie that contains the CSRF token.
+      *
+      * @param  \Illuminate\Http\Request  $request
+-     */
+-    protected function newCookie($request, array $config): Cookie
++     * @return \Symfony\Component\HttpFoundation\Cookie
++     */
++    protected function newCookie($request, array $config)
+     {
+         return new Cookie(
+             'XSRF-TOKEN',

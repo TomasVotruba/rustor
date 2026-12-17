@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Translation/Translator.php
++++ b/src/Illuminate/Translation/Translator.php
+@@ -98,8 +98,9 @@
+      *
+      * @param  string  $key
+      * @param  string|null  $locale
+-     */
+-    public function hasForLocale($key, $locale = null): bool
++     * @return bool
++     */
++    public function hasForLocale($key, $locale = null)
+     {
+         return $this->has($key, $locale, false);
+     }
+@@ -480,7 +481,7 @@
+     {
+         $locales = array_filter([$locale ?: $this->locale, $this->fallback]);
+ 
+-        $determined = call_user_func($this->determineLocalesUsing ?: fn () => $locales, $locales);
++        $determined = call_user_func($this->determineLocalesUsing ?: fn (): array => $locales, $locales);
+ 
+         return array_values(array_unique($determined));
+     }

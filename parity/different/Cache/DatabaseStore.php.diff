@@ -1,0 +1,183 @@
+--- a/src/Illuminate/Cache/DatabaseStore.php
++++ b/src/Illuminate/Cache/DatabaseStore.php
+@@ -36,48 +36,6 @@
+     protected $lockConnection;
+ 
+     /**
+-     * The name of the cache table.
+-     *
+-     * @var string
+-     */
+-    protected $table;
+-
+-    /**
+-     * A string that should be prepended to keys.
+-     *
+-     * @var string
+-     */
+-    protected $prefix;
+-
+-    /**
+-     * The name of the cache locks table.
+-     *
+-     * @var string
+-     */
+-    protected $lockTable;
+-
+-    /**
+-     * An array representation of the lock lottery odds.
+-     *
+-     * @var array
+-     */
+-    protected $lockLottery;
+-
+-    /**
+-     * The default number of seconds that a lock should be held.
+-     *
+-     * @var int
+-     */
+-    protected $defaultLockTimeoutInSeconds;
+-
+-    /**
+-     * The classes that should be allowed during unserialization.
+-     *
+-     * @var array|bool|null
+-     */
+-    protected $serializableClasses;
+-
+-    /**
+      * Create a new database store.
+      *
+      * @param  string  $table
+@@ -89,20 +47,32 @@
+      */
+     public function __construct(
+         ConnectionInterface $connection,
+-        $table,
+-        $prefix = '',
+-        $lockTable = 'cache_locks',
+-        $lockLottery = [2, 100],
+-        $defaultLockTimeoutInSeconds = 86400,
+-        $serializableClasses = null,
++        /**
++         * The name of the cache table.
++         */
++        protected $table,
++        /**
++         * A string that should be prepended to keys.
++         */
++        protected $prefix = '',
++        /**
++         * The name of the cache locks table.
++         */
++        protected $lockTable = 'cache_locks',
++        /**
++         * An array representation of the lock lottery odds.
++         */
++        protected $lockLottery = [2, 100],
++        /**
++         * The default number of seconds that a lock should be held.
++         */
++        protected $defaultLockTimeoutInSeconds = 86400,
++        /**
++         * The classes that should be allowed during unserialization.
++         */
++        protected $serializableClasses = null,
+     ) {
+-        $this->table = $table;
+-        $this->prefix = $prefix;
+         $this->connection = $connection;
+-        $this->lockTable = $lockTable;
+-        $this->lockLottery = $lockLottery;
+-        $this->defaultLockTimeoutInSeconds = $defaultLockTimeoutInSeconds;
+-        $this->serializableClasses = $serializableClasses;
+     }
+ 
+     /**
+@@ -171,8 +141,9 @@
+      * @param  string  $key
+      * @param  mixed  $value
+      * @param  int  $seconds
+-     */
+-    public function put($key, $value, $seconds): bool
++     * @return bool
++     */
++    public function put($key, $value, $seconds)
+     {
+         return $this->putMany([$key => $value], $seconds);
+     }
+@@ -319,8 +290,9 @@
+      *
+      * @param  string  $key
+      * @param  mixed  $value
+-     */
+-    public function forever($key, $value): bool
++     * @return bool
++     */
++    public function forever($key, $value)
+     {
+         return $this->put($key, $value, 315360000);
+     }
+@@ -332,7 +304,7 @@
+      *
+      * @internal
+      */
+-    public function foreverMany(array $values)
++    public function foreverMany(array $values): array
+     {
+         $results = [];
+ 
+@@ -352,7 +324,7 @@
+      * @param  string|null  $owner
+      * @return \Illuminate\Contracts\Cache\Lock
+      */
+-    public function lock($name, $seconds = 0, $owner = null): DatabaseLock
++    public function lock($name, $seconds = 0, $owner = null): \Illuminate\Cache\DatabaseLock
+     {
+         return new DatabaseLock(
+             $this->lockConnection ?? $this->connection,
+@@ -372,7 +344,7 @@
+      * @param  string  $owner
+      * @return \Illuminate\Contracts\Cache\Lock
+      */
+-    public function restoreLock($name, $owner): DatabaseLock
++    public function restoreLock($name, $owner)
+     {
+         return $this->lock($name, 0, $owner);
+     }
+@@ -395,8 +367,9 @@
+      * Remove an item from the cache.
+      *
+      * @param  string  $key
+-     */
+-    public function forget($key): bool
++     * @return bool
++     */
++    public function forget($key)
+     {
+         return $this->forgetMany([$key]);
+     }
+@@ -421,8 +394,9 @@
+      * Remove an item from the cache if it is expired.
+      *
+      * @param  string  $key
+-     */
+-    public function forgetIfExpired($key): bool
++     * @return bool
++     */
++    public function forgetIfExpired($key)
+     {
+         return $this->forgetManyIfExpired([$key]);
+     }
+@@ -593,9 +567,8 @@
+      * Unserialize the given value.
+      *
+      * @param  string  $value
+-     * @return mixed
+-     */
+-    protected function unserialize($value)
++     */
++    protected function unserialize($value): mixed
+     {
+         if (($this->connection instanceof PostgresConnection ||
+              $this->connection instanceof SQLiteConnection) &&

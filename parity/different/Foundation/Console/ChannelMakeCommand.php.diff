@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Foundation/Console/ChannelMakeCommand.php
++++ b/src/Illuminate/Foundation/Console/ChannelMakeCommand.php
+@@ -35,9 +35,8 @@
+      * Build the class with the given name.
+      *
+      * @param  string  $name
+-     * @return string
+      */
+-    protected function buildClass($name)
++    protected function buildClass($name): string
+     {
+         return str_replace(
+             ['DummyUser', '{{ userModel }}'],

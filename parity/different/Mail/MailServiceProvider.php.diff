@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Mail/MailServiceProvider.php
++++ b/src/Illuminate/Mail/MailServiceProvider.php
+@@ -23,7 +23,7 @@
+      */
+     protected function registerIlluminateMailer()
+     {
+-        $this->app->singleton('mail.manager', function ($app): MailManager {
++        $this->app->singleton('mail.manager', function ($app): \Illuminate\Mail\MailManager {
+             return new MailManager($app);
+         });
+ 
+@@ -45,7 +45,7 @@
+             ], 'laravel-mail');
+         }
+ 
+-        $this->app->singleton(Markdown::class, function ($app): Markdown {
++        $this->app->singleton(Markdown::class, function ($app): \Illuminate\Mail\Markdown {
+             $config = $app->make('config');
+ 
+             return new Markdown($app->make('view'), [

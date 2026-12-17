@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Notifications/Messages/MailMessage.php
++++ b/src/Illuminate/Notifications/Messages/MailMessage.php
+@@ -119,7 +119,7 @@
+      * @param  array|string  $view
+      * @return $this
+      */
+-    public function view($view, array $data = [])
++    public function view($view, array $data = []): static
+     {
+         $this->view = $view;
+         $this->viewData = $data;

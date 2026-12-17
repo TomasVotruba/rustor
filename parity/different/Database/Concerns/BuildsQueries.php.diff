@@ -1,0 +1,34 @@
+--- a/src/Illuminate/Database/Concerns/BuildsQueries.php
++++ b/src/Illuminate/Database/Concerns/BuildsQueries.php
+@@ -87,7 +87,7 @@
+      * @param  int  $count
+      * @return \Illuminate\Support\Collection<int, TReturn>
+      */
+-    public function chunkMap(callable $callback, $count = 1000): Collection
++    public function chunkMap(callable $callback, $count = 1000): \Illuminate\Support\Collection
+     {
+         $collection = new Collection;
+ 
+@@ -249,7 +249,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    public function lazy($chunkSize = 1000)
++    public function lazy($chunkSize = 1000): \Illuminate\Support\LazyCollection
+     {
+         if ($chunkSize < 1) {
+             throw new InvalidArgumentException('The chunk size should be at least 1');
+@@ -332,12 +332,11 @@
+      * @param  string|null  $column
+      * @param  string|null  $alias
+      * @param  SortDirection|bool  $descending
+-     * @return \Illuminate\Support\LazyCollection
+      *
+      * @throws \InvalidArgumentException
+      * @throws \RuntimeException
+      */
+-    protected function orderedLazyById($chunkSize = 1000, $column = null, $alias = null, $descending = false)
++    protected function orderedLazyById($chunkSize = 1000, $column = null, $alias = null, $descending = false): \Illuminate\Support\LazyCollection
+     {
+         if ($chunkSize < 1) {
+             throw new InvalidArgumentException('The chunk size should be at least 1');

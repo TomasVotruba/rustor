@@ -1,0 +1,109 @@
+--- a/src/Illuminate/Foundation/Console/RouteListCommand.php
++++ b/src/Illuminate/Foundation/Console/RouteListCommand.php
+@@ -187,10 +187,12 @@
+ 
+     /**
+      * Remove unnecessary columns from the routes.
+-     */
+-    protected function pluckColumns(array $routes): array
+-    {
+-        return array_map(function ($route) {
++     *
++     * @return array
++     */
++    protected function pluckColumns(array $routes)
++    {
++        return array_map(function ($route): array {
+             return Arr::only($route, $this->getColumns());
+         }, $routes);
+     }
+@@ -243,9 +245,11 @@
+     /**
+      * Get the file path and line number for a closure-based route.
+      *
++     * @return string|null
++     *
+      * @throws \ReflectionException
+      */
+-    protected function getClosurePath(Route $route): ?string
++    protected function getClosurePath(Route $route)
+     {
+         if (! $route->action['uses'] instanceof Closure) {
+             return null;
+@@ -260,8 +264,10 @@
+ 
+     /**
+      * Determine if the route has been defined outside of the application.
+-     */
+-    protected function isVendorRoute(Route $route): bool
++     *
++     * @return bool
++     */
++    protected function isVendorRoute(Route $route)
+     {
+         if ($route->action['uses'] instanceof Closure) {
+             $path = (new ReflectionFunction($route->action['uses']))
+@@ -285,12 +291,14 @@
+ 
+     /**
+      * Determine if the route uses a framework controller.
+-     */
+-    protected function isFrameworkController(Route $route): bool
++     *
++     * @return bool
++     */
++    protected function isFrameworkController(Route $route)
+     {
+         return in_array($route->getControllerClass(), [
+             \Illuminate\Routing\RedirectController::class,
+-            ViewController::class,
++            \Illuminate\Routing\ViewController::class,
+         ], true);
+     }
+ 
+@@ -335,16 +343,20 @@
+ 
+     /**
+      * Get the column names to show (lowercase table headers).
+-     */
+-    protected function getColumns(): array
++     *
++     * @return array
++     */
++    protected function getColumns()
+     {
+         return array_map(strtolower(...), $this->headers);
+     }
+ 
+     /**
+      * Parse the column list.
+-     */
+-    protected function parseColumns(array $columns): array
++     *
++     * @return array
++     */
++    protected function parseColumns(array $columns)
+     {
+         $results = [];
+ 
+@@ -368,7 +380,7 @@
+     protected function asJson($routes)
+     {
+         return $routes
+-            ->map(function ($route) {
++            ->map(function (array $route): array {
+                 $route['middleware'] = empty($route['middleware']) ? [] : explode("\n", $route['middleware']);
+ 
+                 return $route;
+@@ -491,8 +503,9 @@
+      *
+      * @param  \Illuminate\Support\Collection  $routes
+      * @param  int  $terminalWidth
+-     */
+-    protected function determineRouteCountOutput($routes, $terminalWidth): string
++     * @return string
++     */
++    protected function determineRouteCountOutput($routes, $terminalWidth)
+     {
+         $routeCountText = 'Showing ['.$routes->count().'] routes';
+ 

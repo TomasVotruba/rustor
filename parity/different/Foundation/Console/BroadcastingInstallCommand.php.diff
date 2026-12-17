@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Console/BroadcastingInstallCommand.php
++++ b/src/Illuminate/Foundation/Console/BroadcastingInstallCommand.php
+@@ -431,7 +431,7 @@
+             // Add Echo configuration after the last import...
+             $lastImport = array_last($matches[0]);
+ 
+-            $positionOfLastImport = strrpos($contents, $lastImport);
++            $positionOfLastImport = strrpos($contents, (string) $lastImport);
+ 
+             if ($positionOfLastImport !== false) {
+                 $insertPosition = $positionOfLastImport + strlen($lastImport);

@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Testing/Concerns/RunsInParallel.php
++++ b/src/Illuminate/Testing/Concerns/RunsInParallel.php
+@@ -63,7 +63,7 @@
+             $output = new ParallelConsoleOutput($output);
+         }
+ 
+-        $runnerResolver = static::$runnerResolver ?: function ($options, OutputInterface $output) {
++        $runnerResolver = static::$runnerResolver ?: function ($options, OutputInterface $output): \ParaTest\WrapperRunner\WrapperRunner|\ParaTest\Runners\PHPUnit\WrapperRunner {
+             $wrapperRunnerClass = class_exists(\ParaTest\WrapperRunner\WrapperRunner::class)
+                 ? \ParaTest\WrapperRunner\WrapperRunner::class
+                 : \ParaTest\Runners\PHPUnit\WrapperRunner::class;

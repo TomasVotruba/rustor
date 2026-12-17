@@ -1,0 +1,111 @@
+--- a/src/Illuminate/View/Compilers/BladeCompiler.php
++++ b/src/Illuminate/View/Compilers/BladeCompiler.php
+@@ -239,7 +239,7 @@
+      *
+      * @param  string  $contents
+      */
+-    protected function getOpenAndClosingPhpTokens($contents): Collection
++    protected function getOpenAndClosingPhpTokens($contents): \Illuminate\Support\Collection
+     {
+         $tokens = [];
+ 
+@@ -276,9 +276,8 @@
+      * Compile the given Blade template contents.
+      *
+      * @param  string  $value
+-     * @return string
+-     */
+-    public function compileString($value)
++     */
++    public function compileString($value): string
+     {
+         [$this->footer, $result] = [[], ''];
+ 
+@@ -340,7 +339,7 @@
+         $component = new class($string) extends Component
+         {
+             public function __construct(
+-                        protected $template,
++                protected $template,
+             )
+             {
+             }
+@@ -410,7 +409,7 @@
+      * @param  string  $value
+      * @return string
+      */
+-    protected function storeVerbatimBlocks($value)
++    protected function storeVerbatimBlocks($value): ?string
+     {
+         return preg_replace_callback('/(?<!@)@verbatim(\s*)(.*?)@endverbatim/s', function ($matches): string {
+             return $matches[1].$this->storeRawBlock($matches[2]);
+@@ -423,9 +422,9 @@
+      * @param  string  $value
+      * @return string
+      */
+-    protected function storePhpBlocks($value)
+-    {
+-        return preg_replace_callback('/(?<!@)@php(.*?)@endphp/s', function ($matches) {
++    protected function storePhpBlocks($value): ?string
++    {
++        return preg_replace_callback('/(?<!@)@php(.*?)@endphp/s', function (array $matches) {
+             return $this->storeRawBlock("<?php{$matches[1]}?>");
+         }, $value);
+     }
+@@ -466,9 +465,9 @@
+      * @param  string  $result
+      * @return string
+      */
+-    protected function restoreRawContent($result)
+-    {
+-        $result = preg_replace_callback('/'.$this->getRawPlaceholder('(\d+)').'/', function ($matches) {
++    protected function restoreRawContent($result): string|array|null
++    {
++        $result = preg_replace_callback('/'.$this->getRawPlaceholder('(\d+)').'/', function (array $matches) {
+             return $this->rawBlocks[$matches[1]];
+         }, $result);
+ 
+@@ -481,9 +480,8 @@
+      * Get a placeholder to temporarily mark the position of raw blocks.
+      *
+      * @param  int|string  $replace
+-     * @return string
+-     */
+-    protected function getRawPlaceholder($replace)
++     */
++    protected function getRawPlaceholder($replace): string
+     {
+         return str_replace('#', $replace, '@__raw_block_#__@');
+     }
+@@ -648,10 +646,9 @@
+     /**
+      * Compile a single Blade @ statement.
+      *
+-     * @param  array  $match
+-     * @return string
+-     */
+-    protected function compileStatement($match)
++     * @return string
++     */
++    protected function compileStatement(array $match)
+     {
+         if (str_contains($match[1], '@')) {
+             $match[0] = isset($match[3]) ? $match[1].$match[3] : $match[1];
+@@ -673,7 +670,7 @@
+      * @param  string|null  $value
+      * @return string
+      */
+-    protected function callCustomDirective($name, $value)
++    protected function callCustomDirective($name, $value): mixed
+     {
+         $value ??= '';
+ 
+@@ -756,7 +753,7 @@
+      * @param  mixed  ...$parameters
+      * @return bool
+      */
+-    public function check($name, ...$parameters)
++    public function check($name, ...$parameters): mixed
+     {
+         return call_user_func($this->conditions[$name], ...$parameters);
+     }

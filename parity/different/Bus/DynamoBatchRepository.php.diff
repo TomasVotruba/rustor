@@ -1,0 +1,52 @@
+--- a/src/Illuminate/Bus/DynamoBatchRepository.php
++++ b/src/Illuminate/Bus/DynamoBatchRepository.php
+@@ -218,8 +218,10 @@
+ 
+     /**
+      * Decrement the total number of pending jobs for the batch.
+-     */
+-    public function decrementPendingJobs(string $batchId, string $jobId): UpdatedBatchJobCounts
++     *
++     * @return \Illuminate\Bus\UpdatedBatchJobCounts
++     */
++    public function decrementPendingJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+     {
+         $update = 'SET pending_jobs = pending_jobs - :inc';
+ 
+@@ -252,8 +254,10 @@
+ 
+     /**
+      * Increment the total number of failed jobs for the batch.
+-     */
+-    public function incrementFailedJobs(string $batchId, string $jobId): UpdatedBatchJobCounts
++     *
++     * @return \Illuminate\Bus\UpdatedBatchJobCounts
++     */
++    public function incrementFailedJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+     {
+         $update = 'SET failed_jobs = failed_jobs + :inc, failed_job_ids = list_append(failed_job_ids, :jobId)';
+ 
+@@ -377,9 +381,8 @@
+      * Convert the given raw batch to a Batch object.
+      *
+      * @param  object  $batch
+-     * @return \Illuminate\Bus\Batch
+-     */
+-    protected function toBatch($batch)
++     */
++    protected function toBatch($batch): \Illuminate\Bus\Batch
+     {
+         return $this->factory->make(
+             $this,
+@@ -479,9 +482,8 @@
+      * Unserialize the given value.
+      *
+      * @param  string  $serialized
+-     * @return mixed
+-     */
+-    protected function unserialize($serialized)
++     */
++    protected function unserialize($serialized): mixed
+     {
+         return unserialize($serialized);
+     }

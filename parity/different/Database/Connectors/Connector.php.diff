@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Database/Connectors/Connector.php
++++ b/src/Illuminate/Database/Connectors/Connector.php
+@@ -56,9 +56,8 @@
+      * @param  string  $username
+      * @param  string  $password
+      * @param  array  $options
+-     * @return \PDO
+      */
+-    protected function createPdoConnection($dsn, $username, #[\SensitiveParameter] $password, $options)
++    protected function createPdoConnection($dsn, $username, #[\SensitiveParameter] $password, $options): \PDO
+     {
+         return version_compare(PHP_VERSION, '8.4.0', '<')
+             ? new PDO($dsn, $username, $password, $options)

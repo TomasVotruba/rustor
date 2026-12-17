@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Bus/Queueable.php
++++ b/src/Illuminate/Bus/Queueable.php
+@@ -374,7 +374,7 @@
+         if ((new Collection($expectedChain))->contains(fn ($job): bool => is_object($job))) {
+             $expectedChain = (new Collection($expectedChain))->map(fn ($job): string => serialize($job))->all();
+         } else {
+-            $chain = (new Collection($this->chained))->map(fn ($job) => unserialize($job)::class)->all();
++            $chain = (new Collection($this->chained))->map(fn ($job): string|false => unserialize($job)::class)->all();
+         }
+ 
+         PHPUnit::assertTrue(

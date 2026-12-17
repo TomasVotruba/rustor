@@ -1,0 +1,57 @@
+--- a/src/Illuminate/Support/Composer.php
++++ b/src/Illuminate/Support/Composer.php
+@@ -18,21 +18,16 @@
+     protected $files;
+ 
+     /**
++     * Create a new Composer manager instance.
++     *
++     * @param  string|null  $workingPath
++     */
++    public function __construct(Filesystem $files, /**
+      * The working path to regenerate from.
+-     *
+-     * @var string|null
+-     */
+-    protected $workingPath;
+-
+-    /**
+-     * Create a new Composer manager instance.
+-     *
+-     * @param  string|null  $workingPath
+-     */
+-    public function __construct(Filesystem $files, $workingPath = null)
++     */
++    protected $workingPath = null)
+     {
+         $this->files = $files;
+-        $this->workingPath = $workingPath;
+     }
+ 
+     /**
+@@ -187,10 +182,8 @@
+ 
+     /**
+      * Get the PHP binary.
+-     *
+-     * @return string
+-     */
+-    protected function phpBinary()
++     */
++    protected function phpBinary(): string
+     {
+         return php_binary();
+     }
+@@ -222,10 +215,8 @@
+ 
+     /**
+      * Get the version of Composer.
+-     *
+-     * @return string|null
+-     */
+-    public function getVersion()
++     */
++    public function getVersion(): ?string
+     {
+         $command = array_merge($this->findComposer(), ['-V', '--no-ansi']);
+ 

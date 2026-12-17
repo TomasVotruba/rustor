@@ -1,0 +1,62 @@
+--- a/src/Illuminate/Queue/Failed/DynamoDbFailedJobProvider.php
++++ b/src/Illuminate/Queue/Failed/DynamoDbFailedJobProvider.php
+@@ -19,30 +19,20 @@
+     protected $dynamo;
+ 
+     /**
+-     * The application name.
+-     *
+-     * @var string
+-     */
+-    protected $applicationName;
+-
+-    /**
+-     * The table name.
+-     *
+-     * @var string
+-     */
+-    protected $table;
+-
+-    /**
+      * Create a new DynamoDb failed job provider.
+      *
+      * @param  string  $applicationName
+      * @param  string  $table
+      */
+-    public function __construct(DynamoDbClient $dynamo, $applicationName, $table)
++    public function __construct(DynamoDbClient $dynamo, /**
++     * The application name.
++     */
++    protected $applicationName, /**
++     * The table name.
++     */
++    protected $table)
+     {
+-        $this->table = $table;
+         $this->dynamo = $dynamo;
+-        $this->applicationName = $applicationName;
+     }
+ 
+     /**
+@@ -110,7 +100,7 @@
+ 
+         return (new Collection($results['Items']))
+             ->sortByDesc(fn ($result): int => (int) $result['failed_at']['N'])
+-            ->map(function ($result): object {
++            ->map(function (array $result): \stdClass {
+                 return (object) [
+                     'id' => $result['uuid']['S'],
+                     'connection' => $result['connection']['S'],
+@@ -180,11 +170,10 @@
+      *
+      * @param  int|null  $hours
+      * @param  string|null  $queue
+-     * @return void
+      *
+      * @throws \Exception
+      */
+-    public function flush($hours = null, $queue = null)
++    public function flush($hours = null, $queue = null): never
+     {
+         throw new Exception("DynamoDb failed job storage may not be flushed. Please use DynamoDb's TTL features on your expires_at attribute.");
+     }

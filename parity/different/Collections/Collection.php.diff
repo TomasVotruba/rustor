@@ -1,0 +1,32 @@
+--- a/src/Illuminate/Collections/Collection.php
++++ b/src/Illuminate/Collections/Collection.php
+@@ -84,7 +84,7 @@
+      *
+      * @return \Illuminate\Support\LazyCollection<TKey, TValue>
+      */
+-    public function lazy()
++    public function lazy(): \Illuminate\Support\LazyCollection
+     {
+         return new LazyCollection($this->items);
+     }
+@@ -242,9 +242,8 @@
+      * @param  mixed  $key
+      * @param  mixed  $operator
+      * @param  mixed  $value
+-     * @return bool
+-     */
+-    public function doesntContain($key, $operator = null, $value = null)
++     */
++    public function doesntContain($key, $operator = null, $value = null): bool
+     {
+         return ! $this->contains(...func_get_args());
+     }
+@@ -1901,7 +1900,7 @@
+      */
+     public function zip($items)
+     {
+-        $arrayableItems = array_map(fn ($items) => $this->getArrayableItems($items), func_get_args());
++        $arrayableItems = array_map($this->getArrayableItems(...), func_get_args());
+ 
+         $params = array_merge([fn () => $this->newInstance(func_get_args()), $this->items], $arrayableItems);
+ 

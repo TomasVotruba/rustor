@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Support/helpers.php
++++ b/src/Illuminate/Support/helpers.php
+@@ -406,11 +406,10 @@
+      * @param  TValue  $condition
+      * @param  Closure(TParams): TExceptionValue|TExceptionValue  $exception
+      * @param  TParams  ...$parameters
+-     * @return ($condition is true ? never : ($condition is non-empty-mixed ? never : TValue))
+      *
+      * @throws TException
+      */
+-    function throw_if($condition, $exception = 'RuntimeException', ...$parameters)
++    function throw_if($condition, $exception = 'RuntimeException', ...$parameters): false|int|float|string|array|null
+     {
+         if ($condition) {
+             if ($exception instanceof Closure) {

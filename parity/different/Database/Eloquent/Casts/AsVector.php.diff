@@ -1,0 +1,16 @@
+--- a/src/Illuminate/Database/Eloquent/Casts/AsVector.php
++++ b/src/Illuminate/Database/Eloquent/Casts/AsVector.php
+@@ -18,11 +18,11 @@
+      *
+      * @return \Illuminate\Contracts\Database\Eloquent\CastsAttributes<array<int, float>, \Illuminate\Contracts\Support\Arrayable|array<int, float>>
+      */
+-    public static function castUsing(array $arguments): CastsAttributes
++    public static function castUsing(array $arguments): \Illuminate\Contracts\Database\Eloquent\CastsAttributes
+     {
+         return new class implements CastsAttributes
+         {
+-            public function get($model, $key, $value, $attributes): ?array
++            public function get($model, $key, $value, $attributes)
+             {
+                 if ($value === null) {
+                     return null;

@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Testing/AssertableJsonString.php
++++ b/src/Illuminate/Testing/AssertableJsonString.php
+@@ -110,7 +110,7 @@
+      *
+      * @return $this
+      */
+-    public function assertSimilar(array $data)
++    public function assertSimilar(array $data): static
+     {
+         $actual = json_encode(
+             Arr::sortRecursive((array) $this->decoded),

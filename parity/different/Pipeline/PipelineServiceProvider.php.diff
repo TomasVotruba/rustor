@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Pipeline/PipelineServiceProvider.php
++++ b/src/Illuminate/Pipeline/PipelineServiceProvider.php
+@@ -18,7 +18,7 @@
+             Hub::class
+         );
+ 
+-        $this->app->bind('pipeline', fn ($app): Pipeline => new Pipeline($app));
++        $this->app->bind('pipeline', fn ($app): \Illuminate\Pipeline\Pipeline => new Pipeline($app));
+     }
+ 
+     /**

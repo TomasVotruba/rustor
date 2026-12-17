@@ -1,0 +1,214 @@
+--- a/src/Illuminate/Database/Connection.php
++++ b/src/Illuminate/Database/Connection.php
+@@ -276,10 +276,8 @@
+ 
+     /**
+      * Get the default query grammar instance.
+-     *
+-     * @return \Illuminate\Database\Query\Grammars\Grammar
+-     */
+-    protected function getDefaultQueryGrammar()
++     */
++    protected function getDefaultQueryGrammar(): \Illuminate\Database\Query\Grammars\Grammar
+     {
+         return new QueryGrammar($this);
+     }
+@@ -312,20 +310,16 @@
+ 
+     /**
+      * Get the default post processor instance.
+-     *
+-     * @return \Illuminate\Database\Query\Processors\Processor
+-     */
+-    protected function getDefaultPostProcessor()
++     */
++    protected function getDefaultPostProcessor(): \Illuminate\Database\Query\Processors\Processor
+     {
+         return new Processor;
+     }
+ 
+     /**
+      * Get a schema builder instance for the connection.
+-     *
+-     * @return \Illuminate\Database\Schema\Builder
+-     */
+-    public function getSchemaBuilder()
++     */
++    public function getSchemaBuilder(): \Illuminate\Database\Schema\Builder
+     {
+         if (is_null($this->schemaGrammar)) {
+             $this->useDefaultSchemaGrammar();
+@@ -349,7 +343,7 @@
+     /**
+      * Get a new query builder instance.
+      */
+-    public function query(): QueryBuilder
++    public function query(): \Illuminate\Database\Query\Builder
+     {
+         return new QueryBuilder(
+             $this, $this->getQueryGrammar(), $this->getPostProcessor()
+@@ -362,9 +356,8 @@
+      * @param  string  $query
+      * @param  array  $bindings
+      * @param  bool  $useReadPdo
+-     * @return mixed
+-     */
+-    public function selectOne($query, $bindings = [], $useReadPdo = true)
++     */
++    public function selectOne($query, $bindings = [], $useReadPdo = true): mixed
+     {
+         $records = $this->select($query, $bindings, $useReadPdo);
+ 
+@@ -481,7 +474,7 @@
+      * @param  bool  $useReadPdo
+      * @return \Generator<int, \stdClass>
+      */
+-    public function cursor($query, $bindings = [], $useReadPdo = true, array $fetchUsing = []): \Generator
++    public function cursor($query, $bindings = [], $useReadPdo = true, array $fetchUsing = [])
+     {
+         $statement = $this->run($query, $bindings, function ($query, $bindings) use ($useReadPdo) {
+             if ($this->pretending()) {
+@@ -514,7 +507,7 @@
+     /**
+      * Configure the PDO prepared statement.
+      */
+-    protected function prepared(PDOStatement $statement): \PDOStatement
++    protected function prepared(PDOStatement $statement): PDOStatement
+     {
+         $statement->setFetchMode($this->fetchMode);
+ 
+@@ -633,7 +626,7 @@
+      */
+     public function unprepared($query)
+     {
+-        return $this->run($query, [], function ($query) {
++        return $this->run($query, [], function ($query): bool {
+             if ($this->pretending()) {
+                 return true;
+             }
+@@ -755,10 +748,8 @@
+ 
+     /**
+      * Prepare the query bindings for execution.
+-     *
+-     * @return array
+-     */
+-    public function prepareBindings(array $bindings)
++     */
++    public function prepareBindings(array $bindings): array
+     {
+         $grammar = $this->getQueryGrammar();
+ 
+@@ -864,10 +855,8 @@
+ 
+     /**
+      * Determine if the given database exception was caused by a unique constraint violation.
+-     *
+-     * @return bool
+-     */
+-    protected function isUniqueConstraintError(Exception $exception)
++     */
++    protected function isUniqueConstraintError(Exception $exception): bool
+     {
+         return false;
+     }
+@@ -1069,7 +1058,7 @@
+      *
+      * @throws \Illuminate\Database\LostConnectionException
+      */
+-    public function reconnect()
++    public function reconnect(): mixed
+     {
+         if (is_callable($this->reconnector)) {
+             return call_user_func($this->reconnector, $this);
+@@ -1166,7 +1155,7 @@
+      * @param  literal-string|int|float  $value
+      * @return \Illuminate\Contracts\Database\Query\Expression
+      */
+-    public function raw($value): Expression
++    public function raw($value): \Illuminate\Database\Query\Expression
+     {
+         return new Expression($value);
+     }
+@@ -1211,7 +1200,7 @@
+      * @param  string  $value
+      * @return string
+      */
+-    protected function escapeString($value)
++    protected function escapeString($value): string|false
+     {
+         return $this->getReadPdo()->quote($value);
+     }
+@@ -1220,9 +1209,8 @@
+      * Escape a boolean value for safe SQL embedding.
+      *
+      * @param  bool  $value
+-     * @return string
+-     */
+-    protected function escapeBool($value)
++     */
++    protected function escapeBool($value): string
+     {
+         return $value ? '1' : '0';
+     }
+@@ -1231,11 +1219,10 @@
+      * Escape a binary value for safe SQL embedding.
+      *
+      * @param  string  $value
+-     * @return string
+      *
+      * @throws \RuntimeException
+      */
+-    protected function escapeBinary($value)
++    protected function escapeBinary($value): never
+     {
+         throw new RuntimeException('The database connection does not support escaping binary values.');
+     }
+@@ -1255,7 +1242,7 @@
+      *
+      * @param  bool  $value
+      */
+-    public function recordsHaveBeenModified($value = true): void
++    public function recordsHaveBeenModified(bool|int|float|string|array|null $value = true): void
+     {
+         if (! $this->recordsModified) {
+             $this->recordsModified = $value;
+@@ -1912,11 +1899,9 @@
+     /**
+      * Get the ID of the last committed transaction.
+      *
+-     * @return string
+-     *
+      * @throws \RuntimeException
+      */
+-    public function getLastCommitId()
++    public function getLastCommitId(): never
+     {
+         throw new RuntimeException('The database connection does not support retrieving the last commit ID.');
+     }
+@@ -1925,11 +1910,10 @@
+      * Calculate the commit ID for a set of commit IDs that includes all of them.
+      *
+      * @param  string[]  $values
+-     * @return string
+      *
+      * @throws \RuntimeException
+      */
+-    public function mergeCommitIds(array $values)
++    public function mergeCommitIds(array $values): never
+     {
+         throw new RuntimeException('The database connection does not support managing commit IDs.');
+     }
+@@ -1937,11 +1921,9 @@
+     /**
+      * Determine if the given commit ID has been applied.
+      *
+-     * @return bool
+-     *
+      * @throws \RuntimeException
+      */
+-    public function hasCommitId(string $value, int $wait = 0)
++    public function hasCommitId(string $value, int $wait = 0): never
+     {
+         throw new RuntimeException('The database connection does not support checking a commit ID.');
+     }

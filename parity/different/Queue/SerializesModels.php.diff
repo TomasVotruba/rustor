@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Queue/SerializesModels.php
++++ b/src/Illuminate/Queue/SerializesModels.php
+@@ -101,10 +101,8 @@
+ 
+     /**
+      * Get the property value for the given property.
+-     *
+-     * @return mixed
+      */
+-    protected function getPropertyValue(ReflectionProperty $property)
++    protected function getPropertyValue(ReflectionProperty $property): mixed
+     {
+         return $property->getValue($this);
+     }

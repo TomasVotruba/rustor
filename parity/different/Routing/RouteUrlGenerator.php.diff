@@ -1,0 +1,58 @@
+--- a/src/Illuminate/Routing/RouteUrlGenerator.php
++++ b/src/Illuminate/Routing/RouteUrlGenerator.php
+@@ -73,11 +73,10 @@
+      * @param  \Illuminate\Routing\Route  $route
+      * @param  array  $parameters
+      * @param  bool  $absolute
+-     * @return string
+      *
+      * @throws \Illuminate\Routing\Exceptions\UrlGenerationException
+      */
+-    public function to($route, $parameters = [], $absolute = false)
++    public function to($route, $parameters = [], $absolute = false): string
+     {
+         $parameters = $this->formatParameters($route, $parameters);
+ 
+@@ -312,8 +311,9 @@
+      * @param  \Illuminate\Routing\Route  $route
+      * @param  string  $domain
+      * @param  array  $parameters
+-     */
+-    protected function replaceRootParameters($route, $domain, &$parameters): string
++     * @return string
++     */
++    protected function replaceRootParameters($route, $domain, &$parameters)
+     {
+         $scheme = $this->getRouteScheme($route);
+ 
+@@ -331,7 +331,7 @@
+     {
+         $path = $this->replaceNamedParameters($path, $parameters);
+ 
+-        $path = preg_replace_callback('/\{.*?\}/', function ($match) use (&$parameters) {
++        $path = preg_replace_callback('/\{.*?\}/', function (array $match) use (&$parameters) {
+             // Reset only the numeric keys...
+             $parameters = array_merge($parameters);
+ 
+@@ -350,9 +350,9 @@
+      * @param  array  $parameters
+      * @return string
+      */
+-    protected function replaceNamedParameters($path, &$parameters)
+-    {
+-        return preg_replace_callback('/\{(.*?)(\?)?\}/', function ($m) use (&$parameters) {
++    protected function replaceNamedParameters($path, &$parameters): ?string
++    {
++        return preg_replace_callback('/\{(.*?)(\?)?\}/', function (array $m) use (&$parameters) {
+             if (isset($parameters[$m[1]]) && $parameters[$m[1]] !== '') {
+                 return $this->encodeParameter(Arr::pull($parameters, $m[1]));
+             } elseif (isset($this->defaultParameters[$m[1]])) {
+@@ -425,7 +425,7 @@
+         if (count($keyed) < count($parameters)) {
+             $query .= '&'.implode(
+                 '&', array_map(
+-                    fn ($value) => $value instanceof EncodedParameter
++                    fn ($value): string => $value instanceof EncodedParameter
+                         ? $value->value()
+                         : rawurlencode((string) $value),
+                     $this->getNumericParameters($parameters)

@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Container/ContextualBindingBuilder.php
++++ b/src/Illuminate/Container/ContextualBindingBuilder.php
+@@ -58,7 +58,7 @@
+      * @param  \Closure|string|array  $implementation
+      * @return $this
+      */
+-    public function give($implementation)
++    public function give($implementation): static
+     {
+         foreach (Util::arrayWrap($this->concrete) as $concrete) {
+             $this->container->addContextualBinding($concrete, $this->needs, $implementation);
+@@ -75,7 +75,7 @@
+      */
+     public function giveTagged($tag)
+     {
+-        return $this->give(function ($container) use ($tag) {
++        return $this->give(function ($container) use ($tag): array {
+             $taggedServices = $container->tagged($tag);
+ 
+             return is_array($taggedServices) ? $taggedServices : iterator_to_array($taggedServices);

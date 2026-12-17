@@ -1,0 +1,44 @@
+--- a/src/Illuminate/Foundation/Exceptions/Renderer/Exception.php
++++ b/src/Illuminate/Foundation/Exceptions/Renderer/Exception.php
+@@ -120,8 +120,8 @@
+      */
+     public function frames()
+     {
+-        return once(function (): Collection {
+-            $classMap = array_map(function ($path): string {
++        return once(function (): \Illuminate\Support\Collection {
++            $classMap = array_map(function (string $path): string {
+                 return (string) realpath($path);
+             }, array_values(ClassLoader::getRegisteredLoaders())[0]->getClassMap());
+ 
+@@ -170,7 +170,7 @@
+      *
+      * @return array<int, array{is_vendor: bool, frames: array<int, Frame>}>
+      */
+-    public function frameGroups()
++    public function frameGroups(): array
+     {
+         $groups = [];
+ 
+@@ -214,10 +214,8 @@
+ 
+     /**
+      * Get the request's body parameters.
+-     *
+-     * @return string|null
+-     */
+-    public function requestBody()
++     */
++    public function requestBody(): ?string
+     {
+         if (empty($payload = $this->request()->all())) {
+             return null;
+@@ -251,7 +249,7 @@
+      *
+      * @return string|null
+      */
+-    public function applicationRouteParametersContext()
++    public function applicationRouteParametersContext(): string|false|null
+     {
+         $parameters = $this->request()->route()?->parameters();
+ 

@@ -1,0 +1,44 @@
+--- a/src/Illuminate/Console/GeneratorCommand.php
++++ b/src/Illuminate/Console/GeneratorCommand.php
+@@ -346,7 +346,7 @@
+      * @param  string  $name
+      * @return $this
+      */
+-    protected function replaceNamespace(&$stub, $name): static
++    protected function replaceNamespace(&$stub, $name)
+     {
+         $searches = [
+             ['DummyNamespace', 'DummyRootNamespace', 'NamespacedDummyUserModel'],
+@@ -369,8 +369,9 @@
+      * Get the full namespace for a given class, without the class name.
+      *
+      * @param  string  $name
+-     */
+-    protected function getNamespace($name): string
++     * @return string
++     */
++    protected function getNamespace($name)
+     {
+         return trim(implode('\\', array_slice(explode('\\', $name), 0, -1)), '\\');
+     }
+@@ -466,8 +467,9 @@
+      * Get the first view directory path from the application configuration.
+      *
+      * @param  string  $path
+-     */
+-    protected function viewPath($path = ''): string
++     * @return string
++     */
++    protected function viewPath($path = '')
+     {
+         $views = $this->laravel['config']['view.paths'][0] ?? resource_path('views');
+ 
+@@ -485,7 +487,7 @@
+      *    4?: list<string|Suggestion>|\Closure(CompletionInput, CompletionSuggestions): list<string|Suggestion>
+      * })[]
+      */
+-    protected function getArguments(): array
++    protected function getArguments()
+     {
+         return [
+             ['name', InputArgument::REQUIRED, 'The name of the '.strtolower($this->type)],

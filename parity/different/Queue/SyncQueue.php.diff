@@ -1,0 +1,36 @@
+--- a/src/Illuminate/Queue/SyncQueue.php
++++ b/src/Illuminate/Queue/SyncQueue.php
+@@ -154,9 +154,8 @@
+      * Get the creation timestamp of the oldest pending job, excluding delayed jobs.
+      *
+      * @param  string|null  $queue
+-     * @return int|null
+-     */
+-    public function creationTimeOfOldestPendingJob($queue = null)
++     */
++    public function creationTimeOfOldestPendingJob($queue = null): null
+     {
+         return null;
+     }
+@@ -227,7 +226,7 @@
+      * @param  string  $payload
+      * @param  string  $queue
+      */
+-    protected function resolveJob($payload, $queue): SyncJob
++    protected function resolveJob($payload, $queue): \Illuminate\Queue\Jobs\SyncJob
+     {
+         return new SyncJob($this->container, $payload, $this->connectionName, $queue);
+     }
+@@ -285,11 +284,9 @@
+     /**
+      * Handle an exception that occurred while processing a job.
+      *
+-     * @return void
+-     *
+      * @throws \Throwable
+      */
+-    protected function handleException(Job $queueJob, Throwable $e)
++    protected function handleException(Job $queueJob, Throwable $e): never
+     {
+         $this->raiseExceptionOccurredJobEvent($queueJob, $e);
+ 

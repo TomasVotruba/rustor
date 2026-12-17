@@ -1,0 +1,102 @@
+--- a/src/Illuminate/Database/PostgresConnection.php
++++ b/src/Illuminate/Database/PostgresConnection.php
+@@ -48,7 +48,7 @@
+      *
+      * @param  string  $value
+      */
+-    protected function escapeBinary($value): string
++    protected function escapeBinary($value): never
+     {
+         $hex = bin2hex($value);
+ 
+@@ -95,24 +95,21 @@
+ 
+     /**
+      * Get the ID of the last committed transaction.
+-     *
+-     * @return string
+-     */
+-    public function getLastCommitId()
++     */
++    public function getLastCommitId(): never
+     {
+         // Avoid pg_current_wal_insert_lsn() since it may point to a position a replica can never reach...
+-        return $this->usingWritePdo(fn () => $this->scalar('select pg_current_wal_lsn()'));
++        return $this->usingWritePdo(fn (): mixed => $this->scalar('select pg_current_wal_lsn()'));
+     }
+ 
+     /**
+      * Calculate the commit ID for a set of commit IDs that includes all of them.
+      *
+      * @param  string[]  $values
+-     * @return string
+      *
+      * @throws \RuntimeException
+      */
+-    public function mergeCommitIds(array $values)
++    public function mergeCommitIds(array $values): never
+     {
+         if ($values === []) {
+             throw new RuntimeException("The list of commit IDs can't be empty.");
+@@ -125,11 +122,9 @@
+     /**
+      * Determine if the given commit ID has been applied.
+      *
+-     * @return bool
+-     *
+      * @throws \RuntimeException
+      */
+-    public function hasCommitId(string $value, int $wait = 0)
++    public function hasCommitId(string $value, int $wait = 0): never
+     {
+         if ($wait > 0) {
+             if (version_compare($this->getServerVersion(), '19', '<')) {
+@@ -152,7 +147,7 @@
+      *
+      * @return \Illuminate\Database\Query\Grammars\PostgresGrammar
+      */
+-    protected function getDefaultQueryGrammar(): QueryGrammar
++    protected function getDefaultQueryGrammar(): \Illuminate\Database\Query\Grammars\Grammar
+     {
+         return new QueryGrammar($this);
+     }
+@@ -162,7 +157,7 @@
+      *
+      * @return \Illuminate\Database\Schema\PostgresBuilder
+      */
+-    public function getSchemaBuilder(): PostgresBuilder
++    public function getSchemaBuilder(): \Illuminate\Database\Schema\Builder
+     {
+         if (is_null($this->schemaGrammar)) {
+             $this->useDefaultSchemaGrammar();
+@@ -173,8 +168,10 @@
+ 
+     /**
+      * Get the default schema grammar instance.
+-     */
+-    protected function getDefaultSchemaGrammar(): SchemaGrammar
++     *
++     * @return \Illuminate\Database\Schema\Grammars\PostgresGrammar
++     */
++    protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\PostgresGrammar
+     {
+         return new SchemaGrammar($this);
+     }
+@@ -182,7 +179,7 @@
+     /**
+      * Get the schema state for the connection.
+      */
+-    public function getSchemaState(?Filesystem $files = null, ?callable $processFactory = null): PostgresSchemaState
++    public function getSchemaState(?Filesystem $files = null, ?callable $processFactory = null): \Illuminate\Database\Schema\PostgresSchemaState
+     {
+         return new PostgresSchemaState($this, $files, $processFactory);
+     }
+@@ -192,7 +189,7 @@
+      *
+      * @return \Illuminate\Database\Query\Processors\PostgresProcessor
+      */
+-    protected function getDefaultPostProcessor(): PostgresProcessor
++    protected function getDefaultPostProcessor(): \Illuminate\Database\Query\Processors\Processor
+     {
+         return new PostgresProcessor;
+     }

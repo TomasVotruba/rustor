@@ -1,0 +1,32 @@
+--- a/src/Illuminate/Auth/Passwords/DatabaseTokenRepository.php
++++ b/src/Illuminate/Auth/Passwords/DatabaseTokenRepository.php
+@@ -145,10 +145,8 @@
+ 
+     /**
+      * Create a new token for the user.
+-     *
+-     * @return string
+      */
+-    public function createNewToken()
++    public function createNewToken(): string
+     {
+         return hash_hmac('sha256', Str::random(40), $this->hashKey);
+     }
+@@ -156,7 +154,7 @@
+     /**
+      * Get the database connection instance.
+      */
+-    public function getConnection(): ConnectionInterface
++    public function getConnection(): \Illuminate\Database\ConnectionInterface
+     {
+         return $this->connection;
+     }
+@@ -174,7 +172,7 @@
+     /**
+      * Get the hasher instance.
+      */
+-    public function getHasher(): HasherContract
++    public function getHasher(): \Illuminate\Contracts\Hashing\Hasher
+     {
+         return $this->hasher;
+     }

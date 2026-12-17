@@ -1,0 +1,42 @@
+--- a/src/Illuminate/View/AnonymousComponent.php
++++ b/src/Illuminate/View/AnonymousComponent.php
+@@ -5,29 +5,22 @@
+ class AnonymousComponent extends Component
+ {
+     /**
+-     * The component view.
+-     *
+-     * @var string
+-     */
+-    protected $view;
+-
+-    /**
+-     * The component data.
+-     *
+-     * @var array
+-     */
+-    protected $data = [];
+-
+-    /**
+      * Create a new anonymous component instance.
+      *
+      * @param  string  $view
+      * @param  array  $data
+      */
+-    public function __construct($view, $data)
++    public function __construct(
++        /**
++         * The component view.
++         */
++        protected $view,
++        /**
++         * The component data.
++         */
++        protected $data,
++    )
+     {
+-        $this->view = $view;
+-        $this->data = $data;
+     }
+ 
+     /**

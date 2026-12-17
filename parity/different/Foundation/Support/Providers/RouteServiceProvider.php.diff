@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Foundation/Support/Providers/RouteServiceProvider.php
++++ b/src/Illuminate/Foundation/Support/Providers/RouteServiceProvider.php
+@@ -161,11 +161,10 @@
+     /**
+      * Pass dynamic methods onto the router instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->forwardCallTo(
+             $this->app->make(Router::class), $method, $parameters

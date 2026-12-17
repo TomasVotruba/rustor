@@ -1,0 +1,65 @@
+--- a/src/Illuminate/Database/Eloquent/Relations/BelongsToMany.php
++++ b/src/Illuminate/Database/Eloquent/Relations/BelongsToMany.php
+@@ -250,7 +250,7 @@
+      *
+      * @return $this
+      */
+-    protected function addWhereConstraints()
++    protected function addWhereConstraints(): static
+     {
+         $this->query->where(
+             $this->getQualifiedForeignPivotKeyName(), '=', $this->parent->{$this->parentKey}
+@@ -1247,7 +1247,7 @@
+      * @param  int  $count
+      * @return \Illuminate\Support\Collection<int, TReturn>
+      */
+-    public function chunkMap(callable $callback, $count = 1000): BaseCollection
++    public function chunkMap(callable $callback, $count = 1000): \Illuminate\Support\Collection
+     {
+         $collection = new BaseCollection;
+ 
+@@ -1266,7 +1266,7 @@
+      * @param  int  $chunkSize
+      * @return \Illuminate\Support\LazyCollection<int, TRelatedModel&object{TAccessor: TPivotModel}>
+      */
+-    public function lazy($chunkSize = 1000)
++    public function lazy($chunkSize = 1000): \Illuminate\Support\LazyCollection
+     {
+         return $this->prepareQueryBuilder()->lazy($chunkSize)->map(function ($model) {
+             $this->hydratePivotRelation([$model]);
+@@ -1283,7 +1283,7 @@
+      * @param  string|null  $alias
+      * @return \Illuminate\Support\LazyCollection<int, TRelatedModel&object{TAccessor: TPivotModel}>
+      */
+-    public function lazyById($chunkSize = 1000, $column = null, $alias = null)
++    public function lazyById($chunkSize = 1000, $column = null, $alias = null): \Illuminate\Support\LazyCollection
+     {
+         $column ??= $this->getRelated()->qualifyColumn(
+             $this->getRelatedKeyName()
+@@ -1306,7 +1306,7 @@
+      * @param  string|null  $alias
+      * @return \Illuminate\Support\LazyCollection<int, TRelatedModel&object{TAccessor: TPivotModel}>
+      */
+-    public function lazyByIdDesc($chunkSize = 1000, $column = null, $alias = null)
++    public function lazyByIdDesc($chunkSize = 1000, $column = null, $alias = null): \Illuminate\Support\LazyCollection
+     {
+         $column ??= $this->getRelated()->qualifyColumn(
+             $this->getRelatedKeyName()
+@@ -1326,7 +1326,7 @@
+      *
+      * @return \Illuminate\Support\LazyCollection<int, TRelatedModel&object{TAccessor: TPivotModel}>
+      */
+-    public function cursor()
++    public function cursor(): \Illuminate\Support\LazyCollection
+     {
+         return $this->prepareQueryBuilder()->cursor()->map(function ($model) {
+             $this->hydratePivotRelation([$model]);
+@@ -1660,7 +1660,7 @@
+      * @param  int  $value
+      * @return $this
+      */
+-    public function limit($value)
++    public function limit($value): static
+     {
+         if ($this->parent->exists) {
+             $this->query->limit($value);

@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Cache/ArrayLock.php
++++ b/src/Illuminate/Cache/ArrayLock.php
+@@ -14,15 +14,10 @@
+      * @param  int  $seconds
+      * @param  string|null  $owner
+      */
+-    public function __construct(
+-        /**
+-         * The parent array cache store.
+-         */
+-        protected $store,
+-        $name,
+-        $seconds,
+-        $owner = null,
+-    )
++    public function __construct(/**
++     * The parent array cache store.
++     */
++    protected $store, $name, $seconds, $owner = null)
+     {
+         parent::__construct($name, $seconds, $owner);
+     }

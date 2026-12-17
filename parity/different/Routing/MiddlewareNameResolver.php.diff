@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Routing/MiddlewareNameResolver.php
++++ b/src/Illuminate/Routing/MiddlewareNameResolver.php
+@@ -46,11 +46,10 @@
+      * Parse the middleware group and format it for usage.
+      *
+      * @param  string  $name
+-     * @return array
+      *
+      * @throws Throwable
+      */
+-    protected static function parseMiddlewareGroup($name, array $map, array $middlewareGroups)
++    protected static function parseMiddlewareGroup($name, array $map, array $middlewareGroups): array
+     {
+         $results = [];
+ 

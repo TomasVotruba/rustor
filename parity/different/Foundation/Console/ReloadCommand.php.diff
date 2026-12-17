@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Console/ReloadCommand.php
++++ b/src/Illuminate/Foundation/Console/ReloadCommand.php
+@@ -51,8 +51,10 @@
+ 
+     /**
+      * Get the commands that should be reloaded.
++     *
++     * @return array
+      */
+-    public function getReloadTasks(): array
++    public function getReloadTasks()
+     {
+         return [
+             'queue' => 'queue:restart',

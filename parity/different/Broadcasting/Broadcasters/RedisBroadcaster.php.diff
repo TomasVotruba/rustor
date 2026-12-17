@@ -1,0 +1,40 @@
+--- a/src/Illuminate/Broadcasting/Broadcasters/RedisBroadcaster.php
++++ b/src/Illuminate/Broadcasting/Broadcasters/RedisBroadcaster.php
+@@ -25,30 +25,20 @@
+     protected $redis;
+ 
+     /**
+-     * The Redis connection to use for broadcasting.
+-     *
+-     * @var string|null
+-     */
+-    protected $connection;
+-
+-    /**
+-     * The Redis key prefix.
+-     *
+-     * @var string
+-     */
+-    protected $prefix = '';
+-
+-    /**
+      * Create a new broadcaster instance.
+      *
+      * @param  string|null  $connection
+      * @param  string  $prefix
+      */
+-    public function __construct(Redis $redis, $connection = null, $prefix = '')
++    public function __construct(Redis $redis, /**
++     * The Redis connection to use for broadcasting.
++     */
++    protected $connection = null, /**
++     * The Redis key prefix.
++     */
++    protected $prefix = '')
+     {
+         $this->redis = $redis;
+-        $this->prefix = $prefix;
+-        $this->connection = $connection;
+     }
+ 
+     /**

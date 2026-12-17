@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Process/FakeProcessDescription.php
++++ b/src/Illuminate/Process/FakeProcessDescription.php
+@@ -154,7 +154,7 @@
+      *
+      * @return $this
+      */
+-    public function runsFor(int $iterations)
++    public function runsFor(int $iterations): static
+     {
+         $this->runIterations = $iterations;
+ 
+@@ -176,7 +176,7 @@
+      *
+      * @return \Illuminate\Contracts\Process\ProcessResult
+      */
+-    public function toProcessResult(string $command): FakeProcessResult
++    public function toProcessResult(string $command): \Illuminate\Process\FakeProcessResult
+     {
+         return new FakeProcessResult(
+             command: $command,

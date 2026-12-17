@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Session/Middleware/AuthenticateSession.php
++++ b/src/Illuminate/Session/Middleware/AuthenticateSession.php
+@@ -116,11 +116,10 @@
+      * Log the user out of the application.
+      *
+      * @param  \Illuminate\Http\Request  $request
+-     * @return void
+      *
+      * @throws \Illuminate\Auth\AuthenticationException
+      */
+-    protected function logout($request)
++    protected function logout($request): never
+     {
+         $this->guard()->logoutCurrentDevice();
+ 

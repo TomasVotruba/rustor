@@ -1,0 +1,211 @@
+--- a/src/Illuminate/Validation/Concerns/ValidatesAttributes.php
++++ b/src/Illuminate/Validation/Concerns/ValidatesAttributes.php
+@@ -142,7 +142,7 @@
+      * @param  int  $type
+      * @return array|false
+      */
+-    protected function getDnsRecords($hostname, $type)
++    protected function getDnsRecords($hostname, $type): false|array
+     {
+         if (static::$fakeDnsLookups) {
+             $hostname = rtrim($hostname, '.');
+@@ -489,7 +489,7 @@
+             return false;
+         }
+ 
+-        return array_all($parameters, fn (int|string $param) => Arr::exists($value, $param));
++        return array_all($parameters, fn ($param) => Arr::exists($value, $param));
+     }
+ 
+     /**
+@@ -519,7 +519,7 @@
+      * @param  mixed  $value
+      * @param  array{0?: 'strict'}  $parameters
+      */
+-    public function validateBoolean($attribute, $value, array $parameters): bool
++    public function validateBoolean($attribute, $value, $parameters): bool
+     {
+         $acceptable = [true, false, 0, 1, '0', '1'];
+ 
+@@ -538,7 +538,7 @@
+      * @param  array{0?: string}  $parameters
+      * @return bool
+      */
+-    public function validateConfirmed($attribute, $value, array $parameters)
++    public function validateConfirmed($attribute, $value, $parameters)
+     {
+         return $this->validateSame($attribute, $value, [$parameters[0] ?? $attribute.'_confirmation']);
+     }
+@@ -556,7 +556,7 @@
+             return false;
+         }
+ 
+-        return array_all($parameters, fn (int|string $parameter): bool => in_array($parameter, $value));
++        return array_all($parameters, fn ($parameter): bool => in_array($parameter, $value));
+     }
+ 
+     /**
+@@ -957,8 +957,9 @@
+      * @param  mixed  $value
+      * @param  bool  $ignoreCase
+      * @param  bool  $strict
+-     */
+-    protected function getDistinctValueCandidates($attribute, $value, $ignoreCase, $strict): \Generator
++     * @return \Generator
++     */
++    protected function getDistinctValueCandidates($attribute, $value, $ignoreCase, $strict)
+     {
+         $values = $this->getDistinctValues($attribute);
+ 
+@@ -996,7 +997,7 @@
+      * @param  string  $mode
+      * @return array<string, array>
+      */
+-    protected function groupDistinctValues($values, $mode)
++    protected function groupDistinctValues($values, $mode): array
+     {
+         $groups = $counts = [];
+ 
+@@ -1145,7 +1146,7 @@
+ 
+         return [
+             array_fill_keys(["$type:$float", ...$exact], ''),
+-            [...$exact, ...array_map(fn ($type): string => "$type:$float", $typesComparedAsFloats), 'any'],
++            [...$exact, ...array_map(fn (string $type): string => "$type:$float", $typesComparedAsFloats), 'any'],
+         ];
+     }
+ 
+@@ -1163,9 +1164,8 @@
+      * Get the identity of the given value for the distinct rule.
+      *
+      * @param  mixed  $value
+-     * @return string
+-     */
+-    protected function getDistinctValueIdentity($value)
++     */
++    protected function getDistinctValueIdentity($value): string
+     {
+         return match (true) {
+             is_object($value) => 'object:'.spl_object_id($value),
+@@ -1273,9 +1273,8 @@
+      * Extract the distinct values from the data.
+      *
+      * @param  string  $attribute
+-     * @return array
+-     */
+-    protected function extractDistinctValues($attribute)
++     */
++    protected function extractDistinctValues($attribute): array
+     {
+         $attributeData = ValidationData::extractDataFromPath(
+             ValidationData::getLeadingExplicitAttributePath($attribute), $this->data
+@@ -1552,10 +1551,8 @@
+ 
+     /**
+      * Get the extra conditions for a unique / exists rule.
+-     *
+-     * @return array
+-     */
+-    protected function getExtraConditions(array $segments)
++     */
++    protected function getExtraConditions(array $segments): array
+     {
+         $extra = [];
+ 
+@@ -1635,9 +1632,8 @@
+      * @param  string  $attribute
+      * @param  mixed  $value
+      * @param  array<int, int|string>  $parameters
+-     * @return bool
+-     */
+-    public function validateGt($attribute, $value, array $parameters)
++     */
++    public function validateGt($attribute, $value, array $parameters): bool
+     {
+         $this->requireParameterCount(1, $parameters, 'gt');
+ 
+@@ -1682,9 +1678,8 @@
+      * @param  string  $attribute
+      * @param  mixed  $value
+      * @param  array<int, int|string>  $parameters
+-     * @return bool
+-     */
+-    public function validateLt($attribute, $value, array $parameters)
++     */
++    public function validateLt($attribute, $value, array $parameters): bool
+     {
+         $this->requireParameterCount(1, $parameters, 'lt');
+ 
+@@ -1729,9 +1724,8 @@
+      * @param  string  $attribute
+      * @param  mixed  $value
+      * @param  array<int, int|string>  $parameters
+-     * @return bool
+-     */
+-    public function validateGte($attribute, $value, array $parameters)
++     */
++    public function validateGte($attribute, $value, array $parameters): bool
+     {
+         $this->requireParameterCount(1, $parameters, 'gte');
+ 
+@@ -1776,9 +1770,8 @@
+      * @param  string  $attribute
+      * @param  mixed  $value
+      * @param  array<int, int|string>  $parameters
+-     * @return bool
+-     */
+-    public function validateLte($attribute, $value, array $parameters)
++     */
++    public function validateLte($attribute, $value, array $parameters): bool
+     {
+         $this->requireParameterCount(1, $parameters, 'lte');
+ 
+@@ -1930,7 +1923,7 @@
+             return false;
+         }
+ 
+-        return array_any($parameters, fn (int|string $param) => Arr::exists($value, $param));
++        return array_any($parameters, fn ($param) => Arr::exists($value, $param));
+     }
+ 
+     /**
+@@ -2315,13 +2308,7 @@
+      */
+     public function validateNotIn($attribute, $value, $parameters): bool
+     {
+-        foreach (is_array($value) ? $value : [$value] as $element) {
+-            if ($this->valueMatchesAnyParameter($element, $parameters)) {
+-                return false;
+-            }
+-        }
+-
+-        return true;
++        return array_all(is_array($value) ? $value : [$value], fn($element): bool => !$this->valueMatchesAnyParameter($element, $parameters));
+     }
+ 
+     /**
+@@ -2371,9 +2358,8 @@
+      *
+      * @param  string  $attribute
+      * @param  mixed  $value
+-     * @return bool
+-     */
+-    public function validatePresent($attribute, $value)
++     */
++    public function validatePresent($attribute, $value): bool
+     {
+         return Arr::has($this->data, $attribute);
+     }
+@@ -3182,9 +3168,9 @@
+      * @param  array<int, int|string>  $parameters
+      * @return array
+      */
+-    public function parseNamedParameters($parameters)
+-    {
+-        return array_reduce($parameters, function ($result, int|string $item) {
++    public function parseNamedParameters($parameters): ?array
++    {
++        return array_reduce($parameters, function (array $result, int|string $item): array {
+             [$key, $value] = array_pad(explode('=', $item, 2), 2, null);
+ 
+             $result[$key] = $value;

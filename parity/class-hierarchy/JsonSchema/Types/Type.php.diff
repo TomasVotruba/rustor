@@ -1,0 +1,13 @@
+Rector rules: StringableForToStringRector
+
+--- a/src/Illuminate/JsonSchema/Types/Type.php
++++ b/src/Illuminate/JsonSchema/Types/Type.php
+@@ -7,7 +7,7 @@
+ use Illuminate\JsonSchema\Serializer;
+ use InvalidArgumentException;
+ 
+-abstract class Type extends JsonSchema
++abstract class Type extends JsonSchema implements \Stringable
+ {
+     /**
+      * Whether the type is required.

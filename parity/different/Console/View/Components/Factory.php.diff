@@ -1,0 +1,10 @@
+--- a/src/Illuminate/Console/View/Components/Factory.php
++++ b/src/Illuminate/Console/View/Components/Factory.php
+@@ -39,6 +39,7 @@
+     /**
+      * Dynamically handle calls into the component instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      *
+      * @throws \InvalidArgumentException

@@ -1,0 +1,151 @@
+--- a/src/Illuminate/Database/Eloquent/Builder.php
++++ b/src/Illuminate/Database/Eloquent/Builder.php
+@@ -372,7 +372,7 @@
+      * @param  string  $boolean
+      * @return $this
+      */
+-    public function where($column, $operator = null, $value = null, $boolean = 'and')
++    public function where($column, $operator = null, $value = null, $boolean = 'and'): static
+     {
+         if ($column instanceof Closure && is_null($operator)) {
+             $column($query = $this->model->newQueryWithoutRelationships());
+@@ -509,7 +509,7 @@
+      *
+      * @return \Illuminate\Database\Eloquent\Collection<int, TModel>
+      */
+-    public function hydrate(array $items)
++    public function hydrate(array $items): object
+     {
+         $instance = $this->newModelInstance();
+ 
+@@ -563,7 +563,7 @@
+      * @param  array<int, array<string, mixed>>  $values
+      * @return array<int, array<string, mixed>>
+      */
+-    public function fillForInsert(array $values): array
++    public function fillForInsert(array $values)
+     {
+         if (empty($values)) {
+             return [];
+@@ -1606,10 +1606,8 @@
+ 
+     /**
+      * Apply the scopes to the Eloquent builder instance and return it.
+-     *
+-     * @return static
+-     */
+-    public function applyScopes()
++     */
++    public function applyScopes(): static
+     {
+         if (! $this->scopes) {
+             return $this;
+@@ -1750,7 +1748,7 @@
+      * @param  (\Closure(\Illuminate\Database\Eloquent\Relations\Relation<*,*,*>): mixed)|string|null  $callback
+      * @return $this
+      */
+-    public function with($relations, $callback = null)
++    public function with($relations, $callback = null): static
+     {
+         if ($callback instanceof Closure) {
+             $eagerLoad = $this->parseWithRelations([$relations => $callback]);
+@@ -1834,11 +1832,9 @@
+     /**
+      * Prepare nested with relationships.
+      *
+-     * @param  array  $relations
+      * @param  string  $prefix
+-     * @return array
+-     */
+-    protected function prepareNestedWithRelationships($relations, $prefix = '')
++     */
++    protected function prepareNestedWithRelationships(array $relations, $prefix = ''): array
+     {
+         $preparedRelationships = [];
+ 
+@@ -1923,7 +1919,7 @@
+     protected function createSelectWithConstraint($name): array
+     {
+         return [explode(':', $name)[0], static function ($query) use ($name): void {
+-            $query->select(array_map(static function (string $column) use ($query) {
++            $query->select(array_map(static function ($column) use ($query) {
+                 return $query instanceof BelongsToMany
+                     || $query instanceof HasOneOrManyThrough
+                     || ($query instanceof SupportsPartialRelations && $query->isOneOfMany())
+@@ -1937,10 +1933,8 @@
+      * Parse the nested relationships in a relation.
+      *
+      * @param  string  $name
+-     * @param  array  $results
+-     * @return array
+-     */
+-    protected function addNestedWiths($name, $results)
++     */
++    protected function addNestedWiths($name, array $results): array
+     {
+         $progress = [];
+ 
+@@ -2074,7 +2068,7 @@
+      *
+      * @return $this
+      */
+-    public function setEagerLoads(array $eagerLoad)
++    public function setEagerLoads(array $eagerLoad): static
+     {
+         $this->eagerLoad = $eagerLoad;
+ 
+@@ -2260,12 +2254,9 @@
+     /**
+      * Dynamically access builder proxies.
+      *
+-     * @param  string  $key
+-     * @return mixed
+-     *
+      * @throws \Exception
+      */
+-    public function __get($key)
++    public function __get(string $key): mixed
+     {
+         if (in_array($key, ['orWhere', 'whereNot', 'orWhereNot'])) {
+             return new HigherOrderBuilderProxy($this, $key);
+@@ -2281,11 +2272,10 @@
+     /**
+      * Dynamically handle calls into the query instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         if ($method === 'macro') {
+             $this->localMacros[$parameters[0]] = $parameters[1];
+@@ -2325,13 +2315,12 @@
+     /**
+      * Dynamically handle calls into the query instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      *
+      * @throws \BadMethodCallException
+      */
+-    public static function __callStatic($method, $parameters)
++    public static function __callStatic(string $method, array $parameters)
+     {
+         if ($method === 'macro') {
+             static::$macros[$parameters[0]] = $parameters[1];
+@@ -2380,10 +2369,8 @@
+ 
+     /**
+      * Clone the Eloquent query builder.
+-     *
+-     * @return static
+-     */
+-    public function clone()
++     */
++    public function clone(): static
+     {
+         return clone $this;
+     }

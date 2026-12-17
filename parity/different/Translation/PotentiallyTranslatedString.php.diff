@@ -1,0 +1,38 @@
+--- a/src/Illuminate/Translation/PotentiallyTranslatedString.php
++++ b/src/Illuminate/Translation/PotentiallyTranslatedString.php
+@@ -47,7 +47,7 @@
+      * @param  string|null  $locale
+      * @return $this
+      */
+-    public function translate($replace = [], $locale = null)
++    public function translate($replace = [], $locale = null): static
+     {
+         $this->translation = $this->translator->get($this->string, $replace, $locale);
+ 
+@@ -61,7 +61,7 @@
+      * @param  string|null  $locale
+      * @return $this
+      */
+-    public function translateChoice($number, array $replace = [], $locale = null)
++    public function translateChoice($number, array $replace = [], $locale = null): static
+     {
+         $this->translation = $this->translator->choice($this->string, $number, $replace, $locale);
+ 
+@@ -83,15 +83,13 @@
+      */
+     public function __toString(): string
+     {
+-        return (string) ($this->translation ?? $this->string);
++        return $this->translation ?? $this->string;
+     }
+ 
+     /**
+      * Get the potentially translated string.
+-     *
+-     * @return string
+      */
+-    public function toString()
++    public function toString(): string
+     {
+         return (string) $this;
+     }

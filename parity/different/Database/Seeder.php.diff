@@ -1,0 +1,29 @@
+--- a/src/Illuminate/Database/Seeder.php
++++ b/src/Illuminate/Database/Seeder.php
+@@ -39,7 +39,7 @@
+      * @param  bool  $silent
+      * @return $this
+      */
+-    public function call($class, $silent = false, array $parameters = []): static
++    public function call($class, $silent = false, array $parameters = [])
+     {
+         $classes = Arr::wrap($class);
+ 
+@@ -142,7 +142,7 @@
+      *
+      * @return $this
+      */
+-    public function setContainer(Container $container): static
++    public function setContainer(Container $container)
+     {
+         $this->container = $container;
+ 
+@@ -154,7 +154,7 @@
+      *
+      * @return $this
+      */
+-    public function setCommand(Command $command): static
++    public function setCommand(Command $command)
+     {
+         $this->command = $command;
+ 

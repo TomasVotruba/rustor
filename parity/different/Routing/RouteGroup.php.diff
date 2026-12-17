@@ -1,0 +1,26 @@
+--- a/src/Illuminate/Routing/RouteGroup.php
++++ b/src/Illuminate/Routing/RouteGroup.php
+@@ -9,9 +9,10 @@
+     /**
+      * Merge route groups into a new array.
+      *
++     * @param  array  $new
+      * @param  bool  $prependExistingPrefix
+      */
+-    public static function merge(array $new, array $old, $prependExistingPrefix = true): array
++    public static function merge($new, array $old, $prependExistingPrefix = true): array
+     {
+         if (isset($new['domain'])) {
+             unset($old['domain']);
+@@ -42,8 +43,10 @@
+ 
+     /**
+      * Format the metadata for the new group attributes.
++     *
++     * @return array
+      */
+-    protected static function formatMetadata(array $new, array $old): array
++    protected static function formatMetadata(array $new, array $old)
+     {
+         return static::mergeMetadata(
+             $old['metadata'] ?? [],

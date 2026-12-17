@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Concurrency/ProcessDriver.php
++++ b/src/Illuminate/Concurrency/ProcessDriver.php
+@@ -58,7 +58,7 @@
+             }
+         })->start()->wait();
+ 
+-        return $results->collect()->mapWithKeys(function ($result, $key) use ($envelopeKeys): array {
++        return $results->collect()->mapWithKeys(function (array $result, $key) use ($envelopeKeys): array {
+             if ($result->failed()) {
+                 throw new Exception('Concurrent process failed with exit code ['.$result->exitCode().']. Message: '.$result->errorOutput());
+             }

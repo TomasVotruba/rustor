@@ -1,0 +1,50 @@
+--- a/src/Illuminate/Database/Eloquent/Concerns/HasAttributes.php
++++ b/src/Illuminate/Database/Eloquent/Concerns/HasAttributes.php
+@@ -1393,9 +1393,8 @@
+      * Get the JSON casting flags for the given attribute.
+      *
+      * @param  string  $key
+-     * @return int
+-     */
+-    protected function getJsonCastFlags($key)
++     */
++    protected function getJsonCastFlags($key): int
+     {
+         $flags = 0;
+ 
+@@ -1508,9 +1507,8 @@
+      * Decode the given float.
+      *
+      * @param  mixed  $value
+-     * @return mixed
+-     */
+-    public function fromFloat($value)
++     */
++    public function fromFloat($value): float
+     {
+         return match ((string) $value) {
+             'Infinity' => INF,
+@@ -1610,9 +1608,8 @@
+      * Determine if the given value is a standard date format.
+      *
+      * @param  string  $value
+-     * @return bool
+-     */
+-    protected function isStandardDateFormat($value)
++     */
++    protected function isStandardDateFormat($value): int|false
+     {
+         return preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $value);
+     }
+@@ -2040,9 +2037,8 @@
+      *
+      * @param  string  $key
+      * @param  mixed  $value
+-     * @return array
+-     */
+-    protected function normalizeCastClassResponse($key, $value)
++     */
++    protected function normalizeCastClassResponse($key, $value): array
+     {
+         return is_array($value) ? $value : [$key => $value];
+     }

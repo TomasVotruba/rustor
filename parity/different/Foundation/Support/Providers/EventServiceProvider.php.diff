@@ -1,0 +1,31 @@
+--- a/src/Illuminate/Foundation/Support/Providers/EventServiceProvider.php
++++ b/src/Illuminate/Foundation/Support/Providers/EventServiceProvider.php
+@@ -140,13 +140,13 @@
+     public function discoverEvents()
+     {
+         return (new LazyCollection($this->discoverEventsWithin()))
+-            ->flatMap(function ($directory) {
++            ->flatMap(function ($directory): array|false {
+                 return glob($directory, GLOB_ONLYDIR);
+             })
+             ->reject(function ($directory): bool {
+                 return ! is_dir($directory);
+             })
+-            ->pipe(fn ($directories) => DiscoverEvents::within(
++            ->pipe(fn ($directories): array => DiscoverEvents::within(
+                 $directories->all(),
+                 $this->eventDiscoveryBasePath(),
+             ));
+@@ -189,10 +189,8 @@
+ 
+     /**
+      * Get the base path to be used during event discovery.
+-     *
+-     * @return string
+-     */
+-    protected function eventDiscoveryBasePath()
++     */
++    protected function eventDiscoveryBasePath(): string
+     {
+         return base_path();
+     }

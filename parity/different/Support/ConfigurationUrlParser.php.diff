@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Support/ConfigurationUrlParser.php
++++ b/src/Illuminate/Support/ConfigurationUrlParser.php
+@@ -137,7 +137,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    protected function parseUrl($url)
++    protected function parseUrl($url): array|int|string|null
+     {
+         $url = preg_replace('#^(sqlite3?):///#', '$1://null/', $url);
+ 

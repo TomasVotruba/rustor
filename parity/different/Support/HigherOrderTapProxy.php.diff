@@ -1,0 +1,10 @@
+--- a/src/Illuminate/Support/HigherOrderTapProxy.php
++++ b/src/Illuminate/Support/HigherOrderTapProxy.php
+@@ -24,6 +24,7 @@
+     /**
+      * Dynamically pass method calls to the target.
+      *
++     * @param  array  $parameters
+      * @return TTarget
+      */
+     public function __call(string $method, array $parameters)

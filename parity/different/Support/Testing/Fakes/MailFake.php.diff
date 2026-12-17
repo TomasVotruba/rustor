@@ -1,0 +1,103 @@
+--- a/src/Illuminate/Support/Testing/Fakes/MailFake.php
++++ b/src/Illuminate/Support/Testing/Fakes/MailFake.php
+@@ -180,7 +180,7 @@
+     public function assertNothingSent(): void
+     {
+         $mailableNames = (new Collection($this->mailables))->map(
+-            fn ($mailable) => $mailable::class
++            fn ($mailable): string|false => $mailable::class
+         )->join("\n- ");
+ 
+         PHPUnit::assertEmpty($this->mailables, "The following mailables were sent unexpectedly:\n\n- $mailableNames\n");
+@@ -285,7 +285,7 @@
+     public function assertNothingQueued(): void
+     {
+         $mailableNames = (new Collection($this->queuedMailables))->map(
+-            fn ($mailable) => $mailable::class
++            fn ($mailable): string|false => $mailable::class
+         )->join("\n- ");
+ 
+         PHPUnit::assertEmpty($this->queuedMailables, "The following mailables were queued unexpectedly:\n\n- $mailableNames\n");
+@@ -353,7 +353,7 @@
+             return new Collection;
+         }
+ 
+-        $callback = $callback ?: fn (): bool => true;
++        $callback = $callback ?: fn (): true => true;
+ 
+         return $this->mailablesOf($mailable)->filter(fn ($mailable) => $callback($mailable));
+     }
+@@ -384,7 +384,7 @@
+             return new Collection;
+         }
+ 
+-        $callback = $callback ?: fn (): bool => true;
++        $callback = $callback ?: fn (): true => true;
+ 
+         return $this->queuedMailablesOf($mailable)->filter(fn ($mailable) => $callback($mailable));
+     }
+@@ -441,7 +441,7 @@
+      * @param  string|null  $driver
+      * @return \Illuminate\Contracts\Mail\Mailer
+      */
+-    public function driver($driver = null): static
++    public function driver($driver = null)
+     {
+         return $this->mailer($driver);
+     }
+@@ -452,7 +452,7 @@
+      * @param  mixed  $users
+      * @return \Illuminate\Mail\PendingMail
+      */
+-    public function to($users)
++    public function to($users): \Illuminate\Mail\PendingMail
+     {
+         return (new PendingMailFake($this))->to($users);
+     }
+@@ -463,7 +463,7 @@
+      * @param  mixed  $users
+      * @return \Illuminate\Mail\PendingMail
+      */
+-    public function cc($users)
++    public function cc($users): \Illuminate\Mail\PendingMail
+     {
+         return (new PendingMailFake($this))->cc($users);
+     }
+@@ -474,7 +474,7 @@
+      * @param  mixed  $users
+      * @return \Illuminate\Mail\PendingMail
+      */
+-    public function bcc($users)
++    public function bcc($users): \Illuminate\Mail\PendingMail
+     {
+         return (new PendingMailFake($this))->bcc($users);
+     }
+@@ -495,6 +495,7 @@
+      *
+      * @param  string  $text
+      * @param  \Closure|string  $callback
++     * @return void
+      */
+     public function raw($text, $callback): void
+     {
+@@ -529,6 +530,7 @@
+      *
+      * @param  \Illuminate\Contracts\Mail\Mailable|string|array  $mailable
+      * @param  \Closure|string|null  $callback
++     * @return void
+      */
+     public function sendNow($mailable, array $data = [], $callback = null): void
+     {
+@@ -665,11 +667,10 @@
+     /**
+      * Handle dynamic method calls to the mailer.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->forwardCallTo($this->manager, $method, $parameters);
+     }

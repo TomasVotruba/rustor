@@ -1,0 +1,33 @@
+--- a/src/Illuminate/Auth/AuthenticationException.php
++++ b/src/Illuminate/Auth/AuthenticationException.php
+@@ -15,13 +15,6 @@
+     protected $guards;
+ 
+     /**
+-     * The path the user should be redirected to.
+-     *
+-     * @var string|null
+-     */
+-    protected $redirectTo;
+-
+-    /**
+      * The callback that should be used to generate the authentication redirect path.
+      *
+      * @var callable
+@@ -34,12 +27,14 @@
+      * @param  string  $message
+      * @param  string|null  $redirectTo
+      */
+-    public function __construct($message = 'Unauthenticated.', array $guards = [], $redirectTo = null)
++    public function __construct($message = 'Unauthenticated.', array $guards = [], /**
++     * The path the user should be redirected to.
++     */
++    protected $redirectTo = null)
+     {
+         parent::__construct($message);
+ 
+         $this->guards = $guards;
+-        $this->redirectTo = $redirectTo;
+     }
+ 
+     /**

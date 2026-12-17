@@ -1,0 +1,32 @@
+--- a/src/Illuminate/Notifications/Messages/SimpleMessage.php
++++ b/src/Illuminate/Notifications/Messages/SimpleMessage.php
+@@ -179,7 +179,7 @@
+      * @param  iterable  $lines
+      * @return $this
+      */
+-    public function lines($lines)
++    public function lines($lines): static
+     {
+         foreach ($lines as $line) {
+             $this->line($line);
+@@ -210,7 +210,7 @@
+      * @param  mixed  $line
+      * @return $this
+      */
+-    public function with($line)
++    public function with($line): static
+     {
+         if ($line instanceof Action) {
+             $this->action($line->text, $line->url);
+@@ -227,9 +227,8 @@
+      * Format the given line of text.
+      *
+      * @param  \Illuminate\Contracts\Support\Htmlable|string|array|null  $line
+-     * @return \Illuminate\Contracts\Support\Htmlable|string
+-     */
+-    protected function formatLine($line)
++     */
++    protected function formatLine($line): \Illuminate\Contracts\Support\Htmlable|string
+     {
+         if ($line instanceof Htmlable) {
+             return $line;

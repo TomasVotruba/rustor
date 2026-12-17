@@ -1,0 +1,42 @@
+--- a/src/Illuminate/Support/MultipleInstanceManager.php
++++ b/src/Illuminate/Support/MultipleInstanceManager.php
+@@ -162,7 +162,7 @@
+      * @param  array|string|null  $name
+      * @return $this
+      */
+-    public function forgetInstance($name = null): static
++    public function forgetInstance($name = null)
+     {
+         $name ??= $this->getDefaultInstance();
+ 
+@@ -197,7 +197,7 @@
+      *
+      * @return $this
+      */
+-    public function extend($name, Closure $callback): static
++    public function extend($name, Closure $callback)
+     {
+         try {
+             $callback = $this->bindCallbackToSelf($callback) ?? throw new RuntimeException('Unable to bind custom driver callback');
+@@ -216,7 +216,7 @@
+      * @param  \Illuminate\Contracts\Foundation\Application  $app
+      * @return $this
+      */
+-    public function setApplication($app): static
++    public function setApplication($app)
+     {
+         $this->app = $app;
+ 
+@@ -226,11 +226,10 @@
+     /**
+      * Dynamically call the default instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->instance()->$method(...$parameters);
+     }

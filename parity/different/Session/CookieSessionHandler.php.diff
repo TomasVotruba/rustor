@@ -1,0 +1,40 @@
+--- a/src/Illuminate/Session/CookieSessionHandler.php
++++ b/src/Illuminate/Session/CookieSessionHandler.php
+@@ -27,30 +27,20 @@
+     protected $request;
+ 
+     /**
+-     * The number of minutes the session should be valid.
+-     *
+-     * @var int
+-     */
+-    protected $minutes;
+-
+-    /**
+-     * Indicates whether the session should be expired when the browser closes.
+-     *
+-     * @var bool
+-     */
+-    protected $expireOnClose;
+-
+-    /**
+      * Create a new cookie driven handler instance.
+      *
+      * @param  int  $minutes
+      * @param  bool  $expireOnClose
+      */
+-    public function __construct(CookieJar $cookie, $minutes, $expireOnClose = false)
++    public function __construct(CookieJar $cookie, /**
++     * The number of minutes the session should be valid.
++     */
++    protected $minutes, /**
++     * Indicates whether the session should be expired when the browser closes.
++     */
++    protected $expireOnClose = false)
+     {
+         $this->cookie = $cookie;
+-        $this->minutes = $minutes;
+-        $this->expireOnClose = $expireOnClose;
+     }
+ 
+     /**

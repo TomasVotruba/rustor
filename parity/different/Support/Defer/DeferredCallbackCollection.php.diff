@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Support/Defer/DeferredCallbackCollection.php
++++ b/src/Illuminate/Support/Defer/DeferredCallbackCollection.php
+@@ -29,7 +29,7 @@
+      */
+     public function invoke(): void
+     {
+-        $this->invokeWhen(fn (): bool => true);
++        $this->invokeWhen(fn (): true => true);
+     }
+ 
+     /**
+@@ -37,7 +37,7 @@
+      */
+     public function invokeWhen(?Closure $when = null): void
+     {
+-        $when ??= fn (): bool => true;
++        $when ??= fn (): true => true;
+ 
+         $this->forgetDuplicates();
+ 

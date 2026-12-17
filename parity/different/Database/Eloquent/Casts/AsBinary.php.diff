@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Database/Eloquent/Casts/AsBinary.php
++++ b/src/Illuminate/Database/Eloquent/Casts/AsBinary.php
+@@ -17,7 +17,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    public static function castUsing(array $arguments): CastsAttributes
++    public static function castUsing(array $arguments): \Illuminate\Contracts\Database\Eloquent\CastsAttributes
+     {
+         return new class($arguments) implements CastsAttributes
+         {
+@@ -37,7 +37,7 @@
+                 }
+             }
+ 
+-            public function get($model, $key, $value, $attributes)
++            public function get($model, $key, $value, $attributes): ?string
+             {
+                 return BinaryCodec::decode($attributes[$key] ?? null, $this->format);
+             }

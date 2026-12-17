@@ -1,0 +1,28 @@
+--- a/src/Illuminate/Process/InvokedProcess.php
++++ b/src/Illuminate/Process/InvokedProcess.php
+@@ -136,9 +136,11 @@
+     /**
+      * Wait for the process to finish.
+      *
++     * @return \Illuminate\Process\ProcessResult
++     *
+      * @throws \Illuminate\Process\Exceptions\ProcessTimedOutException
+      */
+-    public function wait(?callable $output = null): ProcessResult
++    public function wait(?callable $output = null): \Illuminate\Process\ProcessResult
+     {
+         try {
+             $this->process->wait($output);
+@@ -152,9 +154,11 @@
+     /**
+      * Wait until the given callback returns true.
+      *
++     * @return \Illuminate\Process\ProcessResult
++     *
+      * @throws \Illuminate\Process\Exceptions\ProcessTimedOutException
+      */
+-    public function waitUntil(?callable $output = null): ProcessResult
++    public function waitUntil(?callable $output = null): \Illuminate\Process\ProcessResult
+     {
+         try {
+             $this->process->waitUntil($output);

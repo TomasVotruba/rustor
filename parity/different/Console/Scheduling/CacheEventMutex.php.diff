@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Console/Scheduling/CacheEventMutex.php
++++ b/src/Illuminate/Console/Scheduling/CacheEventMutex.php
+@@ -61,7 +61,7 @@
+ 
+             return method_exists($lock, 'isLocked')
+                 ? $lock->isLocked()
+-                : ! $lock->get(fn (): bool => true);
++                : ! $lock->get(fn (): true => true);
+         }
+ 
+         return $this->cache->store($this->store)->has($event->mutexName());

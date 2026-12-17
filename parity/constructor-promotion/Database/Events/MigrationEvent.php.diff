@@ -1,0 +1,41 @@
+Rector rules: ClassPropertyAssignToConstructorPromotionRector
+
+--- a/src/Illuminate/Database/Events/MigrationEvent.php
++++ b/src/Illuminate/Database/Events/MigrationEvent.php
+@@ -15,29 +15,19 @@
+     public $migration;
+ 
+     /**
+-     * The migration method that was called.
+-     *
+-     * @var string
+-     */
+-    public $method;
+-
+-    /**
+-     * The migration name.
+-     *
+-     * @var string|null
+-     */
+-    public $name;
+-
+-    /**
+      * Create a new event instance.
+      *
+      * @param  string  $method
+      * @param  string|null  $name
+      */
+-    public function __construct(Migration $migration, $method, $name = null)
++    public function __construct(Migration $migration, /**
++     * The migration method that was called.
++     */
++    public $method, /**
++     * The migration name.
++     */
++    public $name = null)
+     {
+-        $this->method = $method;
+         $this->migration = $migration;
+-        $this->name = $name;
+     }
+ }

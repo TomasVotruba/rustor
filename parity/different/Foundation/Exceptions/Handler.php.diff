@@ -1,0 +1,77 @@
+--- a/src/Illuminate/Foundation/Exceptions/Handler.php
++++ b/src/Illuminate/Foundation/Exceptions/Handler.php
+@@ -269,7 +269,7 @@
+     public function map($from, $to = null): static
+     {
+         if (is_string($to)) {
+-            $to = fn ($exception) => new $to('', 0, $exception);
++            $to = fn ($exception): object => new $to('', 0, $exception);
+         }
+ 
+         if (is_callable($from) && is_null($to)) {
+@@ -319,7 +319,7 @@
+      *
+      * @return $this
+      */
+-    public function ignore(array|string $exceptions)
++    public function ignore(array|string $exceptions): static
+     {
+         $exceptions = Arr::wrap($exceptions);
+ 
+@@ -514,7 +514,7 @@
+             return ! $this->container->make(RateLimiter::class)->attempt(
+                 with($throttle->key ?: 'illuminate:foundation:exceptions:'.$e::class, fn ($key) => $this->hashThrottleKeys ? hash('xxh128', $key) : $key),
+                 $throttle->maxAttempts,
+-                fn (): bool => true,
++                fn (): true => true,
+                 $throttle->decaySeconds
+             );
+         }), rescue: false, report: false);
+@@ -582,8 +582,10 @@
+ 
+     /**
+      * Create the context array for logging the given exception.
+-     */
+-    public function contextForException(Throwable $e): array
++     *
++     * @return array
++     */
++    public function contextForException(Throwable $e)
+     {
+         return $this->buildExceptionContext($e);
+     }
+@@ -726,7 +728,7 @@
+      *
+      * @return \Throwable
+      */
+-    protected function prepareException(Throwable $e)
++    protected function prepareException(Throwable $e): \Symfony\Component\HttpKernel\Exception\NotFoundHttpException|\Symfony\Component\HttpKernel\Exception\HttpException|\Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException|\Symfony\Component\HttpKernel\Exception\BadRequestHttpException|\Throwable
+     {
+         return match (true) {
+             $e instanceof BackedEnumCaseNotFoundException => new NotFoundHttpException($e->getMessage(), $e),
+@@ -917,8 +919,10 @@
+ 
+     /**
+      * Create a Symfony response for the given exception.
+-     */
+-    protected function convertExceptionToResponse(Throwable $e): SymfonyResponse
++     *
++     * @return \Symfony\Component\HttpFoundation\Response
++     */
++    protected function convertExceptionToResponse(Throwable $e)
+     {
+         return new SymfonyResponse(
+             $this->renderExceptionContent($e),
+@@ -1011,10 +1015,8 @@
+ 
+     /**
+      * Get the view used to render HTTP exceptions.
+-     *
+-     * @return string|null
+-     */
+-    protected function getHttpExceptionView(HttpExceptionInterface $e)
++     */
++    protected function getHttpExceptionView(HttpExceptionInterface $e): ?string
+     {
+         $view = 'errors::'.$e->getStatusCode();
+ 

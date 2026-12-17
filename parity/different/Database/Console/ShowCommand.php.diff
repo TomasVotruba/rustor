@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Console/ShowCommand.php
++++ b/src/Illuminate/Database/Console/ShowCommand.php
+@@ -179,7 +179,7 @@
+                 'Size'.($this->option('counts') ? ' <fg=gray;options=bold>/</> <fg=yellow;options=bold>Rows</>' : '')
+             );
+ 
+-            $tables->each(function ($table): void {
++            $tables->each(function (array $table): void {
+                 $tableSize = is_null($table['size']) ? null : Number::fileSize($table['size'], 2);
+ 
+                 $this->components->twoColumnDetail(

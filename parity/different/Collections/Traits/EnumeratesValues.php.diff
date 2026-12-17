@@ -1,0 +1,99 @@
+--- a/src/Illuminate/Collections/Traits/EnumeratesValues.php
++++ b/src/Illuminate/Collections/Traits/EnumeratesValues.php
+@@ -129,7 +129,7 @@
+      * @param  iterable<array-key, TWrapValue>|TWrapValue  $value
+      * @return static<array-key, TWrapValue>
+      */
+-    public static function wrap($value, ...$args)
++    public static function wrap($value, ...$args): static
+     {
+         return $value instanceof Enumerable
+             ? new static($value, ...$args)
+@@ -195,9 +195,8 @@
+      * Get the average value of a given key.
+      *
+      * @param  (callable(TValue): float|int)|string|null  $callback
+-     * @return float|int|null
+-     */
+-    public function avg($callback = null)
++     */
++    public function avg($callback = null): int|float|null
+     {
+         $callback = $this->valueRetriever($callback);
+ 
+@@ -267,7 +266,7 @@
+      * @param  callable(TValue, TKey): mixed  $callback
+      * @return $this
+      */
+-    public function each(callable $callback)
++    public function each(callable $callback): array|object
+     {
+         foreach ($this as $key => $item) {
+             if ($callback($item, $key) === false) {
+@@ -362,7 +361,7 @@
+      */
+     public function value($key, $default = null)
+     {
+-        $value = $this->first(function ($target) use ($key) {
++        $value = $this->first(function ($target) use ($key): bool {
+             return data_has($target, $key);
+         });
+ 
+@@ -383,7 +382,7 @@
+     {
+         $allowedTypes = is_array($type) ? $type : [$type];
+ 
+-        return $this->each(function ($item, $index) use ($allowedTypes): bool {
++        return $this->each(function ($item, $index) use ($allowedTypes): true {
+             $itemType = get_debug_type($item);
+ 
+             foreach ($allowedTypes as $allowedType) {
+@@ -472,10 +471,10 @@
+     public function mapInto($class)
+     {
+         if (is_subclass_of($class, BackedEnum::class)) {
+-            return $this->map(fn ($value, $key) => $class::from($value));
++            return $this->map(fn ($value, $key): \BackedEnum => $class::from($value));
+         }
+ 
+-        return $this->map(fn ($value, $key) => new $class($value, $key));
++        return $this->map(fn ($value, $key): object => new $class($value, $key));
+     }
+ 
+     /**
+@@ -578,7 +577,7 @@
+             ? $this->identity()
+             : $this->valueRetriever($callback);
+ 
+-        return $this->reduce(fn ($result, $item, $key) => $result + $callback($item, $key), 0);
++        return $this->reduce(fn ($result, $item, $key): float|int|array => $result + $callback($item, $key), 0);
+     }
+ 
+     /**
+@@ -778,7 +777,7 @@
+      */
+     public function whereInstanceOf($type)
+     {
+-        return $this->filter(function ($value) use ($type) {
++        return $this->filter(function ($value) use ($type): bool {
+             if (is_array($type)) {
+                 return array_any($type, fn ($classType): bool => $value instanceof $classType);
+             }
+@@ -990,7 +989,7 @@
+      *
+      * @return \Illuminate\Support\Collection<TKey, TValue>
+      */
+-    public function collect(): Collection
++    public function collect(): \Illuminate\Support\Collection
+     {
+         return new Collection($this->all());
+     }
+@@ -1144,7 +1143,7 @@
+             $operator = '=';
+         }
+ 
+-        return function ($item) use ($key, $operator, $value): bool|int {
++        return function ($item) use ($key, $operator, $value) {
+             $retrieved = enum_value(data_get($item, $key));
+             $value = enum_value($value);
+ 

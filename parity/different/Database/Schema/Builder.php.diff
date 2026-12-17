@@ -1,0 +1,75 @@
+--- a/src/Illuminate/Database/Schema/Builder.php
++++ b/src/Illuminate/Database/Schema/Builder.php
+@@ -271,7 +271,7 @@
+     {
+         $tableColumns = array_map(strtolower(...), $this->getColumnListing($table));
+ 
+-        return array_all($columns, fn (string $column): bool => in_array(strtolower($column), $tableColumns));
++        return array_all($columns, fn ($column): bool => in_array(strtolower($column), $tableColumns));
+     }
+ 
+     /**
+@@ -542,11 +542,9 @@
+     /**
+      * Drop all tables from the database.
+      *
+-     * @return void
+-     *
+      * @throws \LogicException
+      */
+-    public function dropAllTables()
++    public function dropAllTables(): never
+     {
+         throw new LogicException('This database driver does not support dropping all tables.');
+     }
+@@ -554,11 +552,9 @@
+     /**
+      * Drop all views from the database.
+      *
+-     * @return void
+-     *
+      * @throws \LogicException
+      */
+-    public function dropAllViews()
++    public function dropAllViews(): never
+     {
+         throw new LogicException('This database driver does not support dropping all views.');
+     }
+@@ -566,11 +562,9 @@
+     /**
+      * Drop all types from the database.
+      *
+-     * @return void
+-     *
+      * @throws \LogicException
+      */
+-    public function dropAllTypes()
++    public function dropAllTypes(): never
+     {
+         throw new LogicException('This database driver does not support dropping all types.');
+     }
+@@ -692,20 +686,16 @@
+ 
+     /**
+      * Get the names of the current schemas for the connection.
+-     *
+-     * @return string[]|null
+-     */
+-    public function getCurrentSchemaListing()
++     */
++    public function getCurrentSchemaListing(): null
+     {
+         return null;
+     }
+ 
+     /**
+      * Get the default schema name for the connection.
+-     *
+-     * @return string|null
+-     */
+-    public function getCurrentSchemaName()
++     */
++    public function getCurrentSchemaName(): ?string
+     {
+         return $this->getCurrentSchemaListing()[0] ?? null;
+     }

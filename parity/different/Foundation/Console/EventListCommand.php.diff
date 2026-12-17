@@ -1,0 +1,28 @@
+--- a/src/Illuminate/Foundation/Console/EventListCommand.php
++++ b/src/Illuminate/Foundation/Console/EventListCommand.php
+@@ -112,8 +112,10 @@
+ 
+     /**
+      * Get the event / listeners from the dispatcher object.
+-     */
+-    protected function getListenersOnDispatcher(): array
++     *
++     * @return array
++     */
++    protected function getListenersOnDispatcher()
+     {
+         $events = [];
+ 
+@@ -211,8 +213,10 @@
+ 
+     /**
+      * Determine whether the user is filtering by an event name.
+-     */
+-    protected function filteringByEvent(): bool
++     *
++     * @return bool
++     */
++    protected function filteringByEvent()
+     {
+         return ! empty($this->option('event'));
+     }

@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Auth/Passwords/CacheTokenRepository.php
++++ b/src/Illuminate/Auth/Passwords/CacheTokenRepository.php
+@@ -30,10 +30,8 @@
+ 
+     /**
+      * Create a new token.
+-     *
+-     * @return string
+      */
+-    public function create(CanResetPasswordContract $user)
++    public function create(CanResetPasswordContract $user): string
+     {
+         $this->delete($user);
+ 

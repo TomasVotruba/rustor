@@ -1,0 +1,117 @@
+--- a/src/Illuminate/Routing/Route.php
++++ b/src/Illuminate/Routing/Route.php
+@@ -518,7 +518,7 @@
+     {
+         preg_match_all('/\{(.*?)\}/', $this->getDomain().$this->uri, $matches);
+ 
+-        return array_map(fn ($m): string => trim($m, '?'), $matches[1]);
++        return array_map(fn (string $m): string => trim($m, '?'), $matches[1]);
+     }
+ 
+     /**
+@@ -658,9 +658,8 @@
+      *
+      * @param  array|string  $name
+      * @param  string  $expression
+-     * @return array
+-     */
+-    protected function parseWhere($name, $expression)
++     */
++    protected function parseWhere($name, $expression): array
+     {
+         return is_array($name) ? $name : [$name => $expression];
+     }
+@@ -724,8 +723,10 @@
+ 
+     /**
+      * Determine if the route only responds to HTTPS requests.
+-     */
+-    public function httpsOnly(): bool
++     *
++     * @return bool
++     */
++    public function httpsOnly()
+     {
+         return $this->secure();
+     }
+@@ -772,7 +773,7 @@
+      *
+      * @return string|null
+      */
+-    public function getDomain()
++    public function getDomain(): string|array|null
+     {
+         return isset($this->action['domain'])
+             ? str_replace(['http://', 'https://'], '', $this->action['domain'])
+@@ -835,7 +836,7 @@
+      * @param  string  $uri
+      * @return $this
+      */
+-    public function setUri($uri)
++    public function setUri($uri): static
+     {
+         $this->uri = $this->parseUri($uri);
+ 
+@@ -973,7 +974,7 @@
+      *
+      * @return $this
+      */
+-    public function setAction(array $action)
++    public function setAction(array $action): static
+     {
+         $this->action = $action;
+ 
+@@ -1049,7 +1050,7 @@
+      * @param  array|string|null  $middleware
+      * @return ($middleware is null ? array : $this)
+      */
+-    public function middleware($middleware = null)
++    public function middleware($middleware = null): array|static
+     {
+         if (is_null($middleware)) {
+             return (array) ($this->action['middleware'] ?? []);
+@@ -1125,7 +1126,7 @@
+     protected function staticallyProvidedControllerMiddleware(string $class, string $method)
+     {
+         return (new Collection($class::middleware()))
+-            ->map(function ($middleware): Middleware {
++            ->map(function ($middleware): \Illuminate\Routing\Controllers\Middleware {
+                 return $middleware instanceof Middleware
+                     ? $middleware
+                     : new Middleware($middleware);
+@@ -1318,7 +1319,7 @@
+      * @param  int|null  $waitSeconds
+      * @return $this
+      */
+-    public function block($lockSeconds = 10, $waitSeconds = 10)
++    public function block($lockSeconds = 10, $waitSeconds = 10): static
+     {
+         $this->lockSeconds = $lockSeconds;
+         $this->waitSeconds = $waitSeconds;
+@@ -1431,8 +1432,10 @@
+ 
+     /**
+      * Convert the route to a Symfony route.
+-     */
+-    public function toSymfonyRoute(): SymfonyRoute
++     *
++     * @return \Symfony\Component\Routing\Route
++     */
++    public function toSymfonyRoute()
+     {
+         return new SymfonyRoute(
+             preg_replace('/\{(\w+?)\?\}/', '{$1}', $this->uri()),
+@@ -1521,11 +1524,8 @@
+ 
+     /**
+      * Dynamically access route parameters.
+-     *
+-     * @param  string  $key
+-     * @return mixed
+-     */
+-    public function __get($key)
++     */
++    public function __get(string $key): mixed
+     {
+         return $this->parameter($key);
+     }

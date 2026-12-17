@@ -1,0 +1,134 @@
+--- a/src/Illuminate/Support/Testing/Fakes/QueueFake.php
++++ b/src/Illuminate/Support/Testing/Fakes/QueueFake.php
+@@ -281,7 +281,7 @@
+     protected function assertPushedWithChainOfClasses($job, $expectedChain, $callback)
+     {
+         $matching = $this->pushed($job, $callback)->contains(function ($pushedJob) use ($expectedChain): bool {
+-            return (new Collection($pushedJob->chained))->map(function ($job) {
++            return (new Collection($pushedJob->chained))->map(function ($job): string|false {
+                 return unserialize($job)::class;
+             })->all() === $expectedChain;
+         });
+@@ -378,7 +378,7 @@
+             return new Collection;
+         }
+ 
+-        $callback = $this->resolveTruthTest($callback) ?: fn (): bool => true;
++        $callback = $this->resolveTruthTest($callback) ?: fn (): true => true;
+ 
+         return (new Collection($this->jobs[$job]))->filter(
+             fn ($data) => $callback($data['job'], $data['queue'], $data['data'])
+@@ -393,7 +393,7 @@
+      */
+     public function pushedRaw($callback = null)
+     {
+-        $callback ??= static fn (): bool => true;
++        $callback ??= static fn (): true => true;
+ 
+         return (new Collection($this->rawPushes))->filter(fn ($data) => $callback($data['payload'], $data['queue'], $data['options']));
+     }
+@@ -446,9 +446,8 @@
+      * Get the size of the queue.
+      *
+      * @param  \UnitEnum|string|null  $queue
+-     * @return int
+-     */
+-    public function size($queue = null)
++     */
++    public function size($queue = null): int
+     {
+         $queue = enum_value($queue);
+ 
+@@ -473,9 +472,8 @@
+      * Get the number of delayed jobs.
+      *
+      * @param  \UnitEnum|string|null  $queue
+-     * @return int
+-     */
+-    public function delayedSize($queue = null)
++     */
++    public function delayedSize($queue = null): int
+     {
+         return $this->delayedJobs($queue)->count();
+     }
+@@ -484,49 +482,40 @@
+      * Get the number of reserved jobs.
+      *
+      * @param  \UnitEnum|string|null  $queue
+-     * @return int
+-     */
+-    public function reservedSize($queue = null)
++     */
++    public function reservedSize($queue = null): int
+     {
+         return $this->reservedJobs($queue)->count();
+     }
+ 
+     /**
+      * Get the number of jobs across every queue.
+-     *
+-     * @return int
+-     */
+-    public function totalSize()
++     */
++    public function totalSize(): int
+     {
+         return $this->allPendingJobs()->count() + $this->allReservedJobs()->count();
+     }
+ 
+     /**
+      * Get the number of pending jobs across every queue.
+-     *
+-     * @return int
+-     */
+-    public function totalPendingSize()
++     */
++    public function totalPendingSize(): int
+     {
+         return $this->allPendingJobs()->count();
+     }
+ 
+     /**
+      * Get the number of delayed jobs across every queue.
+-     *
+-     * @return int
+-     */
+-    public function totalDelayedSize()
++     */
++    public function totalDelayedSize(): int
+     {
+         return $this->allDelayedJobs()->count();
+     }
+ 
+     /**
+      * Get the number of reserved jobs across every queue.
+-     *
+-     * @return int
+-     */
+-    public function totalReservedSize()
++     */
++    public function totalReservedSize(): int
+     {
+         return $this->allReservedJobs()->count();
+     }
+@@ -593,7 +582,7 @@
+     {
+         return (new Collection($jobs))
+             ->flatten(1)
+-            ->map(fn ($data): InspectedJob => new InspectedJob(
++            ->map(fn ($data): \Illuminate\Queue\Jobs\InspectedJob => new InspectedJob(
+                 uuid: $data['uuid'] ?? null,
+                 queue: $data['queue'],
+                 name: is_object($data['job'])
+@@ -865,9 +854,8 @@
+      * Serialize and unserialize the job to simulate the queueing process.
+      *
+      * @param  mixed  $job
+-     * @return mixed
+-     */
+-    protected function serializeAndRestoreJob($job)
++     */
++    protected function serializeAndRestoreJob($job): mixed
+     {
+         return unserialize(serialize($job));
+     }

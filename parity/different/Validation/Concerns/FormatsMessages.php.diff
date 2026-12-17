@@ -1,0 +1,57 @@
+--- a/src/Illuminate/Validation/Concerns/FormatsMessages.php
++++ b/src/Illuminate/Validation/Concerns/FormatsMessages.php
+@@ -221,9 +221,8 @@
+      * Get the data type of the given attribute.
+      *
+      * @param  string  $attribute
+-     * @return string
+-     */
+-    protected function getAttributeType($attribute)
++     */
++    protected function getAttributeType($attribute): string
+     {
+         // We assume that the attributes present in the file array are files so that
+         // means that if the attribute does not have a numeric rule and the files
+@@ -266,7 +265,7 @@
+ 
+         $nonce = random_int(100000000, PHP_INT_MAX);
+ 
+-        $tokens = array_map(fn ($index): string => "\0{$nonce}{$index}\0", array_flip(array_keys($values)));
++        $tokens = array_map(fn (int $index): string => "\0{$nonce}{$index}\0", array_flip(array_keys($values)));
+ 
+         $message = strtr($message, $tokens);
+ 
+@@ -373,9 +372,8 @@
+      *
+      * @param  string  $message
+      * @param  string  $value
+-     * @return string
+-     */
+-    protected function replaceAttributePlaceholder($message, $value)
++     */
++    protected function replaceAttributePlaceholder($message, $value): string
+     {
+         return strtr($message, [
+             ':attribute' => $value,
+@@ -408,7 +406,7 @@
+     protected function replacePositionPlaceholder($message, $attribute)
+     {
+         return $this->replaceIndexOrPositionPlaceholder(
+-            $message, $attribute, 'position', fn ($segment) => $segment + 1
++            $message, $attribute, 'position', fn ($segment): int|float => $segment + 1
+         );
+     }
+ 
+@@ -472,10 +470,8 @@
+ 
+     /**
+      * Get the word for a index or position segment.
+-     *
+-     * @return string
+-     */
+-    protected function numberToIndexOrPositionWord(int $value)
++     */
++    protected function numberToIndexOrPositionWord(int $value): string
+     {
+         return [
+             1 => 'first',

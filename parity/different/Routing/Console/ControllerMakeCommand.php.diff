@@ -1,0 +1,73 @@
+--- a/src/Illuminate/Routing/Console/ControllerMakeCommand.php
++++ b/src/Illuminate/Routing/Console/ControllerMakeCommand.php
+@@ -105,9 +105,8 @@
+      * Remove the base controller import if we are already in the base namespace.
+      *
+      * @param  string  $name
+-     * @return string
+-     */
+-    protected function buildClass($name)
++     */
++    protected function buildClass($name): string
+     {
+         $rootNamespace = $this->rootNamespace();
+         $controllerNamespace = $this->getNamespace($name);
+@@ -142,8 +141,10 @@
+ 
+     /**
+      * Build the replacements for a parent controller.
+-     */
+-    protected function buildParentReplacements(): array
++     *
++     * @return array
++     */
++    protected function buildParentReplacements()
+     {
+         $parentModelClass = $this->parseModel($this->option('parent'));
+ 
+@@ -167,8 +168,10 @@
+ 
+     /**
+      * Build the model replacement values.
+-     */
+-    protected function buildModelReplacements(array $replace): array
++     *
++     * @return array
++     */
++    protected function buildModelReplacements(array $replace)
+     {
+         $modelClass = $this->parseModel($this->option('model'));
+ 
+@@ -212,8 +215,9 @@
+      * Build the model replacement values.
+      *
+      * @param  string  $modelClass
+-     */
+-    protected function buildFormRequestReplacements(array $replace, $modelClass): array
++     * @return array
++     */
++    protected function buildFormRequestReplacements(array $replace, $modelClass)
+     {
+         [$namespace, $storeRequestClass, $updateRequestClass] = [
+             'Illuminate\\Http', 'Request', 'Request',
+@@ -253,8 +257,9 @@
+      * @param  string  $modelClass
+      * @param  string  $storeRequestClass
+      * @param  string  $updateRequestClass
+-     */
+-    protected function generateFormRequests($modelClass, $storeRequestClass, $updateRequestClass): array
++     * @return array
++     */
++    protected function generateFormRequests($modelClass, $storeRequestClass, $updateRequestClass)
+     {
+         $storeRequestClass = 'Store'.class_basename($modelClass).'Request';
+ 
+@@ -273,6 +278,8 @@
+ 
+     /**
+      * Get the console command options.
++     *
++     * @return array
+      */
+     protected function getOptions(): array
+     {

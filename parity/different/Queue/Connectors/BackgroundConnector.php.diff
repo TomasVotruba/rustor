@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Queue/Connectors/BackgroundConnector.php
++++ b/src/Illuminate/Queue/Connectors/BackgroundConnector.php
+@@ -11,7 +11,7 @@
+      *
+      * @return \Illuminate\Contracts\Queue\Queue
+      */
+-    public function connect(array $config): BackgroundQueue
++    public function connect(array $config): \Illuminate\Queue\BackgroundQueue
+     {
+         return new BackgroundQueue($config['after_commit'] ?? null);
+     }

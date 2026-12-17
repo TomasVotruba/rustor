@@ -1,0 +1,67 @@
+--- a/src/Illuminate/Bus/DatabaseBatchRepository.php
++++ b/src/Illuminate/Bus/DatabaseBatchRepository.php
+@@ -120,8 +120,10 @@
+ 
+     /**
+      * Decrement the total number of pending jobs for the batch.
+-     */
+-    public function decrementPendingJobs(string $batchId, string $jobId): UpdatedBatchJobCounts
++     *
++     * @return \Illuminate\Bus\UpdatedBatchJobCounts
++     */
++    public function decrementPendingJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+     {
+         $values = $this->updateAtomicValues($batchId, function ($batch) use ($jobId): array {
+             return [
+@@ -139,8 +141,10 @@
+ 
+     /**
+      * Increment the total number of failed jobs for the batch.
+-     */
+-    public function incrementFailedJobs(string $batchId, string $jobId): UpdatedBatchJobCounts
++     *
++     * @return \Illuminate\Bus\UpdatedBatchJobCounts
++     */
++    public function incrementFailedJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+     {
+         $values = $this->updateAtomicValues($batchId, function ($batch) use ($jobId): array {
+             return [
+@@ -208,7 +212,7 @@
+      *
+      * @return int
+      */
+-    public function prune(DateTimeInterface $before)
++    public function prune(DateTimeInterface $before): int|float
+     {
+         $query = $this->connection->table($this->table)
+             ->whereNotNull('finished_at')
+@@ -230,7 +234,7 @@
+      *
+      * @return int
+      */
+-    public function pruneUnfinished(DateTimeInterface $before)
++    public function pruneUnfinished(DateTimeInterface $before): int|float
+     {
+         $query = $this->connection->table($this->table)
+             ->whereNull('finished_at')
+@@ -252,7 +256,7 @@
+      *
+      * @return int
+      */
+-    public function pruneCancelled(DateTimeInterface $before)
++    public function pruneCancelled(DateTimeInterface $before): int|float
+     {
+         $query = $this->connection->table($this->table)
+             ->whereNotNull('cancelled_at')
+@@ -328,9 +332,8 @@
+      * Convert the given raw batch to a Batch object.
+      *
+      * @param  object  $batch
+-     * @return \Illuminate\Bus\Batch
+-     */
+-    protected function toBatch($batch)
++     */
++    protected function toBatch($batch): \Illuminate\Bus\Batch
+     {
+         return $this->factory->make(
+             $this,

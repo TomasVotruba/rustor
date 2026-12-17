@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Testing/Concerns/InteractsWithTime.php
++++ b/src/Illuminate/Foundation/Testing/Concerns/InteractsWithTime.php
+@@ -42,7 +42,7 @@
+      *
+      * @param  int  $value
+      */
+-    public function travel($value): Wormhole
++    public function travel($value): \Illuminate\Foundation\Testing\Wormhole
+     {
+         return new Wormhole($value);
+     }

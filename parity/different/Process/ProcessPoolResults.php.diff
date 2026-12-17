@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Process/ProcessPoolResults.php
++++ b/src/Illuminate/Process/ProcessPoolResults.php
+@@ -45,10 +45,8 @@
+ 
+     /**
+      * Get the results as a collection.
+-     *
+-     * @return \Illuminate\Support\Collection
+      */
+-    public function collect()
++    public function collect(): \Illuminate\Support\Collection
+     {
+         return new Collection($this->results);
+     }

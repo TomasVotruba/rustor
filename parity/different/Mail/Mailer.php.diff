@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Mail/Mailer.php
++++ b/src/Illuminate/Mail/Mailer.php
+@@ -253,7 +253,7 @@
+      *
+      * @return string
+      */
+-    protected function replaceEmbeddedAttachments(string $renderedView, array $attachments)
++    protected function replaceEmbeddedAttachments(string $renderedView, array $attachments): string|array
+     {
+         if (preg_match_all('/<img.+?src=[\'"]cid:([^\'"]+)[\'"].*?>/is', $renderedView, $matches)) {
+             foreach (array_unique($matches[1]) as $image) {
+@@ -533,7 +533,7 @@
+     /**
+      * Create a new message instance.
+      */
+-    protected function createMessage(): Message
++    protected function createMessage(): \Illuminate\Mail\Message
+     {
+         $message = new Message(new Email());
+ 
