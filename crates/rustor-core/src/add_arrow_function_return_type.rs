@@ -612,8 +612,9 @@ impl TypeResolver<'_> {
     }
 
     /// Types the native calls whose PHP 8.0+ signature PHPStan reads, or
-    /// narrows by an argument: `array_sum()`, `simplexml_import_dom()`,
-    /// `str_replace()` on a mixed subject and `preg_replace()` on a string one.
+    /// narrows by an argument: `array_sum()`, `simplexml_import_dom()` and
+    /// `preg_replace()` on a string one. `str_replace()` on an untyped subject is
+    /// skipped: PHPStan often knows the subject from the callable context, e.g. `array_map()` items.
     fn native_call_type(&self, call: &ExprFunctionCall<'_>) -> Option<Members> {
         if !self.static_allowed || is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
             return None;
@@ -629,9 +630,6 @@ impl TypeResolver<'_> {
         match text(part.value).to_ascii_lowercase().as_str() {
             "array_sum" => members(&["int", "float"]),
             "simplexml_import_dom" => members(&["\\SimpleXMLElement", "null"]),
-            "str_replace" | "str_ireplace" if self.is_untyped_parameter(subject(call, 2)?) => {
-                members(&["array", "string"])
-            }
             "preg_replace"
                 if self
                     .resolve(subject(call, 2)?)
@@ -1661,7 +1659,7 @@ class Item
             ),
             (
                 "fn ($part) => str_ireplace('/', '%2f', $part)",
-                "fn ($part): array|string => str_ireplace('/', '%2f', $part)",
+                "fn ($part) => str_ireplace('/', '%2f', $part)",
             ),
             (
                 "fn (int|string $field) => preg_replace('/(\\.\\d+)+$/', '', (string) $field)",
@@ -1781,10 +1779,14 @@ class Item
                 "$codes = ['first', 'second'];\narray_map(fn ($code) => str_replace('a', 'b', $code), $codes)",
                 "$codes = ['first', 'second'];\narray_map(fn ($code) => str_replace('a', 'b', $code), $codes)",
             ),
-            // mixed items
+            // items PHPStan may know, `array|string` would be too wide
             (
                 "array_map(fn ($name) => str_replace('a', 'b', $name), $names)",
-                "array_map(fn ($name): array|string => str_replace('a', 'b', $name), $names)",
+                "array_map(fn ($name) => str_replace('a', 'b', $name), $names)",
+            ),
+            (
+                "$reformattedLanguages = array_map(static fn ($language) => str_replace('-', '_', $language), array_keys($files))",
+                "$reformattedLanguages = array_map(static fn ($language) => str_replace('-', '_', $language), array_keys($files))",
             ),
             // `string|array|null` would be too wide
             (
