@@ -36,9 +36,8 @@
       * Items not found in the cache will have a null value.
 -     *
 -     * @return array
--     */
+      */
 -    public function many(array $keys)
-+     */
 +    public function many(array $keys): array
      {
          if ($keys === []) {
@@ -135,20 +134,11 @@
      {
          return $this->connection()->decrby($this->prefix.$key, $value);
      }
-@@ -345,7 +328,7 @@
-      * @param  string|null  $owner
-      * @return \Illuminate\Contracts\Cache\Lock
-      */
--    public function lock($name, $seconds = 0, $owner = null): PhpRedisLock|RedisLock
-+    public function lock($name, $seconds = 0, $owner = null): \Illuminate\Cache\PhpRedisLock|\Illuminate\Cache\RedisLock
-     {
-         $lockName = $this->prefix.$name;
- 
 @@ -365,7 +348,7 @@
       * @param  string  $owner
       * @return \Illuminate\Contracts\Cache\Lock
       */
--    public function restoreLock($name, $owner): PhpRedisLock|RedisLock
+-    public function restoreLock($name, $owner): \Illuminate\Cache\PhpRedisLock|\Illuminate\Cache\RedisLock
 +    public function restoreLock($name, $owner)
      {
          return $this->lock($name, 0, $owner);
@@ -162,12 +152,3 @@
      }
  
      /**
-@@ -461,7 +444,7 @@
-      * @param  mixed  $names
-      * @return \Illuminate\Cache\RedisTaggedCache
-      */
--    public function tags($names): RedisTaggedCache
-+    public function tags($names): \Illuminate\Cache\RedisTaggedCache
-     {
-         return new RedisTaggedCache(
-             $this, new RedisTagSet($this, is_array($names) ? $names : func_get_args())

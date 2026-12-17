@@ -7,9 +7,8 @@
 -     *
 -     * @param  string  $name
 -     * @return array
--     */
+      */
 -    protected function mergeableOptions($name)
-+     */
 +    protected function mergeableOptions(string $name): array
      {
          return [
@@ -20,9 +19,8 @@
       * Get all of the configuration files for the application.
 -     *
 -     * @return array
--     */
+      */
 -    protected function getConfigurationFiles(Application $app)
-+     */
 +    protected function getConfigurationFiles(Application $app): array
      {
          $files = [];
@@ -31,10 +29,9 @@
       * Get the configuration file nesting path.
       *
       * @param  string  $configPath
--     */
--    protected function getNestedDirectory(SplFileInfo $file, $configPath): string
 +     * @return string
-+     */
+      */
+-    protected function getNestedDirectory(SplFileInfo $file, $configPath): string
 +    protected function getNestedDirectory(SplFileInfo $file, $configPath)
      {
          $directory = $file->getPath();

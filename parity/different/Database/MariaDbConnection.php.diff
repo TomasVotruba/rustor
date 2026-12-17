@@ -1,80 +1,37 @@
 --- a/src/Illuminate/Database/MariaDbConnection.php
 +++ b/src/Illuminate/Database/MariaDbConnection.php
-@@ -41,13 +41,11 @@
-     /**
-      * Get the ID of the last committed transaction.
-      *
--     * @return string
--     *
-      * @throws \RuntimeException
+@@ -47,7 +47,7 @@
       */
--    public function getLastCommitId()
-+    public function getLastCommitId(): never
+     public function getLastCommitId()
      {
 -        $gtid = $this->usingWritePdo(fn () => $this->selectOne('select @@log_bin as log_bin, @@gtid_binlog_pos as gtid_binlog_pos'));
 +        $gtid = $this->usingWritePdo(fn (): mixed => $this->selectOne('select @@log_bin as log_bin, @@gtid_binlog_pos as gtid_binlog_pos'));
  
          if (! $gtid->log_bin) {
              throw new RuntimeException("The MariaDB configuration 'log_bin = ON' is required to retrieve the last commit ID.");
-@@ -63,7 +61,7 @@
-      *
-      * @throws \RuntimeException
-      */
--    public function mergeCommitIds(array $values): string
-+    public function mergeCommitIds(array $values): never
-     {
-         if ($values === []) {
-             throw new RuntimeException("The list of commit IDs can't be empty.");
-@@ -75,7 +73,7 @@
-     /**
-      * Determine if the given commit ID has been applied.
-      */
--    public function hasCommitId(string $value, int $wait = 0): bool
-+    public function hasCommitId(string $value, int $wait = 0): never
-     {
-         // MASTER_GTID_WAIT only sees replicated GTIDs, so fall back to @@gtid_current_pos for the server's own writes...
-         $check = $this->selectOne('select master_gtid_wait(?, 0) as master_gtid_wait, @@gtid_current_pos as gtid_current_pos', [$value]);
-@@ -143,7 +141,7 @@
+@@ -143,7 +143,7 @@
       *
       * @return \Illuminate\Database\Query\Grammars\MariaDbGrammar
       */
--    protected function getDefaultQueryGrammar(): QueryGrammar
+-    protected function getDefaultQueryGrammar(): \Illuminate\Database\Query\Grammars\MariaDbGrammar
 +    protected function getDefaultQueryGrammar(): \Illuminate\Database\Query\Grammars\Grammar
      {
          return new QueryGrammar($this);
      }
-@@ -153,7 +151,7 @@
+@@ -153,7 +153,7 @@
       *
       * @return \Illuminate\Database\Schema\MariaDbBuilder
       */
--    public function getSchemaBuilder(): MariaDbBuilder
+-    public function getSchemaBuilder(): \Illuminate\Database\Schema\MariaDbBuilder
 +    public function getSchemaBuilder(): \Illuminate\Database\Schema\Builder
      {
          if (is_null($this->schemaGrammar)) {
              $this->useDefaultSchemaGrammar();
-@@ -167,7 +165,7 @@
-      *
-      * @return \Illuminate\Database\Schema\Grammars\MariaDbGrammar
-      */
--    protected function getDefaultSchemaGrammar(): SchemaGrammar
-+    protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\MySqlGrammar
-     {
-         return new SchemaGrammar($this);
-     }
-@@ -177,7 +175,7 @@
-      *
-      * @return \Illuminate\Database\Schema\MariaDbSchemaState
-      */
--    public function getSchemaState(?Filesystem $files = null, ?callable $processFactory = null): MariaDbSchemaState
-+    public function getSchemaState(?Filesystem $files = null, ?callable $processFactory = null): \Illuminate\Database\Schema\MySqlSchemaState
-     {
-         return new MariaDbSchemaState($this, $files, $processFactory);
-     }
-@@ -187,7 +185,7 @@
+@@ -187,7 +187,7 @@
       *
       * @return \Illuminate\Database\Query\Processors\MariaDbProcessor
       */
--    protected function getDefaultPostProcessor(): MariaDbProcessor
+-    protected function getDefaultPostProcessor(): \Illuminate\Database\Query\Processors\MariaDbProcessor
 +    protected function getDefaultPostProcessor(): \Illuminate\Database\Query\Processors\Processor
      {
          return new MariaDbProcessor;

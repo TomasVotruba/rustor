@@ -47,16 +47,3 @@
                  return (object) [
                      'id' => $result['uuid']['S'],
                      'connection' => $result['connection']['S'],
-@@ -180,11 +170,10 @@
-      *
-      * @param  int|null  $hours
-      * @param  string|null  $queue
--     * @return void
-      *
-      * @throws \Exception
-      */
--    public function flush($hours = null, $queue = null)
-+    public function flush($hours = null, $queue = null): never
-     {
-         throw new Exception("DynamoDb failed job storage may not be flushed. Please use DynamoDb's TTL features on your expires_at attribute.");
-     }

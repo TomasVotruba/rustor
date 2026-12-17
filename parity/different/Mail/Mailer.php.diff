@@ -1,5 +1,32 @@
 --- a/src/Illuminate/Mail/Mailer.php
 +++ b/src/Illuminate/Mail/Mailer.php
+@@ -150,7 +150,7 @@
+      * @param  string|null  $name
+      * @return \Illuminate\Mail\PendingMail
+      */
+-    public function to($users, $name = null)
++    public function to($users, $name = null): \Illuminate\Mail\PendingMail
+     {
+         if (! is_null($name) && is_string($users)) {
+             $users = new Address($users, $name);
+@@ -166,7 +166,7 @@
+      * @param  string|null  $name
+      * @return \Illuminate\Mail\PendingMail
+      */
+-    public function cc($users, $name = null)
++    public function cc($users, $name = null): \Illuminate\Mail\PendingMail
+     {
+         if (! is_null($name) && is_string($users)) {
+             $users = new Address($users, $name);
+@@ -182,7 +182,7 @@
+      * @param  string|null  $name
+      * @return \Illuminate\Mail\PendingMail
+      */
+-    public function bcc($users, $name = null)
++    public function bcc($users, $name = null): \Illuminate\Mail\PendingMail
+     {
+         if (! is_null($name) && is_string($users)) {
+             $users = new Address($users, $name);
 @@ -253,7 +253,7 @@
       *
       * @return string
@@ -9,12 +36,3 @@
      {
          if (preg_match_all('/<img.+?src=[\'"]cid:([^\'"]+)[\'"].*?>/is', $renderedView, $matches)) {
              foreach (array_unique($matches[1]) as $image) {
-@@ -533,7 +533,7 @@
-     /**
-      * Create a new message instance.
-      */
--    protected function createMessage(): Message
-+    protected function createMessage(): \Illuminate\Mail\Message
-     {
-         $message = new Message(new Email());
- 

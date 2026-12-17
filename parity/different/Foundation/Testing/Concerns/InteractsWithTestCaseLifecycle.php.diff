@@ -6,9 +6,8 @@
       * Boot the testing helper traits.
 -     *
 -     * @return array
--     */
+      */
 -    protected function setUpTraits()
-+     */
 +    protected function setUpTraits(): array
      {
          $uses = $this->traitsUsedByTest ?? class_uses_recursive(static::class);

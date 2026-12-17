@@ -24,51 +24,12 @@
                  explode(',', $matches[1])
              );
          }
-@@ -84,7 +76,7 @@
-      *
-      * @return \Illuminate\Database\Query\Grammars\SQLiteGrammar
-      */
--    protected function getDefaultQueryGrammar(): QueryGrammar
-+    protected function getDefaultQueryGrammar(): \Illuminate\Database\Query\Grammars\SQLiteGrammar
-     {
-         return new QueryGrammar($this);
-     }
-@@ -94,7 +86,7 @@
-      *
-      * @return \Illuminate\Database\Schema\SQLiteBuilder
-      */
--    public function getSchemaBuilder(): SQLiteBuilder
-+    public function getSchemaBuilder(): \Illuminate\Database\Schema\SQLiteBuilder
-     {
-         if (is_null($this->schemaGrammar)) {
-             $this->useDefaultSchemaGrammar();
-@@ -105,8 +97,10 @@
+@@ -105,6 +97,8 @@
  
      /**
       * Get the default schema grammar instance.
 +     *
 +     * @return \Illuminate\Database\Schema\Grammars\SQLiteGrammar
       */
--    protected function getDefaultSchemaGrammar(): SchemaGrammar
-+    protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\SQLiteGrammar
+     protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\SQLiteGrammar
      {
-         return new SchemaGrammar($this);
-     }
-@@ -116,7 +110,7 @@
-      *
-      * @throws \RuntimeException
-      */
--    public function getSchemaState(?Filesystem $files = null, ?callable $processFactory = null): SqliteSchemaState
-+    public function getSchemaState(?Filesystem $files = null, ?callable $processFactory = null): \Illuminate\Database\Schema\SqliteSchemaState
-     {
-         return new SqliteSchemaState($this, $files, $processFactory);
-     }
-@@ -126,7 +120,7 @@
-      *
-      * @return \Illuminate\Database\Query\Processors\SQLiteProcessor
-      */
--    protected function getDefaultPostProcessor(): SQLiteProcessor
-+    protected function getDefaultPostProcessor(): \Illuminate\Database\Query\Processors\SQLiteProcessor
-     {
-         return new SQLiteProcessor;
-     }

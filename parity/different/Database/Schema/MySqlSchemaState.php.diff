@@ -6,9 +6,8 @@
       * Get the base dump command arguments for MySQL as a string.
 -     *
 -     * @return string
--     */
+      */
 -    protected function baseDumpCommand()
-+     */
 +    protected function baseDumpCommand(): string
      {
          $versionInfo = $this->detectClientVersion();

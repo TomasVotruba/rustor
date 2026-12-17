@@ -5,21 +5,11 @@
       *
       * @param  string|null  $queue
 -     * @return int|null
--     */
+      */
 -    public function creationTimeOfOldestPendingJob($queue = null)
-+     */
 +    public function creationTimeOfOldestPendingJob($queue = null): null
      {
          return null;
-     }
-@@ -227,7 +226,7 @@
-      * @param  string  $payload
-      * @param  string  $queue
-      */
--    protected function resolveJob($payload, $queue): SyncJob
-+    protected function resolveJob($payload, $queue): \Illuminate\Queue\Jobs\SyncJob
-     {
-         return new SyncJob($this->container, $payload, $this->connectionName, $queue);
      }
 @@ -285,11 +284,9 @@
      /**

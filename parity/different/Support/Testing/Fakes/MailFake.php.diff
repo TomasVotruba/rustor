@@ -36,15 +36,6 @@
  
          return $this->queuedMailablesOf($mailable)->filter(fn ($mailable) => $callback($mailable));
      }
-@@ -441,7 +441,7 @@
-      * @param  string|null  $driver
-      * @return \Illuminate\Contracts\Mail\Mailer
-      */
--    public function driver($driver = null): static
-+    public function driver($driver = null)
-     {
-         return $this->mailer($driver);
-     }
 @@ -452,7 +452,7 @@
       * @param  mixed  $users
       * @return \Illuminate\Mail\PendingMail
@@ -88,16 +79,11 @@
       */
      public function sendNow($mailable, array $data = [], $callback = null): void
      {
-@@ -665,11 +667,10 @@
+@@ -665,6 +667,7 @@
      /**
       * Handle dynamic method calls to the mailer.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         return $this->forwardCallTo($this->manager, $method, $parameters);
-     }
+     public function __call(string $method, array $parameters)

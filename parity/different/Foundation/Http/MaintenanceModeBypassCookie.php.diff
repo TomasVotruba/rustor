@@ -7,7 +7,7 @@
 +     *
 +     * @return \Symfony\Component\HttpFoundation\Cookie
       */
--    public static function create(string $key): Cookie
+-    public static function create(string $key): \Symfony\Component\HttpFoundation\Cookie
 +    public static function create(string $key)
      {
          $expiresAt = Carbon::now()->addHours(12);

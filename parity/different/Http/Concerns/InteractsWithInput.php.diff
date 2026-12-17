@@ -1,11 +1,13 @@
 --- a/src/Illuminate/Http/Concerns/InteractsWithInput.php
 +++ b/src/Illuminate/Http/Concerns/InteractsWithInput.php
-@@ -146,7 +146,7 @@
+@@ -105,9 +105,8 @@
+      * but allowing empty input values to be replaced by files.
       *
-      * @param  array|string|null  $key
+      * @param  array  $files
+-     * @return array
       */
--    public function fluent($key = null, array $default = []): Fluent
-+    public function fluent($key = null, array $default = []): \Illuminate\Support\Fluent
+-    protected function mergeFilesWithInput(array $input, $files)
++    protected function mergeFilesWithInput(array $input, $files): array
      {
-         $value = is_array($key) ? $this->only($key) : $this->input($key);
- 
+         foreach ($files as $key => $value) {
+             if (isset($input[$key])) {

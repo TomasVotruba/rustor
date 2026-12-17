@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Broadcasting/Broadcasters/MercureBroadcaster.php
 +++ b/src/Illuminate/Broadcasting/Broadcasters/MercureBroadcaster.php
-@@ -270,7 +270,7 @@
-     /**
-      * Get the Mercure hub instance.
-      */
--    public function getHub(): HubInterface
-+    public function getHub(): \Symfony\Component\Mercure\HubInterface
-     {
-         return $this->hub;
-     }
 @@ -306,18 +306,17 @@
       * @param  string  $event
       * @param  array<string, mixed>  $payload

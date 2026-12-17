@@ -1,110 +1,47 @@
 --- a/src/Illuminate/Support/Stringable.php
 +++ b/src/Illuminate/Support/Stringable.php
-@@ -57,9 +57,8 @@
-      * Append the given values to the string.
-      *
-      * @param  array|string  ...$values
--     * @return static
--     */
--    public function append(...$values)
-+     */
-+    public function append(...$values): static
-     {
-         return new static($this->value.implode('', $values));
-     }
-@@ -313,7 +312,7 @@
-      * @param  int  $limit
-      * @return \Illuminate\Support\Collection<int, string>
+@@ -69,7 +69,7 @@
+      * @param  int  $count
+      * @return $this
       */
--    public function explode($delimiter, $limit = PHP_INT_MAX)
-+    public function explode($delimiter, $limit = PHP_INT_MAX): \Illuminate\Support\Collection
+-    public function newLine($count = 1): static
++    public function newLine($count = 1)
      {
-         return new Collection(explode($delimiter, $this->value, $limit));
+         return $this->append(str_repeat(PHP_EOL, $count));
      }
-@@ -428,10 +427,8 @@
+@@ -427,10 +427,8 @@
  
      /**
       * Determine if the given string is blank.
 -     *
 -     * @return bool
--     */
+      */
 -    public function isBlank()
-+     */
 +    public function isBlank(): bool
      {
          return blank($this->value);
      }
-@@ -783,9 +780,8 @@
-      * Parse input from a string to a collection, according to a format.
-      *
-      * @param  string  $format
--     * @return \Illuminate\Support\Collection
--     */
--    public function scan($format)
-+     */
-+    public function scan($format): \Illuminate\Support\Collection
-     {
-         return new Collection(sscanf($this->value, $format));
-     }
-@@ -1059,7 +1055,7 @@
-      *
-      * @return \Illuminate\Support\Collection<int, string>
-      */
--    public function ucsplit()
-+    public function ucsplit(): \Illuminate\Support\Collection
-     {
-         return new Collection(Str::ucsplit($this->value));
-     }
-@@ -1312,10 +1308,8 @@
+@@ -984,8 +982,10 @@
  
      /**
-      * Convert the string into a `HtmlString` instance.
--     *
--     * @return \Illuminate\Support\HtmlString
--     */
--    public function toHtmlString()
-+     */
-+    public function toHtmlString(): \Illuminate\Support\HtmlString
+      * Take the first or last {$limit} characters.
++     *
++     * @return static
+      */
+-    public function take(int $limit): static
++    public function take(int $limit)
      {
-         return new HtmlString($this->value);
-     }
-@@ -1417,10 +1411,8 @@
+         if ($limit < 0) {
+             return $this->substr($limit);
+@@ -1411,10 +1411,8 @@
       * Get the underlying string value as a boolean.
       *
       * Returns true when value is "1", "true", "on", and "yes". Otherwise, returns false.
 -     *
 -     * @return bool
--     */
+      */
 -    public function toBoolean()
-+     */
 +    public function toBoolean(): bool
      {
          return filter_var($this->value, FILTER_VALIDATE_BOOLEAN);
-     }
-@@ -1445,10 +1437,8 @@
- 
-     /**
-      * Get the underlying string value as a Uri instance.
--     *
--     * @return \Illuminate\Support\Uri
--     */
--    public function toUri()
-+     */
-+    public function toUri(): \Illuminate\Support\Uri
-     {
-         return Uri::of($this->value);
-     }
-@@ -1495,11 +1485,8 @@
- 
-     /**
-      * Proxy dynamic properties onto methods.
--     *
--     * @param  string  $key
--     * @return mixed
--     */
--    public function __get($key)
-+     */
-+    public function __get(string $key): mixed
-     {
-         return $this->{$key}();
      }

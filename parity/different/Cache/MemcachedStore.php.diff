@@ -5,9 +5,8 @@
       * @param  mixed  $value
       * @param  int  $seconds
 -     * @return bool
--     */
+      */
 -    public function put($key, $value, $seconds)
-+     */
 +    public function put($key, $value, $seconds): bool
      {
          return $this->memcached->set(
@@ -17,9 +16,8 @@
       *
       * @param  int  $seconds
 -     * @return bool
--     */
+      */
 -    public function putMany(array $values, $seconds)
-+     */
 +    public function putMany(array $values, $seconds): bool
      {
          $prefixedValues = [];
@@ -29,9 +27,8 @@
       * @param  mixed  $value
       * @param  int  $seconds
 -     * @return bool
--     */
+      */
 -    public function add($key, $value, $seconds)
-+     */
 +    public function add($key, $value, $seconds): bool
      {
          return $this->memcached->add(
@@ -41,9 +38,8 @@
       * @param  string  $key
       * @param  mixed  $value
 -     * @return int|false
--     */
+      */
 -    public function increment($key, $value = 1)
-+     */
 +    public function increment($key, $value = 1): int|false
      {
          return $this->memcached->increment($this->prefix.$key, $value);
@@ -53,27 +49,17 @@
       * @param  string  $key
       * @param  mixed  $value
 -     * @return int|false
--     */
+      */
 -    public function decrement($key, $value = 1)
-+     */
 +    public function decrement($key, $value = 1): int|false
      {
          return $this->memcached->decrement($this->prefix.$key, $value);
-     }
-@@ -181,7 +176,7 @@
-      * @param  string|null  $owner
-      * @return \Illuminate\Contracts\Cache\Lock
-      */
--    public function lock($name, $seconds = 0, $owner = null): MemcachedLock
-+    public function lock($name, $seconds = 0, $owner = null): \Illuminate\Cache\MemcachedLock
-     {
-         return new MemcachedLock($this->memcached, $this->prefix.$name, $seconds, $owner);
      }
 @@ -193,7 +188,7 @@
       * @param  string  $owner
       * @return \Illuminate\Contracts\Cache\Lock
       */
--    public function restoreLock($name, $owner): MemcachedLock
+-    public function restoreLock($name, $owner): \Illuminate\Cache\MemcachedLock
 +    public function restoreLock($name, $owner)
      {
          return $this->lock($name, 0, $owner);
@@ -83,9 +69,8 @@
       * @param  string  $key
       * @param  int  $seconds
 -     * @return bool
--     */
+      */
 -    public function touch($key, $seconds)
-+     */
 +    public function touch($key, $seconds): bool
      {
          return $this->memcached->touch($this->getPrefix().$key, $this->calculateExpiration($seconds));
@@ -95,9 +80,8 @@
       *
       * @param  string  $key
 -     * @return bool
--     */
+      */
 -    public function forget($key)
-+     */
 +    public function forget($key): bool
      {
          return $this->memcached->delete($this->prefix.$key);
@@ -107,9 +91,8 @@
       * Remove all items from the cache.
 -     *
 -     * @return bool
--     */
+      */
 -    public function flush()
-+     */
 +    public function flush(): bool
      {
          return $this->memcached->flush();

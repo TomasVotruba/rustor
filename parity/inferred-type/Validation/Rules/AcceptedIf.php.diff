@@ -1,4 +1,4 @@
-Rector rules: AddArrayFunctionClosureParamTypeRector, AddArrowFunctionReturnTypeRector
+Rector rules: AddArrowFunctionReturnTypeRector, AddArrayFunctionClosureParamTypeRector
 
 --- a/src/Illuminate/Validation/Rules/AcceptedIf.php
 +++ b/src/Illuminate/Validation/Rules/AcceptedIf.php

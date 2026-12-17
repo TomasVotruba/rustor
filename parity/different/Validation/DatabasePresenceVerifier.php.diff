@@ -1,0 +1,35 @@
+--- a/src/Illuminate/Validation/DatabasePresenceVerifier.php
++++ b/src/Illuminate/Validation/DatabasePresenceVerifier.php
+@@ -39,9 +39,8 @@
+      * @param  string  $value
+      * @param  int|string|null  $excludeId
+      * @param  string|null  $idColumn
+-     * @return int
+      */
+-    public function getCount($collection, $column, $value, $excludeId = null, $idColumn = null, array $extra = [])
++    public function getCount($collection, $column, $value, $excludeId = null, $idColumn = null, array $extra = []): int
+     {
+         $query = $this->table($collection);
+ 
+@@ -59,9 +58,8 @@
+      *
+      * @param  string  $collection
+      * @param  string  $column
+-     * @return int
+      */
+-    public function getMultiCount($collection, $column, array $values, array $extra = [])
++    public function getMultiCount($collection, $column, array $values, array $extra = []): int
+     {
+         $query = $this->table($collection);
+ 
+@@ -153,9 +151,8 @@
+      * Get a query builder for the given table.
+      *
+      * @param  string  $table
+-     * @return \Illuminate\Database\Query\Builder
+      */
+-    protected function table($table)
++    protected function table($table): \Illuminate\Database\Query\Builder
+     {
+         return $this->db->connection($this->connection)->table($table)->useWritePdo();
+     }

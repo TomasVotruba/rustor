@@ -17,12 +17,12 @@
       */
      #[\Override]
      public function add($jobs): static
-@@ -116,7 +119,7 @@
-      * @return \Illuminate\Bus\UpdatedBatchJobCounts
+@@ -112,6 +115,8 @@
+ 
+     /**
+      * Increment the failed jobs for the batch.
++     *
++     * @return \Illuminate\Bus\UpdatedBatchJobCounts
       */
      #[\Override]
--    public function incrementFailedJobs(string $jobId)
-+    public function incrementFailedJobs(string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
-     {
-         return new UpdatedBatchJobCounts;
-     }
+     public function incrementFailedJobs(string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts

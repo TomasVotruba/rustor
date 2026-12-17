@@ -122,9 +122,8 @@
       * These echo statements need to be converted to string concatenation statements.
 -     *
 -     * @return string
--     */
+      */
 -    protected function compileAttributeEchos(string $attributeString)
-+     */
 +    protected function compileAttributeEchos(string $attributeString): string
      {
          $value = $this->blade->compileEchos($attributeString);
@@ -135,9 +134,8 @@
       * Strip any quotes from the given string.
 -     *
 -     * @return string
--     */
+      */
 -    public function stripQuotes(string $value)
-+     */
 +    public function stripQuotes(string $value): string
      {
          return Str::startsWith($value, ['"', '\''])

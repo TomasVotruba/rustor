@@ -6,9 +6,8 @@
       * Get the resource's ID.
 -     *
 -     * @return string|null
--     */
+      */
 -    public function toId(Request $request)
-+     */
 +    public function toId(Request $request): null
      {
          return null;
@@ -18,63 +17,38 @@
       * Get the resource's type.
 -     *
 -     * @return string|null
--     */
+      */
 -    public function toType(Request $request)
-+     */
 +    public function toType(Request $request): null
      {
          return null;
      }
-@@ -101,20 +97,16 @@
- 
-     /**
-      * Get the resource's links.
--     *
--     * @return array
--     */
--    public function toLinks(Request $request)
-+     */
-+    public function toLinks(Request $request): array
-     {
-         return $this->jsonApiLinks;
-     }
- 
-     /**
-      * Get the resource's meta information.
--     *
--     * @return array
--     */
--    public function toMeta(Request $request)
-+     */
-+    public function toMeta(Request $request): array
-     {
-         return $this->jsonApiMeta;
-     }
-@@ -154,11 +146,9 @@
+@@ -150,11 +146,9 @@
  
      /**
       * Resolve the resource data to an array.
 -     *
 -     * @return array
--     */
--    #[\Override]
+      */
+     #[\Override]
 -    public function resolveResourceData(Request $request)
-+     */
-+    #[\Override]
 +    public function resolveResourceData(Request $request): array
      {
          return $this->resolveResourceObject($request);
      }
-@@ -202,7 +192,7 @@
-      * @return \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
+@@ -195,9 +189,10 @@
+      * Create a new resource collection instance.
+      *
+      * @param  mixed  $resource
++     * @return \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
       */
      #[\Override]
--    protected static function newCollection($resource)
-+    protected static function newCollection($resource): \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
+-    protected static function newCollection($resource): \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
++    protected static function newCollection($resource): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
      {
          return new AnonymousResourceCollection($resource, static::class);
      }
-@@ -211,6 +201,7 @@
+@@ -206,20 +201,23 @@
       * Set the string that should wrap the outer-most resource array.
       *
       * @param  string  $value
@@ -82,7 +56,12 @@
       *
       * @throws \RuntimeException
       */
-@@ -222,6 +213,8 @@
+     #[\Override]
+-    public static function wrap($value): never
++    public static function wrap($value): void
+     {
+         throw new BadMethodCallException(sprintf('Using %s() method is not allowed.', __METHOD__));
+     }
  
      /**
       * Disable wrapping of the outer-most resource array.
@@ -90,4 +69,8 @@
 +     * @return never
       */
      #[\Override]
-     public static function withoutWrapping(): never
+-    public static function withoutWrapping(): never
++    public static function withoutWrapping(): void
+     {
+         throw new BadMethodCallException(sprintf('Using %s() method is not allowed.', __METHOD__));
+     }

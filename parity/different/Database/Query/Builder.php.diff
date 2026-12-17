@@ -1,233 +1,16 @@
 --- a/src/Illuminate/Database/Query/Builder.php
 +++ b/src/Illuminate/Database/Query/Builder.php
-@@ -351,7 +351,7 @@
-      * @param  literal-string  $expression
-      * @return $this
-      */
--    public function selectRaw($expression, array $bindings = [])
-+    public function selectRaw($expression, array $bindings = []): static
-     {
-         $this->addSelect(new Expression($expression));
- 
-@@ -385,7 +385,7 @@
-      * @param  mixed  $bindings
-      * @return $this
-      */
--    public function fromRaw($expression, $bindings = [])
-+    public function fromRaw($expression, $bindings = []): static
-     {
-         $this->from = new Expression($expression);
- 
 @@ -398,8 +398,9 @@
       * Creates a subquery and parse it.
       *
       * @param  \Closure|\Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder<*>|string  $query
--     */
--    protected function createSub($query): array
 +     * @return array
-+     */
+      */
+-    protected function createSub($query): array
 +    protected function createSub($query)
      {
          // If the given query is a Closure, we will execute it while passing in a new
          // query instance to the Closure. This will give the developer a chance to
-@@ -461,7 +462,7 @@
-      * @param  mixed  $column
-      * @return $this
-      */
--    public function addSelect($column)
-+    public function addSelect($column): static
-     {
-         $columns = is_array($column) ? $column : func_get_args();
- 
-@@ -605,7 +606,7 @@
-      * @param  bool  $where
-      * @return $this
-      */
--    public function join($table, $first, $operator = null, $second = null, $type = 'inner', $where = false)
-+    public function join($table, $first, $operator = null, $second = null, $type = 'inner', $where = false): static
-     {
-         $join = $this->newJoinClause($this, $type, $table);
- 
-@@ -680,7 +681,7 @@
-      * @param  \Closure|\Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder<*>|string  $query
-      * @return $this
-      */
--    public function joinLateral($query, string $as, string $type = 'inner')
-+    public function joinLateral($query, string $as, string $type = 'inner'): static
-     {
-         [$query, $bindings] = $this->createSub($query);
- 
-@@ -879,7 +880,7 @@
-      * @param  string  $type
-      * @param  \Illuminate\Contracts\Database\Query\Expression|string  $table
-      */
--    protected function newJoinClause(self $parentQuery, $type, $table): JoinClause
-+    protected function newJoinClause(self $parentQuery, $type, $table): \Illuminate\Database\Query\JoinClause
-     {
-         return new JoinClause($parentQuery, $type, $table);
-     }
-@@ -890,7 +891,7 @@
-      * @param  string  $type
-      * @param  \Illuminate\Contracts\Database\Query\Expression|string  $table
-      */
--    protected function newJoinLateralClause(self $parentQuery, $type, $table): JoinLateralClause
-+    protected function newJoinLateralClause(self $parentQuery, $type, $table): \Illuminate\Database\Query\JoinLateralClause
-     {
-         return new JoinLateralClause($parentQuery, $type, $table);
-     }
-@@ -1291,7 +1292,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function whereRaw($sql, $bindings = [], $boolean = 'and')
-+    public function whereRaw($sql, $bindings = [], $boolean = 'and'): static
-     {
-         $this->wheres[] = ['type' => 'raw', 'sql' => $sql, 'boolean' => $boolean];
- 
-@@ -1321,7 +1322,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function whereBinary($column, $value, $boolean = 'and', $not = false)
-+    public function whereBinary($column, $value, $boolean = 'and', $not = false): static
-     {
-         $type = 'Binary';
- 
-@@ -1379,7 +1380,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function whereLike($column, $value, $caseSensitive = false, $boolean = 'and', $not = false)
-+    public function whereLike($column, $value, $caseSensitive = false, $boolean = 'and', $not = false): static
-     {
-         $type = 'Like';
- 
-@@ -1442,7 +1443,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function whereNullSafeEquals($column, $value, $boolean = 'and')
-+    public function whereNullSafeEquals($column, $value, $boolean = 'and'): static
-     {
-         $type = 'NullSafeEquals';
- 
-@@ -1478,7 +1479,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public function whereIn($column, $values, $boolean = 'and', $not = false)
-+    public function whereIn($column, $values, $boolean = 'and', $not = false): static
-     {
-         $type = $not ? 'NotIn' : 'In';
- 
-@@ -1560,7 +1561,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function whereIntegerInRaw($column, $values, $boolean = 'and', $not = false)
-+    public function whereIntegerInRaw($column, $values, $boolean = 'and', $not = false): static
-     {
-         $type = $not ? 'NotInRaw' : 'InRaw';
- 
-@@ -1624,7 +1625,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function whereNull($columns, $boolean = 'and', $not = false)
-+    public function whereNull($columns, $boolean = 'and', $not = false): static
-     {
-         $type = $not ? 'NotNull' : 'Null';
- 
-@@ -1791,7 +1792,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function whereValueBetween($value, array $columns, $boolean = 'and', $not = false)
-+    public function whereValueBetween($value, array $columns, $boolean = 'and', $not = false): static
-     {
-         $type = 'valueBetween';
- 
-@@ -2110,7 +2111,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    protected function addDateBasedWhere($type, $column, $operator, $value, $boolean = 'and')
-+    protected function addDateBasedWhere($type, $column, $operator, $value, $boolean = 'and'): static
-     {
-         $this->wheres[] = ['column' => $column, 'type' => $type, 'boolean' => $boolean, 'operator' => $operator, 'value' => $value];
- 
-@@ -2151,7 +2152,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function addNestedWhereQuery($query, $boolean = 'and')
-+    public function addNestedWhereQuery($query, $boolean = 'and'): static
-     {
-         if (count($query->wheres)) {
-             $type = 'Nested';
-@@ -2173,7 +2174,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    protected function whereSub($column, $operator, $callback, $boolean)
-+    protected function whereSub($column, $operator, $callback, $boolean): static
-     {
-         $type = 'Sub';
- 
-@@ -2261,7 +2262,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function addWhereExistsQuery(self $query, $boolean = 'and', $not = false)
-+    public function addWhereExistsQuery(self $query, $boolean = 'and', $not = false): static
-     {
-         $type = $not ? 'NotExists' : 'Exists';
- 
-@@ -2283,7 +2284,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public function whereRowValues($columns, $operator, $values, $boolean = 'and')
-+    public function whereRowValues($columns, $operator, $values, $boolean = 'and'): static
-     {
-         if (count($columns) !== count($values)) {
-             throw new InvalidArgumentException('The number of columns must match the number of values');
-@@ -2324,7 +2325,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function whereJsonContains($column, $value, $boolean = 'and', $not = false)
-+    public function whereJsonContains($column, $value, $boolean = 'and', $not = false): static
-     {
-         $type = 'JsonContains';
- 
-@@ -2383,7 +2384,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function whereJsonOverlaps($column, $value, $boolean = 'and', $not = false)
-+    public function whereJsonOverlaps($column, $value, $boolean = 'and', $not = false): static
-     {
-         $type = 'JsonOverlaps';
- 
-@@ -2441,7 +2442,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function whereJsonContainsKey($column, $boolean = 'and', $not = false)
-+    public function whereJsonContainsKey($column, $boolean = 'and', $not = false): static
-     {
-         $type = 'JsonContainsKey';
- 
-@@ -2493,7 +2494,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function whereJsonLength($column, $operator, $value = null, $boolean = 'and')
-+    public function whereJsonLength($column, $operator, $value = null, $boolean = 'and'): static
-     {
-         $type = 'JsonLength';
- 
 @@ -2582,11 +2583,10 @@
       *
       * @param  string  $segment
@@ -241,158 +24,31 @@
      {
          // Once we have parsed out the columns and formatted the boolean operators we
          // are ready to add it to this query as a where clause just like any other
-@@ -2604,7 +2604,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function whereFullText($columns, $value, array $options = [], $boolean = 'and')
-+    public function whereFullText($columns, $value, array $options = [], $boolean = 'and'): static
-     {
-         $type = 'Fulltext';
+@@ -3768,7 +3768,7 @@
+             $this->enforceOrderBy();
+         }
  
-@@ -2638,7 +2638,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function whereAll($columns, $operator = null, $value = null, $boolean = 'and')
-+    public function whereAll($columns, $operator = null, $value = null, $boolean = 'and'): static
-     {
-         [$value, $operator] = $this->prepareValueAndOperator(
-             $value, $operator, func_num_args() === 2
-@@ -2679,7 +2679,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function whereAny($columns, $operator = null, $value = null, $boolean = 'and')
-+    public function whereAny($columns, $operator = null, $value = null, $boolean = 'and'): static
-     {
-         [$value, $operator] = $this->prepareValueAndOperator(
-             $value, $operator, func_num_args() === 2
-@@ -2870,7 +2870,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function addNestedHavingQuery($query, $boolean = 'and')
-+    public function addNestedHavingQuery($query, $boolean = 'and'): static
-     {
-         if (count($query->havings)) {
-             $type = 'Nested';
-@@ -2891,7 +2891,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function havingNull($columns, $boolean = 'and', $not = false)
-+    public function havingNull($columns, $boolean = 'and', $not = false): static
-     {
-         $type = $not ? 'NotNull' : 'Null';
- 
-@@ -2944,7 +2944,7 @@
-      * @param  bool  $not
-      * @return $this
-      */
--    public function havingBetween($column, iterable $values, $boolean = 'and', $not = false)
-+    public function havingBetween($column, iterable $values, $boolean = 'and', $not = false): static
-     {
-         $type = 'between';
- 
-@@ -3024,7 +3024,7 @@
-      * @param  string  $boolean
-      * @return $this
-      */
--    public function havingRaw($sql, array $bindings = [], $boolean = 'and')
-+    public function havingRaw($sql, array $bindings = [], $boolean = 'and'): static
-     {
-         $type = 'Raw';
- 
-@@ -3055,7 +3055,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public function orderBy($column, $direction = SortDirection::Ascending)
-+    public function orderBy($column, $direction = SortDirection::Ascending): static
-     {
-         if ($this->isQueryable($column)) {
-             [$query, $bindings] = $this->createSub($column);
-@@ -3199,7 +3199,7 @@
-      * @param  array  $bindings
-      * @return $this
-      */
--    public function orderByRaw($sql, $bindings = [])
-+    public function orderByRaw($sql, $bindings = []): static
-     {
-         $type = 'Raw';
- 
-@@ -3227,7 +3227,7 @@
-      * @param  int  $value
-      * @return $this
-      */
--    public function offset($value)
-+    public function offset($value): static
-     {
-         $property = $this->unions ? 'unionOffset' : 'offset';
- 
-@@ -3253,7 +3253,7 @@
-      * @param  int|null  $value
-      * @return $this
-      */
--    public function limit($value)
-+    public function limit($value): static
-     {
-         $property = $this->unions ? 'unionLimit' : 'limit';
- 
-@@ -3389,7 +3389,7 @@
-      * @param  bool  $all
-      * @return $this
-      */
--    public function union($query, $all = false)
-+    public function union($query, $all = false): static
-     {
-         if ($query instanceof Closure) {
-             $query($query = $this->newQuery());
-@@ -3419,7 +3419,7 @@
-      * @param  string|bool  $value
-      * @return $this
-      */
--    public function lock($value = true)
-+    public function lock($value = true): static
-     {
-         $this->lock = $value;
- 
+-        $reverseDirection = function (array $order) {
++        $reverseDirection = function (array $order): array {
+             if (! isset($order['direction'])) {
+                 return $order;
+             }
 @@ -3861,7 +3861,7 @@
       */
      protected function withoutSelectAliases(array $columns): array
      {
--        return array_map(function (string|ExpressionContract $column) {
+-        return array_map(function (string|\Illuminate\Contracts\Database\Query\Expression $column) {
 +        return array_map(function (string|\Illuminate\Contracts\Database\Query\Expression $column): string|\Illuminate\Contracts\Database\Query\Expression {
              return is_string($column) && ($aliasPosition = stripos($column, ' as ')) !== false
                  ? substr($column, 0, $aliasPosition)
                  : $column;
-@@ -3968,7 +3968,7 @@
-      * @param  string  $column
-      * @param  string|null  $key
-      */
--    protected function pluckFromObjectColumn($queryResult, $column, $key): Collection
-+    protected function pluckFromObjectColumn($queryResult, $column, $key): \Illuminate\Support\Collection
-     {
-         $results = [];
- 
-@@ -3992,7 +3992,7 @@
-      * @param  string  $column
-      * @param  string|null  $key
-      */
--    protected function pluckFromArrayColumn($queryResult, $column, $key): Collection
-+    protected function pluckFromArrayColumn($queryResult, $column, $key): \Illuminate\Support\Collection
-     {
-         $results = [];
- 
 @@ -4164,9 +4164,8 @@
       *
       * @param  string  $function
       * @param  array  $columns
 -     * @return float|int
--     */
+      */
 -    public function numericAggregate($function, $columns = ['*'])
-+     */
 +    public function numericAggregate($function, $columns = ['*']): int|float
      {
          $result = $this->aggregate($function, $columns);
@@ -401,42 +57,25 @@
       *
       * @param  non-empty-array<non-empty-string>  $returning
       * @param  non-empty-string|non-empty-array<non-empty-string>|null  $uniqueBy
--     */
--    public function insertOrIgnoreReturning(array $values, array $returning = ['*'], array|string|null $uniqueBy = null): Collection
 +     * @return \Illuminate\Support\Collection
-+     */
+      */
+-    public function insertOrIgnoreReturning(array $values, array $returning = ['*'], array|string|null $uniqueBy = null): \Illuminate\Support\Collection
 +    public function insertOrIgnoreReturning(array $values, array $returning = ['*'], array|string|null $uniqueBy = null)
      {
          if (empty($values)) {
              return new Collection;
-@@ -4620,19 +4620,17 @@
+@@ -4620,10 +4620,8 @@
  
      /**
       * Get a new instance of the query builder.
-+     */
-+    public function newQuery(): static
-+    {
-+        return new static($this->connection, $this->grammar, $this->processor);
-+    }
-+
-+    /**
-+     * Create a new query instance for a sub-query.
-      *
-      * @return \Illuminate\Database\Query\Builder
-      */
--    public function newQuery()
--    {
--        return new static($this->connection, $this->grammar, $this->processor);
--    }
--
--    /**
--     * Create a new query instance for a sub-query.
 -     *
 -     * @return \Illuminate\Database\Query\Builder
--     */
-     protected function forSubQuery()
+      */
+-    public function newQuery()
++    public function newQuery(): static
      {
-         return $this->newQuery();
+         return new static($this->connection, $this->grammar, $this->processor);
+     }
 @@ -4646,7 +4644,7 @@
      public function getColumns(): array
      {
@@ -452,25 +91,17 @@
       * Clone the query.
 -     *
 -     * @return static
--     */
+      */
 -    public function clone()
-+     */
 +    public function clone(): static
      {
          return clone $this;
      }
-@@ -5001,13 +4997,12 @@
+@@ -5001,6 +4997,7 @@
      /**
       * Handle dynamic method calls into the method.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       *
       * @throws \BadMethodCallException
-      */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         if (static::hasMacro($method)) {
-             return $this->macroCall($method, $parameters);

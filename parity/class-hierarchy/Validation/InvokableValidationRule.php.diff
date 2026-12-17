@@ -1,4 +1,4 @@
-Rector rules: BoolReturnTypeFromBooleanStrictReturnsRector, ClosureReturnTypeRector, RemoveUselessReturnTagRector, ReturnTypeFromReturnNewRector, ReturnTypeFromStrictFluentReturnRector
+Rector rules: RemoveUselessReturnTagRector, BoolReturnTypeFromBooleanStrictReturnsRector, ReturnTypeFromReturnNewRector, ReturnTypeFromStrictFluentReturnRector, ClosureReturnTypeRector
 
 --- a/src/Illuminate/Validation/InvokableValidationRule.php
 +++ b/src/Illuminate/Validation/InvokableValidationRule.php

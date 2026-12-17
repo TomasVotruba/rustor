@@ -1,125 +1,54 @@
 --- a/src/Illuminate/Mail/MailManager.php
 +++ b/src/Illuminate/Mail/MailManager.php
-@@ -107,10 +107,11 @@
-      * Resolve the given mailer.
-      *
-      * @param  string  $name
-+     * @return \Illuminate\Mail\Mailer
-      *
-      * @throws \InvalidArgumentException
-      */
--    protected function resolve($name): Mailer
-+    protected function resolve($name)
-     {
-         $config = $this->getConfig($name);
- 
-@@ -135,10 +136,8 @@
+@@ -136,10 +136,8 @@
  
      /**
       * Build a new mailer instance.
 -     *
 -     * @param  array  $config
--     */
--    public function build($config): Mailer
-+     */
+      */
+-    public function build($config): \Illuminate\Mail\Mailer
 +    public function build(array $config): \Illuminate\Mail\Mailer
      {
          $mailer = new Mailer(
              $config['name'] ?? 'ondemand',
-@@ -182,8 +181,10 @@
+@@ -183,8 +181,10 @@
  
      /**
       * Create an instance of the Symfony SMTP Transport driver.
--     */
--    protected function createSmtpTransport(array $config): EsmtpTransport
 +     *
 +     * @return \Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport
-+     */
+      */
+-    protected function createSmtpTransport(array $config): EsmtpTransport
 +    protected function createSmtpTransport(array $config)
      {
          $factory = new EsmtpTransportFactory;
  
-@@ -227,8 +228,10 @@
+@@ -228,8 +228,10 @@
  
      /**
       * Create an instance of the Symfony Sendmail Transport driver.
--     */
--    protected function createSendmailTransport(array $config): SendmailTransport
 +     *
 +     * @return \Symfony\Component\Mailer\Transport\SendmailTransport
-+     */
+      */
+-    protected function createSendmailTransport(array $config): \Symfony\Component\Mailer\Transport\SendmailTransport
 +    protected function createSendmailTransport(array $config)
      {
          return new SendmailTransport(
              $config['path'] ?? $this->app['config']->get('mail.sendmail')
-@@ -238,7 +241,7 @@
-     /**
-      * Create an instance of the Symfony Amazon SES Transport driver.
-      */
--    protected function createSesTransport(array $config): SesTransport
-+    protected function createSesTransport(array $config): \Illuminate\Mail\Transport\SesTransport
-     {
-         $config = array_merge(
-             $this->app['config']->get('services.ses', []),
-@@ -257,7 +260,7 @@
-     /**
-      * Create an instance of the Symfony Amazon SES V2 Transport driver.
-      */
--    protected function createSesV2Transport(array $config): SesV2Transport
-+    protected function createSesV2Transport(array $config): \Illuminate\Mail\Transport\SesV2Transport
-     {
-         $config = array_merge(
-             $this->app['config']->get('services.ses', []),
-@@ -294,7 +297,7 @@
-     /**
-      * Create an instance of the Resend Transport driver.
-      */
--    protected function createResendTransport(array $config): ResendTransport
-+    protected function createResendTransport(array $config): \Illuminate\Mail\Transport\ResendTransport
-     {
-         return new ResendTransport(
-             Resend::client($config['key'] ?? $this->app['config']->get('services.resend.key')),
-@@ -304,7 +307,7 @@
-     /**
-      * Create an instance of the Cloudflare Transport driver.
-      */
--    protected function createCloudflareTransport(array $config): CloudflareTransport
-+    protected function createCloudflareTransport(array $config): \Illuminate\Mail\Transport\CloudflareTransport
-     {
-         return new CloudflareTransport(
-             $config['account_id'] ??
-@@ -319,8 +322,10 @@
+@@ -320,8 +322,10 @@
  
      /**
       * Create an instance of the Symfony Mail Transport driver.
--     */
--    protected function createMailTransport(): SendmailTransport
 +     *
 +     * @return \Symfony\Component\Mailer\Transport\SendmailTransport
-+     */
+      */
+-    protected function createMailTransport(): \Symfony\Component\Mailer\Transport\SendmailTransport
 +    protected function createMailTransport()
      {
          return new SendmailTransport;
      }
-@@ -427,7 +432,7 @@
-     /**
-      * Create an instance of the Log Transport driver.
-      */
--    protected function createLogTransport(array $config): LogTransport
-+    protected function createLogTransport(array $config): \Illuminate\Mail\Transport\LogTransport
-     {
-         $logger = $this->app->make(LoggerInterface::class);
- 
-@@ -443,7 +448,7 @@
-     /**
-      * Create an instance of the Array Transport Driver.
-      */
--    protected function createArrayTransport(): ArrayTransport
-+    protected function createArrayTransport(): \Illuminate\Mail\Transport\ArrayTransport
-     {
-         return new ArrayTransport;
-     }
-@@ -594,6 +599,7 @@
+@@ -595,6 +599,7 @@
      /**
       * Dynamically call the default driver instance.
       *

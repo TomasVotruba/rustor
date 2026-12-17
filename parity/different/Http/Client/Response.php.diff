@@ -9,31 +9,7 @@
      {
          return json_decode($this->body(), false, flags: $flags ?? self::$defaultJsonDecodingFlags);
      }
-@@ -136,9 +136,8 @@
-      *
-      * @param  string|null  $key
-      * @param  int-mask<JSON_BIGINT_AS_STRING, JSON_INVALID_UTF8_IGNORE, JSON_INVALID_UTF8_SUBSTITUTE, JSON_OBJECT_AS_ARRAY, JSON_THROW_ON_ERROR>|null  $flags
--     * @return \Illuminate\Support\Collection
--     */
--    public function collect($key = null, $flags = null)
-+     */
-+    public function collect($key = null, $flags = null): \Illuminate\Support\Collection
-     {
-         return new Collection($this->json($key, flags: $flags));
-     }
-@@ -148,9 +147,8 @@
-      *
-      * @param  string|null  $key
-      * @param  int-mask<JSON_BIGINT_AS_STRING, JSON_INVALID_UTF8_IGNORE, JSON_INVALID_UTF8_SUBSTITUTE, JSON_OBJECT_AS_ARRAY, JSON_THROW_ON_ERROR>|null  $flags
--     * @return \Illuminate\Support\Fluent
--     */
--    public function fluent($key = null, $flags = null)
-+     */
-+    public function fluent($key = null, $flags = null): \Illuminate\Support\Fluent
-     {
-         return new Fluent((array) $this->json($key, flags: $flags));
-     }
-@@ -380,7 +378,7 @@
+@@ -378,7 +378,7 @@
       *
       * @throws \Illuminate\Http\Client\RequestException
       */
@@ -42,7 +18,7 @@
      {
          if (is_callable($statusCode) &&
              $statusCode($this->status(), $this)) {
-@@ -398,7 +396,7 @@
+@@ -396,7 +396,7 @@
       *
       * @throws \Illuminate\Http\Client\RequestException
       */
@@ -51,16 +27,18 @@
      {
          if (is_callable($statusCode)) {
              return $statusCode($this->status(), $this) ? $this : throw new RequestException($this, $this->truncateExceptionsAt);
-@@ -574,11 +572,10 @@
+@@ -566,12 +566,13 @@
+      */
+     public function __toString(): string
+     {
+-        return (string) $this->body();
++        return $this->body();
+     }
+ 
      /**
       * Dynamically proxy other methods to the underlying response.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         return static::hasMacro($method)
-             ? $this->macroCall($method, $parameters)
+     public function __call(string $method, array $parameters)

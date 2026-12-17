@@ -5,9 +5,8 @@
       * @param  string  $section
       * @param  string  $default
 -     * @return string
--     */
+      */
 -    public function yieldContent($section, $default = '')
-+     */
 +    public function yieldContent($section, $default = ''): string
      {
          $sectionContent = $default instanceof View ? $default : e($default);

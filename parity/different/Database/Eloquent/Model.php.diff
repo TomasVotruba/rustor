@@ -11,83 +11,19 @@
  
          foreach ((new ReflectionClass($class))->getMethods() as $method) {
              if (! in_array($method->getName(), $booted) &&
-@@ -483,8 +483,10 @@
- 
-     /**
-      * Determine if the class attributes should override the inherited properties.
--     */
--    protected static function resolveClassAttributeOverrides(): array
-+     *
-+     * @return array
-+     */
-+    protected static function resolveClassAttributeOverrides()
-     {
-         $reflection = new ReflectionClass(static::class);
- 
-@@ -564,8 +566,9 @@
-      * Determine if the given model is ignoring touches.
-      *
-      * @param  string|null  $class
--     */
--    public static function isIgnoringTouch($class = null): bool
-+     * @return bool
-+     */
-+    public static function isIgnoringTouch($class = null)
-     {
-         $class = $class ?: static::class;
- 
-@@ -702,7 +705,7 @@
-      *
-      * @throws \Illuminate\Database\Eloquent\MassAssignmentException
-      */
--    public function fill(array $attributes): static
-+    public function fill(array $attributes)
-     {
-         $totallyGuarded = $this->totallyGuarded();
- 
-@@ -792,8 +795,9 @@
-      *
-      * @param  array<string, mixed>  $attributes
-      * @param  bool  $exists
--     */
--    public function newInstance($attributes = [], $exists = false): static
-+     * @return static
-+     */
-+    public function newInstance($attributes = [], $exists = false)
-     {
-         // This method just provides a convenient way for us to generate fresh model
-         // instances of this current model. It is particularly useful during the
-@@ -891,7 +895,7 @@
-      * @param  array|string  $relations
-      * @return $this
-      */
--    public function load($relations): static
-+    public function load($relations)
-     {
-         $query = $this->newQueryWithoutRelationships()->with(
-             is_string($relations) ? func_get_args() : $relations
-@@ -906,10 +910,9 @@
+@@ -910,10 +910,9 @@
       * Eager load relationships on the polymorphic relation of a model.
       *
       * @param  string  $relation
 -     * @param  array  $relations
       * @return $this
       */
--    public function loadMorph($relation, $relations): static
+-    public function loadMorph($relation, $relations)
 +    public function loadMorph($relation, array $relations)
      {
          if (! $this->{$relation}) {
              return $this;
-@@ -928,7 +931,7 @@
-      * @param  array|string  $relations
-      * @return $this
-      */
--    public function loadMissing($relations): static
-+    public function loadMissing($relations)
-     {
-         $relations = is_string($relations) ? func_get_args() : $relations;
- 
-@@ -1028,12 +1031,11 @@
+@@ -1032,12 +1031,11 @@
       * Eager load relationship column aggregation on the polymorphic relation of a model.
       *
       * @param  string  $relation
@@ -101,212 +37,23 @@
      {
          if (! $this->{$relation}) {
              return $this;
-@@ -1745,8 +1747,9 @@
-      * Destroy the models for the given IDs.
-      *
-      * @param  \Illuminate\Support\Collection|array|int|string  $ids
--     */
--    public static function destroy($ids): int
-+     * @return int
-+     */
-+    public static function destroy($ids)
-     {
-         if ($ids instanceof EloquentCollection) {
-             $ids = $ids->modelKeys();
-@@ -2029,8 +2032,9 @@
-      * Determine if the model has a given scope.
-      *
-      * @param  string  $scope
--     */
--    public function hasNamedScope($scope): bool
-+     * @return bool
-+     */
-+    public function hasNamedScope($scope)
-     {
-         return method_exists($this, 'scope'.ucfirst($scope)) ||
-             static::isScopeMethodWithAttribute($scope);
-@@ -2053,8 +2057,10 @@
- 
-     /**
-      * Determine if the given method has a scope attribute.
--     */
--    protected static function isScopeMethodWithAttribute(string $method): bool
-+     *
-+     * @return bool
-+     */
-+    protected static function isScopeMethodWithAttribute(string $method)
-     {
-         if (method_exists(static::class, $method)) {
-             $reflectionClass = new ReflectionMethod(static::class, $method);
-@@ -2233,8 +2239,9 @@
-      * Determine if two models have the same ID and belong to the same table.
-      *
-      * @param  \Illuminate\Database\Eloquent\Model|null  $model
--     */
--    public function is($model): bool
-+     * @return bool
-+     */
-+    public function is($model)
-     {
-         return ! is_null($model) &&
-             $this->getKey() === $model->getKey() &&
-@@ -2246,8 +2253,9 @@
-      * Determine if two models are not the same.
-      *
-      * @param  \Illuminate\Database\Eloquent\Model|null  $model
--     */
--    public function isNot($model): bool
-+     * @return bool
-+     */
-+    public function isNot($model)
-     {
-         return ! $this->is($model);
-     }
-@@ -2278,7 +2286,7 @@
-      * @param  \UnitEnum|string|null  $name
-      * @return $this
-      */
--    public function setConnection($name): static
-+    public function setConnection($name)
-     {
-         $this->connection = $name;
- 
-@@ -2342,7 +2350,7 @@
-      * @param  string  $table
-      * @return $this
-      */
--    public function setTable($table): static
-+    public function setTable($table)
-     {
-         $this->table = $table;
- 
-@@ -2365,7 +2373,7 @@
-      * @param  string  $key
-      * @return $this
-      */
--    public function setKeyName($key): static
-+    public function setKeyName($key)
-     {
-         $this->primaryKey = $key;
- 
-@@ -2398,7 +2406,7 @@
-      * @param  string  $type
-      * @return $this
-      */
--    public function setKeyType($type): static
-+    public function setKeyType($type)
-     {
-         $this->keyType = $type;
- 
-@@ -2421,7 +2429,7 @@
-      * @param  bool  $value
-      * @return $this
-      */
--    public function setIncrementing($value): static
-+    public function setIncrementing($value)
-     {
-         $this->incrementing = $value;
- 
-@@ -2612,8 +2620,10 @@
- 
-     /**
-      * Get the default foreign key name for the model.
--     */
--    public function getForeignKey(): string
-+     *
-+     * @return string
-+     */
-+    public function getForeignKey()
-     {
-         return Str::snake(class_basename($this)).'_'.$this->getKeyName();
-     }
-@@ -2634,7 +2644,7 @@
-      * @param  int  $perPage
-      * @return $this
-      */
--    public function setPerPage($perPage): static
-+    public function setPerPage($perPage)
-     {
-         $this->perPage = $perPage;
- 
-@@ -2774,11 +2784,8 @@
- 
-     /**
-      * Dynamically retrieve attributes on the model.
--     *
--     * @param  string  $key
--     * @return mixed
--     */
--    public function __get($key)
-+     */
-+    public function __get(string $key): mixed
-     {
-         return $this->getAttribute($key);
-     }
-@@ -2786,11 +2793,9 @@
-     /**
-      * Dynamically set attributes on the model.
-      *
--     * @param  string  $key
--     * @param  mixed  $value
-      * @return void
-      */
--    public function __set($key, $value)
-+    public function __set(string $key, mixed $value)
-     {
-         $this->setAttribute($key, $value);
-     }
-@@ -2852,10 +2857,9 @@
-     /**
-      * Determine if an attribute or relation exists on the model.
-      *
--     * @param  string  $key
-      * @return bool
-      */
--    public function __isset($key)
-+    public function __isset(string $key)
-     {
-         return $this->offsetExists($key);
-     }
-@@ -2863,10 +2867,9 @@
-     /**
-      * Unset an attribute on the model.
-      *
--     * @param  string  $key
-      * @return void
-      */
--    public function __unset($key)
-+    public function __unset(string $key)
-     {
-         $this->offsetUnset($key);
-     }
-@@ -2874,11 +2877,10 @@
+@@ -2879,6 +2877,7 @@
      /**
       * Handle dynamic method calls into the model.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         if (in_array($method, ['increment', 'decrement', 'incrementQuietly', 'decrementQuietly', 'incrementEach', 'decrementEach', 'incrementEachQuietly', 'decrementEachQuietly'])) {
-             return $this->$method(...$parameters);
-@@ -2899,11 +2901,10 @@
+     public function __call(string $method, array $parameters)
+@@ -2902,6 +2901,7 @@
      /**
       * Handle dynamic static method calls into the model.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public static function __callStatic($method, $parameters)
-+    public static function __callStatic(string $method, array $parameters)
-     {
-         if (static::isScopeMethodWithAttribute($method)) {
-             return static::query()->$method(...$parameters);
-@@ -2917,9 +2918,9 @@
+     public static function __callStatic(string $method, array $parameters)
+@@ -2918,9 +2918,9 @@
       */
      public function __toString(): string
      {
@@ -318,29 +65,7 @@
      }
  
      /**
-@@ -2928,7 +2929,7 @@
-      * @param  bool  $escape
-      * @return $this
-      */
--    public function escapeWhenCastingToString($escape = true): static
-+    public function escapeWhenCastingToString($escape = true)
-     {
-         $this->escapeWhenCastingToString = $escape;
- 
-@@ -2937,8 +2938,10 @@
- 
-     /**
-      * Prepare the object for serialization.
--     */
--    public function __sleep(): array
-+     *
-+     * @return array
-+     */
-+    public function __sleep()
-     {
-         $this->mergeAttributesFromCachedCasts();
- 
-@@ -2949,14 +2952,6 @@
+@@ -2952,14 +2952,6 @@
  
          $keys = get_object_vars($this);
  

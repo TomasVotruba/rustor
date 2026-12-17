@@ -1,11 +1,6 @@
 --- a/src/Illuminate/Database/Eloquent/Casts/AsStringable.php
 +++ b/src/Illuminate/Database/Eloquent/Casts/AsStringable.php
-@@ -13,11 +13,11 @@
-      *
-      * @return \Illuminate\Contracts\Database\Eloquent\CastsAttributes<\Illuminate\Support\Stringable, string|\Stringable>
-      */
--    public static function castUsing(array $arguments): CastsAttributes
-+    public static function castUsing(array $arguments): \Illuminate\Contracts\Database\Eloquent\CastsAttributes
+@@ -17,7 +17,7 @@
      {
          return new class implements CastsAttributes
          {

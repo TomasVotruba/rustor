@@ -1,47 +1,11 @@
 --- a/src/Illuminate/Support/Fluent.php
 +++ b/src/Illuminate/Support/Fluent.php
-@@ -286,7 +286,7 @@
-      * @param  array{0?: ?TValue}  $parameters
-      * @return $this
+@@ -206,7 +206,7 @@
+      *
+      * @return string
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
+-    public function toPrettyJson(int $options = 0): string|false
++    public function toPrettyJson(int $options = 0)
      {
-         if (static::hasMacro($method)) {
-             return $this->macroCall($method, $parameters);
-@@ -303,7 +303,7 @@
-      * @param  TKey  $key
-      * @return TValue|null
-      */
--    public function __get($key)
-+    public function __get(string $key): mixed
-     {
-         return $this->value($key);
-     }
-@@ -315,7 +315,7 @@
-      * @param  TValue  $value
-      * @return void
-      */
--    public function __set($key, $value)
-+    public function __set(string $key, mixed $value)
-     {
-         $this->offsetSet($key, $value);
-     }
-@@ -326,7 +326,7 @@
-      * @param  TKey  $key
-      * @return bool
-      */
--    public function __isset($key)
-+    public function __isset(string $key)
-     {
-         return $this->offsetExists($key);
-     }
-@@ -337,7 +337,7 @@
-      * @param  TKey  $key
-      * @return void
-      */
--    public function __unset($key)
-+    public function __unset(string $key)
-     {
-         $this->offsetUnset($key);
+         return $this->toJson(JSON_PRETTY_PRINT | $options);
      }

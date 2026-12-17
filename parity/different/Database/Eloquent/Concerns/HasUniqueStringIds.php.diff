@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Database/Eloquent/Concerns/HasUniqueStringIds.php
++++ b/src/Illuminate/Database/Eloquent/Concerns/HasUniqueStringIds.php
+@@ -94,10 +94,11 @@
+      *
+      * @param  mixed  $value
+      * @param  string|null  $field
++     * @return never
+      *
+      * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+      */
+-    protected function handleInvalidUniqueId($value, $field): never
++    protected function handleInvalidUniqueId($value, $field)
+     {
+         throw (new ModelNotFoundException)->setModel($this::class, $value);
+     }

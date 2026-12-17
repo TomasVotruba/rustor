@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Collections/HigherOrderCollectionProxy.php
 +++ b/src/Illuminate/Collections/HigherOrderCollectionProxy.php
-@@ -19,30 +19,23 @@
+@@ -19,21 +19,16 @@
      protected $collection;
  
      /**
@@ -26,17 +26,7 @@
          $this->collection = $collection;
      }
  
-     /**
-      * Proxy accessing an attribute onto the collection items.
--     *
--     * @return mixed
-      */
--    public function __get(string $key)
-+    public function __get(string $key): mixed
-     {
-         return $this->collection->{$this->method}(function ($value) use ($key) {
-             return is_array($value) ? $value[$key] : $value->{$key};
-@@ -52,6 +45,7 @@
+@@ -50,6 +45,7 @@
      /**
       * Proxy a method call onto the collection items.
       *

@@ -9,16 +9,3 @@
      {
          $this->record->attempts++;
  
-@@ -48,11 +48,8 @@
- 
-     /**
-      * Dynamically access the underlying job information.
--     *
--     * @param  string  $key
--     * @return mixed
-      */
--    public function __get($key)
-+    public function __get(string $key): mixed
-     {
-         return $this->record->{$key};
-     }

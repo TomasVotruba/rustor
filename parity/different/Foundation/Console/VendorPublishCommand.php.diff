@@ -4,11 +4,10 @@
  
      /**
       * The choices available via the prompt.
--     */
--    protected function publishableChoices(): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function publishableChoices(): array
 +    protected function publishableChoices()
      {
          return array_merge(

@@ -1,17 +1,6 @@
 --- a/src/Illuminate/Routing/Controller.php
 +++ b/src/Illuminate/Routing/Controller.php
-@@ -17,8 +17,9 @@
-      * Register middleware on the controller.
-      *
-      * @param  \Closure|array|string  $middleware
-+     * @return \Illuminate\Routing\ControllerMiddlewareOptions
-      */
--    public function middleware($middleware, array $options = []): ControllerMiddlewareOptions
-+    public function middleware($middleware, array $options = [])
-     {
-         foreach ((array) $middleware as $m) {
-             $this->middleware[] = [
-@@ -55,6 +56,7 @@
+@@ -56,6 +56,7 @@
      /**
       * Handle calls to missing methods on the controller.
       *

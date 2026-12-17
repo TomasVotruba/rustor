@@ -5,9 +5,8 @@
       *
       * @param  string  $name
 -     * @return string
--     */
+      */
 -    protected function formatServerHeaderKey($name)
-+     */
 +    protected function formatServerHeaderKey($name): string
      {
          if (! str_starts_with($name, 'HTTP_') && $name !== 'CONTENT_TYPE' && $name !== 'REMOTE_ADDR') {
@@ -18,9 +17,8 @@
       * Extract the file uploads from the given data array.
 -     *
 -     * @param  array  $data
--     */
+      */
 -    protected function extractFilesFromDataArray(&$data): array
-+     */
 +    protected function extractFilesFromDataArray(array &$data): array
      {
          $files = [];

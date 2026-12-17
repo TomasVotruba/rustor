@@ -4,28 +4,18 @@
       *
       * @param  string  $key
       * @param  mixed  $value
--     */
--    public function forever($key, $value): bool
 +     * @return bool
-+     */
+      */
+-    public function forever($key, $value): bool
 +    public function forever($key, $value)
      {
          return $this->put($key, $value, 0);
      }
-@@ -221,7 +222,7 @@
-      * @param  string|null  $owner
-      * @return \Illuminate\Contracts\Cache\Lock
-      */
--    public function lock($name, $seconds = 0, $owner = null): FileLock
-+    public function lock($name, $seconds = 0, $owner = null): \Illuminate\Cache\FileLock
-     {
-         $this->ensureCacheDirectoryExists($this->lockDirectory ?? $this->directory);
- 
 @@ -240,7 +241,7 @@
       * @param  string  $owner
       * @return \Illuminate\Contracts\Cache\Lock
       */
--    public function restoreLock($name, $owner): FileLock
+-    public function restoreLock($name, $owner): \Illuminate\Cache\FileLock
 +    public function restoreLock($name, $owner)
      {
          return $this->lock($name, 0, $owner);
@@ -34,10 +24,9 @@
       *
       * @param  string  $key
       * @param  int  $seconds
--     */
--    public function touch($key, $seconds): bool
 +     * @return bool
-+     */
+      */
+-    public function touch($key, $seconds): bool
 +    public function touch($key, $seconds)
      {
          $payload = $this->getPayload($this->getPrefix().$key);
@@ -46,10 +35,9 @@
       * Retrieve an item and expiry time from the cache by key.
       *
       * @param  string  $key
--     */
--    protected function getPayload($key): array
 +     * @return array
-+     */
+      */
+-    protected function getPayload($key): array
 +    protected function getPayload($key)
      {
          $path = $this->path($key);
@@ -59,9 +47,8 @@
       *
       * @param  string  $value
 -     * @return mixed
--     */
+      */
 -    protected function unserialize($value)
-+     */
 +    protected function unserialize($value): mixed
      {
          if ($this->serializableClasses !== null) {

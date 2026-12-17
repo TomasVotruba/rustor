@@ -1,11 +1,6 @@
 --- a/src/Illuminate/Database/Eloquent/Casts/AsEncryptedArrayObject.php
 +++ b/src/Illuminate/Database/Eloquent/Casts/AsEncryptedArrayObject.php
-@@ -14,11 +14,11 @@
-      *
-      * @return \Illuminate\Contracts\Database\Eloquent\CastsAttributes<\Illuminate\Database\Eloquent\Casts\ArrayObject<array-key, mixed>, iterable>
-      */
--    public static function castUsing(array $arguments): CastsAttributes
-+    public static function castUsing(array $arguments): \Illuminate\Contracts\Database\Eloquent\CastsAttributes
+@@ -18,7 +18,7 @@
      {
          return new class implements CastsAttributes
          {

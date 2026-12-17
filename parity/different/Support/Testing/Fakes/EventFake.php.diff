@@ -9,16 +9,11 @@
  
          return (new Collection($this->events[$event]))->filter(
              fn ($arguments) => $callback(...$arguments)
-@@ -424,11 +424,10 @@
+@@ -424,6 +424,7 @@
      /**
       * Handle dynamic method calls to the dispatcher.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         return $this->forwardCallTo($this->dispatcher, $method, $parameters);
-     }
+     public function __call(string $method, array $parameters)

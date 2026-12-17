@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Http/Client/Request.php
 +++ b/src/Illuminate/Http/Client/Request.php
-@@ -63,10 +63,8 @@
- 
-     /**
-      * Get the request URI as a URI instance.
--     *
--     * @return \Illuminate\Support\Uri
--     */
--    public function uri()
-+     */
-+    public function uri(): \Illuminate\Support\Uri
-     {
-         return Uri::of($this->url());
-     }
-@@ -149,7 +147,7 @@
+@@ -147,7 +147,7 @@
              return false;
          }
  
@@ -22,3 +9,15 @@
              return $file['name'] == $name &&
                  (! $value || $file['contents'] == $value) &&
                  (! $filename || $file['filename'] == $filename);
+@@ -202,8 +202,10 @@
+ 
+     /**
+      * Determine if the request is simple form data.
++     *
++     * @return bool
+      */
+-    public function isForm(): bool
++    public function isForm()
+     {
+         return $this->hasHeader('Content-Type', 'application/x-www-form-urlencoded');
+     }

@@ -4,11 +4,10 @@
  
      /**
       * The URL to the documentation page.
--     */
--    protected function url(): string
 +     *
 +     * @return string
-+     */
+      */
+-    protected function url(): string
 +    protected function url()
      {
          if ($this->isSearching()) {
@@ -17,11 +16,10 @@
  
      /**
       * Determine if the user requested a specific page when calling the command.
--     */
--    protected function didNotRequestPage(): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    protected function didNotRequestPage(): bool
 +    protected function didNotRequestPage()
      {
          return $this->argument('page') === null;
@@ -30,11 +28,10 @@
  
      /**
       * Determine if the user requested a specific section when calling the command.
--     */
--    protected function didNotRequestSection(): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    protected function didNotRequestSection(): bool
 +    protected function didNotRequestSection()
      {
          return $this->argument('section') === null;
@@ -43,11 +40,10 @@
  
      /**
       * Determine the version of the docs to open.
--     */
--    protected function version(): string
 +     *
 +     * @return string
-+     */
+      */
+-    protected function version(): string
 +    protected function version()
      {
          return Str::before($this->version ?? $this->laravel->version(), '.').'.x';
@@ -56,11 +52,10 @@
  
      /**
       * Determine if the command is intended to perform a search.
--     */
--    protected function isSearching(): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    protected function isSearching(): bool
 +    protected function isSearching()
      {
          return ($_SERVER['argv'][2] ?? null) === '--';

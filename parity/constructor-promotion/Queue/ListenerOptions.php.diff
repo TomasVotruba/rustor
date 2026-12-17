@@ -2,20 +2,20 @@ Rector rules: ClassPropertyAssignToConstructorPromotionRector
 
 --- a/src/Illuminate/Queue/ListenerOptions.php
 +++ b/src/Illuminate/Queue/ListenerOptions.php
-@@ -4,13 +4,6 @@
- 
+@@ -5,13 +5,6 @@
  class ListenerOptions extends WorkerOptions
  {
--    /**
+     /**
 -     * The environment the worker should run in.
 -     *
 -     * @var string|null
 -     */
 -    public $environment;
 -
-     /**
+-    /**
       * Create a new listener options instance.
       *
+      * @param  string  $name
 @@ -24,10 +17,11 @@
       * @param  bool  $force
       * @param  int  $rest

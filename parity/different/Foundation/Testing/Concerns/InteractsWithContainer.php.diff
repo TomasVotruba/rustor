@@ -14,76 +14,48 @@
              }
  
 -            public function useIntegrityKey($key): self
--            {
--                return $this;
--            }
--
--            public function useBuildDirectory($path): self
--            {
--                return $this;
--            }
--
--            public function useHotFile($path): self
--            {
--                return $this;
--            }
--
--            public function withEntryPoints($entryPoints): self
--            {
--                return $this;
--            }
--
--            public function useScriptTagAttributes($attributes): self
--            {
--                return $this;
--            }
--
--            public function useStyleTagAttributes($attributes): self
--            {
--                return $this;
--            }
--
--            public function usePreloadTagAttributes($attributes): self
--            {
--                return $this;
--            }
--
--            public function useFontsManifestFilename($filename): self
 +            public function useIntegrityKey($key): static
-+            {
-+                return $this;
-+            }
-+
+             {
+                 return $this;
+             }
+ 
+-            public function useBuildDirectory($path): self
 +            public function useBuildDirectory($path): static
-+            {
-+                return $this;
-+            }
-+
+             {
+                 return $this;
+             }
+ 
+-            public function useHotFile($path): self
 +            public function useHotFile($path): static
-+            {
-+                return $this;
-+            }
-+
+             {
+                 return $this;
+             }
+ 
+-            public function withEntryPoints($entryPoints): self
 +            public function withEntryPoints($entryPoints): static
-+            {
-+                return $this;
-+            }
-+
+             {
+                 return $this;
+             }
+ 
+-            public function useScriptTagAttributes($attributes): self
 +            public function useScriptTagAttributes($attributes): static
-+            {
-+                return $this;
-+            }
-+
+             {
+                 return $this;
+             }
+ 
+-            public function useStyleTagAttributes($attributes): self
 +            public function useStyleTagAttributes($attributes): static
-+            {
-+                return $this;
-+            }
-+
+             {
+                 return $this;
+             }
+ 
+-            public function usePreloadTagAttributes($attributes): self
 +            public function usePreloadTagAttributes($attributes): static
-+            {
-+                return $this;
-+            }
-+
+             {
+                 return $this;
+             }
+ 
+-            public function useFontsManifestFilename($filename): self
 +            public function useFontsManifestFilename($filename): static
              {
                  return $this;
@@ -93,46 +65,25 @@
              }
  
 -            public function reactRefresh()
--            {
--                return '';
--            }
--
--            public function content($asset, $buildDirectory = null)
--            {
--                return '';
--            }
--
--            public function asset($asset, $buildDirectory = null)
--            {
--                return '';
--            }
--
--            public function fonts($aliases = null)
 +            public function reactRefresh(): string
-+            {
-+                return '';
-+            }
-+
+             {
+                 return '';
+             }
+ 
+-            public function content($asset, $buildDirectory = null)
 +            public function content($asset, $buildDirectory = null): string|false
-+            {
-+                return '';
-+            }
-+
+             {
+                 return '';
+             }
+ 
+-            public function asset($asset, $buildDirectory = null)
 +            public function asset($asset, $buildDirectory = null): string
-+            {
-+                return '';
-+            }
-+
+             {
+                 return '';
+             }
+ 
+-            public function fonts($aliases = null)
 +            public function fonts($aliases = null): \Illuminate\Support\HtmlString
              {
                  return new HtmlString('');
              }
-@@ -239,7 +239,7 @@
-             $this->originalMix = app(Mix::class);
-         }
- 
--        $this->swap(Mix::class, function (): HtmlString {
-+        $this->swap(Mix::class, function (): \Illuminate\Support\HtmlString {
-             return new HtmlString('');
-         });
- 

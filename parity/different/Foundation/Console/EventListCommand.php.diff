@@ -4,11 +4,10 @@
  
      /**
       * Get the event / listeners from the dispatcher object.
--     */
--    protected function getListenersOnDispatcher(): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getListenersOnDispatcher(): array
 +    protected function getListenersOnDispatcher()
      {
          $events = [];
@@ -17,11 +16,10 @@
  
      /**
       * Determine whether the user is filtering by an event name.
--     */
--    protected function filteringByEvent(): bool
 +     *
 +     * @return bool
-+     */
+      */
+-    protected function filteringByEvent(): bool
 +    protected function filteringByEvent()
      {
          return ! empty($this->option('event'));

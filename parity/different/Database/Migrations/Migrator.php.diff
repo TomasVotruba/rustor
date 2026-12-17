@@ -4,10 +4,9 @@
       * @param  string[]  $migrations
       * @param  string[]  $paths
       * @param  bool  $pretend
--     */
--    protected function resetMigrations(array $migrations, array $paths, $pretend = false): array
 +     * @return array
-+     */
+      */
+-    protected function resetMigrations(array $migrations, array $paths, $pretend = false): array
 +    protected function resetMigrations(array $migrations, array $paths, $pretend = false)
      {
          // Since the getRan method that retrieves the migration name just gives us the
@@ -23,9 +22,8 @@
       *
       * @param  string  $path
 -     * @return string
--     */
+      */
 -    public function getMigrationName($path)
-+     */
 +    public function getMigrationName($path): string
      {
          return str_replace('.php', '', basename($path));

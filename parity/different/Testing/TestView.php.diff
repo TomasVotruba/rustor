@@ -1,41 +1,5 @@
 --- a/src/Illuminate/Testing/TestView.php
 +++ b/src/Illuminate/Testing/TestView.php
-@@ -78,7 +78,7 @@
-      *
-      * @return $this
-      */
--    public function assertViewHasAll(array $bindings)
-+    public function assertViewHasAll(array $bindings): static
-     {
-         foreach ($bindings as $key => $value) {
-             if (is_int($key)) {
-@@ -123,7 +123,7 @@
-      * @param  bool  $escape
-      * @return $this
-      */
--    public function assertSee($value, $escape = true)
-+    public function assertSee($value, $escape = true): static
-     {
-         $value = Arr::wrap($value);
- 
-@@ -154,7 +154,7 @@
-      * @param  bool  $escape
-      * @return $this
-      */
--    public function assertSeeInOrder(array $values, $escape = true)
-+    public function assertSeeInOrder(array $values, $escape = true): static
-     {
-         $values = $escape ? array_map(e(...), $values) : $values;
- 
-@@ -215,7 +215,7 @@
-      * @param  bool  $escape
-      * @return $this
-      */
--    public function assertDontSee($value, $escape = true)
-+    public function assertDontSee($value, $escape = true): static
-     {
-         $value = Arr::wrap($value);
- 
 @@ -262,6 +262,6 @@
       */
      public function __toString(): string

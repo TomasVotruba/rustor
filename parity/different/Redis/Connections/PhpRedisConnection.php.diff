@@ -54,9 +54,8 @@
       * @param  mixed  $cursor
 -     * @param  array  $options
 -     * @return mixed
--     */
+      */
 -    public function scan($cursor, $options = [])
-+     */
 +    public function scan($cursor, array $options = []): false|array
      {
          $result = $this->client->scan($cursor,
@@ -67,9 +66,8 @@
       * @param  mixed  $cursor
 -     * @param  array  $options
 -     * @return mixed
--     */
+      */
 -    public function zscan($key, $cursor, $options = [])
-+     */
 +    public function zscan($key, $cursor, array $options = []): false|array
      {
          $result = $this->client->zscan($key, $cursor,
@@ -80,9 +78,8 @@
       * @param  mixed  $cursor
 -     * @param  array  $options
 -     * @return mixed
--     */
+      */
 -    public function hscan($key, $cursor, $options = [])
-+     */
 +    public function hscan($key, $cursor, array $options = []): false|array
      {
          $result = $this->client->hscan($key, $cursor,
@@ -93,9 +90,8 @@
       * @param  mixed  $cursor
 -     * @param  array  $options
 -     * @return mixed
--     */
+      */
 -    public function sscan($key, $cursor, $options = [])
-+     */
 +    public function sscan($key, $cursor, array $options = []): false|array
      {
          $result = $this->client->sscan($key, $cursor,

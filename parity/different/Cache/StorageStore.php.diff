@@ -44,10 +44,9 @@
       * Retrieve an item and expiry time from the cache by key.
       *
       * @param  string  $key
--     */
--    protected function getPayload($key): array
 +     * @return array
-+     */
+      */
+-    protected function getPayload($key): array
 +    protected function getPayload($key)
      {
          $path = $this->path($key);
@@ -57,9 +56,8 @@
       *
       * @param  string  $value
 -     * @return mixed
--     */
+      */
 -    protected function unserialize($value)
-+     */
 +    protected function unserialize($value): mixed
      {
          if ($this->serializableClasses !== null) {

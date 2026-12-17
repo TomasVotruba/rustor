@@ -4,7 +4,7 @@
      {
          $this->registerLoader();
  
--        $this->app->singleton('translator', function ($app): Translator {
+-        $this->app->singleton('translator', function ($app): \Illuminate\Translation\Translator {
 +        $this->app->singleton('translator', function (array $app): \Illuminate\Translation\Translator {
              $loader = $app['translation.loader'];
  
@@ -13,7 +13,7 @@
       */
      protected function registerLoader()
      {
--        $this->app->singleton('translation.loader', function ($app): FileLoader {
+-        $this->app->singleton('translation.loader', function ($app): \Illuminate\Translation\FileLoader {
 +        $this->app->singleton('translation.loader', function (array $app): \Illuminate\Translation\FileLoader {
              return new FileLoader($app['files'], [__DIR__.'/lang', $app['path.lang']]);
          });

@@ -4,10 +4,9 @@
       * Format the given command as a fully-qualified executable command.
       *
       * @param  string  $string
--     */
--    public static function formatCommandString($string): string
 +     * @return string
-+     */
+      */
+-    public static function formatCommandString($string): string
 +    public static function formatCommandString($string)
      {
          return sprintf('%s %s %s', static::phpBinary(), static::artisanBinary(), $string);

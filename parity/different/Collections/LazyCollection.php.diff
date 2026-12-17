@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Collections/LazyCollection.php
 +++ b/src/Illuminate/Collections/LazyCollection.php
-@@ -94,7 +94,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public static function range($from, $to, $step = 1, ...$args)
-+    public static function range($from, $to, $step = 1, ...$args): static
-     {
-         if ($step == 0) {
-             throw new InvalidArgumentException('Step value cannot be zero.');
 @@ -118,7 +118,7 @@
       *
       * @return array<TKey, TValue>
@@ -18,307 +9,388 @@
      {
          if (is_array($this->source)) {
              return $this->source;
-@@ -142,7 +142,7 @@
-      *
-      * @return static<TKey, TValue>
-      */
--    public function remember()
-+    public function remember(): static
-     {
-         $iterator = $this->getIterator();
- 
-@@ -202,7 +202,7 @@
-      *
-      * @return static<int, mixed>
-      */
--    public function collapse()
-+    public function collapse(): static
-     {
-         return new static(function () {
-             foreach ($this as $values) {
-@@ -220,7 +220,7 @@
-      *
-      * @return static<mixed, mixed>
-      */
--    public function collapseWithKeys()
-+    public function collapseWithKeys(): static
-     {
-         return new static(function () {
-             foreach ($this as $values) {
-@@ -330,7 +330,7 @@
+@@ -321,7 +321,7 @@
       * {@inheritDoc}
       */
      #[\Override]
--    public function countBy($countBy = null)
-+    public function countBy($countBy = null): static
+-    public function crossJoin(...$arrays): static
++    public function crossJoin(...$arrays)
      {
-         $countBy = is_null($countBy)
-             ? $this->identity()
-@@ -440,7 +440,7 @@
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -357,7 +357,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function diff($items): static
++    public function diff($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -366,7 +366,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function diffUsing($items, callable $callback): static
++    public function diffUsing($items, callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -375,7 +375,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function diffAssoc($items): static
++    public function diffAssoc($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -384,7 +384,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function diffAssocUsing($items, callable $callback): static
++    public function diffAssocUsing($items, callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -393,7 +393,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function diffKeys($items): static
++    public function diffKeys($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -402,7 +402,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function diffKeysUsing($items, callable $callback): static
++    public function diffKeysUsing($items, callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -411,7 +411,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function duplicates($callback = null, $strict = false): static
++    public function duplicates($callback = null, $strict = false)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -420,7 +420,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function duplicatesStrict($callback = null): static
++    public function duplicatesStrict($callback = null)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -429,7 +429,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function except($keys): static
++    public function except($keys)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -438,6 +438,7 @@
+      * Run a filter over each of the items.
+      *
       * @param  (callable(TValue, TKey): bool)|null  $callback
-      * @return static
++     * @return static
       */
--    public function filter(?callable $callback = null)
-+    public function filter(?callable $callback = null): static
+     public function filter(?callable $callback = null): static
      {
-         $callback ??= fn ($value): bool => (bool) $value;
- 
-@@ -511,7 +511,7 @@
-      *
-      * @return static<TValue, TKey>
-      */
--    public function flip()
-+    public function flip(): static
-     {
-         return new static(function () {
-             foreach ($this as $key => $value) {
-@@ -559,7 +559,7 @@
+@@ -549,7 +550,7 @@
       * {@inheritDoc}
       */
      #[\Override]
--    public function keyBy($keyBy)
-+    public function keyBy($keyBy): static
+-    public function groupBy($groupBy, $preserveKeys = false): static
++    public function groupBy($groupBy, $preserveKeys = false)
      {
-         return new static(function () use ($keyBy) {
-             $keyBy = $this->valueRetriever($keyBy);
-@@ -584,9 +584,8 @@
-      * Determine if an item exists in the collection by key.
-      *
-      * @param  mixed  $key
--     * @return bool
--     */
--    public function has($key)
-+     */
-+    public function has($key): bool
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -633,7 +634,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function intersect($items): static
++    public function intersect($items)
      {
-         $keys = array_flip(is_array($key) ? $key : func_get_args());
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -642,7 +643,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function intersectUsing($items, callable $callback): static
++    public function intersectUsing($items, callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -651,7 +652,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function intersectAssoc($items): static
++    public function intersectAssoc($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -660,7 +661,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function intersectAssocUsing($items, callable $callback): static
++    public function intersectAssocUsing($items, callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -669,7 +670,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function intersectByKeys($items): static
++    public function intersectByKeys($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -807,7 +808,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function mapToDictionary(callable $callback): static
++    public function mapToDictionary(callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -836,7 +837,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function merge($items): static
++    public function merge($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -845,15 +846,17 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function mergeRecursive($items): static
++    public function mergeRecursive($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
  
-@@ -605,9 +604,8 @@
-      * Determine if any of the keys exist in the collection.
-      *
-      * @param  mixed  $key
--     * @return bool
--     */
--    public function hasAny($key)
-+     */
-+    public function hasAny($key): bool
-     {
-         $keys = array_flip(is_array($key) ? $key : func_get_args());
- 
-@@ -724,7 +722,7 @@
-      *
-      * @return static<int, TKey>
+     /**
+      * Multiply the items in the collection by the multiplier.
++     *
++     * @return static
       */
--    public function keys()
-+    public function keys(): static
+-    public function multiply(int $multiplier): static
++    public function multiply(int $multiplier)
      {
-         return new static(function () {
-             foreach ($this as $key => $value) {
-@@ -762,7 +760,7 @@
-      * @param  \Closure|string|null  $key
-      * @return static<array-key, mixed>
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -893,7 +896,7 @@
+      * {@inheritDoc}
       */
--    public function pluck($value, $key = null)
-+    public function pluck($value, $key = null): static
+     #[\Override]
+-    public function union($items): static
++    public function union($items)
      {
-         return new static(function () use ($value, $key) {
-             [$value, $key] = $this->explodePluckParameters($value, $key);
-@@ -797,7 +795,7 @@
-      * @param  callable(TValue, TKey): TMapValue  $callback
-      * @return static<TKey, TMapValue>
-      */
--    public function map(callable $callback)
-+    public function map(callable $callback): static
-     {
-         return new static(function () use ($callback) {
-             foreach ($this as $key => $value) {
-@@ -826,7 +824,7 @@
-      * @param  callable(TValue, TKey): array<TMapWithKeysKey, TMapWithKeysValue>  $callback
-      * @return static<TMapWithKeysKey, TMapWithKeysValue>
-      */
--    public function mapWithKeys(callable $callback)
-+    public function mapWithKeys(callable $callback): static
-     {
-         return new static(function () use ($callback) {
-             foreach ($this as $key => $value) {
-@@ -871,7 +869,7 @@
-      * @param  \IteratorAggregate<array-key, TCombineValue>|array<array-key, TCombineValue>|(callable(): \Generator<array-key, TCombineValue>)  $values
-      * @return static<TValue, TCombineValue>
-      */
--    public function combine($values)
-+    public function combine($values): static
-     {
-         return new static(function () use ($values) {
-             $values = $this->makeIterator($values);
-@@ -912,7 +910,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public function nth($step, $offset = 0)
-+    public function nth($step, $offset = 0): static
-     {
-         if ($step < 1) {
-             throw new InvalidArgumentException('Step value must be at least 1.');
-@@ -937,7 +935,7 @@
-      * @param  \Illuminate\Support\Enumerable<array-key, TKey>|array<array-key, TKey>|string|null  $keys
-      * @return static
-      */
--    public function only($keys)
-+    public function only($keys): static
-     {
-         if ($keys instanceof Enumerable) {
-             $keys = $keys->all();
-@@ -970,9 +968,8 @@
-      * Select specific values from the items within the collection.
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -930,6 +933,7 @@
+      * Get the items with the specified keys.
       *
       * @param  \Illuminate\Support\Enumerable<array-key, TKey>|array<array-key, TKey>|string|null  $keys
--     * @return static
--     */
--    public function select($keys)
-+     */
-+    public function select($keys): static
++     * @return static
+      */
+     public function only($keys): static
      {
-         if ($keys instanceof Enumerable) {
-             $keys = $keys->all();
-@@ -1040,7 +1037,7 @@
+@@ -1031,6 +1035,7 @@
+      * Replace the collection items with the given items.
+      *
       * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
-      * @return static
++     * @return static
       */
--    public function replace($items)
-+    public function replace($items): static
+     public function replace($items): static
      {
-         return new static(function () use ($items) {
-             $items = $this->getArrayableItems($items);
-@@ -1084,9 +1081,8 @@
+@@ -1057,7 +1062,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function replaceRecursive($items): static
++    public function replaceRecursive($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1066,7 +1071,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function reverse(): static
++    public function reverse()
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1076,9 +1081,8 @@
       *
       * @param  TValue|(callable(TValue,TKey): bool)  $value
       * @param  bool  $strict
 -     * @return TKey|false
--     */
+      */
 -    public function search($value, $strict = false)
-+     */
 +    public function search($value, $strict = false): int|string|false
      {
          /** @var (callable(TValue,TKey): bool) $predicate */
          $predicate = $this->useAsCallable($value)
-@@ -1182,7 +1178,7 @@
+@@ -1160,7 +1164,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function shuffle(): static
++    public function shuffle()
+     {
+         return $this->passthru(__FUNCTION__, []);
+     }
+@@ -1216,6 +1220,7 @@
+      * Skip the first {$count} items.
       *
-      * @throws \InvalidArgumentException
-      */
--    public function sliding($size = 2, $step = 1)
-+    public function sliding($size = 2, $step = 1): static
-     {
-         if ($size < 1) {
-             throw new InvalidArgumentException('Size value must be at least 1.');
-@@ -1226,7 +1222,7 @@
       * @param  int  $count
-      * @return static
++     * @return static
       */
--    public function skip($count)
-+    public function skip($count): static
+     public function skip($count): static
      {
-         return new static(function () use ($count) {
-             $iterator = $this->getIterator();
-@@ -1262,7 +1258,7 @@
+@@ -1238,8 +1243,9 @@
+      * Skip items in the collection until the given condition is met.
+      *
       * @param  TValue|callable(TValue,TKey): bool  $value
-      * @return static
++     * @return static
       */
--    public function skipWhile($value)
-+    public function skipWhile($value): static
+-    public function skipUntil($value): static
++    public function skipUntil($value)
      {
          $callback = $this->useAsCallable($value) ? $value : $this->equality($value);
  
-@@ -1449,7 +1445,7 @@
-      * @param  callable(TValue, TKey, Collection<TKey, TValue>): bool  $callback
-      * @return static<int, static<TKey, TValue>>
+@@ -1250,6 +1256,7 @@
+      * Skip items in the collection while the given condition is met.
+      *
+      * @param  TValue|callable(TValue,TKey): bool  $value
++     * @return static
       */
--    public function chunkWhile(callable $callback)
-+    public function chunkWhile(callable $callback): static
+     public function skipWhile($value): static
      {
-         return new static(function () use ($callback) {
-             $iterator = $this->getIterator();
-@@ -1549,7 +1545,7 @@
-      * @param  int  $limit
-      * @return static<TKey, TValue>
+@@ -1291,7 +1298,7 @@
+      * @throws \InvalidArgumentException
       */
--    public function take($limit)
-+    public function take($limit): static
+     #[\Override]
+-    public function split($numberOfGroups): static
++    public function split($numberOfGroups)
      {
-         if ($limit < 0) {
-             return new static(function () use ($limit) {
-@@ -1594,7 +1590,7 @@
+         if ($numberOfGroups < 1) {
+             throw new InvalidArgumentException('Number of groups must be at least 1.');
+@@ -1473,7 +1480,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function sort($callback = null): static
++    public function sort($callback = null)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1482,7 +1489,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function sortDesc($options = SORT_REGULAR): static
++    public function sortDesc($options = SORT_REGULAR)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1491,7 +1498,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function sortBy($callback, $options = SORT_REGULAR, $descending = false): static
++    public function sortBy($callback, $options = SORT_REGULAR, $descending = false)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1500,7 +1507,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function sortByDesc($callback, $options = SORT_REGULAR): static
++    public function sortByDesc($callback, $options = SORT_REGULAR)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1509,7 +1516,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function sortKeys($options = SORT_REGULAR, $descending = false): static
++    public function sortKeys($options = SORT_REGULAR, $descending = false)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1518,7 +1525,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function sortKeysDesc($options = SORT_REGULAR): static
++    public function sortKeysDesc($options = SORT_REGULAR)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1527,7 +1534,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function sortKeysUsing(callable $callback): static
++    public function sortKeysUsing(callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1638,7 +1645,7 @@
       * @param  TValue|callable(TValue,TKey): bool  $value
       * @return static<TKey, TValue>
       */
--    public function takeUntil($value)
-+    public function takeUntil($value): static
+-    public function takeWhile($value): static
++    public function takeWhile($value)
      {
          /** @var callable(TValue, TKey): bool $callback */
          $callback = $this->useAsCallable($value) ? $value : $this->equality($value);
-@@ -1616,7 +1612,7 @@
-      * @param  callable(TValue|null, TKey|null): mixed|null  $callback
-      * @return static<TKey, TValue>
-      */
--    public function takeUntilTimeout(DateTimeInterface $timeout, ?callable $callback = null)
-+    public function takeUntilTimeout(DateTimeInterface $timeout, ?callable $callback = null): static
-     {
-         $timeout = $timeout->getTimestamp();
- 
-@@ -1663,7 +1659,7 @@
-      * @param  callable(TValue, TKey): mixed  $callback
-      * @return static<TKey, TValue>
-      */
--    public function tapEach(callable $callback)
-+    public function tapEach(callable $callback): static
-     {
-         return new static(function () use ($callback) {
-             foreach ($this as $key => $value) {
-@@ -1679,7 +1675,7 @@
+@@ -1689,8 +1696,9 @@
+      * Flatten a multi-dimensional associative array with dots.
       *
-      * @return static<TKey, TValue>
+      * @param  int  $depth
++     * @return static
       */
--    public function throttle(float $seconds)
-+    public function throttle(float $seconds): static
+-    public function dot($depth = INF): static
++    public function dot($depth = INF)
      {
-         return new static(function () use ($seconds) {
-             $microseconds = $seconds * 1_000_000;
-@@ -1723,7 +1719,7 @@
-      * @param  bool  $strict
-      * @return static<TKey, TValue>
+         return $this->passthru(__FUNCTION__, [$depth]);
+     }
+@@ -1699,7 +1707,7 @@
+      * {@inheritDoc}
       */
--    public function unique($key = null, $strict = false)
-+    public function unique($key = null, $strict = false): static
+     #[\Override]
+-    public function undot(): static
++    public function undot()
      {
-         $callback = $this->valueRetriever($key);
- 
-@@ -1745,7 +1741,7 @@
-      *
-      * @return static<int, TValue>
-      */
--    public function values()
-+    public function values(): static
-     {
-         return new static(function () {
-             foreach ($this as $item) {
-@@ -1759,7 +1755,7 @@
-      *
-      * @return static<TKey, TValue>
-      */
--    public function withHeartbeat(DateInterval|int $interval, callable $callback)
-+    public function withHeartbeat(DateInterval|int $interval, callable $callback): static
-     {
-         $seconds = is_int($interval) ? $interval : $this->intervalSeconds($interval);
- 
-@@ -1801,7 +1797,7 @@
-      * @param  \Illuminate\Contracts\Support\Arrayable<array-key, TZipValue>|iterable<array-key, TZipValue>  ...$items
-      * @return static<int, static<int, TValue|TZipValue>>
-      */
--    public function zip($items)
-+    public function zip($items): static
-     {
-         $iterables = func_get_args();
- 
-@@ -1874,7 +1870,7 @@
+         return $this->passthru(__FUNCTION__, []);
+     }
+@@ -1862,7 +1870,7 @@
       * @param  \IteratorAggregate<TIteratorKey, TIteratorValue>|array<TIteratorKey, TIteratorValue>|(callable(): \Generator<TIteratorKey, TIteratorValue>)  $source
       * @return \Traversable<TIteratorKey, TIteratorValue>
       */
@@ -327,15 +399,3 @@
      {
          if ($source instanceof IteratorAggregate) {
              return $source->getIterator();
-@@ -1916,9 +1912,8 @@
-      *
-      * @param  string  $method
-      * @param  array<mixed>  $params
--     * @return static
--     */
--    protected function passthru($method, array $params)
-+     */
-+    protected function passthru($method, array $params): static
-     {
-         return new static(function () use ($method, $params) {
-             yield from $this->collect()->$method(...$params);

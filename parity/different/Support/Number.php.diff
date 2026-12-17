@@ -6,9 +6,8 @@
       * Format the given number according to the current locale.
 -     *
 -     * @return string|false
--     */
+      */
 -    public static function format(int|float $number, ?int $precision = null, ?int $maxPrecision = null, ?string $locale = null)
-+     */
 +    public static function format(int|float $number, ?int $precision = null, ?int $maxPrecision = null, ?string $locale = null): string|false
      {
          static::ensureIntlExtensionIsInstalled();
@@ -19,9 +18,8 @@
       * Convert the given number to ordinal form.
 -     *
 -     * @return string|false
--     */
+      */
 -    public static function ordinal(int|float $number, ?string $locale = null)
-+     */
 +    public static function ordinal(int|float $number, ?string $locale = null): string|false
      {
          static::ensureIntlExtensionIsInstalled();
@@ -32,9 +30,8 @@
       * Spell out the given number in the given locale in ordinal form.
 -     *
 -     * @return string|false
--     */
+      */
 -    public static function spellOrdinal(int|float $number, ?string $locale = null)
-+     */
 +    public static function spellOrdinal(int|float $number, ?string $locale = null): string|false
      {
          static::ensureIntlExtensionIsInstalled();
@@ -45,9 +42,8 @@
       * Convert the given number to its percentage equivalent.
 -     *
 -     * @return string|false
--     */
+      */
 -    public static function percentage(int|float $number, int $precision = 0, ?int $maxPrecision = null, ?string $locale = null)
-+     */
 +    public static function percentage(int|float $number, int $precision = 0, ?int $maxPrecision = null, ?string $locale = null): string|false
      {
          static::ensureIntlExtensionIsInstalled();
@@ -58,9 +54,8 @@
       * Convert the given number to its currency equivalent.
 -     *
 -     * @return string|false
--     */
+      */
 -    public static function currency(int|float $number, string $in = '', ?string $locale = null, ?int $precision = null)
-+     */
 +    public static function currency(int|float $number, string $in = '', ?string $locale = null, ?int $precision = null): string|false
      {
          static::ensureIntlExtensionIsInstalled();
@@ -80,9 +75,8 @@
       * Clamp the given number between the given minimum and maximum.
 -     *
 -     * @return int|float
--     */
+      */
 -    public static function clamp(int|float $number, int|float $min, int|float $max)
-+     */
 +    public static function clamp(int|float $number, int|float $min, int|float $max): int|float
      {
          return min(max($number, $min), $max);
@@ -101,9 +95,8 @@
       *
       * @param  callable(int|float): (string|false)  $format
 -     * @return int|float
--     */
+      */
 -    protected static function withoutNegativeZero(int|float $number, callable $format)
-+     */
 +    protected static function withoutNegativeZero(int|float $number, callable $format): int|float
      {
          if ($number == 0) {

@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Database/Eloquent/Casts/AsEncryptedCollection.php
 +++ b/src/Illuminate/Database/Eloquent/Casts/AsEncryptedCollection.php
-@@ -19,7 +19,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public static function castUsing(array $arguments): CastsAttributes
-+    public static function castUsing(array $arguments): \Illuminate\Contracts\Database\Eloquent\CastsAttributes
-     {
-         return new class($arguments) implements CastsAttributes
-         {
 @@ -74,8 +74,9 @@
       * Specify the type of object each item in the collection should be mapped to.
       *

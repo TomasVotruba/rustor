@@ -4,10 +4,9 @@
       * Handle an incoming request.
       *
       * @param  \Illuminate\Http\Request  $request
--     */
--    public function handle($request, Closure $next): Response
 +     * @return \Symfony\Component\HttpFoundation\Response
-+     */
+      */
+-    public function handle($request, Closure $next): Response
 +    public function handle($request, Closure $next)
      {
          return $this->encrypt($next($this->decrypt($request)));

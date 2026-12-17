@@ -5,9 +5,8 @@
       *
       * @param  string  $name
 -     * @return string
--     */
+      */
 -    protected function buildClass($name)
-+     */
 +    protected function buildClass($name): string
      {
          $rootNamespace = $this->rootNamespace();
@@ -16,11 +15,10 @@
  
      /**
       * Build the replacements for a parent controller.
--     */
--    protected function buildParentReplacements(): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function buildParentReplacements(): array
 +    protected function buildParentReplacements()
      {
          $parentModelClass = $this->parseModel($this->option('parent'));
@@ -29,11 +27,10 @@
  
      /**
       * Build the model replacement values.
--     */
--    protected function buildModelReplacements(array $replace): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function buildModelReplacements(array $replace): array
 +    protected function buildModelReplacements(array $replace)
      {
          $modelClass = $this->parseModel($this->option('model'));
@@ -42,10 +39,9 @@
       * Build the model replacement values.
       *
       * @param  string  $modelClass
--     */
--    protected function buildFormRequestReplacements(array $replace, $modelClass): array
 +     * @return array
-+     */
+      */
+-    protected function buildFormRequestReplacements(array $replace, $modelClass): array
 +    protected function buildFormRequestReplacements(array $replace, $modelClass)
      {
          [$namespace, $storeRequestClass, $updateRequestClass] = [
@@ -54,10 +50,9 @@
       * @param  string  $modelClass
       * @param  string  $storeRequestClass
       * @param  string  $updateRequestClass
--     */
--    protected function generateFormRequests($modelClass, $storeRequestClass, $updateRequestClass): array
 +     * @return array
-+     */
+      */
+-    protected function generateFormRequests($modelClass, $storeRequestClass, $updateRequestClass): array
 +    protected function generateFormRequests($modelClass, $storeRequestClass, $updateRequestClass)
      {
          $storeRequestClass = 'Store'.class_basename($modelClass).'Request';

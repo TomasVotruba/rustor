@@ -1,31 +1,23 @@
 --- a/src/Illuminate/Bus/DatabaseBatchRepository.php
 +++ b/src/Illuminate/Bus/DatabaseBatchRepository.php
-@@ -120,8 +120,10 @@
+@@ -120,6 +120,8 @@
  
      /**
       * Decrement the total number of pending jobs for the batch.
--     */
--    public function decrementPendingJobs(string $batchId, string $jobId): UpdatedBatchJobCounts
 +     *
 +     * @return \Illuminate\Bus\UpdatedBatchJobCounts
-+     */
-+    public function decrementPendingJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+      */
+     public function decrementPendingJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
      {
-         $values = $this->updateAtomicValues($batchId, function ($batch) use ($jobId): array {
-             return [
-@@ -139,8 +141,10 @@
+@@ -139,6 +141,8 @@
  
      /**
       * Increment the total number of failed jobs for the batch.
--     */
--    public function incrementFailedJobs(string $batchId, string $jobId): UpdatedBatchJobCounts
 +     *
 +     * @return \Illuminate\Bus\UpdatedBatchJobCounts
-+     */
-+    public function incrementFailedJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+      */
+     public function incrementFailedJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
      {
-         $values = $this->updateAtomicValues($batchId, function ($batch) use ($jobId): array {
-             return [
 @@ -208,7 +212,7 @@
       *
       * @return int
@@ -58,9 +50,8 @@
       *
       * @param  object  $batch
 -     * @return \Illuminate\Bus\Batch
--     */
+      */
 -    protected function toBatch($batch)
-+     */
 +    protected function toBatch($batch): \Illuminate\Bus\Batch
      {
          return $this->factory->make(

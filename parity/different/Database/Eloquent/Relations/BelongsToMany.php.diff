@@ -9,15 +9,6 @@
      {
          $this->query->where(
              $this->getQualifiedForeignPivotKeyName(), '=', $this->parent->{$this->parentKey}
-@@ -1247,7 +1247,7 @@
-      * @param  int  $count
-      * @return \Illuminate\Support\Collection<int, TReturn>
-      */
--    public function chunkMap(callable $callback, $count = 1000): BaseCollection
-+    public function chunkMap(callable $callback, $count = 1000): \Illuminate\Support\Collection
-     {
-         $collection = new BaseCollection;
- 
 @@ -1266,7 +1266,7 @@
       * @param  int  $chunkSize
       * @return \Illuminate\Support\LazyCollection<int, TRelatedModel&object{TAccessor: TPivotModel}>
@@ -54,12 +45,3 @@
      {
          return $this->prepareQueryBuilder()->cursor()->map(function ($model) {
              $this->hydratePivotRelation([$model]);
-@@ -1660,7 +1660,7 @@
-      * @param  int  $value
-      * @return $this
-      */
--    public function limit($value)
-+    public function limit($value): static
-     {
-         if ($this->parent->exists) {
-             $this->query->limit($value);

@@ -6,9 +6,8 @@
       * Resolve the pointer path from the job body, if present.
 -     *
 -     * @return string|null
--     */
+      */
 -    protected function overflowPointer()
-+     */
 +    protected function overflowPointer(): ?string
      {
          if (! Arr::get($this->overflowStorage, 'enabled', false)) {

@@ -9,7 +9,19 @@
      {
          return $this->totalJobs - $this->pendingJobs;
      }
-@@ -470,8 +470,6 @@
+@@ -427,8 +427,10 @@
+ 
+     /**
+      * Determine if the batch has been cancelled.
++     *
++     * @return bool
+      */
+-    public function canceled(): bool
++    public function canceled()
+     {
+         return $this->cancelled();
+     }
+@@ -468,8 +470,6 @@
  
      /**
       * Convert the batch to an array.
@@ -18,17 +30,3 @@
       */
      public function toArray(): array
      {
-@@ -500,11 +498,8 @@
- 
-     /**
-      * Dynamically access the batch's "options" via properties.
--     *
--     * @param  string  $key
--     * @return mixed
--     */
--    public function __get($key)
-+     */
-+    public function __get(string $key): mixed
-     {
-         return $this->options[$key] ?? null;
-     }

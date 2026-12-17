@@ -1,27 +1,427 @@
 --- a/src/Illuminate/Collections/Collection.php
 +++ b/src/Illuminate/Collections/Collection.php
-@@ -84,7 +84,7 @@
+@@ -170,7 +170,7 @@
       *
-      * @return \Illuminate\Support\LazyCollection<TKey, TValue>
+      * @return static<mixed, mixed>
       */
--    public function lazy()
-+    public function lazy(): \Illuminate\Support\LazyCollection
+-    public function collapseWithKeys(): static
++    public function collapseWithKeys()
      {
-         return new LazyCollection($this->items);
-     }
+         if (! $this->items) {
+             return $this->newInstance();
 @@ -242,9 +242,8 @@
       * @param  mixed  $key
       * @param  mixed  $operator
       * @param  mixed  $value
 -     * @return bool
--     */
+      */
 -    public function doesntContain($key, $operator = null, $value = null)
-+     */
 +    public function doesntContain($key, $operator = null, $value = null): bool
      {
          return ! $this->contains(...func_get_args());
      }
-@@ -1901,7 +1900,7 @@
+@@ -270,7 +269,7 @@
+      * @param  \Illuminate\Contracts\Support\Arrayable<TCrossJoinKey, TCrossJoinValue>|iterable<TCrossJoinKey, TCrossJoinValue>  ...$lists
+      * @return static<int, array<int, TValue|TCrossJoinValue>>
+      */
+-    public function crossJoin(...$lists): static
++    public function crossJoin(...$lists)
+     {
+         return $this->newInstance(Arr::crossJoin(
+             $this->items, ...array_map($this->getArrayableItems(...), $lists)
+@@ -293,8 +292,9 @@
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<array-key, TValue>|iterable<array-key, TValue>  $items
+      * @param  callable(TValue, TValue): int  $callback
++     * @return static
+      */
+-    public function diffUsing($items, callable $callback): static
++    public function diffUsing($items, callable $callback)
+     {
+         return $this->newInstance(array_udiff($this->items, $this->getArrayableItems($items), $callback));
+     }
+@@ -303,8 +303,9 @@
+      * Get the items in the collection whose keys and values are not present in the given items.
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
++     * @return static
+      */
+-    public function diffAssoc($items): static
++    public function diffAssoc($items)
+     {
+         return $this->newInstance(array_diff_assoc($this->items, $this->getArrayableItems($items)));
+     }
+@@ -314,8 +315,9 @@
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
+      * @param  callable(TKey, TKey): int  $callback
++     * @return static
+      */
+-    public function diffAssocUsing($items, callable $callback): static
++    public function diffAssocUsing($items, callable $callback)
+     {
+         return $this->newInstance(array_diff_uassoc($this->items, $this->getArrayableItems($items), $callback));
+     }
+@@ -324,8 +326,9 @@
+      * Get the items in the collection whose keys are not present in the given items.
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, mixed>|iterable<TKey, mixed>  $items
++     * @return static
+      */
+-    public function diffKeys($items): static
++    public function diffKeys($items)
+     {
+         return $this->newInstance(array_diff_key($this->items, $this->getArrayableItems($items)));
+     }
+@@ -335,8 +338,9 @@
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, mixed>|iterable<TKey, mixed>  $items
+      * @param  callable(TKey, TKey): int  $callback
++     * @return static
+      */
+-    public function diffKeysUsing($items, callable $callback): static
++    public function diffKeysUsing($items, callable $callback)
+     {
+         return $this->newInstance(array_diff_ukey($this->items, $this->getArrayableItems($items), $callback));
+     }
+@@ -424,8 +428,9 @@
+      * Run a filter over each of the items.
+      *
+      * @param  (callable(TValue, TKey): bool)|null  $callback
++     * @return static
+      */
+-    public function filter(?callable $callback = null): static
++    public function filter(?callable $callback = null)
+     {
+         if ($callback) {
+             return $this->newInstance(Arr::where($this->items, $callback));
+@@ -578,7 +583,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function keyBy($keyBy): static
++    public function keyBy($keyBy)
+     {
+         $keyBy = $this->valueRetriever($keyBy);
+ 
+@@ -670,8 +675,9 @@
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<array-key, TValue>|iterable<array-key, TValue>  $items
+      * @param  callable(TValue, TValue): int  $callback
++     * @return static
+      */
+-    public function intersectUsing($items, callable $callback): static
++    public function intersectUsing($items, callable $callback)
+     {
+         return $this->newInstance(array_uintersect($this->items, $this->getArrayableItems($items), $callback));
+     }
+@@ -680,8 +686,9 @@
+      * Intersect the collection with the given items with additional index check.
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
++     * @return static
+      */
+-    public function intersectAssoc($items): static
++    public function intersectAssoc($items)
+     {
+         return $this->newInstance(array_intersect_assoc($this->items, $this->getArrayableItems($items)));
+     }
+@@ -691,8 +698,9 @@
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<array-key, TValue>|iterable<array-key, TValue>  $items
+      * @param  callable(TValue, TValue): int  $callback
++     * @return static
+      */
+-    public function intersectAssocUsing($items, callable $callback): static
++    public function intersectAssocUsing($items, callable $callback)
+     {
+         return $this->newInstance(array_intersect_uassoc($this->items, $this->getArrayableItems($items), $callback));
+     }
+@@ -701,8 +709,9 @@
+      * Intersect the collection with the given items by key.
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, mixed>|iterable<TKey, mixed>  $items
++     * @return static
+      */
+-    public function intersectByKeys($items): static
++    public function intersectByKeys($items)
+     {
+         return $this->newInstance(array_intersect_key(
+             $this->items, $this->getArrayableItems($items)
+@@ -837,7 +846,7 @@
+      * @param  callable(TValue, TKey): array<TMapToDictionaryKey, TMapToDictionaryValue>  $callback
+      * @return static<TMapToDictionaryKey, array<int, TMapToDictionaryValue>>
+      */
+-    public function mapToDictionary(callable $callback): static
++    public function mapToDictionary(callable $callback)
+     {
+         $dictionary = [];
+ 
+@@ -893,7 +902,7 @@
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TMergeRecursiveValue>|iterable<TKey, TMergeRecursiveValue>  $items
+      * @return static<TKey, TValue|TMergeRecursiveValue>
+      */
+-    public function mergeRecursive($items): static
++    public function mergeRecursive($items)
+     {
+         return $this->newInstance(array_merge_recursive($this->items, $this->getArrayableItems($items)));
+     }
+@@ -922,7 +931,7 @@
+      * @param  \Illuminate\Contracts\Support\Arrayable<array-key, TCombineValue>|iterable<array-key, TCombineValue>  $values
+      * @return static<TValue, TCombineValue>
+      */
+-    public function combine($values): static
++    public function combine($values)
+     {
+         return $this->newInstance(array_combine($this->all(), $this->getArrayableItems($values)));
+     }
+@@ -931,8 +940,9 @@
+      * Union the collection with the given items.
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
++     * @return static
+      */
+-    public function union($items): static
++    public function union($items)
+     {
+         return $this->newInstance($this->items + $this->getArrayableItems($items));
+     }
+@@ -946,7 +956,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    public function nth($step, $offset = 0): static
++    public function nth($step, $offset = 0)
+     {
+         if ($step < 1) {
+             throw new InvalidArgumentException('Step value must be at least 1.');
+@@ -992,8 +1002,9 @@
+      * Select specific values from the items within the collection.
+      *
+      * @param  \Illuminate\Support\Enumerable<int, string>|list<string>|string|null  $keys
++     * @return static
+      */
+-    public function select($keys): static
++    public function select($keys)
+     {
+         if (is_null($keys)) {
+             return $this->newInstance($this->items);
+@@ -1165,8 +1176,9 @@
+      * Replace the collection items with the given items.
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
++     * @return static
+      */
+-    public function replace($items): static
++    public function replace($items)
+     {
+         return $this->newInstance(array_replace($this->items, $this->getArrayableItems($items)));
+     }
+@@ -1175,16 +1187,19 @@
+      * Recursively replace the collection items with the given items.
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
++     * @return static
+      */
+-    public function replaceRecursive($items): static
++    public function replaceRecursive($items)
+     {
+         return $this->newInstance(array_replace_recursive($this->items, $this->getArrayableItems($items)));
+     }
+ 
+     /**
+      * Reverse items order.
++     *
++     * @return static
+      */
+-    public function reverse(): static
++    public function reverse()
+     {
+         return $this->newInstance(array_reverse($this->items, true));
+     }
+@@ -1292,8 +1307,10 @@
+ 
+     /**
+      * Shuffle the items in the collection.
++     *
++     * @return static
+      */
+-    public function shuffle(): static
++    public function shuffle()
+     {
+         return $this->newInstance(Arr::shuffle($this->items));
+     }
+@@ -1335,8 +1352,9 @@
+      * Skip items in the collection until the given condition is met.
+      *
+      * @param  TValue|callable(TValue,TKey): bool  $value
++     * @return static
+      */
+-    public function skipUntil($value): static
++    public function skipUntil($value)
+     {
+         return $this->newInstance($this->lazy()->skipUntil($value)->all());
+     }
+@@ -1345,8 +1363,9 @@
+      * Skip items in the collection while the given condition is met.
+      *
+      * @param  TValue|callable(TValue,TKey): bool  $value
++     * @return static
+      */
+-    public function skipWhile($value): static
++    public function skipWhile($value)
+     {
+         return $this->newInstance($this->lazy()->skipWhile($value)->all());
+     }
+@@ -1356,8 +1375,9 @@
+      *
+      * @param  int  $offset
+      * @param  int|null  $length
++     * @return static
+      */
+-    public function slice($offset, $length = null): static
++    public function slice($offset, $length = null)
+     {
+         return $this->newInstance(array_slice($this->items, $offset, $length, true));
+     }
+@@ -1507,7 +1527,7 @@
+      * @param  bool  $preserveKeys
+      * @return ($preserveKeys is true ? static<int, static> : static<int, static<int, TValue>>)
+      */
+-    public function chunk($size, $preserveKeys = true): static
++    public function chunk($size, $preserveKeys = true)
+     {
+         if ($size <= 0) {
+             return $this->newInstance();
+@@ -1528,7 +1548,7 @@
+      * @param  callable(TValue, TKey, static<TKey, TValue>): bool  $callback
+      * @return static<int, static<TKey, TValue>>
+      */
+-    public function chunkWhile(callable $callback): static
++    public function chunkWhile(callable $callback)
+     {
+         return $this->newInstance(
+             $this->lazy()->chunkWhile($callback)->mapInto(static::class)
+@@ -1539,8 +1559,9 @@
+      * Sort through each item with a callback.
+      *
+      * @param  (callable(TValue, TValue): int)|null|int  $callback
++     * @return static
+      */
+-    public function sort($callback = null): static
++    public function sort($callback = null)
+     {
+         $items = $this->items;
+ 
+@@ -1555,8 +1576,9 @@
+      * Sort items in descending order.
+      *
+      * @param  int-mask-of<SORT_REGULAR|SORT_NUMERIC|SORT_STRING|SORT_LOCALE_STRING|SORT_NATURAL|SORT_FLAG_CASE>  $options
++     * @return static
+      */
+-    public function sortDesc($options = SORT_REGULAR): static
++    public function sortDesc($options = SORT_REGULAR)
+     {
+         $items = $this->items;
+ 
+@@ -1610,8 +1632,9 @@
+      *
+      * @param  array<array-key, (callable(TValue, TValue): mixed)|(callable(TValue, TKey): mixed)|string|array{string, SortDirection|'asc'|'desc'}>  $comparisons
+      * @param  int-mask-of<SORT_REGULAR|SORT_NUMERIC|SORT_STRING|SORT_LOCALE_STRING|SORT_NATURAL|SORT_FLAG_CASE>  $options
++     * @return static
+      */
+-    protected function sortByMany(array $comparisons = [], int $options = SORT_REGULAR): static
++    protected function sortByMany(array $comparisons = [], int $options = SORT_REGULAR)
+     {
+         $items = $this->items;
+ 
+@@ -1696,8 +1719,9 @@
+      *
+      * @param  int-mask-of<SORT_REGULAR|SORT_NUMERIC|SORT_STRING|SORT_LOCALE_STRING|SORT_NATURAL|SORT_FLAG_CASE>  $options
+      * @param  SortDirection|bool  $descending
++     * @return static
+      */
+-    public function sortKeys($options = SORT_REGULAR, $descending = false): static
++    public function sortKeys($options = SORT_REGULAR, $descending = false)
+     {
+         $items = $this->items;
+ 
+@@ -1724,8 +1748,9 @@
+      * Sort the collection keys using a callback.
+      *
+      * @param  callable(TKey, TKey): int  $callback
++     * @return static
+      */
+-    public function sortKeysUsing(callable $callback): static
++    public function sortKeysUsing(callable $callback)
+     {
+         $items = $this->items;
+ 
+@@ -1740,8 +1765,9 @@
+      * @param  int  $offset
+      * @param  int|null  $length
+      * @param  array<array-key, TValue>  $replacement
++     * @return static
+      */
+-    public function splice($offset, $length = null, $replacement = []): static
++    public function splice($offset, $length = null, $replacement = [])
+     {
+         if (func_num_args() === 1) {
+             return $this->newInstance(array_splice($this->items, $offset));
+@@ -1769,8 +1795,9 @@
+      * Take items in the collection until the given condition is met.
+      *
+      * @param  TValue|callable(TValue,TKey): bool  $value
++     * @return static
+      */
+-    public function takeUntil($value): static
++    public function takeUntil($value)
+     {
+         return $this->newInstance($this->lazy()->takeUntil($value)->all());
+     }
+@@ -1779,8 +1806,9 @@
+      * Take items in the collection while the given condition is met.
+      *
+      * @param  TValue|callable(TValue,TKey): bool  $value
++     * @return static
+      */
+-    public function takeWhile($value): static
++    public function takeWhile($value)
+     {
+         return $this->newInstance($this->lazy()->takeWhile($value)->all());
+     }
+@@ -1806,16 +1834,19 @@
+      * Flatten a multi-dimensional associative array with dots.
+      *
+      * @param  int  $depth
++     * @return static
+      */
+-    public function dot($depth = INF): static
++    public function dot($depth = INF)
+     {
+         return $this->newInstance(Arr::dot($this->all(), '', $depth));
+     }
+ 
+     /**
+      * Convert a flatten "dot" notation array into an expanded array.
++     *
++     * @return static
+      */
+-    public function undot(): static
++    public function undot()
+     {
+         return $this->newInstance(Arr::undot($this->all()));
+     }
+@@ -1851,7 +1882,7 @@
+      *
+      * @return static<int, TValue>
+      */
+-    public function values(): static
++    public function values()
+     {
+         return $this->newInstance(array_values($this->items));
+     }
+@@ -1869,7 +1900,7 @@
       */
      public function zip($items)
      {

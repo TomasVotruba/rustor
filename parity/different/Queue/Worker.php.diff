@@ -5,9 +5,8 @@
       * @param  int|float  $startTime
       * @param  mixed  $job
 -     * @return array|null
--     */
+      */
 -    protected function stopIfNecessary(WorkerOptions $options, $lastRestart, $startTime = 0, $job = null)
-+     */
 +    protected function stopIfNecessary(WorkerOptions $options, $lastRestart, $startTime = 0, $job = null): ?array
      {
          return match (true) {
@@ -18,9 +17,8 @@
       * Get the current memory usage in MB.
 -     *
 -     * @return int|float
--     */
+      */
 -    protected function currentMemoryUsage()
-+     */
 +    protected function currentMemoryUsage(): int|float
      {
          return memory_get_usage(true) / 1024 / 1024;
@@ -30,9 +28,8 @@
       * Get the peak memory usage in MB.
 -     *
 -     * @return int|float
--     */
+      */
 -    protected function peakMemoryUsage()
-+     */
 +    protected function peakMemoryUsage(): int|float
      {
          return memory_get_peak_usage(true) / 1024 / 1024;

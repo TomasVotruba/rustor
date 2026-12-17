@@ -5,9 +5,8 @@
       *
       * @param  string  $name
 -     * @param  array  $config
--     */
--    public function createSessionDriver($name, $config): SessionGuard
-+     */
+      */
+-    public function createSessionDriver($name, $config): \Illuminate\Auth\SessionGuard
 +    public function createSessionDriver($name, array $config): \Illuminate\Auth\SessionGuard
      {
          $guard = new SessionGuard(
@@ -17,9 +16,8 @@
       *
       * @param  string  $name
 -     * @param  array  $config
--     */
--    public function createTokenDriver($name, $config): TokenGuard
-+     */
+      */
+-    public function createTokenDriver($name, $config): \Illuminate\Auth\TokenGuard
 +    public function createTokenDriver($name, array $config): \Illuminate\Auth\TokenGuard
      {
          // The token guard implements a basic API token based guard implementation
@@ -33,25 +31,11 @@
              $guard = new RequestGuard($callback, $this->app['request'], $this->createUserProvider());
  
              $this->app->refresh('request', $guard, 'setRequest');
-@@ -266,7 +264,7 @@
-      *
-      * @return $this
-      */
--    public function extend($driver, Closure $callback)
-+    public function extend($driver, Closure $callback): static
-     {
-         try {
-             $callback = $this->bindCallbackToSelf($callback) ?? throw new RuntimeException('Unable to bind custom driver callback');
-@@ -328,11 +326,10 @@
+@@ -328,6 +326,7 @@
      /**
       * Dynamically call the default driver instance.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         return $this->guard()->{$method}(...$parameters);
-     }
+     public function __call(string $method, array $parameters)

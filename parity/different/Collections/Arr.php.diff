@@ -14,9 +14,8 @@
       * @param  string  $prepend
       * @param  int  $depth
 -     * @return array
--     */
+      */
 -    public static function dot($array, $prepend = '', $depth = INF)
-+     */
 +    public static function dot($array, $prepend = '', $depth = INF): array
      {
          $results = [];
@@ -46,10 +45,9 @@
       *
       * @param  array  $array
       * @param  array|string  $keys
--     */
--    public static function select($array, $keys): array
 +     * @return array
-+     */
+      */
+-    public static function select($array, $keys): array
 +    public static function select($array, $keys)
      {
          $keys = static::wrap($keys);
@@ -87,9 +85,8 @@
       *
       * @param  array  $array
 -     * @return array
--     */
+      */
 -    public static function shuffle($array)
-+     */
 +    public static function shuffle($array): array
      {
          return (new Randomizer)->shuffleArray($array);

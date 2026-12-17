@@ -9,6 +9,15 @@
      {
          $key = is_array($key) ? $key : [$key => $value];
  
+@@ -58,7 +58,7 @@
+      *
+      * @return $this
+      */
+-    public function withInput(?array $input = null): static
++    public function withInput(?array $input = null)
+     {
+         $this->session->flashInput($this->removeFilesFromInput(
+             $input ?? $this->request->input()
 @@ -114,7 +114,7 @@
       * @param  string  $key
       * @return $this

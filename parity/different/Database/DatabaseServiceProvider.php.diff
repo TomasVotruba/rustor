@@ -1,18 +1,10 @@
 --- a/src/Illuminate/Database/DatabaseServiceProvider.php
 +++ b/src/Illuminate/Database/DatabaseServiceProvider.php
-@@ -53,34 +53,34 @@
-         // The connection factory is used to create the actual connection instances on
-         // the database. We will inject the factory into the manager so that it may
-         // make the connections while they are actually needed and not of before.
--        $this->app->singleton('db.factory', function ($app): ConnectionFactory {
-+        $this->app->singleton('db.factory', function ($app): \Illuminate\Database\Connectors\ConnectionFactory {
-             return new ConnectionFactory($app);
-         });
- 
+@@ -60,15 +60,15 @@
          // The database manager is used to resolve various connections, since multiple
          // connections might be managed. It also implements the connection resolver
          // interface which may be used by other components requiring connections.
--        $this->app->singleton('db', function ($app): DatabaseManager {
+-        $this->app->singleton('db', function ($app): \Illuminate\Database\DatabaseManager {
 +        $this->app->singleton('db', function (array $app): \Illuminate\Database\DatabaseManager {
              return new DatabaseManager($app, $app['db.factory']);
          });
@@ -27,21 +19,6 @@
              return $app['db']->connection()->getSchemaBuilder();
          });
  
--        $this->app->singleton('db.transactions', function (): DatabaseTransactionsManager {
-+        $this->app->singleton('db.transactions', function (): \Illuminate\Database\DatabaseTransactionsManager {
-             return new DatabaseTransactionsManager;
-         });
- 
--        $this->app->singleton(ConcurrencyErrorDetectorContract::class, function (): ConcurrencyErrorDetector {
-+        $this->app->singleton(ConcurrencyErrorDetectorContract::class, function (): \Illuminate\Database\ConcurrencyErrorDetector {
-             return new ConcurrencyErrorDetector;
-         });
- 
--        $this->app->singleton(LostConnectionDetectorContract::class, function (): LostConnectionDetector {
-+        $this->app->singleton(LostConnectionDetectorContract::class, function (): \Illuminate\Database\LostConnectionDetector {
-             return new LostConnectionDetector;
-         });
-     }
 @@ -96,7 +96,7 @@
              return;
          }
@@ -51,12 +28,3 @@
              $locale = $parameters['locale'] ?? $app['config']->get('app.faker_locale', 'en_US');
  
              static::$fakers[$locale] ??= FakerFactory::create($locale);
-@@ -114,7 +114,7 @@
-      */
-     protected function registerQueueableEntityResolver()
-     {
--        $this->app->singleton(EntityResolver::class, function (): QueueEntityResolver {
-+        $this->app->singleton(EntityResolver::class, function (): \Illuminate\Database\Eloquent\QueueEntityResolver {
-             return new QueueEntityResolver;
-         });
-     }

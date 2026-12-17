@@ -5,9 +5,8 @@
       *
       * @param  array  $where
 -     * @return string
--     */
+      */
 -    protected function whereBitwise(Builder $query, $where)
-+     */
 +    protected function whereBitwise(Builder $query, $where): string
      {
          $value = $this->parameter($where['value']);
@@ -17,9 +16,8 @@
       *
       * @param  bool|string  $value
 -     * @return string
--     */
+      */
 -    protected function compileLock(Builder $query, $value)
-+     */
 +    protected function compileLock(Builder $query, $value): string
      {
          if (! is_string($value)) {
@@ -39,9 +37,8 @@
       * Compile an insert or ignore statement with a returning clause into SQL.
 -     *
 -     * @return string
--     */
+      */
 -    public function compileInsertOrIgnoreReturning(Builder $query, array $values, array $returning, ?array $uniqueBy)
-+     */
 +    public function compileInsertOrIgnoreReturning(Builder $query, array $values, array $returning, ?array $uniqueBy): string
      {
          $insert = $this->compileInsert($query, $values);
@@ -60,9 +57,8 @@
       *
       * @param  string  $value
 -     * @return string
--     */
+      */
 -    protected function wrapJsonBooleanSelector($value)
-+     */
 +    protected function wrapJsonBooleanSelector($value): string
      {
          $selector = str_replace(

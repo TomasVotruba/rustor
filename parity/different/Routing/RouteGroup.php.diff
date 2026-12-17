@@ -12,15 +12,15 @@
      {
          if (isset($new['domain'])) {
              unset($old['domain']);
-@@ -42,8 +43,10 @@
+@@ -131,10 +132,8 @@
  
      /**
-      * Format the metadata for the new group attributes.
-+     *
-+     * @return array
+      * Format the "as" clause of the new group attributes.
+-     *
+-     * @return array
       */
--    protected static function formatMetadata(array $new, array $old): array
-+    protected static function formatMetadata(array $new, array $old)
+-    protected static function formatAs(array $new, array $old)
++    protected static function formatAs(array $new, array $old): array
      {
-         return static::mergeMetadata(
-             $old['metadata'] ?? [],
+         if (isset($old['as'])) {
+             $new['as'] = $old['as'].($new['as'] ?? '');

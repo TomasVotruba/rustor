@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Filesystem/FilesystemAdapter.php
 +++ b/src/Illuminate/Filesystem/FilesystemAdapter.php
-@@ -334,7 +334,7 @@
-      *
-      * @throws UnableToRetrieveMetadata
-      */
--    public function response($path, $name = null, array $headers = [], $disposition = 'inline'): StreamedResponse
-+    public function response($path, $name = null, array $headers = [], $disposition = 'inline'): \Symfony\Component\HttpFoundation\StreamedResponse
-     {
-         $response = new StreamedResponse;
- 
 @@ -383,10 +383,11 @@
       *
       * @param  string  $path
@@ -17,7 +8,7 @@
       *
       * @throws UnableToRetrieveMetadata
       */
--    public function download($path, $name = null, array $headers = []): StreamedResponse
+-    public function download($path, $name = null, array $headers = []): \Symfony\Component\HttpFoundation\StreamedResponse
 +    public function download($path, $name = null, array $headers = [])
      {
          return $this->response($path, $name, $headers, 'attachment');
@@ -36,9 +27,8 @@
       * @param  string|array|null  $name
       * @param  mixed  $options
 -     * @return string|false
--     */
+      */
 -    public function putFileAs($path, $file, $name = null, $options = [])
-+     */
 +    public function putFileAs($path, $file, $name = null, $options = []): string|false
      {
          if (is_null($name) || is_array($name)) {
@@ -48,9 +38,8 @@
       *
       * @param  string  $path
 -     * @return string
--     */
+      */
 -    public function getVisibility($path)
-+     */
 +    public function getVisibility($path): string
      {
          if ($this->driver->visibility($path) == Visibility::PUBLIC) {
@@ -72,9 +61,8 @@
       * Determine if temporary URLs can be generated.
 -     *
 -     * @return bool
--     */
+      */
 -    public function providesTemporaryUrls()
-+     */
 +    public function providesTemporaryUrls(): bool
      {
          return method_exists($this->adapter, 'getTemporaryUrl') || isset($this->temporaryUrlCallback);
@@ -84,25 +72,17 @@
       * Determine if temporary upload URLs can be generated.
 -     *
 -     * @return bool
--     */
+      */
 -    public function providesTemporaryUploadUrls()
-+     */
 +    public function providesTemporaryUploadUrls(): bool
      {
          return method_exists($this->adapter, 'temporaryUploadUrl') || isset($this->temporaryUploadUrlCallback);
      }
-@@ -1187,13 +1180,12 @@
+@@ -1187,6 +1180,7 @@
      /**
       * Pass dynamic methods call onto Flysystem.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       *
       * @throws \BadMethodCallException
-      */
--    public function __call($method, $parameters)
-+    public function __call(string $method, array $parameters)
-     {
-         if (static::hasMacro($method)) {
-             return $this->macroCall($method, $parameters);

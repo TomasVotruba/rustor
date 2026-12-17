@@ -1,11 +1,6 @@
 --- a/src/Illuminate/Hashing/HashServiceProvider.php
 +++ b/src/Illuminate/Hashing/HashServiceProvider.php
-@@ -12,11 +12,11 @@
-      */
-     public function register(): void
-     {
--        $this->app->singleton('hash', function ($app): HashManager {
-+        $this->app->singleton('hash', function ($app): \Illuminate\Hashing\HashManager {
+@@ -16,7 +16,7 @@
              return new HashManager($app);
          });
  

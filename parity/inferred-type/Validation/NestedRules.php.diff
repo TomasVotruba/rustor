@@ -1,0 +1,13 @@
+Rector rules: ReturnTypeFromStrictTypedCallRector
+
+--- a/src/Illuminate/Validation/NestedRules.php
++++ b/src/Illuminate/Validation/NestedRules.php
+@@ -30,7 +30,7 @@
+      * @param  mixed  $context
+      * @return \stdClass
+      */
+-    public function compile($attribute, $value, $data = null, $context = null)
++    public function compile($attribute, $value, $data = null, $context = null): object
+     {
+         $rules = call_user_func($this->callback, $value, $attribute, $data, $context);
+ 

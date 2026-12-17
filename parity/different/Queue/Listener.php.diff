@@ -6,9 +6,8 @@
       * Get the PHP binary.
 -     *
 -     * @return string
--     */
+      */
 -    protected function phpBinary()
-+     */
 +    protected function phpBinary(): string
      {
          return php_binary();
@@ -18,9 +17,8 @@
       * Get the Artisan binary.
 -     *
 -     * @return string
--     */
+      */
 -    protected function artisanBinary()
-+     */
 +    protected function artisanBinary(): string
      {
          return artisan_binary();
@@ -29,10 +27,9 @@
       *
       * @param  string  $connection
       * @param  string  $queue
--     */
--    public function makeProcess($connection, $queue, ListenerOptions $options): Process
 +     * @return \Symfony\Component\Process\Process
-+     */
+      */
+-    public function makeProcess($connection, $queue, ListenerOptions $options): \Symfony\Component\Process\Process
 +    public function makeProcess($connection, $queue, ListenerOptions $options)
      {
          $command = $this->createCommand(

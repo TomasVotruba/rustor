@@ -13,10 +13,9 @@
       *
       * @param  string  $key
       * @param  mixed  $value
--     */
--    public function forever($key, $value): bool
 +     * @return bool
-+     */
+      */
+-    public function forever($key, $value): bool
 +    public function forever($key, $value)
      {
          return $this->put($key, $value, 0);

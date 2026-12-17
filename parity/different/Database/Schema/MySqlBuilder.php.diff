@@ -1,23 +1,5 @@
 --- a/src/Illuminate/Database/Schema/MySqlBuilder.php
 +++ b/src/Illuminate/Database/Schema/MySqlBuilder.php
-@@ -7,7 +7,7 @@
-     /**
-      * Drop all tables from the database.
-      */
--    public function dropAllTables(): void
-+    public function dropAllTables(): never
-     {
-         $tables = $this->getTableListing($this->getCurrentSchemaListing());
- 
-@@ -29,7 +29,7 @@
-     /**
-      * Drop all views from the database.
-      */
--    public function dropAllViews(): void
-+    public function dropAllViews(): never
-     {
-         $views = array_column($this->getViews($this->getCurrentSchemaListing()), 'schema_qualified_name');
- 
 @@ -44,10 +44,8 @@
  
      /**

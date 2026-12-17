@@ -4,7 +4,7 @@
       */
      protected function registerAboutCommand()
      {
--        $this->app->singleton(AboutCommand::class, function ($app): AboutCommand {
+-        $this->app->singleton(AboutCommand::class, function ($app): \Illuminate\Foundation\Console\AboutCommand {
 +        $this->app->singleton(AboutCommand::class, function (array $app): \Illuminate\Foundation\Console\AboutCommand {
              return new AboutCommand($app['composer']);
          });
@@ -13,7 +13,7 @@
       */
      protected function registerCacheClearCommand()
      {
--        $this->app->singleton(CacheClearCommand::class, function ($app): CacheClearCommand {
+-        $this->app->singleton(CacheClearCommand::class, function ($app): \Illuminate\Cache\Console\ClearCommand {
 +        $this->app->singleton(CacheClearCommand::class, function (array $app): \Illuminate\Cache\Console\ClearCommand {
              return new CacheClearCommand($app['cache'], $app['files']);
          });
@@ -22,7 +22,7 @@
       */
      protected function registerCacheForgetCommand()
      {
--        $this->app->singleton(CacheForgetCommand::class, function ($app): CacheForgetCommand {
+-        $this->app->singleton(CacheForgetCommand::class, function ($app): \Illuminate\Cache\Console\ForgetCommand {
 +        $this->app->singleton(CacheForgetCommand::class, function (array $app): \Illuminate\Cache\Console\ForgetCommand {
              return new CacheForgetCommand($app['cache']);
          });
@@ -31,7 +31,7 @@
       */
      protected function registerCacheTableCommand()
      {
--        $this->app->singleton(CacheTableCommand::class, function ($app): CacheTableCommand {
+-        $this->app->singleton(CacheTableCommand::class, function ($app): \Illuminate\Cache\Console\CacheTableCommand {
 +        $this->app->singleton(CacheTableCommand::class, function (array $app): \Illuminate\Cache\Console\CacheTableCommand {
              return new CacheTableCommand($app['files']);
          });
@@ -40,7 +40,7 @@
       */
      protected function registerCastMakeCommand()
      {
--        $this->app->singleton(CastMakeCommand::class, function ($app): CastMakeCommand {
+-        $this->app->singleton(CastMakeCommand::class, function ($app): \Illuminate\Foundation\Console\CastMakeCommand {
 +        $this->app->singleton(CastMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\CastMakeCommand {
              return new CastMakeCommand($app['files']);
          });
@@ -49,7 +49,7 @@
       */
      protected function registerChannelMakeCommand()
      {
--        $this->app->singleton(ChannelMakeCommand::class, function ($app): ChannelMakeCommand {
+-        $this->app->singleton(ChannelMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ChannelMakeCommand {
 +        $this->app->singleton(ChannelMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ChannelMakeCommand {
              return new ChannelMakeCommand($app['files']);
          });
@@ -58,7 +58,7 @@
       */
      protected function registerClassMakeCommand()
      {
--        $this->app->singleton(ClassMakeCommand::class, function ($app): ClassMakeCommand {
+-        $this->app->singleton(ClassMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ClassMakeCommand {
 +        $this->app->singleton(ClassMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ClassMakeCommand {
              return new ClassMakeCommand($app['files']);
          });
@@ -67,7 +67,7 @@
       */
      protected function registerComponentMakeCommand()
      {
--        $this->app->singleton(ComponentMakeCommand::class, function ($app): ComponentMakeCommand {
+-        $this->app->singleton(ComponentMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ComponentMakeCommand {
 +        $this->app->singleton(ComponentMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ComponentMakeCommand {
              return new ComponentMakeCommand($app['files']);
          });
@@ -76,7 +76,7 @@
       */
      protected function registerConfigCacheCommand()
      {
--        $this->app->singleton(ConfigCacheCommand::class, function ($app): ConfigCacheCommand {
+-        $this->app->singleton(ConfigCacheCommand::class, function ($app): \Illuminate\Foundation\Console\ConfigCacheCommand {
 +        $this->app->singleton(ConfigCacheCommand::class, function (array $app): \Illuminate\Foundation\Console\ConfigCacheCommand {
              return new ConfigCacheCommand($app['files']);
          });
@@ -85,7 +85,7 @@
       */
      protected function registerConfigClearCommand()
      {
--        $this->app->singleton(ConfigClearCommand::class, function ($app): ConfigClearCommand {
+-        $this->app->singleton(ConfigClearCommand::class, function ($app): \Illuminate\Foundation\Console\ConfigClearCommand {
 +        $this->app->singleton(ConfigClearCommand::class, function (array $app): \Illuminate\Foundation\Console\ConfigClearCommand {
              return new ConfigClearCommand($app['files']);
          });
@@ -94,25 +94,16 @@
       */
      protected function registerConfigMakeCommand()
      {
--        $this->app->singleton(ConfigMakeCommand::class, function ($app): ConfigMakeCommand {
+-        $this->app->singleton(ConfigMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ConfigMakeCommand {
 +        $this->app->singleton(ConfigMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ConfigMakeCommand {
              return new ConfigMakeCommand($app['files']);
-         });
-     }
-@@ -431,7 +431,7 @@
-      */
-     protected function registerConfigPublishCommand()
-     {
--        $this->app->singleton(ConfigPublishCommand::class, function (): ConfigPublishCommand {
-+        $this->app->singleton(ConfigPublishCommand::class, function (): \Illuminate\Foundation\Console\ConfigPublishCommand {
-             return new ConfigPublishCommand;
          });
      }
 @@ -443,7 +443,7 @@
       */
      protected function registerConsoleMakeCommand()
      {
--        $this->app->singleton(ConsoleMakeCommand::class, function ($app): ConsoleMakeCommand {
+-        $this->app->singleton(ConsoleMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ConsoleMakeCommand {
 +        $this->app->singleton(ConsoleMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ConsoleMakeCommand {
              return new ConsoleMakeCommand($app['files']);
          });
@@ -121,7 +112,7 @@
       */
      protected function registerControllerMakeCommand()
      {
--        $this->app->singleton(ControllerMakeCommand::class, function ($app): ControllerMakeCommand {
+-        $this->app->singleton(ControllerMakeCommand::class, function ($app): \Illuminate\Routing\Console\ControllerMakeCommand {
 +        $this->app->singleton(ControllerMakeCommand::class, function (array $app): \Illuminate\Routing\Console\ControllerMakeCommand {
              return new ControllerMakeCommand($app['files']);
          });
@@ -130,7 +121,7 @@
       */
      protected function registerEnumMakeCommand()
      {
--        $this->app->singleton(EnumMakeCommand::class, function ($app): EnumMakeCommand {
+-        $this->app->singleton(EnumMakeCommand::class, function ($app): \Illuminate\Foundation\Console\EnumMakeCommand {
 +        $this->app->singleton(EnumMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\EnumMakeCommand {
              return new EnumMakeCommand($app['files']);
          });
@@ -139,7 +130,7 @@
       */
      protected function registerEventMakeCommand()
      {
--        $this->app->singleton(EventMakeCommand::class, function ($app): EventMakeCommand {
+-        $this->app->singleton(EventMakeCommand::class, function ($app): \Illuminate\Foundation\Console\EventMakeCommand {
 +        $this->app->singleton(EventMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\EventMakeCommand {
              return new EventMakeCommand($app['files']);
          });
@@ -148,7 +139,7 @@
       */
      protected function registerExceptionMakeCommand()
      {
--        $this->app->singleton(ExceptionMakeCommand::class, function ($app): ExceptionMakeCommand {
+-        $this->app->singleton(ExceptionMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ExceptionMakeCommand {
 +        $this->app->singleton(ExceptionMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ExceptionMakeCommand {
              return new ExceptionMakeCommand($app['files']);
          });
@@ -157,7 +148,7 @@
       */
      protected function registerFactoryMakeCommand()
      {
--        $this->app->singleton(FactoryMakeCommand::class, function ($app): FactoryMakeCommand {
+-        $this->app->singleton(FactoryMakeCommand::class, function ($app): \Illuminate\Database\Console\Factories\FactoryMakeCommand {
 +        $this->app->singleton(FactoryMakeCommand::class, function (array $app): \Illuminate\Database\Console\Factories\FactoryMakeCommand {
              return new FactoryMakeCommand($app['files']);
          });
@@ -166,7 +157,7 @@
       */
      protected function registerEventClearCommand()
      {
--        $this->app->singleton(EventClearCommand::class, function ($app): EventClearCommand {
+-        $this->app->singleton(EventClearCommand::class, function ($app): \Illuminate\Foundation\Console\EventClearCommand {
 +        $this->app->singleton(EventClearCommand::class, function (array $app): \Illuminate\Foundation\Console\EventClearCommand {
              return new EventClearCommand($app['files']);
          });
@@ -175,7 +166,7 @@
       */
      protected function registerInterfaceMakeCommand()
      {
--        $this->app->singleton(InterfaceMakeCommand::class, function ($app): InterfaceMakeCommand {
+-        $this->app->singleton(InterfaceMakeCommand::class, function ($app): \Illuminate\Foundation\Console\InterfaceMakeCommand {
 +        $this->app->singleton(InterfaceMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\InterfaceMakeCommand {
              return new InterfaceMakeCommand($app['files']);
          });
@@ -184,7 +175,7 @@
       */
      protected function registerJobMakeCommand()
      {
--        $this->app->singleton(JobMakeCommand::class, function ($app): JobMakeCommand {
+-        $this->app->singleton(JobMakeCommand::class, function ($app): \Illuminate\Foundation\Console\JobMakeCommand {
 +        $this->app->singleton(JobMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\JobMakeCommand {
              return new JobMakeCommand($app['files']);
          });
@@ -193,7 +184,7 @@
       */
      protected function registerJobMiddlewareMakeCommand()
      {
--        $this->app->singleton(JobMiddlewareMakeCommand::class, function ($app): JobMiddlewareMakeCommand {
+-        $this->app->singleton(JobMiddlewareMakeCommand::class, function ($app): \Illuminate\Foundation\Console\JobMiddlewareMakeCommand {
 +        $this->app->singleton(JobMiddlewareMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\JobMiddlewareMakeCommand {
              return new JobMiddlewareMakeCommand($app['files']);
          });
@@ -202,7 +193,7 @@
       */
      protected function registerListenerMakeCommand()
      {
--        $this->app->singleton(ListenerMakeCommand::class, function ($app): ListenerMakeCommand {
+-        $this->app->singleton(ListenerMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ListenerMakeCommand {
 +        $this->app->singleton(ListenerMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ListenerMakeCommand {
              return new ListenerMakeCommand($app['files']);
          });
@@ -211,7 +202,7 @@
       */
      protected function registerMailMakeCommand()
      {
--        $this->app->singleton(MailMakeCommand::class, function ($app): MailMakeCommand {
+-        $this->app->singleton(MailMakeCommand::class, function ($app): \Illuminate\Foundation\Console\MailMakeCommand {
 +        $this->app->singleton(MailMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\MailMakeCommand {
              return new MailMakeCommand($app['files']);
          });
@@ -220,7 +211,7 @@
       */
      protected function registerMiddlewareMakeCommand()
      {
--        $this->app->singleton(MiddlewareMakeCommand::class, function ($app): MiddlewareMakeCommand {
+-        $this->app->singleton(MiddlewareMakeCommand::class, function ($app): \Illuminate\Routing\Console\MiddlewareMakeCommand {
 +        $this->app->singleton(MiddlewareMakeCommand::class, function (array $app): \Illuminate\Routing\Console\MiddlewareMakeCommand {
              return new MiddlewareMakeCommand($app['files']);
          });
@@ -229,7 +220,7 @@
       */
      protected function registerModelMakeCommand()
      {
--        $this->app->singleton(ModelMakeCommand::class, function ($app): ModelMakeCommand {
+-        $this->app->singleton(ModelMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ModelMakeCommand {
 +        $this->app->singleton(ModelMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ModelMakeCommand {
              return new ModelMakeCommand($app['files']);
          });
@@ -238,7 +229,7 @@
       */
      protected function registerNotificationMakeCommand()
      {
--        $this->app->singleton(NotificationMakeCommand::class, function ($app): NotificationMakeCommand {
+-        $this->app->singleton(NotificationMakeCommand::class, function ($app): \Illuminate\Foundation\Console\NotificationMakeCommand {
 +        $this->app->singleton(NotificationMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\NotificationMakeCommand {
              return new NotificationMakeCommand($app['files']);
          });
@@ -247,7 +238,7 @@
       */
      protected function registerNotificationTableCommand()
      {
--        $this->app->singleton(NotificationTableCommand::class, function ($app): NotificationTableCommand {
+-        $this->app->singleton(NotificationTableCommand::class, function ($app): \Illuminate\Notifications\Console\NotificationTableCommand {
 +        $this->app->singleton(NotificationTableCommand::class, function (array $app): \Illuminate\Notifications\Console\NotificationTableCommand {
              return new NotificationTableCommand($app['files']);
          });
@@ -256,7 +247,7 @@
       */
      protected function registerObserverMakeCommand()
      {
--        $this->app->singleton(ObserverMakeCommand::class, function ($app): ObserverMakeCommand {
+-        $this->app->singleton(ObserverMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ObserverMakeCommand {
 +        $this->app->singleton(ObserverMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ObserverMakeCommand {
              return new ObserverMakeCommand($app['files']);
          });
@@ -265,7 +256,7 @@
       */
      protected function registerPolicyMakeCommand()
      {
--        $this->app->singleton(PolicyMakeCommand::class, function ($app): PolicyMakeCommand {
+-        $this->app->singleton(PolicyMakeCommand::class, function ($app): \Illuminate\Foundation\Console\PolicyMakeCommand {
 +        $this->app->singleton(PolicyMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\PolicyMakeCommand {
              return new PolicyMakeCommand($app['files']);
          });
@@ -274,7 +265,7 @@
       */
      protected function registerProviderMakeCommand()
      {
--        $this->app->singleton(ProviderMakeCommand::class, function ($app): ProviderMakeCommand {
+-        $this->app->singleton(ProviderMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ProviderMakeCommand {
 +        $this->app->singleton(ProviderMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ProviderMakeCommand {
              return new ProviderMakeCommand($app['files']);
          });
@@ -283,7 +274,7 @@
       */
      protected function registerQueueListenCommand()
      {
--        $this->app->singleton(QueueListenCommand::class, function ($app): QueueListenCommand {
+-        $this->app->singleton(QueueListenCommand::class, function ($app): \Illuminate\Queue\Console\ListenCommand {
 +        $this->app->singleton(QueueListenCommand::class, function (array $app): \Illuminate\Queue\Console\ListenCommand {
              return new QueueListenCommand($app['queue.listener']);
          });
@@ -292,34 +283,16 @@
       */
      protected function registerQueueMonitorCommand()
      {
--        $this->app->singleton(QueueMonitorCommand::class, function ($app): QueueMonitorCommand {
+-        $this->app->singleton(QueueMonitorCommand::class, function ($app): \Illuminate\Queue\Console\MonitorCommand {
 +        $this->app->singleton(QueueMonitorCommand::class, function (array $app): \Illuminate\Queue\Console\MonitorCommand {
              return new QueueMonitorCommand($app['queue'], $app['events']);
-         });
-     }
-@@ -705,7 +705,7 @@
-      */
-     protected function registerQueuePruneBatchesCommand()
-     {
--        $this->app->singleton(QueuePruneBatchesCommand::class, function (): QueuePruneBatchesCommand {
-+        $this->app->singleton(QueuePruneBatchesCommand::class, function (): \Illuminate\Queue\Console\PruneBatchesCommand {
-             return new QueuePruneBatchesCommand;
-         });
-     }
-@@ -717,7 +717,7 @@
-      */
-     protected function registerQueuePruneFailedJobsCommand()
-     {
--        $this->app->singleton(QueuePruneFailedJobsCommand::class, function (): QueuePruneFailedJobsCommand {
-+        $this->app->singleton(QueuePruneFailedJobsCommand::class, function (): \Illuminate\Queue\Console\PruneFailedJobsCommand {
-             return new QueuePruneFailedJobsCommand;
          });
      }
 @@ -729,7 +729,7 @@
       */
      protected function registerQueueRestartCommand()
      {
--        $this->app->singleton(QueueRestartCommand::class, function ($app): QueueRestartCommand {
+-        $this->app->singleton(QueueRestartCommand::class, function ($app): \Illuminate\Queue\Console\RestartCommand {
 +        $this->app->singleton(QueueRestartCommand::class, function (array $app): \Illuminate\Queue\Console\RestartCommand {
              return new QueueRestartCommand($app['cache.store']);
          });
@@ -328,7 +301,7 @@
       */
      protected function registerQueueWorkCommand()
      {
--        $this->app->singleton(QueueWorkCommand::class, function ($app): QueueWorkCommand {
+-        $this->app->singleton(QueueWorkCommand::class, function ($app): \Illuminate\Queue\Console\WorkCommand {
 +        $this->app->singleton(QueueWorkCommand::class, function (array $app): \Illuminate\Queue\Console\WorkCommand {
              return new QueueWorkCommand($app['queue.worker'], $app['cache.store']);
          });
@@ -337,7 +310,7 @@
       */
      protected function registerQueueFailedTableCommand()
      {
--        $this->app->singleton(FailedTableCommand::class, function ($app): FailedTableCommand {
+-        $this->app->singleton(FailedTableCommand::class, function ($app): \Illuminate\Queue\Console\FailedTableCommand {
 +        $this->app->singleton(FailedTableCommand::class, function (array $app): \Illuminate\Queue\Console\FailedTableCommand {
              return new FailedTableCommand($app['files']);
          });
@@ -346,7 +319,7 @@
       */
      protected function registerQueueTableCommand()
      {
--        $this->app->singleton(TableCommand::class, function ($app): TableCommand {
+-        $this->app->singleton(TableCommand::class, function ($app): \Illuminate\Queue\Console\TableCommand {
 +        $this->app->singleton(TableCommand::class, function (array $app): \Illuminate\Queue\Console\TableCommand {
              return new TableCommand($app['files']);
          });
@@ -355,7 +328,7 @@
       */
      protected function registerQueueBatchesTableCommand()
      {
--        $this->app->singleton(BatchesTableCommand::class, function ($app): BatchesTableCommand {
+-        $this->app->singleton(BatchesTableCommand::class, function ($app): \Illuminate\Queue\Console\BatchesTableCommand {
 +        $this->app->singleton(BatchesTableCommand::class, function (array $app): \Illuminate\Queue\Console\BatchesTableCommand {
              return new BatchesTableCommand($app['files']);
          });
@@ -364,7 +337,7 @@
       */
      protected function registerRequestMakeCommand()
      {
--        $this->app->singleton(RequestMakeCommand::class, function ($app): RequestMakeCommand {
+-        $this->app->singleton(RequestMakeCommand::class, function ($app): \Illuminate\Foundation\Console\RequestMakeCommand {
 +        $this->app->singleton(RequestMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\RequestMakeCommand {
              return new RequestMakeCommand($app['files']);
          });
@@ -373,7 +346,7 @@
       */
      protected function registerResourceMakeCommand()
      {
--        $this->app->singleton(ResourceMakeCommand::class, function ($app): ResourceMakeCommand {
+-        $this->app->singleton(ResourceMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ResourceMakeCommand {
 +        $this->app->singleton(ResourceMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ResourceMakeCommand {
              return new ResourceMakeCommand($app['files']);
          });
@@ -382,7 +355,7 @@
       */
      protected function registerRuleMakeCommand()
      {
--        $this->app->singleton(RuleMakeCommand::class, function ($app): RuleMakeCommand {
+-        $this->app->singleton(RuleMakeCommand::class, function ($app): \Illuminate\Foundation\Console\RuleMakeCommand {
 +        $this->app->singleton(RuleMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\RuleMakeCommand {
              return new RuleMakeCommand($app['files']);
          });
@@ -391,7 +364,7 @@
       */
      protected function registerScopeMakeCommand()
      {
--        $this->app->singleton(ScopeMakeCommand::class, function ($app): ScopeMakeCommand {
+-        $this->app->singleton(ScopeMakeCommand::class, function ($app): \Illuminate\Foundation\Console\ScopeMakeCommand {
 +        $this->app->singleton(ScopeMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\ScopeMakeCommand {
              return new ScopeMakeCommand($app['files']);
          });
@@ -400,7 +373,7 @@
       */
      protected function registerSeederMakeCommand()
      {
--        $this->app->singleton(SeederMakeCommand::class, function ($app): SeederMakeCommand {
+-        $this->app->singleton(SeederMakeCommand::class, function ($app): \Illuminate\Database\Console\Seeds\SeederMakeCommand {
 +        $this->app->singleton(SeederMakeCommand::class, function (array $app): \Illuminate\Database\Console\Seeds\SeederMakeCommand {
              return new SeederMakeCommand($app['files']);
          });
@@ -409,7 +382,7 @@
       */
      protected function registerSessionTableCommand()
      {
--        $this->app->singleton(SessionTableCommand::class, function ($app): SessionTableCommand {
+-        $this->app->singleton(SessionTableCommand::class, function ($app): \Illuminate\Session\Console\SessionTableCommand {
 +        $this->app->singleton(SessionTableCommand::class, function (array $app): \Illuminate\Session\Console\SessionTableCommand {
              return new SessionTableCommand($app['files']);
          });
@@ -418,7 +391,7 @@
       */
      protected function registerRouteCacheCommand()
      {
--        $this->app->singleton(RouteCacheCommand::class, function ($app): RouteCacheCommand {
+-        $this->app->singleton(RouteCacheCommand::class, function ($app): \Illuminate\Foundation\Console\RouteCacheCommand {
 +        $this->app->singleton(RouteCacheCommand::class, function (array $app): \Illuminate\Foundation\Console\RouteCacheCommand {
              return new RouteCacheCommand($app['files']);
          });
@@ -427,7 +400,7 @@
       */
      protected function registerRouteClearCommand()
      {
--        $this->app->singleton(RouteClearCommand::class, function ($app): RouteClearCommand {
+-        $this->app->singleton(RouteClearCommand::class, function ($app): \Illuminate\Foundation\Console\RouteClearCommand {
 +        $this->app->singleton(RouteClearCommand::class, function (array $app): \Illuminate\Foundation\Console\RouteClearCommand {
              return new RouteClearCommand($app['files']);
          });
@@ -436,7 +409,7 @@
       */
      protected function registerRouteListCommand()
      {
--        $this->app->singleton(RouteListCommand::class, function ($app): RouteListCommand {
+-        $this->app->singleton(RouteListCommand::class, function ($app): \Illuminate\Foundation\Console\RouteListCommand {
 +        $this->app->singleton(RouteListCommand::class, function (array $app): \Illuminate\Foundation\Console\RouteListCommand {
              return new RouteListCommand($app['router']);
          });
@@ -445,7 +418,7 @@
       */
      protected function registerSeedCommand()
      {
--        $this->app->singleton(SeedCommand::class, function ($app): SeedCommand {
+-        $this->app->singleton(SeedCommand::class, function ($app): \Illuminate\Database\Console\Seeds\SeedCommand {
 +        $this->app->singleton(SeedCommand::class, function (array $app): \Illuminate\Database\Console\Seeds\SeedCommand {
              return new SeedCommand($app['db']);
          });
@@ -454,7 +427,7 @@
       */
      protected function registerTestMakeCommand()
      {
--        $this->app->singleton(TestMakeCommand::class, function ($app): TestMakeCommand {
+-        $this->app->singleton(TestMakeCommand::class, function ($app): \Illuminate\Foundation\Console\TestMakeCommand {
 +        $this->app->singleton(TestMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\TestMakeCommand {
              return new TestMakeCommand($app['files']);
          });
@@ -463,7 +436,7 @@
       */
      protected function registerTraitMakeCommand()
      {
--        $this->app->singleton(TraitMakeCommand::class, function ($app): TraitMakeCommand {
+-        $this->app->singleton(TraitMakeCommand::class, function ($app): \Illuminate\Foundation\Console\TraitMakeCommand {
 +        $this->app->singleton(TraitMakeCommand::class, function (array $app): \Illuminate\Foundation\Console\TraitMakeCommand {
              return new TraitMakeCommand($app['files']);
          });
@@ -472,7 +445,7 @@
       */
      protected function registerVendorPublishCommand()
      {
--        $this->app->singleton(VendorPublishCommand::class, function ($app): VendorPublishCommand {
+-        $this->app->singleton(VendorPublishCommand::class, function ($app): \Illuminate\Foundation\Console\VendorPublishCommand {
 +        $this->app->singleton(VendorPublishCommand::class, function (array $app): \Illuminate\Foundation\Console\VendorPublishCommand {
              return new VendorPublishCommand($app['files']);
          });
@@ -481,7 +454,7 @@
       */
      protected function registerViewClearCommand()
      {
--        $this->app->singleton(ViewClearCommand::class, function ($app): ViewClearCommand {
+-        $this->app->singleton(ViewClearCommand::class, function ($app): \Illuminate\Foundation\Console\ViewClearCommand {
 +        $this->app->singleton(ViewClearCommand::class, function (array $app): \Illuminate\Foundation\Console\ViewClearCommand {
              return new ViewClearCommand($app['files']);
          });

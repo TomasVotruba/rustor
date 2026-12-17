@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Support/Facades/Notification.php
 +++ b/src/Illuminate/Support/Facades/Notification.php
-@@ -64,7 +64,7 @@
-     /**
-      * Begin sending a notification to an anonymous notifiable on the given channels.
-      */
--    public static function routes(array $channels): AnonymousNotifiable
-+    public static function routes(array $channels): \Illuminate\Notifications\AnonymousNotifiable
-     {
-         $notifiable = new AnonymousNotifiable;
- 
 @@ -80,9 +80,8 @@
       *
       * @param  string  $channel

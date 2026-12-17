@@ -5,9 +5,8 @@
       *
       * @param  array  $where
 -     * @return string
--     */
+      */
 -    protected function whereBitwise(Builder $query, $where)
-+     */
 +    protected function whereBitwise(Builder $query, $where): string
      {
          $value = $this->parameter($where['value']);
@@ -26,9 +25,8 @@
       *
       * @param  string  $value
 -     * @return string
--     */
+      */
 -    protected function wrapValue($value)
-+     */
 +    protected function wrapValue($value): string
      {
          return $value === '*' ? $value : '['.str_replace(']', ']]', $value).']';

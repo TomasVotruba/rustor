@@ -1,15 +1,10 @@
 --- a/src/Illuminate/Database/Capsule/Manager.php
 +++ b/src/Illuminate/Database/Capsule/Manager.php
-@@ -181,11 +181,10 @@
+@@ -181,6 +181,7 @@
      /**
       * Dynamically pass methods to the default connection.
       *
--     * @param  string  $method
-      * @param  array  $parameters
++     * @param  array  $parameters
       * @return mixed
       */
--    public static function __callStatic($method, $parameters)
-+    public static function __callStatic(string $method, array $parameters)
-     {
-         return static::connection()->$method(...$parameters);
-     }
+     public static function __callStatic(string $method, array $parameters)

@@ -6,9 +6,8 @@
       * Resolve the timezone used by the given event.
 -     *
 -     * @return \DateTimeZone
--     */
+      */
 -    protected static function resolveEventTimezone(Event $event, DateTimeZone $defaultTimezone)
-+     */
 +    protected static function resolveEventTimezone(Event $event, DateTimeZone $defaultTimezone): \DateTimeZone
      {
          return $event->timezone instanceof DateTimeZone

@@ -32,9 +32,8 @@
       *
       * @param  \UnitEnum|string|null  $queue
 -     * @return int
--     */
+      */
 -    public function size($queue = null)
-+     */
 +    public function size($queue = null): int
      {
          $queue = enum_value($queue);
@@ -44,9 +43,8 @@
       *
       * @param  \UnitEnum|string|null  $queue
 -     * @return int
--     */
+      */
 -    public function delayedSize($queue = null)
-+     */
 +    public function delayedSize($queue = null): int
      {
          return $this->delayedJobs($queue)->count();
@@ -56,9 +54,8 @@
       *
       * @param  \UnitEnum|string|null  $queue
 -     * @return int
--     */
+      */
 -    public function reservedSize($queue = null)
-+     */
 +    public function reservedSize($queue = null): int
      {
          return $this->reservedJobs($queue)->count();
@@ -68,9 +65,8 @@
       * Get the number of jobs across every queue.
 -     *
 -     * @return int
--     */
+      */
 -    public function totalSize()
-+     */
 +    public function totalSize(): int
      {
          return $this->allPendingJobs()->count() + $this->allReservedJobs()->count();
@@ -80,9 +76,8 @@
       * Get the number of pending jobs across every queue.
 -     *
 -     * @return int
--     */
+      */
 -    public function totalPendingSize()
-+     */
 +    public function totalPendingSize(): int
      {
          return $this->allPendingJobs()->count();
@@ -92,9 +87,8 @@
       * Get the number of delayed jobs across every queue.
 -     *
 -     * @return int
--     */
+      */
 -    public function totalDelayedSize()
-+     */
 +    public function totalDelayedSize(): int
      {
          return $this->allDelayedJobs()->count();
@@ -104,30 +98,19 @@
       * Get the number of reserved jobs across every queue.
 -     *
 -     * @return int
--     */
+      */
 -    public function totalReservedSize()
-+     */
 +    public function totalReservedSize(): int
      {
          return $this->allReservedJobs()->count();
      }
-@@ -593,7 +582,7 @@
-     {
-         return (new Collection($jobs))
-             ->flatten(1)
--            ->map(fn ($data): InspectedJob => new InspectedJob(
-+            ->map(fn ($data): \Illuminate\Queue\Jobs\InspectedJob => new InspectedJob(
-                 uuid: $data['uuid'] ?? null,
-                 queue: $data['queue'],
-                 name: is_object($data['job'])
 @@ -865,9 +854,8 @@
       * Serialize and unserialize the job to simulate the queueing process.
       *
       * @param  mixed  $job
 -     * @return mixed
--     */
+      */
 -    protected function serializeAndRestoreJob($job)
-+     */
 +    protected function serializeAndRestoreJob($job): mixed
      {
          return unserialize(serialize($job));

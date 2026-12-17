@@ -4,7 +4,7 @@
       */
      protected function registerRepository()
      {
--        $this->app->singleton('migration.repository', function ($app): DatabaseMigrationRepository {
+-        $this->app->singleton('migration.repository', function ($app): \Illuminate\Database\Migrations\DatabaseMigrationRepository {
 +        $this->app->singleton('migration.repository', function (array $app): \Illuminate\Database\Migrations\DatabaseMigrationRepository {
              $migrations = $app['config']['database.migrations'];
  
@@ -13,7 +13,7 @@
          // The migrator is responsible for actually running and rollback the migration
          // files in the application. We'll pass in our database connection resolver
          // so the migrator can resolve any of these connections when it needs to.
--        $this->app->singleton('migrator', function ($app): Migrator {
+-        $this->app->singleton('migrator', function ($app): \Illuminate\Database\Migrations\Migrator {
 +        $this->app->singleton('migrator', function (array $app): \Illuminate\Database\Migrations\Migrator {
              $repository = $app['migration.repository'];
  
@@ -22,7 +22,7 @@
       */
      protected function registerCreator()
      {
--        $this->app->singleton('migration.creator', function ($app): MigrationCreator {
+-        $this->app->singleton('migration.creator', function ($app): \Illuminate\Database\Migrations\MigrationCreator {
 +        $this->app->singleton('migration.creator', function (array $app): \Illuminate\Database\Migrations\MigrationCreator {
              return new MigrationCreator($app['files'], $app->basePath('stubs'));
          });
@@ -31,7 +31,7 @@
       */
      protected function registerMigrateCommand()
      {
--        $this->app->singleton(MigrateCommand::class, function ($app): MigrateCommand {
+-        $this->app->singleton(MigrateCommand::class, function ($app): \Illuminate\Database\Console\Migrations\MigrateCommand {
 +        $this->app->singleton(MigrateCommand::class, function (array $app): \Illuminate\Database\Console\Migrations\MigrateCommand {
              return new MigrateCommand($app['migrator'], $app[Dispatcher::class]);
          });
@@ -40,7 +40,7 @@
       */
      protected function registerMigrateFreshCommand()
      {
--        $this->app->singleton(FreshCommand::class, function ($app): FreshCommand {
+-        $this->app->singleton(FreshCommand::class, function ($app): \Illuminate\Database\Console\Migrations\FreshCommand {
 +        $this->app->singleton(FreshCommand::class, function (array $app): \Illuminate\Database\Console\Migrations\FreshCommand {
              return new FreshCommand($app['migrator']);
          });
@@ -49,7 +49,7 @@
       */
      protected function registerMigrateInstallCommand()
      {
--        $this->app->singleton(InstallCommand::class, function ($app): InstallCommand {
+-        $this->app->singleton(InstallCommand::class, function ($app): \Illuminate\Database\Console\Migrations\InstallCommand {
 +        $this->app->singleton(InstallCommand::class, function (array $app): \Illuminate\Database\Console\Migrations\InstallCommand {
              return new InstallCommand($app['migration.repository']);
          });
@@ -58,7 +58,7 @@
       */
      protected function registerMigrateMakeCommand()
      {
--        $this->app->singleton(MigrateMakeCommand::class, function ($app): MigrateMakeCommand {
+-        $this->app->singleton(MigrateMakeCommand::class, function ($app): \Illuminate\Database\Console\Migrations\MigrateMakeCommand {
 +        $this->app->singleton(MigrateMakeCommand::class, function (array $app): \Illuminate\Database\Console\Migrations\MigrateMakeCommand {
              // Once we have the migration creator registered, we will create the command
              // and inject the creator. The creator is responsible for the actual file
@@ -67,7 +67,7 @@
       */
      protected function registerMigrateResetCommand()
      {
--        $this->app->singleton(ResetCommand::class, function ($app): ResetCommand {
+-        $this->app->singleton(ResetCommand::class, function ($app): \Illuminate\Database\Console\Migrations\ResetCommand {
 +        $this->app->singleton(ResetCommand::class, function (array $app): \Illuminate\Database\Console\Migrations\ResetCommand {
              return new ResetCommand($app['migrator']);
          });
@@ -76,7 +76,7 @@
       */
      protected function registerMigrateRollbackCommand()
      {
--        $this->app->singleton(RollbackCommand::class, function ($app): RollbackCommand {
+-        $this->app->singleton(RollbackCommand::class, function ($app): \Illuminate\Database\Console\Migrations\RollbackCommand {
 +        $this->app->singleton(RollbackCommand::class, function (array $app): \Illuminate\Database\Console\Migrations\RollbackCommand {
              return new RollbackCommand($app['migrator']);
          });
@@ -85,7 +85,7 @@
       */
      protected function registerMigrateStatusCommand()
      {
--        $this->app->singleton(StatusCommand::class, function ($app): StatusCommand {
+-        $this->app->singleton(StatusCommand::class, function ($app): \Illuminate\Database\Console\Migrations\StatusCommand {
 +        $this->app->singleton(StatusCommand::class, function (array $app): \Illuminate\Database\Console\Migrations\StatusCommand {
              return new StatusCommand($app['migrator']);
          });

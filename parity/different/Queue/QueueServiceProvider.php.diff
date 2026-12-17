@@ -27,114 +27,15 @@
              return $app['queue']->connection();
          });
      }
-@@ -117,7 +117,7 @@
-      */
-     protected function registerNullConnector($manager)
-     {
--        $manager->addConnector('null', function (): NullConnector {
-+        $manager->addConnector('null', function (): \Illuminate\Queue\Connectors\NullConnector {
-             return new NullConnector;
-         });
-     }
-@@ -130,7 +130,7 @@
-      */
-     protected function registerSyncConnector($manager)
-     {
--        $manager->addConnector('sync', function (): SyncConnector {
-+        $manager->addConnector('sync', function (): \Illuminate\Queue\Connectors\SyncConnector {
-             return new SyncConnector;
-         });
-     }
-@@ -143,7 +143,7 @@
-      */
-     protected function registerDeferredConnector($manager)
-     {
--        $manager->addConnector('deferred', function (): DeferredConnector {
-+        $manager->addConnector('deferred', function (): \Illuminate\Queue\Connectors\DeferredConnector {
-             return new DeferredConnector;
-         });
-     }
-@@ -156,7 +156,7 @@
-      */
-     protected function registerBackgroundConnector($manager)
-     {
--        $manager->addConnector('background', function (): BackgroundConnector {
-+        $manager->addConnector('background', function (): \Illuminate\Queue\Connectors\BackgroundConnector {
-             return new BackgroundConnector;
-         });
-     }
-@@ -169,7 +169,7 @@
-      */
-     protected function registerFailoverConnector($manager)
-     {
--        $manager->addConnector('failover', function () use ($manager): FailoverConnector {
-+        $manager->addConnector('failover', function () use ($manager): \Illuminate\Queue\Connectors\FailoverConnector {
-             return new FailoverConnector(
-                 $manager,
-                 $this->app->make(EventDispatcher::class)
-@@ -185,7 +185,7 @@
-      */
-     protected function registerDatabaseConnector($manager)
-     {
--        $manager->addConnector('database', function (): DatabaseConnector {
-+        $manager->addConnector('database', function (): \Illuminate\Queue\Connectors\DatabaseConnector {
-             return new DatabaseConnector($this->app['db']);
-         });
-     }
-@@ -198,7 +198,7 @@
-      */
-     protected function registerRedisConnector($manager)
-     {
--        $manager->addConnector('redis', function (): RedisConnector {
-+        $manager->addConnector('redis', function (): \Illuminate\Queue\Connectors\RedisConnector {
-             return new RedisConnector($this->app['redis']);
-         });
-     }
-@@ -211,7 +211,7 @@
-      */
-     protected function registerBeanstalkdConnector($manager)
-     {
--        $manager->addConnector('beanstalkd', function (): BeanstalkdConnector {
-+        $manager->addConnector('beanstalkd', function (): \Illuminate\Queue\Connectors\BeanstalkdConnector {
-             return new BeanstalkdConnector;
-         });
-     }
-@@ -224,7 +224,7 @@
-      */
-     protected function registerSqsConnector($manager)
-     {
--        $manager->addConnector('sqs', function (): SqsConnector {
-+        $manager->addConnector('sqs', function (): \Illuminate\Queue\Connectors\SqsConnector {
-             return new SqsConnector;
-         });
-     }
 @@ -236,7 +236,7 @@
       */
      protected function registerWorker()
      {
--        $this->app->singleton('queue.worker', function ($app): Worker {
+-        $this->app->singleton('queue.worker', function ($app): \Illuminate\Queue\Worker {
 +        $this->app->singleton('queue.worker', function (array $app): \Illuminate\Queue\Worker {
              $isDownForMaintenance = function () {
                  return $this->app->isDownForMaintenance();
              };
-@@ -285,7 +285,7 @@
-      */
-     protected function registerListener()
-     {
--        $this->app->singleton('queue.listener', function ($app): Listener {
-+        $this->app->singleton('queue.listener', function ($app): \Illuminate\Queue\Listener {
-             return new Listener($app->basePath());
-         });
-     }
-@@ -297,7 +297,7 @@
-      */
-     protected function registerRoutes()
-     {
--        $this->app->singleton('queue.routes', function (): QueueRoutes {
-+        $this->app->singleton('queue.routes', function (): \Illuminate\Queue\QueueRoutes {
-             return new QueueRoutes;
-         });
-     }
 @@ -309,7 +309,7 @@
       */
      protected function registerFailedJobServices()
@@ -150,9 +51,8 @@
       * Create a new database failed job provider.
 -     *
 -     * @param  array  $config
--     */
--    protected function databaseFailedJobProvider($config): DatabaseFailedJobProvider
-+     */
+      */
+-    protected function databaseFailedJobProvider($config): \Illuminate\Queue\Failed\DatabaseFailedJobProvider
 +    protected function databaseFailedJobProvider(array $config): \Illuminate\Queue\Failed\DatabaseFailedJobProvider
      {
          return new DatabaseFailedJobProvider(
@@ -163,9 +63,8 @@
       * Create a new database failed job provider that uses UUIDs as IDs.
 -     *
 -     * @param  array  $config
--     */
--    protected function databaseUuidFailedJobProvider($config): DatabaseUuidFailedJobProvider
-+     */
+      */
+-    protected function databaseUuidFailedJobProvider($config): \Illuminate\Queue\Failed\DatabaseUuidFailedJobProvider
 +    protected function databaseUuidFailedJobProvider(array $config): \Illuminate\Queue\Failed\DatabaseUuidFailedJobProvider
      {
          return new DatabaseUuidFailedJobProvider(
@@ -176,9 +75,8 @@
       * Create a new DynamoDb failed job provider.
 -     *
 -     * @param  array  $config
--     */
--    protected function dynamoFailedJobProvider($config): DynamoDbFailedJobProvider
-+     */
+      */
+-    protected function dynamoFailedJobProvider($config): \Illuminate\Queue\Failed\DynamoDbFailedJobProvider
 +    protected function dynamoFailedJobProvider(array $config): \Illuminate\Queue\Failed\DynamoDbFailedJobProvider
      {
          $dynamoConfig = [

@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Mail/Markdown.php
 +++ b/src/Illuminate/Mail/Markdown.php
-@@ -67,7 +67,7 @@
-      * @param  string  $view
-      * @param  \TijsVerkoyen\CssToInlineStyles\CssToInlineStyles|null  $inliner
-      */
--    public function render($view, array $data = [], $inliner = null): HtmlString
-+    public function render($view, array $data = [], $inliner = null): \Illuminate\Support\HtmlString
-     {
-         $this->view->flushFinderCache();
- 
 @@ -80,7 +80,7 @@
              'new \Illuminate\Support\EncodedHtmlString(%s)',
              function () use ($view, $data) {
@@ -18,32 +9,13 @@
                          $replacements = [
                              '\\' => '\\\\',
                              '[' => '\[',
-@@ -125,7 +125,7 @@
-      *
-      * @param  string  $view
-      */
--    public function renderText($view, array $data = []): HtmlString
-+    public function renderText($view, array $data = []): \Illuminate\Support\HtmlString
-     {
-         $this->view->flushFinderCache();
- 
-@@ -143,7 +143,7 @@
-      *
-      * @param  string  $text
-      */
--    public static function parse($text, bool $encoded = false): HtmlString
-+    public static function parse($text, bool $encoded = false): \Illuminate\Support\HtmlString
-     {
-         if ($encoded === false) {
-             return new HtmlString(static::converter()->convert($text)->getContent());
 @@ -182,8 +182,9 @@
       * @internal
       *
       * @param  array<string, mixed>  $config
--     */
--    public static function converter(array $config = []): MarkdownConverter
 +     * @return \League\CommonMark\MarkdownConverter
-+     */
+      */
+-    public static function converter(array $config = []): \League\CommonMark\MarkdownConverter
 +    public static function converter(array $config = [])
      {
          $environment = new Environment(array_merge([

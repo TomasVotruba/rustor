@@ -4,11 +4,10 @@
  
      /**
       * Get the arguments for the MySQL CLI.
--     */
--    protected function getMysqlArguments(array $connection): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getMysqlArguments(array $connection): array
 +    protected function getMysqlArguments(array $connection)
      {
          $optionalArguments = [
@@ -17,11 +16,10 @@
  
      /**
       * Get the arguments for the Postgres CLI.
--     */
--    protected function getPgsqlArguments(array $connection): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getPgsqlArguments(array $connection): array
 +    protected function getPgsqlArguments(array $connection)
      {
          return [$connection['database']];
@@ -29,11 +27,10 @@
  
      /**
       * Get the arguments for the SQLite CLI.
--     */
--    protected function getSqliteArguments(array $connection): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getSqliteArguments(array $connection): array
 +    protected function getSqliteArguments(array $connection)
      {
          return [$connection['database']];
@@ -41,11 +38,10 @@
  
      /**
       * Get the arguments for the SQL Server CLI.
--     */
--    protected function getSqlsrvArguments(array $connection): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getSqlsrvArguments(array $connection): array
 +    protected function getSqlsrvArguments(array $connection)
      {
          return array_merge(...$this->getOptionalArguments([
@@ -54,11 +50,10 @@
  
      /**
       * Get the environment variables for the MySQL CLI.
--     */
--    protected function getMysqlEnvironment(array $connection): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getMysqlEnvironment(array $connection): array
 +    protected function getMysqlEnvironment(array $connection)
      {
          return array_merge(...$this->getOptionalArguments([
@@ -67,11 +62,10 @@
  
      /**
       * Get the environment variables for the SQL Server CLI.
--     */
--    protected function getSqlsrvEnvironment(array $connection): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getSqlsrvEnvironment(array $connection): array
 +    protected function getSqlsrvEnvironment(array $connection)
      {
          return array_merge(...$this->getOptionalArguments([
@@ -80,11 +74,10 @@
  
      /**
       * Get the environment variables for the Postgres CLI.
--     */
--    protected function getPgsqlEnvironment(array $connection): array
 +     *
 +     * @return array|null
-+     */
+      */
+-    protected function getPgsqlEnvironment(array $connection): array
 +    protected function getPgsqlEnvironment(array $connection)
      {
          return array_merge(...$this->getOptionalArguments([
@@ -93,11 +86,10 @@
  
      /**
       * Get the optional arguments based on the connection configuration.
--     */
--    protected function getOptionalArguments(array $args, array $connection): array
 +     *
 +     * @return array
-+     */
+      */
+-    protected function getOptionalArguments(array $args, array $connection): array
 +    protected function getOptionalArguments(array $args, array $connection)
      {
          return array_values(array_filter($args, function ($key) use ($connection): bool {

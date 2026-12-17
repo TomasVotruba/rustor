@@ -19,9 +19,8 @@
       * Get the algorithm that should be used for hashing.
 -     *
 -     * @return string
--     */
+      */
 -    protected function algorithm()
-+     */
 +    protected function algorithm(): string
      {
          return PASSWORD_ARGON2I;
@@ -31,9 +30,8 @@
       *
       * @param  string  $hashedValue
 -     * @return bool
--     */
+      */
 -    protected function isUsingCorrectAlgorithm($hashedValue)
-+     */
 +    protected function isUsingCorrectAlgorithm($hashedValue): bool
      {
          return $this->info($hashedValue)['algoName'] === 'argon2i';
