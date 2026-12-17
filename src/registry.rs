@@ -258,12 +258,7 @@ pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         )),
         Box::new(add_private_method_string_return_type::AddPrivateMethodStringReturnType::new(data.php_version)),
         Box::new(add_private_method_void_return_type::AddPrivateMethodVoidReturnType::new(data.php_version)),
-        Box::new(
-            add_protected_method_void_return_type::AddProtectedMethodVoidReturnType::with_registry(
-                data.php_version,
-                registry(),
-            ),
-        ),
+        Box::new(add_protected_method_void_return_type::AddProtectedMethodVoidReturnType::new(data.php_version)),
         Box::new(
             add_public_method_void_return_type::AddPublicMethodVoidReturnType::with_registry(
                 data.php_version,
