@@ -1475,6 +1475,15 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
     }
 
     #[test]
+    fn repeated_rules_are_registered() {
+        let data = ProjectCollector::default().finish();
+        let rules = all_rules(&data);
+        for repeated in crate::rector::REPEATED_RULES {
+            assert!(rules.iter().any(|rule| rule.name() == repeated), "{repeated}");
+        }
+    }
+
+    #[test]
     fn runs_the_method_never_rules_after_the_void_ones() {
         let data = ProjectCollector::default().finish();
         let set_names = ["php81".to_string(), "type-declaration".to_string()];
