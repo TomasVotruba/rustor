@@ -658,7 +658,6 @@ remove-persistent-token-user-class-argument Rector\Symfony\Symfony80\Rector\New_
 remove-php-version-check Rector\DeadCode\Rector\ConstFetch\RemovePhpVersionIdCheckRector,Rector\DeadCode\Rector\If_\UnwrapFutureCompatibleIfPhpVersionRector
 remove-recasting Rector\DeadCode\Rector\Cast\RecastingRemovalRector
 remove-redundant-readonly-on-readonly-class Rector\CodeQuality\Rector\Class_\RemoveReadonlyPropertyVisibilityOnReadonlyClassRector
-remove-redundant-tags Rector\DeadCode\Rector\ClassMethod\RemoveUselessParamTagRector,Rector\DeadCode\Rector\ClassMethod\RemoveUselessReturnTagRector
 remove-redundant-type-check Rector\DeadCode\Rector\BinaryOp\RemoveRedundantTypeCheckRector
 remove-refactor-duplicated-node-instance-check Rector\DeadCode\Rector\Class_\RemoveRefactorDuplicatedNodeInstanceCheckRector
 remove-reflection-set-accessible Rector\Php81\Rector\MethodCall\RemoveReflectionSetAccessibleCallsRector
@@ -693,7 +692,9 @@ remove-unused-variable-assign Rector\DeadCode\Rector\Assign\RemoveUnusedVariable
 remove-unused-variable-in-catch Rector\Php80\Rector\Catch_\RemoveUnusedVariableInCatchRector
 remove-useless-alias-in-use-statement Rector\CodingStyle\Rector\Stmt\RemoveUselessAliasInUseStatementRector
 remove-useless-assign-from-property-promotion Rector\DeadCode\Rector\ClassMethod\RemoveUselessAssignFromPropertyPromotionRector
+remove-useless-param-tag Rector\DeadCode\Rector\ClassMethod\RemoveUselessParamTagRector
 remove-useless-readonly-tag Rector\DeadCode\Rector\Property\RemoveUselessReadOnlyTagRector
+remove-useless-return-tag Rector\DeadCode\Rector\ClassMethod\RemoveUselessReturnTagRector
 remove-useless-ternary Rector\DeadCode\Rector\Ternary\RemoveUselessTernaryRector
 remove-useless-union-return-tag Rector\DeadCode\Rector\ClassMethod\RemoveUselessUnionReturnDocblockRector
 remove-useless-var-tag Rector\DeadCode\Rector\Property\RemoveUselessVarTagRector

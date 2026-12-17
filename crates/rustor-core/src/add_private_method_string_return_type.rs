@@ -6,12 +6,15 @@
 //! and protected methods unless a subclass overrides one or its hierarchy
 //! cannot be proven.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Node, StmtReturn};
 use php_parser::version::Version;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::{
-    every_return, public_protected_methods, type_methods, type_methods_matching,
+    every_return, file_registry, public_protected_gate, type_methods, type_methods_matching,
 };
 
 /// Types methods returning string literals only.
@@ -19,6 +22,7 @@ use rustor_base::rule::internal::methodreturn::{
 pub struct AddPrivateMethodStringReturnType {
     pub php_version: Option<Version>,
     public_protected: bool,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl AddPrivateMethodStringReturnType {
@@ -26,15 +30,17 @@ impl AddPrivateMethodStringReturnType {
         AddPrivateMethodStringReturnType {
             php_version,
             public_protected: false,
+            class_registry: None,
         }
     }
 
-    /// Types public and protected methods, judging overrides against the
-    /// classes of the current file.
-    pub fn new_public_protected(php_version: Option<Version>) -> Self {
+    /// Types public and protected methods, resolving parents and subclasses
+    /// against the registry. Without one only the current file is visible.
+    pub fn new_public_protected(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
         AddPrivateMethodStringReturnType {
             php_version,
             public_protected: true,
+            class_registry,
         }
     }
 }
@@ -66,13 +72,16 @@ impl Rule for AddPrivateMethodStringReturnType {
             type_methods(context.arena, root, &mut resolve);
             return changed;
         }
-        let accepted = public_protected_methods(root, None);
-        type_methods_matching(
-            context.arena,
-            root,
-            &mut |method| accepted.contains(&std::ptr::from_ref(method)),
-            &mut resolve,
-        );
+        let built;
+        let class_registry = match &self.class_registry {
+            Some(class_registry) => class_registry.as_ref(),
+            None => {
+                built = file_registry(root);
+                &built
+            }
+        };
+        let gate = public_protected_gate(root, class_registry);
+        type_methods_matching(context.arena, root, &mut |method| gate(method), &mut resolve);
         changed
     }
 }
@@ -88,7 +97,7 @@ fn classify_string_return(expr: Option<&Node<'_>>) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn returns(body: &str) -> String {
         format!("<?php\nclass Repository\n{{\n    private function handle($x)\n    {{\n        {body}\n    }}\n}}")
@@ -106,7 +115,7 @@ mod tests {
 
     fn check_public_protected(source: &str, expected: &str) {
         assert_rule(
-            &AddPrivateMethodStringReturnType::new_public_protected(None),
+            &AddPrivateMethodStringReturnType::new_public_protected(None, None),
             source,
             expected,
         );
@@ -200,6 +209,37 @@ mod tests {
     fn leaves_a_method_of_a_class_with_an_unknown_parent_untouched() {
         let source = "<?php\nfinal class Repository extends VendorRepository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}";
         check_public_protected(source, source);
+    }
+
+    fn check_with_other_file(other: &str, source: &str, expected: &str) {
+        let mut registry = Registry::new();
+        for file in [other, source] {
+            with_root(file, |_, root| registry.collect(root));
+        }
+        assert_rule(
+            &AddPrivateMethodStringReturnType::new_public_protected(None, Some(Arc::new(registry))),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn types_a_method_of_a_class_with_a_parent_in_another_file() {
+        check_with_other_file(
+            "<?php\nabstract class Facade\n{\n    protected static function getFacadeAccessor()\n    {\n        throw new RuntimeException();\n    }\n}",
+            "<?php\nclass App extends Facade\n{\n    protected static function getFacadeAccessor()\n    {\n        return 'app';\n    }\n}",
+            "<?php\nclass App extends Facade\n{\n    protected static function getFacadeAccessor(): string\n    {\n        return 'app';\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_method_a_subclass_in_another_file_overrides_untouched() {
+        let source = "<?php\nclass Repository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}";
+        check_with_other_file(
+            "<?php\nclass ChildRepository extends Repository\n{\n    public function name()\n    {\n        return 5;\n    }\n}",
+            source,
+            source,
+        );
     }
 
     #[test]

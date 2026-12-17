@@ -806,14 +806,23 @@ return static function (RectorConfig $rectorConfig): void {
     fn resolves_a_rule_named_as_the_class_next_to_its_ported_ids() {
         let skips = Skips {
             rules: vec![(
-                r"Rector\DeadCode\Rector\ClassMethod\RemoveUselessReturnTagRector".to_string(),
+                r"Rector\TypeDeclaration\Rector\ClassLike\AddVoidReturnTypeWhereNoReturnRector".to_string(),
                 Some(vec!["/project/src/Cache.php".to_string()]),
             )],
             paths: Vec::new(),
         };
-        let resolved = skips.resolve(&["remove-redundant-tags", "remove-useless-return-tag"]);
-        assert!(resolved.skips_rule_in("remove-redundant-tags", Path::new("/project/src/Cache.php")));
-        assert!(resolved.skips_rule_in("remove-useless-return-tag", Path::new("/project/src/Cache.php")));
+        let resolved = skips.resolve(&[
+            "add-private-method-void-return-type",
+            "add-void-return-type-where-no-return",
+        ]);
+        assert!(resolved.skips_rule_in(
+            "add-private-method-void-return-type",
+            Path::new("/project/src/Cache.php")
+        ));
+        assert!(resolved.skips_rule_in(
+            "add-void-return-type-where-no-return",
+            Path::new("/project/src/Cache.php")
+        ));
     }
 
     #[test]

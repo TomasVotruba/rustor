@@ -297,6 +297,7 @@ pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(
             add_private_method_string_return_type::AddPrivateMethodStringReturnType::new_public_protected(
                 data.php_version,
+                Some(registry()),
             ),
         ),
         Box::new(

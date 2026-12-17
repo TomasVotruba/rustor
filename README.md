@@ -75,9 +75,9 @@ lowest version, e.g. `8.2` for `>=8.2` or `7.4` for `^7.4 || ^8.0`. A rule that 
 `--set php-version-based` on a PHP 8.2 project skips `#[\Override]` on properties (8.5) or `new Foo()->bar()` (8.4). Without
 `require.php` the version is not restricted. Downgrade rules are not gated.
 
-`dead-code` removes docblock tags the native types already say: `remove-redundant-tags` (`@param` and `@return`) and
-`remove-useless-var-tag`. For one tag at a time, `--rule remove-useless-param-tag` and `--rule
-remove-useless-return-tag` match Rector's single rules.
+`dead-code` removes docblock tags the native types already say: `remove-useless-param-tag`,
+`remove-useless-return-tag` and `remove-useless-var-tag`, as Rector's rules do. `--rule remove-redundant-tags` is reco's
+variant for `@param` and `@return`.
 
 Names the rules add, like `#[\PHPUnit\Framework\Attributes\DataProvider('items')]`, are imported with a `use` when the
 project prefers imports: its coding standard enforces them (PHP-CS-Fixer or Pint `fully_qualified_strict_types` with
