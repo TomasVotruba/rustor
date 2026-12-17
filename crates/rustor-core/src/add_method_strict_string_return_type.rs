@@ -476,6 +476,129 @@ class SpecialRepository extends Repository
 }"#
                 .to_string(),
             ),
+            // leaves a trait method a subclass of its user overrides untouched
+            (
+                r#"<?php
+trait FormatsNames
+{
+    public function handle($value)
+    {
+        return $value . 'x';
+    }
+}
+class Repository
+{
+    use FormatsNames;
+}
+class SpecialRepository extends Repository
+{
+    public function handle($value)
+    {
+        return 1;
+    }
+}"#
+                .to_string(),
+                r#"<?php
+trait FormatsNames
+{
+    public function handle($value)
+    {
+        return $value . 'x';
+    }
+}
+class Repository
+{
+    use FormatsNames;
+}
+class SpecialRepository extends Repository
+{
+    public function handle($value)
+    {
+        return 1;
+    }
+}"#
+                .to_string(),
+            ),
+            // leaves a public method a subclass draws in from a trait untouched
+            (
+                r#"<?php
+class Repository
+{
+    public function handle($value)
+    {
+        return $value . 'x';
+    }
+}
+trait FormatsNames
+{
+    public function handle($value)
+    {
+        return 1;
+    }
+}
+class SpecialRepository extends Repository
+{
+    use FormatsNames;
+}"#
+                .to_string(),
+                r#"<?php
+class Repository
+{
+    public function handle($value)
+    {
+        return $value . 'x';
+    }
+}
+trait FormatsNames
+{
+    public function handle($value)
+    {
+        return 1;
+    }
+}
+class SpecialRepository extends Repository
+{
+    use FormatsNames;
+}"#
+                .to_string(),
+            ),
+            // types a trait method a subclass draws in from the same trait again
+            (
+                r#"<?php
+trait FormatsNames
+{
+    public function handle($value)
+    {
+        return $value . 'x';
+    }
+}
+class Repository
+{
+    use FormatsNames;
+}
+class SpecialRepository extends Repository
+{
+    use FormatsNames;
+}"#
+                .to_string(),
+                r#"<?php
+trait FormatsNames
+{
+    public function handle($value): string
+    {
+        return $value . 'x';
+    }
+}
+class Repository
+{
+    use FormatsNames;
+}
+class SpecialRepository extends Repository
+{
+    use FormatsNames;
+}"#
+                .to_string(),
+            ),
         ];
         for (source, expected) in cases {
             assert_rule(&AddMethodStrictStringReturnType::new(None), &source, &expected);

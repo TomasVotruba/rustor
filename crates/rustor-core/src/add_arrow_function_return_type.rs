@@ -109,6 +109,7 @@ impl Rule for AddArrowFunctionReturnType {
         let shapes = callback_shapes(root);
         let captured = captured_variables(root);
         let items = array_map_items(root);
+        let replacement_callbacks = replacement_callbacks(root);
         let no_scope = Scope::default();
 
         let mut types = HashMap::new();
@@ -126,7 +127,8 @@ impl Rule for AddArrowFunctionReturnType {
                         items: items.get(&address),
                     },
                     self.collector.as_deref(),
-                ) {
+                ) && (type_name == "string" || !replacement_callbacks.contains(&address))
+                {
                     types.insert(address, type_name);
                 }
             }
@@ -232,6 +234,49 @@ impl MappedItems {
             types.insert(self.parameter.clone(), "string".to_string());
         }
     }
+}
+
+/// The arrow functions, by address, passed to `preg_replace_callback()` or in the array of
+/// `preg_replace_callback_array()`, which must return a string.
+fn replacement_callbacks(root: &Node<'_>) -> HashSet<usize> {
+    let mut callbacks = HashSet::new();
+    inspect(root, &mut |node| {
+        let Node::ExprFunctionCall(call) = node else {
+            return true;
+        };
+        let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
+            return true;
+        };
+        let name = text(part.value).to_ascii_lowercase();
+        if name != "preg_replace_callback" && name != "preg_replace_callback_array" {
+            return true;
+        }
+        for argument in call.args.iter().flatten() {
+            let Node::Argument(argument) = argument else {
+                continue;
+            };
+            let values: Vec<&Node<'_>> = match &argument.expr {
+                Some(Node::ExprArray(array)) => array
+                    .items
+                    .iter()
+                    .flatten()
+                    .filter_map(|item| match item {
+                        Node::ExprArrayItem(item) => item.val.as_ref(),
+                        _ => None,
+                    })
+                    .collect(),
+                Some(expr) => vec![expr],
+                None => continue,
+            };
+            for value in values {
+                if let Node::ExprArrowFunction(callback) = value {
+                    callbacks.insert(std::ptr::from_ref::<ExprArrowFunction<'_>>(callback) as usize);
+                }
+            }
+        }
+        true
+    });
+    callbacks
 }
 
 /// The callbacks, by address, of `array_map(callback, $items)` over an array literal, or over a variable the file
@@ -541,6 +586,10 @@ impl TypeResolver<'_> {
     /// the called class when that class declares the method itself.
     fn declared_return_type(&self, method: &Method, class: &str, method_name: &str) -> Option<Members> {
         let collector = self.collector?;
+        // PHPStan resolves a template `@return`, generics are not resolved here
+        if method.returns_template {
+            return None;
+        }
         if method.returns_self || method.return_type.text.eq_ignore_ascii_case("static") {
             if collector
                 .parent_method(class, method_name)
@@ -612,8 +661,9 @@ impl TypeResolver<'_> {
     }
 
     /// Types the native calls whose PHP 8.0+ signature PHPStan reads, or
-    /// narrows by an argument: `array_sum()`, `simplexml_import_dom()`,
-    /// `str_replace()` on a mixed subject and `preg_replace()` on a string one.
+    /// narrows by an argument: `array_sum()`, `simplexml_import_dom()` and
+    /// `preg_replace()` on a string one. `str_replace()` on an untyped subject is
+    /// skipped: PHPStan often knows the subject from the callable context, e.g. `array_map()` items.
     fn native_call_type(&self, call: &ExprFunctionCall<'_>) -> Option<Members> {
         if !self.static_allowed || is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
             return None;
@@ -629,9 +679,6 @@ impl TypeResolver<'_> {
         match text(part.value).to_ascii_lowercase().as_str() {
             "array_sum" => members(&["int", "float"]),
             "simplexml_import_dom" => members(&["\\SimpleXMLElement", "null"]),
-            "str_replace" | "str_ireplace" if self.is_untyped_parameter(subject(call, 2)?) => {
-                members(&["array", "string"])
-            }
             "preg_replace"
                 if self
                     .resolve(subject(call, 2)?)
@@ -1514,6 +1561,25 @@ class Item
     public static function create(): self { return new self(); }
     public static function count(): int { return 0; }
 }
+
+/**
+ * @template-covariant TParent of NodeParentInterface|null = null
+ */
+class NodeDefinition
+{
+    /** @return TParent */
+    public function end(): ?NodeParentInterface { return null; }
+}
+
+interface NodeParentInterface
+{
+}
+
+class NodeBuilder implements NodeParentInterface
+{
+    /** @return NodeDefinition<$this> */
+    public function arrayNode(string $name): NodeDefinition { return new NodeDefinition(); }
+}
 "#;
 
     fn check_on(php_version: Option<Version>, body: &str, expected: &str) {
@@ -1661,7 +1727,7 @@ class Item
             ),
             (
                 "fn ($part) => str_ireplace('/', '%2f', $part)",
-                "fn ($part): array|string => str_ireplace('/', '%2f', $part)",
+                "fn ($part) => str_ireplace('/', '%2f', $part)",
             ),
             (
                 "fn (int|string $field) => preg_replace('/(\\.\\d+)+$/', '', (string) $field)",
@@ -1699,6 +1765,15 @@ class Item
             (
                 "fn (array $parts) => str_replace('/', '%2f', $parts)",
                 "fn (array $parts) => str_replace('/', '%2f', $parts)",
+            ),
+            // a template return type PHPStan resolves
+            (
+                "fn () => (new NodeBuilder())->arrayNode('default_context')->end()",
+                "fn () => (new NodeBuilder())->arrayNode('default_context')->end()",
+            ),
+            (
+                "fn () => (new NodeBuilder())->arrayNode('default_context')",
+                "fn (): \\App\\NodeDefinition => (new NodeBuilder())->arrayNode('default_context')",
             ),
             // throw
             (
@@ -1781,15 +1856,40 @@ class Item
                 "$codes = ['first', 'second'];\narray_map(fn ($code) => str_replace('a', 'b', $code), $codes)",
                 "$codes = ['first', 'second'];\narray_map(fn ($code) => str_replace('a', 'b', $code), $codes)",
             ),
-            // mixed items
+            // items PHPStan may know, `array|string` would be too wide
             (
                 "array_map(fn ($name) => str_replace('a', 'b', $name), $names)",
-                "array_map(fn ($name): array|string => str_replace('a', 'b', $name), $names)",
+                "array_map(fn ($name) => str_replace('a', 'b', $name), $names)",
+            ),
+            (
+                "$reformattedLanguages = array_map(static fn ($language) => str_replace('-', '_', $language), array_keys($files))",
+                "$reformattedLanguages = array_map(static fn ($language) => str_replace('-', '_', $language), array_keys($files))",
             ),
             // `string|array|null` would be too wide
             (
                 "$codes = ['00ad'];\narray_walk($codes, fn (&$code) => $code = preg_replace('/a/', 'b', $code))",
                 "$codes = ['00ad'];\narray_walk($codes, fn (&$code) => $code = preg_replace('/a/', 'b', $code))",
+            ),
+        ];
+        for (body, expected) in cases {
+            check_on(Some(Version::new(8, 2)), body, expected);
+        }
+    }
+
+    #[test]
+    fn types_replacement_callbacks_only_as_string() {
+        let cases = [
+            (
+                "$lastDeliveredId = preg_replace_callback('#\\d+$#', static fn (array $matches) => (int) $matches[0] + 1, array_key_last($range))",
+                "$lastDeliveredId = preg_replace_callback('#\\d+$#', static fn (array $matches) => (int) $matches[0] + 1, array_key_last($range))",
+            ),
+            (
+                "preg_replace_callback('#a#', static fn (array $matches) => strtoupper($matches[0]), $text)",
+                "preg_replace_callback('#a#', static fn (array $matches): string => strtoupper($matches[0]), $text)",
+            ),
+            (
+                "preg_replace_callback_array(['#a#' => static fn (array $matches) => \\count($matches)], $text)",
+                "preg_replace_callback_array(['#a#' => static fn (array $matches) => \\count($matches)], $text)",
             ),
         ];
         for (body, expected) in cases {

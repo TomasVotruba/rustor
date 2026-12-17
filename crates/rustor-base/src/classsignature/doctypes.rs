@@ -15,14 +15,33 @@ const DOC_KEYWORDS: &[&str] = &[
     "string", "void", "false", "true", "self", "static", "never", "resource",
 ];
 
-/// Records the `@return` type of a method's docblock, and the item class of a `@return Item[]`.
-pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>, imports: &Imports) {
+/// Records the `@return` type of a method's docblock, the item class of a `@return Item[]`, and whether it names a
+/// template of the method or of its class-like, documented by `class_doc`.
+pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>, imports: &Imports, class_doc: &str) {
     let carrier = first_carrier(node.attr_groups.as_deref(), node.modifiers.as_deref()).or(node.function_tkn);
-    let Some(type_text) = tag_type_text(last_doc_comment(carrier), "@return") else {
+    let doc = last_doc_comment(carrier);
+    let Some(type_text) = tag_type_text(doc, "@return") else {
         return;
     };
     method.doc_return_type = resolve_doc_type(type_text, imports).unwrap_or_default();
     method.doc_return_item_type = item_doc_type(type_text, imports).unwrap_or_default();
+    method.returns_template = type_text
+        .trim_start_matches('?')
+        .split('|')
+        .any(|member| declares_template(doc, member) || declares_template(class_doc, member));
+}
+
+/// Whether a docblock declares a `@template` of the name, in any variant.
+fn declares_template(doc: &str, name: &str) -> bool {
+    doc.split('\n')
+        .filter_map(crate::rule::internal::docblock::parse_tag_line)
+        .any(|tag| {
+            let tag_name = tag.name.trim_start_matches("@phpstan-").trim_start_matches("@psalm-");
+            matches!(
+                tag_name.trim_start_matches('@'),
+                "template" | "template-covariant" | "template-contravariant"
+            ) && tag.description.split_whitespace().next() == Some(name)
+        })
 }
 
 /// The class of the items of `Item[]`, alone or with null.
@@ -212,12 +231,15 @@ impl Collector {
             *existing = None;
             return;
         }
+        let trait_doc =
+            crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::trait_leading_token(node))
+                .map_or("", |(_, comment)| comment);
         let mut methods = HashMap::new();
         for statement in node.stmts.iter().flatten() {
             if let Node::StmtClassMethod(member) = statement
                 && let Some(mut declared) = method(member)
             {
-                record_doc_return(&mut declared, member, imports);
+                record_doc_return(&mut declared, member, imports, trait_doc);
                 methods.insert(declared.name.to_lowercase(), declared);
             }
         }
