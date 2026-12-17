@@ -8,13 +8,16 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use php_parser::ast::{ExprAssign, Node, Vec};
+use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_superglobal, text};
-use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, remove_statements, token_text};
+use rustor_base::rule::internal::nodewalk::{
+    comment_text, inspect, inspect_mut, leading_token, remove_statements, token_text,
+};
 use rustor_base::rule::internal::sideeffect;
 
 /// Functions that see the caller's local variables.
@@ -222,6 +225,9 @@ impl Scope {
         if !comment_text(statement).is_empty() {
             return false;
         }
+        if opens_with_trailing_comment(next) {
+            return false;
+        }
         let Some(next_assign) = plain_assign(next) else {
             return false;
         };
@@ -307,6 +313,17 @@ fn mark_variable(unsafe_names: &mut HashSet<String>, node: Option<&Node<'_>>) {
     {
         unsafe_names.insert(name.to_string());
     }
+}
+
+/// Whether the first comment before a statement sits on the line the previous
+/// statement ends at, like `$url = '...'; // rss 2.0`.
+fn opens_with_trailing_comment(statement: &Node<'_>) -> bool {
+    leading_token(statement)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default()
+        .iter()
+        .find(|trivia| trivia.id != TokenId::T_WHITESPACE || trivia.bytes().contains(&b'\n'))
+        .is_some_and(|trivia| trivia.id != TokenId::T_WHITESPACE)
 }
 
 /// The plain `=` assignment a statement consists of.
@@ -866,5 +883,19 @@ function run()
     return $list;
 }",
         );
+    }
+
+    /// rss-bridge: alternative feed urls.
+    #[test]
+    fn keeps_an_assign_with_a_trailing_comment() {
+        let source = "<?php
+function run()
+{
+    $url = 'https://example.com/rss-1.xml'; // rss 1.0
+    $url = 'https://example.com/rss-2.xml'; // rss 2.0
+    $url = 'https://example.com/atom.xml'; // atom
+    return $url;
+}";
+        check(source, source);
     }
 }
