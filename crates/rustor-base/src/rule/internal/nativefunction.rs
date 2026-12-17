@@ -9,6 +9,7 @@ use super::nodeutil::text;
 mod parameters;
 mod php80;
 mod pure;
+mod returns;
 mod signatures;
 
 /// The single non-bool return type a known native function's PHP 8.0+
@@ -251,6 +252,24 @@ pub fn union_return_type(expr: &Node<'_>) -> Option<&'static str> {
             if argument.placeholder_tkn.is_some() || (argument.variadic_tkn.is_some() && argument.expr.is_none()))
     });
     (!closure).then_some(type_name)
+}
+
+/// Like [`return_type`] and [`union_return_type`], for every other native function whose type does not depend on its
+/// arguments; may be nullable, as `?string`, or `mixed`.
+pub fn call_return_type(expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    let name = text(single_name_part(call.function.as_ref())?.value).to_ascii_lowercase();
+    let index = returns::CALL_RETURNS
+        .binary_search_by(|(known, _)| (*known).cmp(name.as_str()))
+        .ok()?;
+    // `strtr(...)` is a first-class callable and `strtr(?)` a partial application
+    let closure = call.args.iter().flatten().any(|argument| {
+        matches!(argument, Node::Argument(argument)
+            if argument.placeholder_tkn.is_some() || (argument.variadic_tkn.is_some() && argument.expr.is_none()))
+    });
+    (!closure).then_some(returns::CALL_RETURNS[index].1)
 }
 
 /// The return types native classes' PHP 8.0+ methods declare, by lowercased

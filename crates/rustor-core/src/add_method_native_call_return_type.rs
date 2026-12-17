@@ -20,6 +20,7 @@ use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::replacecall::returned_replacement_types;
 
 /// Types methods returning native calls.
 #[derive(Default)]
@@ -67,9 +68,10 @@ impl Rule for AddMethodNativeCallReturnType {
             }
         };
         let method_call_types = native_method_call_types(root);
+        let replacement_types = returned_replacement_types(root);
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
-            let type_name = resolve_native_call_return(returns, body, &method_call_types);
+            let type_name = resolve_native_call_return(returns, body, &method_call_types, &replacement_types);
             changed |= type_name.is_some();
             type_name
         });
@@ -119,14 +121,18 @@ fn resolve_native_call_return(
     returns: &[&StmtReturn<'_>],
     body: &Node<'_>,
     method_call_types: &HashMap<usize, &'static str>,
+    replacement_types: &HashMap<usize, &'static str>,
 ) -> Option<String> {
     if methodreturn::contains_yield(body) {
         return None;
     }
     let mut members: Vec<&str> = Vec::new();
     let mut saw_non_bool = false;
+    let mut whole_types: Vec<&str> = Vec::new();
     for return_node in returns {
-        let type_name = match return_node.expr.as_ref().and_then(native_call_return_type) {
+        let type_name = match return_node.expr.as_ref().and_then(|expr| {
+            native_call_return_type(expr).or_else(|| replacement_types.get(&std::ptr::from_ref(expr).addr()).copied())
+        }) {
             Some(type_name) => type_name,
             None => {
                 saw_non_bool = true;
@@ -138,9 +144,20 @@ fn resolve_native_call_return(
         if type_name != "bool" {
             saw_non_bool = true;
         }
+        if !whole_types.contains(&type_name) {
+            whole_types.push(type_name);
+        }
         for member in type_name.split('|') {
             add_member(&mut members, member);
         }
+    }
+    // `?string` and `mixed` do not combine into a union
+    if whole_types.len() > 1
+        && whole_types
+            .iter()
+            .any(|whole| whole.starts_with('?') || *whole == "mixed")
+    {
+        return None;
     }
     saw_non_bool.then(|| members.join("|"))
 }
@@ -149,6 +166,7 @@ fn native_call_return_type(expr: &Node<'_>) -> Option<&'static str> {
     nativefunction::return_type(expr)
         .or_else(|| nativefunction::union_return_type(expr))
         .or_else(|| is_bool_function_call(expr).then_some("bool"))
+        .or_else(|| nativefunction::call_return_type(expr))
 }
 
 /// Adds a union member; `bool` absorbs `false`.
@@ -189,6 +207,37 @@ mod tests {
             &method("public ", "", "return strlen($field);"),
             &method("public ", ": int", "return strlen($field);"),
         );
+    }
+
+    #[test]
+    fn types_calls_by_the_type_rector_gives_them() {
+        for (return_type, body) in [
+            (": string", "return hash_hmac('sha256', $field, $field);"),
+            (": string", "return strtr('a' . $field, []);"),
+            (": ?string", "return preg_replace('/a/', '', trim($field));"),
+            (": int|false", "return filesize($field);"),
+            (": mixed", "return unserialize($field);"),
+            (
+                ": mixed",
+                "if ($field) {\n            return unserialize($field);\n        }\n        return unserialize('');",
+            ),
+        ] {
+            check(&method("public ", "", body), &method("public ", return_type, body));
+        }
+    }
+
+    #[test]
+    fn leaves_calls_typed_by_their_arguments_or_mixed_with_others() {
+        for body in [
+            "return max($field, 1);",
+            "return base64_decode($field, true);",
+            "return call_user_func($field);",
+            "return strtr(...);",
+            "if ($field) {\n            return unserialize($field);\n        }\n        return strlen($field);",
+        ] {
+            let source = method("public ", "", body);
+            check(&source, &source);
+        }
     }
 
     #[test]
