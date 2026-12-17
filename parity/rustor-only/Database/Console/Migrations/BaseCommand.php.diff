@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Database/Console/Migrations/BaseCommand.php
++++ b/src/Illuminate/Database/Console/Migrations/BaseCommand.php
+@@ -32,8 +32,10 @@
+ 
+     /**
+      * Determine if the given path(s) are pre-resolved "real" paths.
++     *
++     * @return bool
+      */
+-    protected function usingRealPath(): bool
++    protected function usingRealPath()
+     {
+         return $this->input->hasOption('realpath') && $this->option('realpath');
+     }

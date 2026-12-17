@@ -1,0 +1,60 @@
+--- a/src/Illuminate/Support/ValidatedInput.php
++++ b/src/Illuminate/Support/ValidatedInput.php
+@@ -129,23 +129,18 @@
+ 
+     /**
+      * Dynamically access input data.
+-     *
+-     * @param  string  $name
++     */
++    public function __get(string $name): mixed
++    {
++        return $this->input($name);
++    }
++
++    /**
++     * Dynamically set input data.
++     *
+      * @return mixed
+      */
+-    public function __get($name)
+-    {
+-        return $this->input($name);
+-    }
+-
+-    /**
+-     * Dynamically set input data.
+-     *
+-     * @param  string  $name
+-     * @param  mixed  $value
+-     * @return mixed
+-     */
+-    public function __set($name, $value)
++    public function __set(string $name, mixed $value)
+     {
+         $this->input[$name] = $value;
+     }
+@@ -153,10 +148,9 @@
+     /**
+      * Determine if an input item is set.
+      *
+-     * @param  string  $name
+      * @return bool
+      */
+-    public function __isset($name)
++    public function __isset(string $name)
+     {
+         return $this->exists($name);
+     }
+@@ -164,10 +158,9 @@
+     /**
+      * Remove an input item.
+      *
+-     * @param  string  $name
+      * @return void
+      */
+-    public function __unset($name)
++    public function __unset(string $name)
+     {
+         unset($this->input[$name]);
+     }

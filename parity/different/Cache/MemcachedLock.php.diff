@@ -1,0 +1,33 @@
+--- a/src/Illuminate/Cache/MemcachedLock.php
++++ b/src/Illuminate/Cache/MemcachedLock.php
+@@ -12,25 +12,18 @@
+      * @param  int  $seconds
+      * @param  string|null  $owner
+      */
+-    public function __construct(
+-        /**
+-         * The Memcached instance.
+-         */
+-        protected $memcached,
+-        $name,
+-        $seconds,
+-        $owner = null,
+-    )
++    public function __construct(/**
++     * The Memcached instance.
++     */
++    protected $memcached, $name, $seconds, $owner = null)
+     {
+         parent::__construct($name, $seconds, $owner);
+     }
+ 
+     /**
+      * Attempt to acquire the lock.
+-     *
+-     * @return bool
+      */
+-    public function acquire()
++    public function acquire(): bool
+     {
+         return $this->memcached->add(
+             $this->name, $this->owner, $this->calculateExpiration($this->seconds)

@@ -1,0 +1,40 @@
+--- a/src/Illuminate/Auth/SessionGuard.php
++++ b/src/Illuminate/Auth/SessionGuard.php
+@@ -131,11 +131,9 @@
+ 
+     /**
+      * Create a new authentication guard.
+-     *
+-     * @param  string  $name
+      */
+     public function __construct(
+-        $name,
++        string $name,
+         UserProvider $provider,
+         Session $session,
+         ?Request $request = null,
+@@ -396,11 +394,9 @@
+     /**
+      * Get the response for basic authentication.
+      *
+-     * @return never
+-     *
+      * @throws \Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException
+      */
+-    protected function failedBasicResponse()
++    protected function failedBasicResponse(): never
+     {
+         throw new UnauthorizedHttpException('Basic', 'Invalid credentials.');
+     }
+@@ -625,9 +621,8 @@
+      * Create a HMAC of the password hash for storage in cookies.
+      *
+      * @param  string|null  $passwordHash
+-     * @return string
+-     */
+-    public function hashPasswordForCookie($passwordHash)
++     */
++    public function hashPasswordForCookie($passwordHash): string
+     {
+         return hash_hmac(
+             'sha256',

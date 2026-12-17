@@ -1,0 +1,16 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnTypeFromStrictNativeCallRector
+
+--- a/src/Illuminate/Routing/Matching/UriValidator.php
++++ b/src/Illuminate/Routing/Matching/UriValidator.php
+@@ -9,10 +9,8 @@
+ {
+     /**
+      * Validate a given rule against a route and request.
+-     *
+-     * @return bool
+      */
+-    public function matches(Route $route, Request $request)
++    public function matches(Route $route, Request $request): int|false
+     {
+         $path = rtrim($request->getPathInfo(), '/') ?: '/';
+ 

@@ -1,0 +1,82 @@
+--- a/src/Illuminate/Process/Factory.php
++++ b/src/Illuminate/Process/Factory.php
+@@ -45,7 +45,7 @@
+     /**
+      * Create a new fake process response for testing purposes.
+      */
+-    public function result(array|string $output = '', array|string $errorOutput = '', int $exitCode = 0): FakeProcessResult
++    public function result(array|string $output = '', array|string $errorOutput = '', int $exitCode = 0): \Illuminate\Process\FakeProcessResult
+     {
+         return new FakeProcessResult(
+             exitCode: $exitCode,
+@@ -57,7 +57,7 @@
+     /**
+      * Begin describing a fake process lifecycle.
+      */
+-    public function describe(): FakeProcessDescription
++    public function describe(): \Illuminate\Process\FakeProcessDescription
+     {
+         return new FakeProcessDescription;
+     }
+@@ -65,7 +65,7 @@
+     /**
+      * Begin describing a fake process sequence.
+      */
+-    public function sequence(array $processes = []): FakeProcessSequence
++    public function sequence(array $processes = []): \Illuminate\Process\FakeProcessSequence
+     {
+         return new FakeProcessSequence($processes);
+     }
+@@ -80,7 +80,7 @@
+         $this->recording = true;
+ 
+         if (is_null($callback)) {
+-            $this->fakeHandlers = ['*' => fn (): FakeProcessResult => new FakeProcessResult];
++            $this->fakeHandlers = ['*' => fn (): \Illuminate\Process\FakeProcessResult => new FakeProcessResult];
+ 
+             return $this;
+         }
+@@ -242,7 +242,7 @@
+      * @param  \Closure|array<array-key, string>|string  $callback
+      * @return $this
+      */
+-    public function assertNotRan(Closure|array|string $callback)
++    public function assertNotRan(Closure|array|string $callback): static
+     {
+         $callback = $callback instanceof Closure ? $callback : fn ($process): bool => $process->command === $callback;
+ 
+@@ -285,7 +285,7 @@
+     /**
+      * Start defining a pool of processes.
+      */
+-    public function pool(callable $callback): Pool
++    public function pool(callable $callback): \Illuminate\Process\Pool
+     {
+         return new Pool($this, $callback);
+     }
+@@ -306,10 +306,8 @@
+ 
+     /**
+      * Run a pool of processes and wait for them to finish executing.
+-     *
+-     * @return \Illuminate\Process\ProcessPoolResults
+-     */
+-    public function concurrently(callable $callback, ?callable $output = null)
++     */
++    public function concurrently(callable $callback, ?callable $output = null): \Illuminate\Process\ProcessPoolResults
+     {
+         return (new Pool($this, $callback))->start($output)->wait();
+     }
+@@ -327,11 +325,10 @@
+     /**
+      * Dynamically proxy methods to a new pending process instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         if (static::hasMacro($method)) {
+             return $this->macroCall($method, $parameters);

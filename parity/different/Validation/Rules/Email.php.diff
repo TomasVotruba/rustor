@@ -1,0 +1,24 @@
+--- a/src/Illuminate/Validation/Rules/Email.php
++++ b/src/Illuminate/Validation/Rules/Email.php
+@@ -82,10 +82,8 @@
+ 
+     /**
+      * Get the default configuration of the email rule.
+-     *
+-     * @return static
+-     */
+-    public static function default()
++     */
++    public static function default(): static
+     {
+         $email = is_callable(static::$defaultCallback)
+             ? call_user_func(static::$defaultCallback)
+@@ -99,7 +97,7 @@
+      *
+      * @return $this
+      */
+-    public function rfcCompliant(bool $strict = false)
++    public function rfcCompliant(bool $strict = false): static
+     {
+         if ($strict) {
+             $this->strictRfcCompliant = true;

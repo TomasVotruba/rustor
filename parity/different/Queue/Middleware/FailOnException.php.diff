@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Queue/Middleware/FailOnException.php
++++ b/src/Illuminate/Queue/Middleware/FailOnException.php
+@@ -36,7 +36,7 @@
+      */
+     protected function failForExceptions(array $exceptions)
+     {
+-        return static function (Throwable $throwable) use ($exceptions) {
++        return static function (Throwable $throwable) use ($exceptions): bool {
+             return array_any($exceptions, fn ($exception): bool => $throwable instanceof $exception);
+         };
+     }
+@@ -54,7 +54,7 @@
+         try {
+             return $next($job);
+         } catch (Throwable $e) {
+-            if (call_user_func($this->callback, $e, $job) === true) {
++            if (call_user_func($this->callback, $e, $job)) {
+                 $job->fail($e);
+             }
+ 

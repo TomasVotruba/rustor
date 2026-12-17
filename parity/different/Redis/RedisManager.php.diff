@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Redis/RedisManager.php
++++ b/src/Illuminate/Redis/RedisManager.php
+@@ -265,11 +265,10 @@
+     /**
+      * Pass methods onto the default Redis connection.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->connection()->{$method}(...$parameters);
+     }

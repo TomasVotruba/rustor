@@ -1,0 +1,60 @@
+--- a/src/Illuminate/Pagination/Cursor.php
++++ b/src/Illuminate/Pagination/Cursor.php
+@@ -17,21 +17,16 @@
+     protected $parameters;
+ 
+     /**
+-     * Determine whether the cursor points to the next or previous set of items.
+-     *
+-     * @var bool
+-     */
+-    protected $pointsToNextItems;
+-
+-    /**
+      * Create a new cursor instance.
+      *
+      * @param  bool  $pointsToNextItems
+      */
+-    public function __construct(array $parameters, $pointsToNextItems = true)
++    public function __construct(array $parameters, /**
++     * Determine whether the cursor points to the next or previous set of items.
++     */
++    protected $pointsToNextItems = true)
+     {
+         $this->parameters = $parameters;
+-        $this->pointsToNextItems = $pointsToNextItems;
+     }
+ 
+     /**
+@@ -82,8 +77,6 @@
+ 
+     /**
+      * Get the array representation of the cursor.
+-     *
+-     * @return array
+      */
+     public function toArray(): array
+     {
+@@ -94,10 +87,8 @@
+ 
+     /**
+      * Get the encoded string representation of the cursor to construct a URL.
+-     *
+-     * @return string
+      */
+-    public function encode()
++    public function encode(): string
+     {
+         return str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($this->toArray())));
+     }
+@@ -106,9 +97,8 @@
+      * Get a cursor instance from the encoded string representation.
+      *
+      * @param  string|null  $encodedString
+-     * @return static|null
+      */
+-    public static function fromEncoded($encodedString)
++    public static function fromEncoded($encodedString): ?static
+     {
+         if (! is_string($encodedString)) {
+             return null;

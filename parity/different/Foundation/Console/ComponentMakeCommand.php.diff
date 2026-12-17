@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Foundation/Console/ComponentMakeCommand.php
++++ b/src/Illuminate/Foundation/Console/ComponentMakeCommand.php
+@@ -97,9 +97,8 @@
+      * Build the class with the given name.
+      *
+      * @param  string  $name
+-     * @return string
+      */
+-    protected function buildClass($name)
++    protected function buildClass($name): string
+     {
+         if ($this->option('inline')) {
+             return str_replace(
+@@ -178,6 +177,8 @@
+ 
+     /**
+      * Get the console command options.
++     *
++     * @return array
+      */
+     protected function getOptions(): array
+     {

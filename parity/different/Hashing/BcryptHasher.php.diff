@@ -1,0 +1,16 @@
+--- a/src/Illuminate/Hashing/BcryptHasher.php
++++ b/src/Illuminate/Hashing/BcryptHasher.php
+@@ -44,12 +44,11 @@
+      * Hash the given value.
+      *
+      * @param  string  $value
+-     * @return string
+      *
+      * @throws \RuntimeException
+      * @throws \InvalidArgumentException
+      */
+-    public function make(#[\SensitiveParameter] $value, array $options = [])
++    public function make(#[\SensitiveParameter] $value, array $options = []): string
+     {
+         try {
+             if ($this->limit && strlen($value) > $this->limit) {

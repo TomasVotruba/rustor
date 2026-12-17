@@ -1,0 +1,31 @@
+--- a/src/Illuminate/Cache/TagSet.php
++++ b/src/Illuminate/Cache/TagSet.php
+@@ -43,7 +43,7 @@
+      * @param  string  $name
+      * @return string
+      */
+-    public function resetTag($name)
++    public function resetTag($name): string|array
+     {
+         $this->store->forever($this->tagKey($name), $id = str_replace('.', '', uniqid('', true)));
+ 
+@@ -63,7 +63,7 @@
+      *
+      * @param  string  $name
+      */
+-    public function flushTag($name)
++    public function flushTag($name): void
+     {
+         $this->store->forget($this->tagKey($name));
+     }
+@@ -99,9 +99,8 @@
+      * Get the tag identifier key for a given tag.
+      *
+      * @param  string  $name
+-     * @return string
+      */
+-    public function tagKey($name)
++    public function tagKey($name): string
+     {
+         return 'tag:'.$name.':key';
+     }

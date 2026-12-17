@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Queue/Connectors/SqsConnector.php
++++ b/src/Illuminate/Queue/Connectors/SqsConnector.php
+@@ -17,7 +17,7 @@
+      *
+      * @return \Illuminate\Contracts\Queue\Queue
+      */
+-    public function connect(array $config): SqsQueue
++    public function connect(array $config): \Illuminate\Queue\SqsQueue
+     {
+         $config = $this->withCredentials(
+             $this->getDefaultConfiguration($config)
+@@ -51,10 +51,8 @@
+ 
+     /**
+      * Configure the credentials for the given connection config.
+-     *
+-     * @return array
+      */
+-    protected function withCredentials(array $config)
++    protected function withCredentials(array $config): array
+     {
+         if ($credentials = $this->resolveCredentialProvider($config)) {
+             $config['credentials'] = $credentials;

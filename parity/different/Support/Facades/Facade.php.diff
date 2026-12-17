@@ -1,0 +1,49 @@
+--- a/src/Illuminate/Support/Facades/Facade.php
++++ b/src/Illuminate/Support/Facades/Facade.php
+@@ -149,8 +149,10 @@
+ 
+     /**
+      * Determines whether a mock is set as the instance of the facade.
+-     */
+-    protected static function isMock(): bool
++     *
++     * @return bool
++     */
++    protected static function isMock()
+     {
+         $name = static::getFacadeAccessor();
+ 
+@@ -187,8 +189,10 @@
+ 
+     /**
+      * Determines whether a "fake" has been set as the facade instance.
+-     */
+-    public static function isFake(): bool
++     *
++     * @return bool
++     */
++    public static function isFake()
+     {
+         $name = static::getFacadeAccessor();
+ 
+@@ -262,8 +266,10 @@
+ 
+     /**
+      * Get the application default aliases.
+-     */
+-    public static function defaultAliases(): Collection
++     *
++     * @return \Illuminate\Support\Collection
++     */
++    public static function defaultAliases()
+     {
+         return new Collection([
+             'App' => App::class,
+@@ -340,6 +346,7 @@
+     /**
+      * Handle dynamic, static calls to the object.
+      *
++     * @param  array  $args
+      * @return mixed
+      *
+      * @throws \RuntimeException

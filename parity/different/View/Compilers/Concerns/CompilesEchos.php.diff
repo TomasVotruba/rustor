@@ -1,0 +1,29 @@
+--- a/src/Illuminate/View/Compilers/Concerns/CompilesEchos.php
++++ b/src/Illuminate/View/Compilers/Concerns/CompilesEchos.php
+@@ -62,7 +62,7 @@
+      * @param  string  $value
+      * @return string
+      */
+-    protected function compileRawEchos($value)
++    protected function compileRawEchos($value): ?string
+     {
+         $pattern = sprintf('/(@)?%s\s*(.+?)\s*%s(\r?\n)?/s', $this->rawTags[0], $this->rawTags[1]);
+ 
+@@ -83,7 +83,7 @@
+      * @param  string  $value
+      * @return string
+      */
+-    protected function compileRegularEchos($value)
++    protected function compileRegularEchos($value): ?string
+     {
+         $pattern = sprintf('/(@)?%s\s*(.+?)\s*%s(\r?\n)?/s', $this->contentTags[0], $this->contentTags[1]);
+ 
+@@ -104,7 +104,7 @@
+      * @param  string  $value
+      * @return string
+      */
+-    protected function compileEscapedEchos($value)
++    protected function compileEscapedEchos($value): ?string
+     {
+         $pattern = sprintf('/(@)?%s\s*(.+?)\s*%s(\r?\n)?/s', $this->escapedTags[0], $this->escapedTags[1]);
+ 

@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Database/Console/Migrations/RefreshCommand.php
++++ b/src/Illuminate/Database/Console/Migrations/RefreshCommand.php
+@@ -125,8 +125,10 @@
+ 
+     /**
+      * Determine if the developer has requested database seeding.
++     *
++     * @return bool
+      */
+-    protected function needsSeeding(): bool
++    protected function needsSeeding()
+     {
+         return $this->option('seed') || $this->option('seeder');
+     }

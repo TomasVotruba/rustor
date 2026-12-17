@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Eloquent/Relations/HasManyThrough.php
++++ b/src/Illuminate/Database/Eloquent/Relations/HasManyThrough.php
+@@ -24,7 +24,7 @@
+      */
+     public function one()
+     {
+-        return HasOneThrough::noConstraints(fn (): HasOneThrough => new HasOneThrough(
++        return HasOneThrough::noConstraints(fn (): \Illuminate\Database\Eloquent\Relations\HasOneThrough => new HasOneThrough(
+             tap($this->getQuery(), fn (Builder $query): array => $query->getQuery()->joins = []),
+             $this->farParent,
+             $this->throughParent,

@@ -1,0 +1,37 @@
+--- a/src/Illuminate/View/ComponentSlot.php
++++ b/src/Illuminate/View/ComponentSlot.php
+@@ -16,22 +16,16 @@
+     public $attributes;
+ 
+     /**
+-     * The slot contents.
+-     *
+-     * @var string
+-     */
+-    protected $contents;
+-
+-    /**
+      * Create a new slot instance.
+      *
+      * @param  string  $contents
+      * @param  array  $attributes
+      */
+-    public function __construct($contents = '', $attributes = [])
++    public function __construct(/**
++     * The slot contents.
++     */
++    protected $contents = '', $attributes = [])
+     {
+-        $this->contents = $contents;
+-
+         $this->withAttributes($attributes);
+     }
+ 
+@@ -96,6 +90,6 @@
+      */
+     public function __toString(): string
+     {
+-        return (string) $this->toHtml();
++        return $this->toHtml();
+     }
+ }

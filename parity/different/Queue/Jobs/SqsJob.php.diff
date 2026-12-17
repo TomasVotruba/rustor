@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Queue/Jobs/SqsJob.php
++++ b/src/Illuminate/Queue/Jobs/SqsJob.php
+@@ -155,10 +155,8 @@
+ 
+     /**
+      * Resolve the pointer path from the job body, if present.
+-     *
+-     * @return string|null
+-     */
+-    protected function overflowPointer()
++     */
++    protected function overflowPointer(): ?string
+     {
+         if (! Arr::get($this->overflowStorage, 'enabled', false)) {
+             return null;

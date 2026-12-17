@@ -1,0 +1,51 @@
+--- a/src/Illuminate/Broadcasting/Mercure/CreatesMercureDrivers.php
++++ b/src/Illuminate/Broadcasting/Mercure/CreatesMercureDrivers.php
+@@ -22,7 +22,7 @@
+      *
+      * @return \Illuminate\Contracts\Broadcasting\Broadcaster
+      */
+-    protected function createMercureDriver(array $config): MercureBroadcaster
++    protected function createMercureDriver(array $config): \Illuminate\Broadcasting\Broadcasters\MercureBroadcaster
+     {
+         $expiration = $this->mercureSubscribeExpiration($config);
+ 
+@@ -97,7 +97,7 @@
+      *
+      * @return \Symfony\Component\Mercure\HubInterface
+      */
+-    protected function frankenPhpMercure(array $config): FrankenPhpHub
++    protected function frankenPhpMercure(array $config)
+     {
+         return new FrankenPhpHub(
+             ($config['public_url'] ?? null) ?: '/.well-known/mercure',
+@@ -142,7 +142,7 @@
+      *
+      * @return \Symfony\Component\Mercure\Jwt\TokenFactoryInterface|null
+      */
+-    protected function mercureSubscribeFactory(array $config)
++    protected function mercureSubscribeFactory(array $config): ?\Symfony\Component\Mercure\Jwt\DefaultClaimsTokenFactory
+     {
+         if (empty($config['subscribe_secret']) && empty($config['secret'])) {
+             return null;
+@@ -165,10 +165,8 @@
+ 
+     /**
+      * Get the end-to-end channel encrypter for the given Mercure configuration.
+-     *
+-     * @return \Illuminate\Broadcasting\Mercure\ChannelEncrypter|null
+-     */
+-    protected function mercureChannelEncrypter(array $config)
++     */
++    protected function mercureChannelEncrypter(array $config): ?\Illuminate\Broadcasting\Mercure\ChannelEncrypter
+     {
+         if (empty($config['encryption_key'])) {
+             return null;
+@@ -210,7 +208,7 @@
+      *
+      * @return string
+      */
+-    protected function mercureUrl(string $url)
++    protected function mercureUrl(string $url): \Illuminate\Contracts\Routing\UrlGenerator|string
+     {
+         return parse_url($url, PHP_URL_SCHEME) ? $url : url($url);
+     }

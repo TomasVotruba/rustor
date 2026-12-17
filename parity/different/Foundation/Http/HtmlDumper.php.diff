@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Http/HtmlDumper.php
++++ b/src/Illuminate/Foundation/Http/HtmlDumper.php
+@@ -113,8 +113,10 @@
+ 
+     /**
+      * Get the dump's source HTML content.
++     *
++     * @return string
+      */
+-    protected function getDumpSourceContent(): string
++    protected function getDumpSourceContent()
+     {
+         if (is_null($dumpSource = $this->resolveDumpSource())) {
+             return '';

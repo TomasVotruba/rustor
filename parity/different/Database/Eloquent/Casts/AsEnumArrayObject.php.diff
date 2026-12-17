@@ -1,0 +1,21 @@
+--- a/src/Illuminate/Database/Eloquent/Casts/AsEnumArrayObject.php
++++ b/src/Illuminate/Database/Eloquent/Casts/AsEnumArrayObject.php
+@@ -19,7 +19,7 @@
+      * @param  array{class-string<TEnum>}  $arguments
+      * @return \Illuminate\Contracts\Database\Eloquent\CastsAttributes<\Illuminate\Database\Eloquent\Casts\ArrayObject<array-key, TEnum>, iterable<TEnum>>
+      */
+-    public static function castUsing(array $arguments): CastsAttributes
++    public static function castUsing(array $arguments): \Illuminate\Contracts\Database\Eloquent\CastsAttributes
+     {
+         return new class($arguments) implements CastsAttributes
+         {
+@@ -51,6 +51,9 @@
+                 })->toArray());
+             }
+ 
++            /**
++             * @return mixed[]
++             */
+             public function set($model, $key, $value, $attributes): array
+             {
+                 if ($value === null) {

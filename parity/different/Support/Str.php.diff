@@ -1,0 +1,371 @@
+--- a/src/Illuminate/Support/Str.php
++++ b/src/Illuminate/Support/Str.php
+@@ -79,7 +79,7 @@
+      *
+      * @param  string  $string
+      */
+-    public static function of($string): Stringable
++    public static function of($string): \Illuminate\Support\Stringable
+     {
+         return new Stringable($string);
+     }
+@@ -91,7 +91,7 @@
+      * @param  array  $replace
+      * @param  string|null  $locale
+      */
+-    public static function trans($key, $replace = [], $locale = null): Stringable
++    public static function trans($key, $replace = [], $locale = null): \Illuminate\Support\Stringable
+     {
+         return new Stringable(__($key, $replace, $locale));
+     }
+@@ -245,9 +245,8 @@
+      *
+      * @param  string  $subject
+      * @param  int  $index
+-     * @return string|false
+-     */
+-    public static function charAt($subject, $index): bool|string
++     */
++    public static function charAt($subject, $index): false|string
+     {
+         $length = mb_strlen($subject);
+ 
+@@ -371,7 +370,7 @@
+      * @param  MB_CASE_UPPER|MB_CASE_LOWER|MB_CASE_TITLE|MB_CASE_FOLD|MB_CASE_UPPER_SIMPLE|MB_CASE_LOWER_SIMPLE|MB_CASE_TITLE_SIMPLE|MB_CASE_FOLD_SIMPLE  $mode
+      * @return ($string is '' ? '' : string)
+      */
+-    public static function convertCase(string $string, int $mode = MB_CASE_FOLD, ?string $encoding = 'UTF-8')
++    public static function convertCase(string $string, int $mode = MB_CASE_FOLD, ?string $encoding = 'UTF-8'): string
+     {
+         return mb_convert_case($string, $mode, $encoding);
+     }
+@@ -381,8 +380,9 @@
+      *
+      * @param  string  $value
+      * @param  int|array|\Countable  $count
+-     */
+-    public static function counted($value, $count): string
++     * @return string
++     */
++    public static function counted($value, $count)
+     {
+         return static::plural($value, $count, prependCount: true);
+     }
+@@ -393,7 +393,7 @@
+      * @param  array<string>|string  $characters
+      * @return ($string is '' ? '' : string)
+      */
+-    public static function deduplicate(string $string, array|string $characters = ' ')
++    public static function deduplicate(string $string, array|string $characters = ' '): ?string
+     {
+         if (is_string($characters)) {
+             return preg_replace('/'.preg_quote($characters, '/').'+/u', $characters, $string);
+@@ -401,7 +401,7 @@
+ 
+         return array_reduce(
+             $characters,
+-            fn ($carry, $character) => preg_replace('/'.preg_quote($character, '/').'+/u', $character, $carry),
++            fn ($carry, $character): ?string => preg_replace('/'.preg_quote($character, '/').'+/u', $character, $carry),
+             $string
+         );
+     }
+@@ -452,7 +452,7 @@
+      * @param  array{radius?: int|float, omission?: string}  $options
+      * @return string|null
+      */
+-    public static function excerpt($text, $phrase = '', array $options = [])
++    public static function excerpt($text, $phrase = '', $options = [])
+     {
+         $radius = $options['radius'] ?? 100;
+         $omission = $options['omission'] ?? '...';
+@@ -786,7 +786,7 @@
+      * @param  string  $value
+      * @return ($value is '' ? '' : non-empty-string&lowercase-string)
+      */
+-    public static function lower($value)
++    public static function lower($value): string
+     {
+         return mb_strtolower($value, 'UTF-8');
+     }
+@@ -898,9 +898,8 @@
+      *
+      * @param  string  $pattern
+      * @param  string  $subject
+-     * @return string
+-     */
+-    public static function match($pattern, $subject)
++     */
++    public static function match($pattern, $subject): string
+     {
+         preg_match($pattern, $subject, $matches);
+ 
+@@ -943,7 +942,7 @@
+      * @param  string  $pattern
+      * @param  string  $subject
+      */
+-    public static function matchAll($pattern, $subject): Collection
++    public static function matchAll($pattern, $subject): \Illuminate\Support\Collection
+     {
+         preg_match_all($pattern, $subject, $matches);
+ 
+@@ -960,7 +959,7 @@
+      * @param  string|string[]  $value
+      * @return ($value is string ? string : string[])
+      */
+-    public static function numbers($value)
++    public static function numbers($value): string|array|null
+     {
+         return preg_replace('/\D/', '', $value);
+     }
+@@ -971,9 +970,8 @@
+      * @param  string  $value
+      * @param  int  $length
+      * @param  string  $pad
+-     * @return string
+-     */
+-    public static function padBoth($value, $length, $pad = ' ')
++     */
++    public static function padBoth($value, $length, $pad = ' '): string
+     {
+         return mb_str_pad($value, $length, $pad, STR_PAD_BOTH);
+     }
+@@ -984,9 +982,8 @@
+      * @param  string  $value
+      * @param  int  $length
+      * @param  string  $pad
+-     * @return string
+-     */
+-    public static function padLeft($value, $length, $pad = ' ')
++     */
++    public static function padLeft($value, $length, $pad = ' '): string
+     {
+         return mb_str_pad($value, $length, $pad, STR_PAD_LEFT);
+     }
+@@ -997,9 +994,8 @@
+      * @param  string  $value
+      * @param  int  $length
+      * @param  string  $pad
+-     * @return string
+-     */
+-    public static function padRight($value, $length, $pad = ' ')
++     */
++    public static function padRight($value, $length, $pad = ' '): string
+     {
+         return mb_str_pad($value, $length, $pad, STR_PAD_RIGHT);
+     }
+@@ -1011,7 +1007,7 @@
+      * @param  string|null  $default
+      * @return array<int, string|null>
+      */
+-    public static function parseCallback($callback, $default = null)
++    public static function parseCallback($callback, $default = null): array
+     {
+         if (static::contains($callback, "@anonymous\0")) {
+             if (static::substrCount($callback, '@') > 1) {
+@@ -1063,8 +1059,9 @@
+      *
+      * @param  string  $value
+      * @param  int|array|\Countable  $count
+-     */
+-    public static function pluralPascal($value, $count = 2): string
++     * @return string
++     */
++    public static function pluralPascal($value, $count = 2)
+     {
+         return static::pluralStudly($value, $count);
+     }
+@@ -1129,7 +1126,7 @@
+      * @param  string|null  $encoding
+      * @return ($haystack is '' ? false : ($needle is '' ? false : int|false))
+      */
+-    public static function position($haystack, $needle, $offset = 0, $encoding = null)
++    public static function position($haystack, $needle, $offset = 0, $encoding = null): int|false
+     {
+         return mb_strpos($haystack, (string) $needle, $offset, $encoding);
+     }
+@@ -1328,7 +1325,7 @@
+ 
+             $subject = static::isAscii($term)
+                 ? str_ireplace($term, $replacement, $subject)
+-                : preg_replace_callback('/'.preg_quote($term, '/').'/iu', fn () => $replacement, $subject);
++                : preg_replace_callback('/'.preg_quote($term, '/').'/iu', fn (): string => $replacement, $subject);
+         }
+ 
+         return $subject;
+@@ -1439,7 +1436,7 @@
+      * @param  int  $limit
+      * @return ($subject is array ? string[]|null : string|null)
+      */
+-    public static function replaceMatches($pattern, $replace, $subject, $limit = -1)
++    public static function replaceMatches($pattern, $replace, $subject, $limit = -1): string|array|null
+     {
+         if ($replace instanceof Closure) {
+             return preg_replace_callback($pattern, $replace, $subject, $limit);
+@@ -1511,7 +1508,7 @@
+      * @param  string  $value
+      * @return ($value is '' ? '' : non-empty-string&uppercase-string)
+      */
+-    public static function upper($value)
++    public static function upper($value): string
+     {
+         return mb_strtoupper($value, 'UTF-8');
+     }
+@@ -1520,9 +1517,8 @@
+      * Convert the given string to proper case.
+      *
+      * @param  string  $value
+-     * @return string
+-     */
+-    public static function title($value)
++     */
++    public static function title($value): string
+     {
+         return mb_convert_case($value, MB_CASE_TITLE, 'UTF-8');
+     }
+@@ -1594,7 +1590,7 @@
+             if (str_contains($lowercaseWord, '-')) {
+                 $hyphenatedWords = explode('-', $lowercaseWord);
+ 
+-                $hyphenatedWords = array_map(function ($part) use ($minorWords) {
++                $hyphenatedWords = array_map(function (string $part) use ($minorWords): string {
+                     return (in_array($part, $minorWords) && mb_strlen($part) <= 3)
+                         ? $part
+                         : mb_strtoupper(mb_substr($part, 0, 1)).mb_substr($part, 1);
+@@ -1690,7 +1686,7 @@
+      * @param  string|null  $charlist
+      * @return string
+      */
+-    public static function trim($value, $charlist = null)
++    public static function trim($value, $charlist = null): string|array
+     {
+         if ($charlist === null) {
+             $trimDefaultCharacters = " \n\r\t\v\0";
+@@ -1711,7 +1707,7 @@
+      * @param  string|null  $charlist
+      * @return string
+      */
+-    public static function ltrim($value, $charlist = null)
++    public static function ltrim($value, $charlist = null): string|array
+     {
+         if ($charlist === null) {
+             $ltrimDefaultCharacters = " \n\r\t\v\0";
+@@ -1729,7 +1725,7 @@
+      * @param  string|null  $charlist
+      * @return string
+      */
+-    public static function rtrim($value, $charlist = null)
++    public static function rtrim($value, $charlist = null): string|array
+     {
+         if ($charlist === null) {
+             $rtrimDefaultCharacters = " \n\r\t\v\0";
+@@ -1749,7 +1745,7 @@
+      * @param  string  $value
+      * @return string
+      */
+-    public static function squish($value)
++    public static function squish($value): ?string
+     {
+         return preg_replace('~(\s|\x{3164}|\x{1160})+~u', ' ', static::trim($value));
+     }
+@@ -1803,7 +1799,7 @@
+      * @param  bool  $normalize  When true, all-uppercase words (e.g. acronyms) are lowercased before conversion so "CBOR" becomes "Cbor" instead of "CBOR".
+      * @return ($value is '' ? '' : string)
+      */
+-    public static function studly($value, bool $normalize = false)
++    public static function studly($value, bool $normalize = false): string
+     {
+         if ($normalize) {
+             $value = preg_replace_callback(
+@@ -1873,7 +1869,7 @@
+      * @param  int|int[]|null  $length
+      * @return string|string[]
+      */
+-    public static function substrReplace($string, $replace, $offset = 0, $length = null)
++    public static function substrReplace($string, $replace, $offset = 0, $length = null): string|array
+     {
+         if (! is_array($string) && (is_array($offset) || is_array($length))) {
+             return substr_replace($string, $replace, $offset, $length);
+@@ -1922,9 +1918,8 @@
+      *
+      * @param  array<string, string>  $map
+      * @param  string  $subject
+-     * @return string
+-     */
+-    public static function swap(array $map, $subject)
++     */
++    public static function swap(array $map, $subject): string
+     {
+         return strtr($subject, $map);
+     }
+@@ -1961,7 +1956,7 @@
+      * @param  bool  $strict
+      * @return ($strict is true ? ($string is '' ? '' : string|false) : ($string is '' ? '' : string))
+      */
+-    public static function fromBase64($string, $strict = false)
++    public static function fromBase64($string, $strict = false): string|false
+     {
+         return base64_decode($string, $strict);
+     }
+@@ -1972,7 +1967,7 @@
+      * @param  string  $string
+      * @return ($string is '' ? '' : non-empty-string)
+      */
+-    public static function lcfirst($string)
++    public static function lcfirst($string): string
+     {
+         return mb_lcfirst($string, 'UTF-8');
+     }
+@@ -1983,7 +1978,7 @@
+      * @param  string  $string
+      * @return ($string is '' ? '' : non-empty-string)
+      */
+-    public static function ucfirst($string)
++    public static function ucfirst($string): string
+     {
+         return mb_ucfirst($string, 'UTF-8');
+     }
+@@ -1995,7 +1990,7 @@
+      * @param  string  $separators
+      * @return ($string is '' ? '' : non-empty-string)
+      */
+-    public static function ucwords($string, $separators = " \t\r\n\f\v")
++    public static function ucwords($string, $separators = " \t\r\n\f\v"): ?string
+     {
+         $pattern = '/(^|['.preg_quote($separators, '/').'])(\p{Ll})/u';
+ 
+@@ -2010,7 +2005,7 @@
+      * @param  string  $string
+      * @return ($string is '' ? array{} : string[])
+      */
+-    public static function ucsplit($string)
++    public static function ucsplit($string): array|false
+     {
+         return preg_split('/(?=\p{Lu})/u', $string, -1, PREG_SPLIT_NO_EMPTY);
+     }
+@@ -2022,7 +2017,7 @@
+      * @param  string|null  $characters
+      * @return non-negative-int
+      */
+-    public static function wordCount($string, $characters = null)
++    public static function wordCount($string, $characters = null): int
+     {
+         return str_word_count($string, 0, $characters);
+     }
+@@ -2047,7 +2042,7 @@
+ 
+         $replaced = [];
+ 
+-        $skeleton = preg_replace_callback('/[\x80-\xFF][\x80-\xBF]*|\x1A/', function ($match) use (&$replaced): string {
++        $skeleton = preg_replace_callback('/[\x80-\xFF][\x80-\xBF]*|\x1A/', function (array $match) use (&$replaced): string {
+             $replaced[] = $match[0];
+ 
+             return "\x1A";
+@@ -2061,7 +2056,7 @@
+ 
+         $index = 0;
+ 
+-        return implode($break, array_map(function (string $segment) use (&$replaced, &$index) {
++        return implode($break, array_map(function ($segment) use (&$replaced, &$index) {
+             return preg_replace_callback('/\x1A/', function () use (&$replaced, &$index) {
+                 return $replaced[$index++];
+             }, $segment);

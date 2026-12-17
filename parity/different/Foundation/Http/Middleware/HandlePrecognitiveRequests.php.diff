@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Foundation/Http/Middleware/HandlePrecognitiveRequests.php
++++ b/src/Illuminate/Foundation/Http/Middleware/HandlePrecognitiveRequests.php
+@@ -63,8 +63,8 @@
+     {
+         $request->attributes->set('precognitive', true);
+ 
+-        $this->container->bind(CallableDispatcherContract::class, fn ($app): PrecognitionCallableDispatcher => new PrecognitionCallableDispatcher($app));
+-        $this->container->bind(ControllerDispatcherContract::class, fn ($app): PrecognitionControllerDispatcher => new PrecognitionControllerDispatcher($app));
++        $this->container->bind(CallableDispatcherContract::class, fn ($app): \Illuminate\Foundation\Routing\PrecognitionCallableDispatcher => new PrecognitionCallableDispatcher($app));
++        $this->container->bind(ControllerDispatcherContract::class, fn ($app): \Illuminate\Foundation\Routing\PrecognitionControllerDispatcher => new PrecognitionControllerDispatcher($app));
+     }
+ 
+     /**
+@@ -89,7 +89,7 @@
+      * @param  array|null  $controllerBinding
+      * @return void
+      */
+-    protected function restoreDispatchers($callableBinding, $controllerBinding)
++    protected function restoreDispatchers(array $callableBinding, array $controllerBinding)
+     {
+         if ($callableBinding) {
+             $this->container->bind(CallableDispatcherContract::class, $callableBinding['concrete'], $callableBinding['shared']);

@@ -1,0 +1,26 @@
+--- a/src/Illuminate/Auth/GenericUser.php
++++ b/src/Illuminate/Auth/GenericUser.php
+@@ -87,10 +87,8 @@
+ 
+     /**
+      * Dynamically access the user's attributes.
+-     *
+-     * @return mixed
+      */
+-    public function __get(string $key)
++    public function __get(string $key): mixed
+     {
+         return $this->attributes[$key];
+     }
+@@ -107,8 +105,10 @@
+ 
+     /**
+      * Dynamically check if a value is set on the user.
++     *
++     * @return bool
+      */
+-    public function __isset(string $key): bool
++    public function __isset(string $key)
+     {
+         return isset($this->attributes[$key]);
+     }

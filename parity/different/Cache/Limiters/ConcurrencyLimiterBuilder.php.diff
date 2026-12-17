@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Cache/Limiters/ConcurrencyLimiterBuilder.php
++++ b/src/Illuminate/Cache/Limiters/ConcurrencyLimiterBuilder.php
+@@ -137,7 +137,7 @@
+     /**
+      * Create the concurrency limiter instance.
+      */
+-    protected function createLimiter(): ConcurrencyLimiter
++    protected function createLimiter(): \Illuminate\Cache\Limiters\ConcurrencyLimiter
+     {
+         return new ConcurrencyLimiter(
+             $this->connection->getStore(),

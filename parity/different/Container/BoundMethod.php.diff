@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Container/BoundMethod.php
++++ b/src/Illuminate/Container/BoundMethod.php
+@@ -99,7 +99,7 @@
+      *
+      * @param  callable  $callback
+      */
+-    protected static function normalizeMethod(array $callback): string
++    protected static function normalizeMethod($callback): string
+     {
+         $class = is_string($callback[0]) ? $callback[0] : $callback[0]::class;
+ 
+@@ -133,7 +133,7 @@
+      *
+      * @throws \ReflectionException
+      */
+-    protected static function getCallReflector($callback)
++    protected static function getCallReflector($callback): \ReflectionMethod|\ReflectionFunction
+     {
+         if (is_string($callback) && str_contains($callback, '::')) {
+             $callback = explode('::', $callback);

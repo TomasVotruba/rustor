@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Foundation/Bus/PendingDispatch.php
++++ b/src/Illuminate/Foundation/Bus/PendingDispatch.php
+@@ -273,11 +273,10 @@
+     /**
+      * Dynamically proxy methods to the underlying job.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return $this
+      */
+-    public function __call($method, $parameters): static
++    public function __call(string $method, array $parameters)
+     {
+         $this->job->{$method}(...$parameters);
+ 

@@ -1,0 +1,28 @@
+--- a/src/Illuminate/Cache/ApcStore.php
++++ b/src/Illuminate/Cache/ApcStore.php
+@@ -14,21 +14,16 @@
+     protected $apc;
+ 
+     /**
+-     * A string that should be prepended to keys.
+-     *
+-     * @var string
+-     */
+-    protected $prefix;
+-
+-    /**
+      * Create a new APC store.
+      *
+      * @param  string  $prefix
+      */
+-    public function __construct(ApcWrapper $apc, $prefix = '')
++    public function __construct(ApcWrapper $apc, /**
++     * A string that should be prepended to keys.
++     */
++    protected $prefix = '')
+     {
+         $this->apc = $apc;
+-        $this->prefix = $prefix;
+     }
+ 
+     /**

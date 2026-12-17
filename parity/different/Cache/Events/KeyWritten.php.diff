@@ -1,0 +1,29 @@
+--- a/src/Illuminate/Cache/Events/KeyWritten.php
++++ b/src/Illuminate/Cache/Events/KeyWritten.php
+@@ -13,19 +13,13 @@
+      * @param  int|null  $seconds
+      * @param  array  $tags
+      */
+-    public function __construct(
+-        $storeName,
+-        $key,
+-        /**
+-         * The value that was written.
+-         */
+-        public $value,
+-        /**
+-         * The number of seconds the key should be valid.
+-         */
+-        public $seconds = null,
+-        $tags = [],
+-    )
++    public function __construct($storeName, $key, /**
++     * The value that was written.
++     */
++    public $value, /**
++     * The number of seconds the key should be valid.
++     */
++    public $seconds = null, $tags = [])
+     {
+         parent::__construct($storeName, $key, $tags);
+     }

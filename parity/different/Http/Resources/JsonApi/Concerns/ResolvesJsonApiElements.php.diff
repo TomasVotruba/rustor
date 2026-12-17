@@ -1,0 +1,50 @@
+--- a/src/Illuminate/Http/Resources/JsonApi/Concerns/ResolvesJsonApiElements.php
++++ b/src/Illuminate/Http/Resources/JsonApi/Concerns/ResolvesJsonApiElements.php
+@@ -86,7 +86,7 @@
+                 'relationships' => $this->resolveResourceRelationshipIdentifiers($request),
+                 'links' => $this->resolveResourceLinks($request),
+                 'meta' => $this->resolveResourceMetaInformation($request),
+-            ]))->filter()->map(fn ($value): object => (object) $value),
++            ]))->filter()->map(fn ($value): \stdClass => (object) $value),
+         ];
+     }
+ 
+@@ -197,7 +197,7 @@
+         $sparseIncluded = $this->requestedResourceRelationships($request);
+ 
+         $resourceRelationships = (new Collection($this->toRelationships($request)))
+-            ->transform(fn ($value, $key): RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
++            ->transform(fn ($value, $key): \Illuminate\Http\Resources\JsonApi\RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
+             ->mapWithKeys(fn ($relationResolver): array => [$relationResolver->relationName => $relationResolver])
+             ->only($sparseIncluded);
+ 
+@@ -291,7 +291,7 @@
+             return;
+         }
+ 
+-        $relatedResource = rescue(fn () => $relatedModel->toResource($resourceClass), new JsonApiResource($relatedModel));
++        $relatedResource = rescue(fn (): \Illuminate\Http\Resources\Json\JsonResource => $relatedModel->toResource($resourceClass), new JsonApiResource($relatedModel));
+ 
+         $relatedResource->requestedRelationships = $requestedRelationships;
+ 
+@@ -350,9 +350,9 @@
+             $relatedModels = new EloquentCollection($relatedModels->all());
+ 
+             $resourceRelationships = (new Collection($relatedResource->toRelationships($request)))
+-                ->map(fn ($value, $key): RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
++                ->map(fn ($value, $key): \Illuminate\Http\Resources\JsonApi\RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
+                 ->keyBy(fn ($relationResolver) => $relationResolver->relationName)
+-                ->only(array_map(fn ($relationship) => explode('.', $relationship, 2)[0], $requestedRelationships));
++                ->only(array_map(fn ($relationship): string => explode('.', $relationship, 2)[0], $requestedRelationships));
+ 
+             $relatedModels->loadMissing($resourceRelationships->keys()->all());
+ 
+@@ -392,7 +392,7 @@
+ 
+         if (is_null($relationName)) {
+             $requested = (new Collection($this->requestedRelationships))
+-                ->map(fn ($relationship) => explode('.', $relationship, 2)[0]);
++                ->map(fn ($relationship): string => explode('.', $relationship, 2)[0]);
+ 
+             if ($this->includesPreviouslyLoadedRelationships) {
+                 $requested->push(...array_keys($this->resource->getRelations()));

@@ -1,0 +1,29 @@
+--- a/src/Illuminate/Database/Query/Processors/Processor.php
++++ b/src/Illuminate/Database/Query/Processors/Processor.php
+@@ -42,7 +42,7 @@
+      */
+     public function processSchemas($results): array
+     {
+-        return array_map(function ($result): array {
++        return array_map(function (array $result): array {
+             $result = (object) $result;
+ 
+             return [
+@@ -61,7 +61,7 @@
+      */
+     public function processTables($results): array
+     {
+-        return array_map(function ($result): array {
++        return array_map(function (array $result): array {
+             $result = (object) $result;
+ 
+             return [
+@@ -84,7 +84,7 @@
+      */
+     public function processViews($results): array
+     {
+-        return array_map(function ($result): array {
++        return array_map(function (array $result): array {
+             $result = (object) $result;
+ 
+             return [

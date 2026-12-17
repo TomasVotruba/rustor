@@ -1,0 +1,58 @@
+--- a/src/Illuminate/Routing/AbstractRouteCollection.php
++++ b/src/Illuminate/Routing/AbstractRouteCollection.php
+@@ -50,8 +50,9 @@
+      * Determine if any routes match on another HTTP verb.
+      *
+      * @param  \Illuminate\Http\Request  $request
+-     */
+-    protected function checkForAlternateVerbs($request): array
++     * @return array
++     */
++    protected function checkForAlternateVerbs($request)
+     {
+         $methods = array_diff(Router::$verbs, [$request->getMethod()]);
+ 
+@@ -60,7 +61,7 @@
+         // proper error response with the correct headers on the response string.
+         return array_values(array_filter(
+             $methods,
+-            function ($method) use ($request): bool {
++            function (string $method) use ($request): bool {
+                 return ! is_null($this->matchAgainstRoutes($this->get($method), $request, false));
+             }
+         ));
+@@ -105,7 +106,7 @@
+     protected function getRouteForMethods($request, array $methods)
+     {
+         if ($request->isMethod('OPTIONS')) {
+-            return (new Route('OPTIONS', $request->path(), function () use ($methods): Response {
++            return (new Route('OPTIONS', $request->path(), function () use ($methods): \Illuminate\Http\Response {
+                 return new Response('', 200, ['Allow' => implode(',', $methods)]);
+             }))->bind($request);
+         }
+@@ -159,8 +160,10 @@
+ 
+     /**
+      * Compile the routes for caching.
+-     */
+-    public function compile(): array
++     *
++     * @return array
++     */
++    public function compile()
+     {
+         $compiled = $this->dumper()->getCompiledRoutes();
+ 
+@@ -256,8 +259,10 @@
+ 
+     /**
+      * Get a randomly generated route name.
+-     */
+-    protected function generateRouteName(): string
++     *
++     * @return string
++     */
++    protected function generateRouteName()
+     {
+         return 'generated::'.Str::random();
+     }

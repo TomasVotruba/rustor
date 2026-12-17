@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Auth/EmailVerificationRequest.php
++++ b/src/Illuminate/Foundation/Auth/EmailVerificationRequest.php
+@@ -28,8 +28,10 @@
+ 
+     /**
+      * Get the validation rules that apply to the request.
++     *
++     * @return array
+      */
+-    public function rules(): array
++    public function rules()
+     {
+         return [
+             //

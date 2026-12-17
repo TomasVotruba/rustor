@@ -1,0 +1,45 @@
+--- a/src/Illuminate/Broadcasting/PendingBroadcast.php
++++ b/src/Illuminate/Broadcasting/PendingBroadcast.php
+@@ -16,20 +16,15 @@
+     protected $events;
+ 
+     /**
+-     * The event instance.
+-     *
+-     * @var mixed
+-     */
+-    protected $event;
+-
+-    /**
+      * Create a new pending broadcast instance.
+      *
+      * @param  mixed  $event
+      */
+-    public function __construct(Dispatcher $events, $event)
++    public function __construct(Dispatcher $events, /**
++     * The event instance.
++     */
++    protected $event)
+     {
+-        $this->event = $event;
+         $this->events = $events;
+     }
+ 
+@@ -39,7 +34,7 @@
+      * @param  \UnitEnum|string|null  $connection
+      * @return $this
+      */
+-    public function via($connection = null)
++    public function via($connection = null): static
+     {
+         if (method_exists($this->event, 'broadcastVia')) {
+             $this->event->broadcastVia(enum_value($connection));
+@@ -53,7 +48,7 @@
+      *
+      * @return $this
+      */
+-    public function toOthers()
++    public function toOthers(): static
+     {
+         if (method_exists($this->event, 'dontBroadcastToCurrentUser')) {
+             $this->event->dontBroadcastToCurrentUser();

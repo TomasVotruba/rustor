@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Database/Concerns/CompilesJsonPaths.php
++++ b/src/Illuminate/Database/Concerns/CompilesJsonPaths.php
+@@ -44,9 +44,8 @@
+      * Wrap the given JSON path segment.
+      *
+      * @param  string  $segment
+-     * @return string
+      */
+-    protected function wrapJsonPathSegment($segment)
++    protected function wrapJsonPathSegment($segment): string
+     {
+         if (preg_match('/(\[[^\]]+\])+$/', $segment, $parts)) {
+             $key = Str::beforeLast($segment, $parts[0]);

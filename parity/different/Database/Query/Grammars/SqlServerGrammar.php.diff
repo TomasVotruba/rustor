@@ -1,0 +1,35 @@
+--- a/src/Illuminate/Database/Query/Grammars/SqlServerGrammar.php
++++ b/src/Illuminate/Database/Query/Grammars/SqlServerGrammar.php
+@@ -128,9 +128,8 @@
+      * {@inheritdoc}
+      *
+      * @param  array  $where
+-     * @return string
+-     */
+-    protected function whereBitwise(Builder $query, $where)
++     */
++    protected function whereBitwise(Builder $query, $where): string
+     {
+         $value = $this->parameter($where['value']);
+ 
+@@ -528,6 +527,8 @@
+ 
+     /**
+      * Compile a query to get the number of open connections for a database.
++     *
++     * @return string
+      */
+     public function compileThreadCount(): string
+     {
+@@ -546,9 +547,8 @@
+      * Wrap a single string in keyword identifiers.
+      *
+      * @param  string  $value
+-     * @return string
+-     */
+-    protected function wrapValue($value)
++     */
++    protected function wrapValue($value): string
+     {
+         return $value === '*' ? $value : '['.str_replace(']', ']]', $value).']';
+     }

@@ -1,0 +1,79 @@
+--- a/src/Illuminate/Log/LogManager.php
++++ b/src/Illuminate/Log/LogManager.php
+@@ -162,9 +162,8 @@
+      * Apply the configured taps for the logger.
+      *
+      * @param  string|null  $name
+-     * @return \Illuminate\Log\Logger
+-     */
+-    protected function tap($name, Logger $logger)
++     */
++    protected function tap($name, Logger $logger): Logger
+     {
+         foreach ($this->configurationFor($name)['tap'] ?? [] as $tap) {
+             [$class, $arguments] = $this->parseTap($tap);
+@@ -179,9 +178,8 @@
+      * Parse the given tap class string into a class name and arguments string.
+      *
+      * @param  string  $tap
+-     * @return array
+-     */
+-    protected function parseTap($tap)
++     */
++    protected function parseTap($tap): array
+     {
+         return str_contains($tap, ':') ? explode(':', $tap, 2) : [$tap, ''];
+     }
+@@ -191,7 +189,7 @@
+      *
+      * @return \Psr\Log\LoggerInterface
+      */
+-    protected function createEmergencyLogger()
++    protected function createEmergencyLogger(): \Illuminate\Log\Logger
+     {
+         $config = $this->configurationFor('emergency');
+ 
+@@ -421,7 +419,7 @@
+             );
+         }
+ 
+-        (new Collection($config['processors'] ?? []))->each(function ($processor): void {
++        (new Collection($config['processors'] ?? []))->each(function (array $processor): void {
+             $processor = $processor['processor'] ?? $processor;
+ 
+             if (! is_a($processor, ProcessorInterface::class, true)) {
+@@ -454,10 +452,8 @@
+ 
+     /**
+      * Prepare the handlers for usage by Monolog.
+-     *
+-     * @return array
+-     */
+-    protected function prepareHandlers(array $handlers)
++     */
++    protected function prepareHandlers(array $handlers): array
+     {
+         foreach ($handlers as $key => $handler) {
+             $handlers[$key] = $this->prepareHandler($handler);
+@@ -471,7 +467,7 @@
+      *
+      * @return \Monolog\Handler\HandlerInterface
+      */
+-    protected function prepareHandler(HandlerInterface $handler, array $config = [])
++    protected function prepareHandler(HandlerInterface $handler, array $config = []): \Monolog\Handler\HandlerInterface|\Monolog\Handler\FingersCrossedHandler
+     {
+         if (isset($config['action_level'])) {
+             $handler = new FingersCrossedHandler(
+@@ -786,11 +782,10 @@
+     /**
+      * Dynamically call the default driver instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->driver()->$method(...$parameters);
+     }

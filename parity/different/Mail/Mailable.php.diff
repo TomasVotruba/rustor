@@ -1,0 +1,113 @@
+--- a/src/Illuminate/Mail/Mailable.php
++++ b/src/Illuminate/Mail/Mailable.php
+@@ -751,7 +751,7 @@
+      * @param  string  $property
+      * @return $this
+      */
+-    protected function setAddress($address, $name = null, $property = 'to')
++    protected function setAddress($address, $name = null, $property = 'to'): static
+     {
+         if (empty($address)) {
+             return $this;
+@@ -781,9 +781,8 @@
+      *
+      * @param  object|array|string  $address
+      * @param  string|null  $name
+-     * @return array|\Illuminate\Support\Collection
+-     */
+-    protected function addressesToArray($address, $name)
++     */
++    protected function addressesToArray($address, $name): \Illuminate\Support\Collection|array
+     {
+         if (! is_array($address) && ! $address instanceof Collection) {
+             $address = is_string($name) ? [['name' => $name, 'email' => $address]] : [$address];
+@@ -846,7 +845,7 @@
+             return true;
+         }
+ 
+-        return (new Collection($this->{$property}))->contains(function ($actual) use ($expected): bool {
++        return (new Collection($this->{$property}))->contains(function (array $actual) use ($expected): bool {
+             if (! isset($expected['name'])) {
+                 return $actual['address'] == $expected['address'];
+             }
+@@ -959,7 +958,7 @@
+      * @param  mixed  $value
+      * @return $this
+      */
+-    public function with($key, $value = null)
++    public function with($key, $value = null): static
+     {
+         if (is_array($key)) {
+             $this->viewData = array_merge($this->viewData, $key);
+@@ -1056,10 +1055,9 @@
+      * Determine if the mailable has the given envelope attachment.
+      *
+      * @param  \Illuminate\Mail\Attachment  $attachment
+-     * @param  array  $options
+      * @return bool
+      */
+-    private function hasEnvelopeAttachment($attachment, $options = [])
++    private function hasEnvelopeAttachment($attachment, array $options = [])
+     {
+         if (! method_exists($this, 'envelope')) {
+             return false;
+@@ -1092,7 +1090,7 @@
+      * @param  string|null  $name
+      * @return $this
+      */
+-    public function attachFromStorageDisk($disk, $path, $name = null, array $options = [])
++    public function attachFromStorageDisk($disk, $path, $name = null, array $options = []): static
+     {
+         $this->diskAttachments = (new Collection($this->diskAttachments))->push([
+             'disk' => $disk,
+@@ -1252,7 +1250,7 @@
+      * @param  string|null  $name
+      * @return $this
+      */
+-    public function assertTo($address, $name = null)
++    public function assertTo($address, $name = null): static
+     {
+         $this->renderForAssertions();
+ 
+@@ -1352,7 +1350,7 @@
+      * @param  string|null  $name
+      * @return string
+      */
+-    private function formatAssertionRecipient($address, $name = null)
++    private function formatAssertionRecipient($address, $name = null): string|false
+     {
+         if (! is_string($address)) {
+             $address = json_encode($address);
+@@ -1377,7 +1375,7 @@
+             return 'none';
+         }
+ 
+-        return (new Collection($recipients))->map(function ($recipient) {
++        return (new Collection($recipients))->map(function (array $recipient) {
+             $formatted = $recipient['address'];
+             if (! empty($recipient['name'])) {
+                 $formatted .= ' ('.$recipient['name'].')';
+@@ -1460,7 +1458,7 @@
+      */
+     public function assertSeeInOrderInHtml($strings, $escape = true): static
+     {
+-        $strings = $escape ? array_map(function ($string) {
++        $strings = $escape ? array_map(function ($string): string {
+             return EncodedHtmlString::convert($string, withQuote: true);
+         }, $strings) : $strings;
+ 
+@@ -1882,13 +1880,12 @@
+     /**
+      * Dynamically bind parameters to the message.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return $this
+      *
+      * @throws \BadMethodCallException
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         if (static::hasMacro($method)) {
+             return $this->macroCall($method, $parameters);

@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Auth/Access/AuthorizationException.php
++++ b/src/Illuminate/Auth/Access/AuthorizationException.php
+@@ -63,7 +63,7 @@
+      * @param  int|null  $status
+      * @return $this
+      */
+-    public function withStatus($status)
++    public function withStatus($status): static
+     {
+         $this->status = $status;
+ 

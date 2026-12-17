@@ -1,0 +1,32 @@
+--- a/src/Illuminate/Broadcasting/Broadcasters/MercureBroadcaster.php
++++ b/src/Illuminate/Broadcasting/Broadcasters/MercureBroadcaster.php
+@@ -270,7 +270,7 @@
+     /**
+      * Get the Mercure hub instance.
+      */
+-    public function getHub(): HubInterface
++    public function getHub(): \Symfony\Component\Mercure\HubInterface
+     {
+         return $this->hub;
+     }
+@@ -306,18 +306,17 @@
+      * @param  string  $event
+      * @param  array<string, mixed>  $payload
+      * @param  string|null  $socket
+-     * @return string
+      *
+      * @throws \JsonException
+      */
+-    protected function updateData($channels, $event, array $payload, $socket): string|false
++    protected function updateData($channels, $event, array $payload, $socket): string
+     {
+         return json_encode(array_filter([
+             'channels' => $channels,
+             'event' => $event,
+             'payload' => $payload,
+             'socket' => $socket,
+-        ], fn ($value): bool => $value !== null), JSON_THROW_ON_ERROR);
++        ], fn (string|array|null $value): bool => $value !== null), JSON_THROW_ON_ERROR);
+     }
+ 
+     /**

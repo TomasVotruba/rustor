@@ -1,0 +1,24 @@
+--- a/src/Illuminate/Console/Parser.php
++++ b/src/Illuminate/Console/Parser.php
+@@ -29,11 +29,9 @@
+     /**
+      * Extract the name of the command from the expression.
+      *
+-     * @return string
+-     *
+      * @throws \InvalidArgumentException
+      */
+-    protected static function name(string $expression)
++    protected static function name(string $expression): string
+     {
+         if (! preg_match('/[^\s]+/', $expression, $matches)) {
+             throw new InvalidArgumentException('Unable to determine command name from signature.');
+@@ -116,7 +114,7 @@
+      *
+      * @return array{string, string}
+      */
+-    protected static function extractDescription(string $token)
++    protected static function extractDescription(string $token): false|array
+     {
+         $parts = preg_split('/\s+:\s+/', trim($token), 2);
+ 

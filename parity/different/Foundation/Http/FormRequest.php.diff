@@ -1,0 +1,47 @@
+--- a/src/Illuminate/Foundation/Http/FormRequest.php
++++ b/src/Illuminate/Foundation/Http/FormRequest.php
+@@ -383,7 +383,7 @@
+      *
+      * @return array<string, string>
+      */
+-    public function messages(): array
++    public function messages()
+     {
+         return [];
+     }
+@@ -393,7 +393,7 @@
+      *
+      * @return array<string, string>
+      */
+-    public function attributes(): array
++    public function attributes()
+     {
+         return [];
+     }
+@@ -440,7 +440,7 @@
+      *
+      * @return $this
+      */
+-    public function setValidator(Validator $validator): static
++    public function setValidator(Validator $validator)
+     {
+         $this->validator = $validator;
+ 
+@@ -452,7 +452,7 @@
+      *
+      * @return $this
+      */
+-    public function setRedirector(Redirector $redirector): static
++    public function setRedirector(Redirector $redirector)
+     {
+         $this->redirector = $redirector;
+ 
+@@ -464,7 +464,7 @@
+      *
+      * @return $this
+      */
+-    public function setContainer(Container $container): static
++    public function setContainer(Container $container)
+     {
+         $this->container = $container;
+ 

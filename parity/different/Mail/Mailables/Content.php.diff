@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Mail/Mailables/Content.php
++++ b/src/Illuminate/Mail/Mailables/Content.php
+@@ -74,7 +74,7 @@
+      *
+      * @return $this
+      */
+-    public function view(string $view)
++    public function view(string $view): static
+     {
+         $this->view = $view;
+ 

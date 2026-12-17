@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Session/SessionManager.php
++++ b/src/Illuminate/Session/SessionManager.php
+@@ -176,7 +176,7 @@
+      *
+      * @param  string  $driver
+      */
+-    protected function createCacheHandler($driver): CacheBasedSessionHandler
++    protected function createCacheHandler($driver): \Illuminate\Session\CacheBasedSessionHandler
+     {
+         $store = $this->config->get('session.store') ?: $driver;
+ 
+@@ -209,7 +209,7 @@
+      *
+      * @param  \SessionHandlerInterface  $handler
+      */
+-    protected function buildEncryptedSession($handler): EncryptedStore
++    protected function buildEncryptedSession($handler): \Illuminate\Session\EncryptedStore
+     {
+         return new EncryptedStore(
+             $this->config->get('session.cookie'),

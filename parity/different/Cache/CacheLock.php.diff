@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Cache/CacheLock.php
++++ b/src/Illuminate/Cache/CacheLock.php
+@@ -12,15 +12,10 @@
+      * @param  int  $seconds
+      * @param  string|null  $owner
+      */
+-    public function __construct(
+-        /**
+-         * The cache store implementation.
+-         */
+-        protected $store,
+-        $name,
+-        $seconds,
+-        $owner = null,
+-    )
++    public function __construct(/**
++     * The cache store implementation.
++     */
++    protected $store, $name, $seconds, $owner = null)
+     {
+         parent::__construct($name, $seconds, $owner);
+     }

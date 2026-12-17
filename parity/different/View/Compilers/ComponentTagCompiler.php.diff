@@ -1,0 +1,144 @@
+--- a/src/Illuminate/View/Compilers/ComponentTagCompiler.php
++++ b/src/Illuminate/View/Compilers/ComponentTagCompiler.php
+@@ -93,7 +93,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    protected function compileOpeningTags(string $value)
++    protected function compileOpeningTags(string $value): ?string
+     {
+         $pattern = "/
+             <
+@@ -156,7 +156,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    protected function compileSelfClosingTags(string $value)
++    protected function compileSelfClosingTags(string $value): ?string
+     {
+         $pattern = "/
+             <
+@@ -423,7 +423,7 @@
+      */
+     public function formatClassName(string $component): string
+     {
+-        $componentPieces = array_map(function (string $componentPiece): string {
++        $componentPieces = array_map(function ($componentPiece): string {
+             return ucfirst(Str::camel($componentPiece));
+         }, explode('.', $component));
+ 
+@@ -483,7 +483,7 @@
+      *
+      * @return string
+      */
+-    protected function compileClosingTags(string $value)
++    protected function compileClosingTags(string $value): ?string
+     {
+         return preg_replace("/<\/\s*x[-\:][\w\-\:\.]*\s*>/", ' @endComponentClass##END-COMPONENT-CLASS##', $value);
+     }
+@@ -493,7 +493,7 @@
+      *
+      * @return string
+      */
+-    public function compileSlots(string $value)
++    public function compileSlots(string $value): ?string
+     {
+         $pattern = "/
+             <
+@@ -539,7 +539,7 @@
+             >
+         /x";
+ 
+-        $value = preg_replace_callback($pattern, function ($matches): string {
++        $value = preg_replace_callback($pattern, function (array $matches): string {
+             $name = $this->stripQuotes($matches['inlineName'] ?: $matches['name'] ?: $matches['boundName']) ?: "'slot'";
+ 
+             if (Str::contains($name, '-') && ! empty($matches['inlineName'])) {
+@@ -601,7 +601,7 @@
+             return [];
+         }
+ 
+-        return (new Collection($matches))->mapWithKeys(function ($match): array {
++        return (new Collection($matches))->mapWithKeys(function (array $match): array {
+             $attribute = $match['attribute'];
+             $value = $match['value'] ?? null;
+ 
+@@ -634,7 +634,7 @@
+      *
+      * @return string
+      */
+-    protected function parseShortAttributeSyntax(string $value)
++    protected function parseShortAttributeSyntax(string $value): ?string
+     {
+         $pattern = "/\s\:\\\$(\w+)/x";
+ 
+@@ -648,7 +648,7 @@
+      *
+      * @return string
+      */
+-    protected function parseAttributeBag(string $attributeString)
++    protected function parseAttributeBag(string $attributeString): ?string
+     {
+         $pattern = "/
+             (?:^|\s+)                                        # start of the string or whitespace between attributes
+@@ -663,10 +663,10 @@
+      *
+      * @return string
+      */
+-    protected function parseComponentTagClassStatements(string $attributeString)
++    protected function parseComponentTagClassStatements(string $attributeString): ?string
+     {
+         return preg_replace_callback(
+-            '/@(class)(\( ( (?>[^()]+) | (?2) )* \))/x', function ($match) {
++            '/@(class)(\( ( (?>[^()]+) | (?2) )* \))/x', function ($match): string {
+                 if ($match[1] === 'class') {
+                     $match[2] = str_replace('"', "'", $match[2]);
+ 
+@@ -683,10 +683,10 @@
+      *
+      * @return string
+      */
+-    protected function parseComponentTagStyleStatements(string $attributeString)
++    protected function parseComponentTagStyleStatements(string $attributeString): ?string
+     {
+         return preg_replace_callback(
+-            '/@(style)(\( ( (?>[^()]+) | (?2) )* \))/x', function ($match) {
++            '/@(style)(\( ( (?>[^()]+) | (?2) )* \))/x', function ($match): string {
+                 if ($match[1] === 'style') {
+                     $match[2] = str_replace('"', "'", $match[2]);
+ 
+@@ -703,7 +703,7 @@
+      *
+      * @return string
+      */
+-    protected function parseBindAttributes(string $attributeString)
++    protected function parseBindAttributes(string $attributeString): ?string
+     {
+         $pattern = "/
+             (?:^|\s+)     # start of the string or whitespace between attributes
+@@ -719,10 +719,8 @@
+      * Compile any Blade echo statements that are present in the attribute string.
+      *
+      * These echo statements need to be converted to string concatenation statements.
+-     *
+-     * @return string
+-     */
+-    protected function compileAttributeEchos(string $attributeString)
++     */
++    protected function compileAttributeEchos(string $attributeString): string
+     {
+         $value = $this->blade->compileEchos($attributeString);
+ 
+@@ -770,10 +768,8 @@
+ 
+     /**
+      * Strip any quotes from the given string.
+-     *
+-     * @return string
+-     */
+-    public function stripQuotes(string $value)
++     */
++    public function stripQuotes(string $value): string
+     {
+         return Str::startsWith($value, ['"', '\''])
+             ? substr($value, 1, -1)

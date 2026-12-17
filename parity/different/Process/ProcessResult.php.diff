@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Process/ProcessResult.php
++++ b/src/Illuminate/Process/ProcessResult.php
+@@ -112,7 +112,7 @@
+      *
+      * @throws \Illuminate\Process\Exceptions\ProcessFailedException
+      */
+-    public function throw(?callable $callback = null)
++    public function throw(?callable $callback = null): static
+     {
+         if ($this->successful()) {
+             return $this;

@@ -1,0 +1,80 @@
+--- a/src/Illuminate/Http/Client/PendingRequest.php
++++ b/src/Illuminate/Http/Client/PendingRequest.php
+@@ -386,7 +386,7 @@
+      *
+      * @return $this
+      */
+-    public function bodyFormat(string $format)
++    public function bodyFormat(string $format): static
+     {
+         $this->bodyFormat = $format;
+ 
+@@ -445,7 +445,7 @@
+      *
+      * @return $this
+      */
+-    public function withHeaders(array $headers)
++    public function withHeaders(array $headers): static
+     {
+         $this->options = array_merge_recursive($this->options, [
+             'headers' => $headers,
+@@ -731,7 +731,7 @@
+      * @param  callable  $callback
+      * @return $this
+      */
+-    public function beforeSending($callback)
++    public function beforeSending($callback): static
+     {
+         $this->beforeSendingCallbacks[] = $callback;
+ 
+@@ -953,7 +953,7 @@
+      * @param  non-negative-int|null  $concurrency
+      * @return array<array-key, \Illuminate\Http\Client\Response|\Throwable>
+      */
+-    public function pool(callable $callback, ?int $concurrency = 0)
++    public function pool(callable $callback, ?int $concurrency = 0): array
+     {
+         $results = [];
+ 
+@@ -1157,7 +1157,7 @@
+     protected function parseMultipartBodyFormat(array $data)
+     {
+         return (new Collection($data))
+-            ->map(function ($value, $key) {
++            ->map(function ($value, $key): array {
+                 // If the array has 'name' and 'contents' keys, it's already formatted for multipart...
+                 if (is_array($value) && isset($value['name'], $value['contents'])) {
+                     return $value;
+@@ -1371,9 +1371,8 @@
+      *
+      * @param  string  $method
+      * @param  string  $url
+-     * @return array
+-     */
+-    protected function parseRequestData($method, $url, array $options)
++     */
++    protected function parseRequestData($method, $url, array $options): array
+     {
+         if ($this->bodyFormat === 'body') {
+             return [];
+@@ -1655,8 +1654,9 @@
+      * Create new Guzzle client.
+      *
+      * @param  \GuzzleHttp\HandlerStack  $handlerStack
+-     */
+-    public function createClient($handlerStack): Client
++     * @return \GuzzleHttp\Client
++     */
++    public function createClient($handlerStack)
+     {
+         return new Client([
+             'handler' => $handlerStack,
+@@ -1742,7 +1742,7 @@
+     public function buildStubHandler()
+     {
+         return function ($handler): \Closure {
+-            return function ($request, $options) use ($handler) {
++            return function ($request, array $options) use ($handler) {
+                 $response = ($this->stubCallbacks ?? new Collection)
+                     ->map
+                     ->__invoke(

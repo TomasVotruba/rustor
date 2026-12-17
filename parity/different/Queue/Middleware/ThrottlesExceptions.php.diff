@@ -1,0 +1,29 @@
+--- a/src/Illuminate/Queue/Middleware/ThrottlesExceptions.php
++++ b/src/Illuminate/Queue/Middleware/ThrottlesExceptions.php
+@@ -228,7 +228,7 @@
+      *
+      * @return int
+      */
+-    protected function getTimeUntilNextRetryAfterException(Throwable $throwable)
++    protected function getTimeUntilNextRetryAfterException(Throwable $throwable): int|float
+     {
+         $backoff = $this->retryAfterMinutes instanceof Closure
+             ? call_user_func($this->retryAfterMinutes, $throwable)
+@@ -289,7 +289,7 @@
+      */
+     public function report(?callable $callback = null): static
+     {
+-        $this->reportCallback = $callback ?? fn (): bool => true;
++        $this->reportCallback = $callback ?? fn (): true => true;
+ 
+         return $this;
+     }
+@@ -300,7 +300,7 @@
+      * @param  string  $key
+      * @return int
+      */
+-    protected function getTimeUntilNextRetry($key)
++    protected function getTimeUntilNextRetry($key): int|float
+     {
+         return $this->limiter->availableIn($key) + 3;
+     }

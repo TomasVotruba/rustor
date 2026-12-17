@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Queue/InvalidPayloadException.php
++++ b/src/Illuminate/Queue/InvalidPayloadException.php
+@@ -12,13 +12,10 @@
+      * @param  string|null  $message
+      * @param  mixed  $value
+      */
+-    public function __construct(
+-        $message = null,
+-        /**
+-         * The value that failed to decode.
+-         */
+-        public $value = null,
+-    )
++    public function __construct($message = null, /**
++     * The value that failed to decode.
++     */
++    public $value = null)
+     {
+         parent::__construct($message ?: json_last_error());
+     }

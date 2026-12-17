@@ -1,0 +1,93 @@
+--- a/src/Illuminate/Http/Resources/JsonApi/JsonApiResource.php
++++ b/src/Illuminate/Http/Resources/JsonApi/JsonApiResource.php
+@@ -52,20 +52,16 @@
+ 
+     /**
+      * Get the resource's ID.
+-     *
+-     * @return string|null
+-     */
+-    public function toId(Request $request)
++     */
++    public function toId(Request $request): null
+     {
+         return null;
+     }
+ 
+     /**
+      * Get the resource's type.
+-     *
+-     * @return string|null
+-     */
+-    public function toType(Request $request)
++     */
++    public function toType(Request $request): null
+     {
+         return null;
+     }
+@@ -101,20 +97,16 @@
+ 
+     /**
+      * Get the resource's links.
+-     *
+-     * @return array
+-     */
+-    public function toLinks(Request $request)
++     */
++    public function toLinks(Request $request): array
+     {
+         return $this->jsonApiLinks;
+     }
+ 
+     /**
+      * Get the resource's meta information.
+-     *
+-     * @return array
+-     */
+-    public function toMeta(Request $request)
++     */
++    public function toMeta(Request $request): array
+     {
+         return $this->jsonApiMeta;
+     }
+@@ -154,11 +146,9 @@
+ 
+     /**
+      * Resolve the resource data to an array.
+-     *
+-     * @return array
+-     */
+-    #[\Override]
+-    public function resolveResourceData(Request $request)
++     */
++    #[\Override]
++    public function resolveResourceData(Request $request): array
+     {
+         return $this->resolveResourceObject($request);
+     }
+@@ -202,7 +192,7 @@
+      * @return \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
+      */
+     #[\Override]
+-    protected static function newCollection($resource)
++    protected static function newCollection($resource): \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
+     {
+         return new AnonymousResourceCollection($resource, static::class);
+     }
+@@ -211,6 +201,7 @@
+      * Set the string that should wrap the outer-most resource array.
+      *
+      * @param  string  $value
++     * @return never
+      *
+      * @throws \RuntimeException
+      */
+@@ -222,6 +213,8 @@
+ 
+     /**
+      * Disable wrapping of the outer-most resource array.
++     *
++     * @return never
+      */
+     #[\Override]
+     public static function withoutWrapping(): never

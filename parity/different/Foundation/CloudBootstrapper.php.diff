@@ -1,0 +1,46 @@
+--- a/src/Illuminate/Foundation/CloudBootstrapper.php
++++ b/src/Illuminate/Foundation/CloudBootstrapper.php
+@@ -44,7 +44,7 @@
+             BootProviders::class => function () use ($app): void {
+                 static::bootManagedQueues($app);
+             },
+-            default => fn (): bool => true,
++            default => fn (): true => true,
+         })();
+     }
+ 
+@@ -67,7 +67,7 @@
+                 static::registerEvents($app);
+                 static::registerExceptionReporting($app);
+             },
+-            default => fn (): bool => true,
++            default => fn (): true => true,
+         })();
+     }
+ 
+@@ -282,14 +282,14 @@
+             return;
+         }
+ 
+-        $app->bind(QueueConnector::class, fn ($app): QueueConnector => new QueueConnector(new SqsConnector, $app));
++        $app->bind(QueueConnector::class, fn ($app): \Illuminate\Foundation\Cloud\QueueConnector => new QueueConnector(new SqsConnector, $app));
+ 
+         $app['queue']->addConnector('cloud', $app->factory(QueueConnector::class));
+ 
+         $failer = $app['queue.failer'];
+         unset($app['queue.failer']);
+ 
+-        $app->singleton('queue.failer', fn ($app): FailedJobProvider => new FailedJobProvider(
++        $app->singleton('queue.failer', fn ($app): \Illuminate\Foundation\Cloud\FailedJobProvider => new FailedJobProvider(
+             $failer, $app[Events::class], $app['encrypter'],
+             $app->bound(ExceptionReporter::class) ? $app[ExceptionReporter::class] : null,
+         ));
+@@ -432,7 +432,7 @@
+      */
+     public static function registerEvents(Application $app): void
+     {
+-        $app->singleton(Events::class, fn (): Events => new Events(CloudBootstrapper::socket()));
++        $app->singleton(Events::class, fn (): \Illuminate\Foundation\Cloud\Events => new Events(CloudBootstrapper::socket()));
+     }
+ 
+     /**

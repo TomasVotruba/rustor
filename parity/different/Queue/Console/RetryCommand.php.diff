@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Queue/Console/RetryCommand.php
++++ b/src/Illuminate/Queue/Console/RetryCommand.php
+@@ -175,7 +175,7 @@
+      * @param  string  $payload
+      * @return string
+      */
+-    protected function resetAttempts($payload): string|false
++    protected function resetAttempts($payload)
+     {
+         $payload = json_decode($payload, true);
+ 
+@@ -194,7 +194,7 @@
+      *
+      * @throws \RuntimeException
+      */
+-    protected function refreshRetryUntil($payload): string|false
++    protected function refreshRetryUntil($payload)
+     {
+         $payload = json_decode($payload, true);
+ 

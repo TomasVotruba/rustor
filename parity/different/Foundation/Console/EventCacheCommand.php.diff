@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Console/EventCacheCommand.php
++++ b/src/Illuminate/Foundation/Console/EventCacheCommand.php
+@@ -40,8 +40,10 @@
+ 
+     /**
+      * Get all of the events and listeners configured for the application.
++     *
++     * @return array
+      */
+-    protected function getEvents(): array
++    protected function getEvents()
+     {
+         $events = [];
+ 

@@ -1,0 +1,50 @@
+--- a/src/Illuminate/Cache/Repository.php
++++ b/src/Illuminate/Cache/Repository.php
+@@ -171,7 +171,7 @@
+         );
+ 
+         return (new Collection($values))
+-            ->map(fn ($value, $key) => $this->handleManyResult($keys, $key, $value))
++            ->map(fn ($value, $key): mixed => $this->handleManyResult($keys, $key, $value))
+             ->all();
+     }
+ 
+@@ -192,12 +192,11 @@
+     /**
+      * Handle a result for the "many" method.
+      *
+-     * @param  array  $keys
+      * @param  string  $key
+      * @param  mixed  $value
+      * @return mixed
+      */
+-    protected function handleManyResult($keys, $key, $value)
++    protected function handleManyResult(array $keys, $key, $value)
+     {
+         // If we could not find the cache value, we will fire the missed event and get
+         // the default value for this cache value. This default could be a callback
+@@ -756,9 +755,8 @@
+      * Funnel a callback for a maximum number of simultaneous executions.
+      *
+      * @param  \UnitEnum|string  $name
+-     * @return \Illuminate\Cache\Limiters\ConcurrencyLimiterBuilder
+-     */
+-    public function funnel($name)
++     */
++    public function funnel($name): \Illuminate\Cache\Limiters\ConcurrencyLimiterBuilder
+     {
+         if (! $this->store instanceof LockProvider) {
+             throw new BadMethodCallException('This cache store does not support locks.');
+@@ -1116,11 +1114,10 @@
+     /**
+      * Handle dynamic calls into macros or pass missing methods to the store.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         if (static::hasMacro($method)) {
+             return $this->macroCall($method, $parameters);

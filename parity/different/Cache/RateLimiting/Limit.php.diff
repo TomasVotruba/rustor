@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Cache/RateLimiting/Limit.php
++++ b/src/Illuminate/Cache/RateLimiting/Limit.php
+@@ -109,7 +109,7 @@
+     /**
+      * Create a new unlimited rate limit.
+      */
+-    public static function none(): Unlimited
++    public static function none(): \Illuminate\Cache\RateLimiting\Unlimited
+     {
+         return new Unlimited;
+     }

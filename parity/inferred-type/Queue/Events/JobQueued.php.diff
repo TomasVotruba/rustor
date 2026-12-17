@@ -1,0 +1,13 @@
+Rector rules: ReturnTypeFromStrictTypedCallRector
+
+--- a/src/Illuminate/Queue/Events/JobQueued.php
++++ b/src/Illuminate/Queue/Events/JobQueued.php
+@@ -31,7 +31,7 @@
+      *
+      * @throws \JsonException
+      */
+-    public function payload()
++    public function payload(): mixed
+     {
+         return json_decode($this->payload, true, flags: JSON_THROW_ON_ERROR);
+     }

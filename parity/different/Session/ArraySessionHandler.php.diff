@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Session/ArraySessionHandler.php
++++ b/src/Illuminate/Session/ArraySessionHandler.php
+@@ -133,7 +133,7 @@
+      * @param  int  $seconds
+      * @return int
+      */
+-    protected function calculateExpiration($seconds)
++    protected function calculateExpiration($seconds): int|float
+     {
+         return $this->currentTime() - $seconds;
+     }

@@ -1,0 +1,32 @@
+--- a/src/Illuminate/Bus/Dispatcher.php
++++ b/src/Illuminate/Bus/Dispatcher.php
+@@ -190,8 +190,9 @@
+      * Create a new batch of queueable jobs.
+      *
+      * @param  \Illuminate\Support\Collection|mixed  $jobs
+-     */
+-    public function batch($jobs): PendingBatch
++     * @return \Illuminate\Bus\PendingBatch
++     */
++    public function batch($jobs): \Illuminate\Bus\PendingBatch
+     {
+         return new PendingBatch($this->container, Collection::wrap($jobs));
+     }
+@@ -201,7 +202,7 @@
+      *
+      * @param  \Illuminate\Support\Collection|array|null  $jobs
+      */
+-    public function chain($jobs = null): PendingChain
++    public function chain($jobs = null): \Illuminate\Foundation\Bus\PendingChain
+     {
+         $jobs = Collection::wrap($jobs);
+         $jobs = ChainedBatch::prepareNestedBatches($jobs);
+@@ -302,7 +303,7 @@
+     public function dispatchAfterResponse($command, $handler = null): void
+     {
+         if (! $this->allowsDispatchingAfterResponses) {
+-            rescue(fn () => $this->dispatchSync($command), report: true);
++            rescue(fn (): mixed => $this->dispatchSync($command), report: true);
+ 
+             return;
+         }

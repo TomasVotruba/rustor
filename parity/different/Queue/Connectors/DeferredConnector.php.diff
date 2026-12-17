@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Queue/Connectors/DeferredConnector.php
++++ b/src/Illuminate/Queue/Connectors/DeferredConnector.php
+@@ -11,7 +11,7 @@
+      *
+      * @return \Illuminate\Contracts\Queue\Queue
+      */
+-    public function connect(array $config): DeferredQueue
++    public function connect(array $config): \Illuminate\Queue\DeferredQueue
+     {
+         return new DeferredQueue($config['after_commit'] ?? null);
+     }

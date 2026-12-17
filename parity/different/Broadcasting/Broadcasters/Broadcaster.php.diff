@@ -1,0 +1,45 @@
+--- a/src/Illuminate/Broadcasting/Broadcasters/Broadcaster.php
++++ b/src/Illuminate/Broadcasting/Broadcasters/Broadcaster.php
+@@ -81,7 +81,7 @@
+      * @param  array  $options
+      * @return $this
+      */
+-    public function channel($channel, $callback, $options = []): static
++    public function channel($channel, $callback, $options = [])
+     {
+         if ($channel instanceof HasBroadcastChannel) {
+             $channel = $channel->broadcastChannelRoute();
+@@ -142,7 +142,7 @@
+ 
+         return (new Collection($this->extractChannelKeys($pattern, $channel)))
+             ->reject(fn ($value, $key): bool => is_numeric($key))
+-            ->map(fn ($value, $key) => $this->resolveBinding($key, $value, $callbackParameters))
++            ->map(fn ($value, $key): mixed => $this->resolveBinding($key, $value, $callbackParameters))
+             ->values()
+             ->all();
+     }
+@@ -268,8 +268,9 @@
+      *
+      * @param  string  $key
+      * @param  \ReflectionParameter  $parameter
+-     */
+-    protected function isImplicitlyBindable($key, $parameter): bool
++     * @return bool
++     */
++    protected function isImplicitlyBindable($key, $parameter)
+     {
+         return $parameter->getName() === $key &&
+                         Reflector::isParameterSubclassOf($parameter, UrlRoutable::class);
+@@ -377,8 +378,10 @@
+ 
+     /**
+      * Get all of the registered channels.
+-     */
+-    public function getChannels(): Collection
++     *
++     * @return \Illuminate\Support\Collection
++     */
++    public function getChannels()
+     {
+         return new Collection($this->channels);
+     }

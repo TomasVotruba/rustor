@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Mail/Transport/CloudflareTransport.php
++++ b/src/Illuminate/Mail/Transport/CloudflareTransport.php
+@@ -15,7 +15,7 @@
+ use Symfony\Component\Mime\MessageConverter;
+ use Symfony\Contracts\HttpClient\HttpClientInterface;
+ 
+-class CloudflareTransport extends AbstractTransport
++class CloudflareTransport extends AbstractTransport implements \Stringable
+ {
+     /**
+      * The HTTP Client instance.

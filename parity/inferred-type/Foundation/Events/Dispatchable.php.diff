@@ -1,0 +1,15 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnTypeFromStrictTypedCallRector
+
+--- a/src/Illuminate/Foundation/Events/Dispatchable.php
++++ b/src/Illuminate/Foundation/Events/Dispatchable.php
+@@ -47,9 +47,8 @@
+      * Broadcast the event with the given arguments.
+      *
+      * @param  mixed  ...$arguments
+-     * @return \Illuminate\Broadcasting\PendingBroadcast
+      */
+-    public static function broadcast(...$arguments)
++    public static function broadcast(...$arguments): \Illuminate\Broadcasting\PendingBroadcast
+     {
+         return broadcast(new static(...$arguments));
+     }

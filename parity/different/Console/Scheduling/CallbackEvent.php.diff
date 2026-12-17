@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Console/Scheduling/CallbackEvent.php
++++ b/src/Illuminate/Console/Scheduling/CallbackEvent.php
+@@ -161,10 +161,8 @@
+ 
+     /**
+      * Get the summary of the event for display.
+-     *
+-     * @return string
+      */
+-    public function getSummaryForDisplay()
++    public function getSummaryForDisplay(): string
+     {
+         if (is_string($this->description)) {
+             return $this->description;

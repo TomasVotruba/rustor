@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Console/OptimizeCommand.php
++++ b/src/Illuminate/Foundation/Console/OptimizeCommand.php
+@@ -51,8 +51,10 @@
+ 
+     /**
+      * Get the commands that should be run to optimize the framework.
++     *
++     * @return array
+      */
+-    protected function getOptimizeTasks(): array
++    protected function getOptimizeTasks()
+     {
+         return [
+             'config' => 'config:cache',

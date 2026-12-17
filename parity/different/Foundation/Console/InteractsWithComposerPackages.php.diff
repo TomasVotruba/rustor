@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Console/InteractsWithComposerPackages.php
++++ b/src/Illuminate/Foundation/Console/InteractsWithComposerPackages.php
+@@ -36,10 +36,8 @@
+ 
+     /**
+      * Get the path to the appropriate PHP binary.
+-     *
+-     * @return string
+      */
+-    protected function phpBinary()
++    protected function phpBinary(): string
+     {
+         return php_binary();
+     }

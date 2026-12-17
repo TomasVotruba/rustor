@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Bootstrap/HandleExceptions.php
++++ b/src/Illuminate/Foundation/Bootstrap/HandleExceptions.php
+@@ -235,8 +235,9 @@
+      * Create a new fatal error instance from an error array.
+      *
+      * @param  int|null  $traceOffset
+-     */
+-    protected function fatalErrorFromPhpError(array $error, $traceOffset = null): FatalError
++     * @return \Symfony\Component\ErrorHandler\Error\FatalError
++     */
++    protected function fatalErrorFromPhpError(array $error, $traceOffset = null)
+     {
+         return new FatalError($error['message'], 0, $error, $traceOffset);
+     }

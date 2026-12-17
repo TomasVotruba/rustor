@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Console/View/Components/Choice.php
++++ b/src/Illuminate/Console/View/Components/Choice.php
+@@ -33,9 +33,8 @@
+      * @param  string  $question
+      * @param  array  $choices
+      * @param  mixed  $default
+-     * @return \Symfony\Component\Console\Question\ChoiceQuestion
+      */
+-    protected function getChoiceQuestion($question, $choices, $default): object
++    protected function getChoiceQuestion($question, $choices, $default): \Symfony\Component\Console\Question\ChoiceQuestion
+     {
+         return new class($question, $choices, $default) extends ChoiceQuestion
+         {

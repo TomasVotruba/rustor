@@ -1,0 +1,11 @@
+--- a/src/Illuminate/View/DynamicComponent.php
++++ b/src/Illuminate/View/DynamicComponent.php
+@@ -77,7 +77,7 @@
+ </x-{{ component }}>
+ EOF;
+ 
+-        return function ($data) use ($template): string {
++        return function (array $data) use ($template): string {
+             $bindings = $this->bindings($class = $this->classForComponent());
+ 
+             foreach ($bindings as $key) {

@@ -1,0 +1,41 @@
+--- a/src/Illuminate/Console/Application.php
++++ b/src/Illuminate/Console/Application.php
+@@ -102,8 +102,9 @@
+      * Format the given command as a fully-qualified executable command.
+      *
+      * @param  string  $string
+-     */
+-    public static function formatCommandString($string): string
++     * @return string
++     */
++    public static function formatCommandString($string)
+     {
+         return sprintf('%s %s %s', static::phpBinary(), static::artisanBinary(), $string);
+     }
+@@ -167,7 +168,7 @@
+      * @param  array  $parameters
+      * @return array{0: string, 1: \Symfony\Component\Console\Input\ArrayInput|\Symfony\Component\Console\Input\StringInput}
+      */
+-    protected function parseCommand($command, $parameters): array
++    protected function parseCommand($command, $parameters)
+     {
+         if (is_subclass_of($command, SymfonyCommand::class)) {
+             $callingClass = true;
+@@ -267,7 +268,7 @@
+      * @param  mixed  $commands
+      * @return $this
+      */
+-    public function resolveCommands($commands): static
++    public function resolveCommands($commands)
+     {
+         $commands = is_array($commands) ? $commands : func_get_args();
+ 
+@@ -283,7 +284,7 @@
+      *
+      * @return $this
+      */
+-    public function setContainerCommandLoader(): static
++    public function setContainerCommandLoader()
+     {
+         $this->setCommandLoader(new ContainerCommandLoader($this->laravel, $this->commandMap));
+ 

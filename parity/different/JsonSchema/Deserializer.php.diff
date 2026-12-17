@@ -1,0 +1,15 @@
+--- a/src/Illuminate/JsonSchema/Deserializer.php
++++ b/src/Illuminate/JsonSchema/Deserializer.php
+@@ -295,9 +295,9 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    protected function applyNumericBounds(Types\IntegerType|Types\NumberType $type, array $schema, ?callable $cast = null): Types\IntegerType|Types\NumberType
+-    {
+-        $cast ??= static fn (int|float $value) => $value;
++    protected function applyNumericBounds(Types\IntegerType|Types\NumberType $type, array $schema, ?callable $cast = null): \Illuminate\JsonSchema\Types\IntegerType|\Illuminate\JsonSchema\Types\NumberType
++    {
++        $cast ??= static fn (int|float $value): int|float => $value;
+ 
+         foreach (['minimum' => 'min', 'maximum' => 'max', 'multipleOf' => 'multipleOf'] as $keyword => $method) {
+             if (! isset($schema[$keyword])) {

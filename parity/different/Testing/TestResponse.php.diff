@@ -1,0 +1,165 @@
+--- a/src/Illuminate/Testing/TestResponse.php
++++ b/src/Illuminate/Testing/TestResponse.php
+@@ -190,9 +190,8 @@
+      *
+      * @param  string|int  $expected
+      * @param  string|int  $actual
+-     * @return string
+-     */
+-    protected function statusMessageWithDetails($expected, $actual)
++     */
++    protected function statusMessageWithDetails($expected, $actual): string
+     {
+         return "Expected response status code [{$expected}] but received {$actual}.";
+     }
+@@ -683,7 +682,7 @@
+      * @param  string  $value
+      * @return $this
+      */
+-    public function assertStreamedContent($value)
++    public function assertStreamedContent($value): static
+     {
+         PHPUnit::withResponse($this)->assertSame($value, $this->streamedContent());
+ 
+@@ -710,7 +709,7 @@
+      * @param  bool  $escape
+      * @return $this
+      */
+-    public function assertSee($value, $escape = true)
++    public function assertSee($value, $escape = true): static
+     {
+         $value = Arr::wrap($value);
+ 
+@@ -741,7 +740,7 @@
+      * @param  bool  $escape
+      * @return $this
+      */
+-    public function assertSeeInOrder(array $values, $escape = true)
++    public function assertSeeInOrder(array $values, $escape = true): static
+     {
+         $values = $escape ? array_map(e(...), $values) : $values;
+ 
+@@ -802,7 +801,7 @@
+      * @param  bool  $escape
+      * @return $this
+      */
+-    public function assertDontSee($value, $escape = true)
++    public function assertDontSee($value, $escape = true): static
+     {
+         $value = Arr::wrap($value);
+ 
+@@ -1070,7 +1069,7 @@
+      * @param  string  $responseKey
+      * @return $this
+      */
+-    public function assertJsonValidationErrors($errors, $responseKey = 'errors')
++    public function assertJsonValidationErrors($errors, $responseKey = 'errors'): static
+     {
+         $errors = Arr::wrap($errors);
+ 
+@@ -1121,7 +1120,7 @@
+      * @param  string  $responseKey
+      * @return $this
+      */
+-    public function assertOnlyJsonValidationErrors($errors, $responseKey = 'errors')
++    public function assertOnlyJsonValidationErrors($errors, $responseKey = 'errors'): static
+     {
+         $this->assertJsonValidationErrors($errors, $responseKey);
+ 
+@@ -1173,7 +1172,7 @@
+      * @param  string  $responseKey
+      * @return $this
+      */
+-    public function assertJsonMissingValidationErrors($keys = null, $responseKey = 'errors')
++    public function assertJsonMissingValidationErrors($keys = null, $responseKey = 'errors'): static
+     {
+         if ($this->getContent() === '') {
+             PHPUnit::withResponse($this)->assertTrue(true);
+@@ -1298,9 +1297,8 @@
+      * Get the decoded JSON body of the response as a collection.
+      *
+      * @param  string|null  $key
+-     * @return \Illuminate\Support\Collection
+-     */
+-    public function collect($key = null)
++     */
++    public function collect($key = null): \Illuminate\Support\Collection
+     {
+         return new Collection($this->json($key));
+     }
+@@ -1360,7 +1358,7 @@
+      *
+      * @return $this
+      */
+-    public function assertViewHasAll(array $bindings)
++    public function assertViewHasAll(array $bindings): static
+     {
+         foreach ($bindings as $key => $value) {
+             if (is_int($key)) {
+@@ -1594,7 +1592,7 @@
+      *
+      * @return $this
+      */
+-    public function assertSessionHasAll(array $bindings)
++    public function assertSessionHasAll(array $bindings): static
+     {
+         $actual = [];
+         $expected = [];
+@@ -1684,7 +1682,7 @@
+      * @param  string  $errorBag
+      * @return $this
+      */
+-    public function assertSessionHasErrors($keys = [], $format = null, $errorBag = 'default')
++    public function assertSessionHasErrors($keys = [], $format = null, $errorBag = 'default'): static
+     {
+         $this->assertSessionHas('errors');
+ 
+@@ -1745,7 +1743,7 @@
+      *
+      * @throws \JsonException
+      */
+-    public function assertSessionHasNoErrors()
++    public function assertSessionHasNoErrors(): static
+     {
+         $hasErrors = $this->session()->has('errors');
+ 
+@@ -1992,11 +1990,8 @@
+ 
+     /**
+      * Dynamically access base response parameters.
+-     *
+-     * @param  string  $key
+-     * @return mixed
+-     */
+-    public function __get($key)
++     */
++    public function __get(string $key): mixed
+     {
+         return $this->baseResponse->{$key};
+     }
+@@ -2004,9 +1999,9 @@
+     /**
+      * Proxy isset() checks to the underlying base response.
+      *
+-     * @param  string  $key
+-     */
+-    public function __isset($key): bool
++     * @return bool
++     */
++    public function __isset(string $key)
+     {
+         return isset($this->baseResponse->{$key});
+     }
+@@ -2063,11 +2058,10 @@
+     /**
+      * Handle dynamic calls into macros or pass missing methods to the base response.
+      *
+-     * @param  string  $method
+      * @param  array  $args
+      * @return mixed
+      */
+-    public function __call($method, $args)
++    public function __call(string $method, array $args)
+     {
+         if (static::hasMacro($method)) {
+             return $this->macroCall($method, $args);

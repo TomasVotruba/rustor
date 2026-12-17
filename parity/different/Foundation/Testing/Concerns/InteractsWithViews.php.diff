@@ -1,0 +1,29 @@
+--- a/src/Illuminate/Foundation/Testing/Concerns/InteractsWithViews.php
++++ b/src/Illuminate/Foundation/Testing/Concerns/InteractsWithViews.php
+@@ -16,7 +16,7 @@
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable|array  $data
+      */
+-    protected function view(string $view, $data = []): TestView
++    protected function view(string $view, $data = []): \Illuminate\Testing\TestView
+     {
+         return new TestView(view($view, $data));
+     }
+@@ -26,7 +26,7 @@
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable|array  $data
+      */
+-    protected function blade(string $template, $data = []): TestView
++    protected function blade(string $template, $data = []): \Illuminate\Testing\TestView
+     {
+         $tempDirectory = sys_get_temp_dir();
+ 
+@@ -48,7 +48,7 @@
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable|array  $data
+      */
+-    protected function component(string $componentClass, $data = []): TestComponent
++    protected function component(string $componentClass, $data = []): \Illuminate\Testing\TestComponent
+     {
+         $component = $this->app->make($componentClass, $data);
+ 

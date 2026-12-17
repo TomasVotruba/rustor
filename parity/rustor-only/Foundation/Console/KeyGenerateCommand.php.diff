@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Console/KeyGenerateCommand.php
++++ b/src/Illuminate/Foundation/Console/KeyGenerateCommand.php
+@@ -60,8 +60,10 @@
+ 
+     /**
+      * Generate a random key for the application.
++     *
++     * @return string
+      */
+-    protected function generateRandomKey(): string
++    protected function generateRandomKey()
+     {
+         return 'base64:'.base64_encode(
+             Encrypter::generateKey($this->laravel['config']['app.cipher'])

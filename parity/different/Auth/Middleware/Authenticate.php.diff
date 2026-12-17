@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Auth/Middleware/Authenticate.php
++++ b/src/Illuminate/Auth/Middleware/Authenticate.php
+@@ -86,11 +86,10 @@
+      * Handle an unauthenticated user.
+      *
+      * @param  \Illuminate\Http\Request  $request
+-     * @return never
+      *
+      * @throws \Illuminate\Auth\AuthenticationException
+      */
+-    protected function unauthenticated($request, array $guards)
++    protected function unauthenticated($request, array $guards): never
+     {
+         throw new AuthenticationException(
+             'Unauthenticated.',

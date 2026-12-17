@@ -1,0 +1,341 @@
+--- a/src/Illuminate/Collections/LazyCollection.php
++++ b/src/Illuminate/Collections/LazyCollection.php
+@@ -94,7 +94,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    public static function range($from, $to, $step = 1, ...$args)
++    public static function range($from, $to, $step = 1, ...$args): static
+     {
+         if ($step == 0) {
+             throw new InvalidArgumentException('Step value cannot be zero.');
+@@ -118,7 +118,7 @@
+      *
+      * @return array<TKey, TValue>
+      */
+-    public function all()
++    public function all(): array
+     {
+         if (is_array($this->source)) {
+             return $this->source;
+@@ -142,7 +142,7 @@
+      *
+      * @return static<TKey, TValue>
+      */
+-    public function remember()
++    public function remember(): static
+     {
+         $iterator = $this->getIterator();
+ 
+@@ -202,7 +202,7 @@
+      *
+      * @return static<int, mixed>
+      */
+-    public function collapse()
++    public function collapse(): static
+     {
+         return new static(function () {
+             foreach ($this as $values) {
+@@ -220,7 +220,7 @@
+      *
+      * @return static<mixed, mixed>
+      */
+-    public function collapseWithKeys()
++    public function collapseWithKeys(): static
+     {
+         return new static(function () {
+             foreach ($this as $values) {
+@@ -330,7 +330,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function countBy($countBy = null)
++    public function countBy($countBy = null): static
+     {
+         $countBy = is_null($countBy)
+             ? $this->identity()
+@@ -440,7 +440,7 @@
+      * @param  (callable(TValue, TKey): bool)|null  $callback
+      * @return static
+      */
+-    public function filter(?callable $callback = null)
++    public function filter(?callable $callback = null): static
+     {
+         $callback ??= fn ($value): bool => (bool) $value;
+ 
+@@ -511,7 +511,7 @@
+      *
+      * @return static<TValue, TKey>
+      */
+-    public function flip()
++    public function flip(): static
+     {
+         return new static(function () {
+             foreach ($this as $key => $value) {
+@@ -559,7 +559,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function keyBy($keyBy)
++    public function keyBy($keyBy): static
+     {
+         return new static(function () use ($keyBy) {
+             $keyBy = $this->valueRetriever($keyBy);
+@@ -584,9 +584,8 @@
+      * Determine if an item exists in the collection by key.
+      *
+      * @param  mixed  $key
+-     * @return bool
+-     */
+-    public function has($key)
++     */
++    public function has($key): bool
+     {
+         $keys = array_flip(is_array($key) ? $key : func_get_args());
+ 
+@@ -605,9 +604,8 @@
+      * Determine if any of the keys exist in the collection.
+      *
+      * @param  mixed  $key
+-     * @return bool
+-     */
+-    public function hasAny($key)
++     */
++    public function hasAny($key): bool
+     {
+         $keys = array_flip(is_array($key) ? $key : func_get_args());
+ 
+@@ -724,7 +722,7 @@
+      *
+      * @return static<int, TKey>
+      */
+-    public function keys()
++    public function keys(): static
+     {
+         return new static(function () {
+             foreach ($this as $key => $value) {
+@@ -762,7 +760,7 @@
+      * @param  \Closure|string|null  $key
+      * @return static<array-key, mixed>
+      */
+-    public function pluck($value, $key = null)
++    public function pluck($value, $key = null): static
+     {
+         return new static(function () use ($value, $key) {
+             [$value, $key] = $this->explodePluckParameters($value, $key);
+@@ -797,7 +795,7 @@
+      * @param  callable(TValue, TKey): TMapValue  $callback
+      * @return static<TKey, TMapValue>
+      */
+-    public function map(callable $callback)
++    public function map(callable $callback): static
+     {
+         return new static(function () use ($callback) {
+             foreach ($this as $key => $value) {
+@@ -826,7 +824,7 @@
+      * @param  callable(TValue, TKey): array<TMapWithKeysKey, TMapWithKeysValue>  $callback
+      * @return static<TMapWithKeysKey, TMapWithKeysValue>
+      */
+-    public function mapWithKeys(callable $callback)
++    public function mapWithKeys(callable $callback): static
+     {
+         return new static(function () use ($callback) {
+             foreach ($this as $key => $value) {
+@@ -871,7 +869,7 @@
+      * @param  \IteratorAggregate<array-key, TCombineValue>|array<array-key, TCombineValue>|(callable(): \Generator<array-key, TCombineValue>)  $values
+      * @return static<TValue, TCombineValue>
+      */
+-    public function combine($values)
++    public function combine($values): static
+     {
+         return new static(function () use ($values) {
+             $values = $this->makeIterator($values);
+@@ -912,7 +910,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    public function nth($step, $offset = 0)
++    public function nth($step, $offset = 0): static
+     {
+         if ($step < 1) {
+             throw new InvalidArgumentException('Step value must be at least 1.');
+@@ -937,7 +935,7 @@
+      * @param  \Illuminate\Support\Enumerable<array-key, TKey>|array<array-key, TKey>|string|null  $keys
+      * @return static
+      */
+-    public function only($keys)
++    public function only($keys): static
+     {
+         if ($keys instanceof Enumerable) {
+             $keys = $keys->all();
+@@ -970,9 +968,8 @@
+      * Select specific values from the items within the collection.
+      *
+      * @param  \Illuminate\Support\Enumerable<array-key, TKey>|array<array-key, TKey>|string|null  $keys
+-     * @return static
+-     */
+-    public function select($keys)
++     */
++    public function select($keys): static
+     {
+         if ($keys instanceof Enumerable) {
+             $keys = $keys->all();
+@@ -1040,7 +1037,7 @@
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
+      * @return static
+      */
+-    public function replace($items)
++    public function replace($items): static
+     {
+         return new static(function () use ($items) {
+             $items = $this->getArrayableItems($items);
+@@ -1084,9 +1081,8 @@
+      *
+      * @param  TValue|(callable(TValue,TKey): bool)  $value
+      * @param  bool  $strict
+-     * @return TKey|false
+-     */
+-    public function search($value, $strict = false)
++     */
++    public function search($value, $strict = false): int|string|false
+     {
+         /** @var (callable(TValue,TKey): bool) $predicate */
+         $predicate = $this->useAsCallable($value)
+@@ -1182,7 +1178,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    public function sliding($size = 2, $step = 1)
++    public function sliding($size = 2, $step = 1): static
+     {
+         if ($size < 1) {
+             throw new InvalidArgumentException('Size value must be at least 1.');
+@@ -1226,7 +1222,7 @@
+      * @param  int  $count
+      * @return static
+      */
+-    public function skip($count)
++    public function skip($count): static
+     {
+         return new static(function () use ($count) {
+             $iterator = $this->getIterator();
+@@ -1262,7 +1258,7 @@
+      * @param  TValue|callable(TValue,TKey): bool  $value
+      * @return static
+      */
+-    public function skipWhile($value)
++    public function skipWhile($value): static
+     {
+         $callback = $this->useAsCallable($value) ? $value : $this->equality($value);
+ 
+@@ -1449,7 +1445,7 @@
+      * @param  callable(TValue, TKey, Collection<TKey, TValue>): bool  $callback
+      * @return static<int, static<TKey, TValue>>
+      */
+-    public function chunkWhile(callable $callback)
++    public function chunkWhile(callable $callback): static
+     {
+         return new static(function () use ($callback) {
+             $iterator = $this->getIterator();
+@@ -1549,7 +1545,7 @@
+      * @param  int  $limit
+      * @return static<TKey, TValue>
+      */
+-    public function take($limit)
++    public function take($limit): static
+     {
+         if ($limit < 0) {
+             return new static(function () use ($limit) {
+@@ -1594,7 +1590,7 @@
+      * @param  TValue|callable(TValue,TKey): bool  $value
+      * @return static<TKey, TValue>
+      */
+-    public function takeUntil($value)
++    public function takeUntil($value): static
+     {
+         /** @var callable(TValue, TKey): bool $callback */
+         $callback = $this->useAsCallable($value) ? $value : $this->equality($value);
+@@ -1616,7 +1612,7 @@
+      * @param  callable(TValue|null, TKey|null): mixed|null  $callback
+      * @return static<TKey, TValue>
+      */
+-    public function takeUntilTimeout(DateTimeInterface $timeout, ?callable $callback = null)
++    public function takeUntilTimeout(DateTimeInterface $timeout, ?callable $callback = null): static
+     {
+         $timeout = $timeout->getTimestamp();
+ 
+@@ -1663,7 +1659,7 @@
+      * @param  callable(TValue, TKey): mixed  $callback
+      * @return static<TKey, TValue>
+      */
+-    public function tapEach(callable $callback)
++    public function tapEach(callable $callback): static
+     {
+         return new static(function () use ($callback) {
+             foreach ($this as $key => $value) {
+@@ -1679,7 +1675,7 @@
+      *
+      * @return static<TKey, TValue>
+      */
+-    public function throttle(float $seconds)
++    public function throttle(float $seconds): static
+     {
+         return new static(function () use ($seconds) {
+             $microseconds = $seconds * 1_000_000;
+@@ -1723,7 +1719,7 @@
+      * @param  bool  $strict
+      * @return static<TKey, TValue>
+      */
+-    public function unique($key = null, $strict = false)
++    public function unique($key = null, $strict = false): static
+     {
+         $callback = $this->valueRetriever($key);
+ 
+@@ -1745,7 +1741,7 @@
+      *
+      * @return static<int, TValue>
+      */
+-    public function values()
++    public function values(): static
+     {
+         return new static(function () {
+             foreach ($this as $item) {
+@@ -1759,7 +1755,7 @@
+      *
+      * @return static<TKey, TValue>
+      */
+-    public function withHeartbeat(DateInterval|int $interval, callable $callback)
++    public function withHeartbeat(DateInterval|int $interval, callable $callback): static
+     {
+         $seconds = is_int($interval) ? $interval : $this->intervalSeconds($interval);
+ 
+@@ -1801,7 +1797,7 @@
+      * @param  \Illuminate\Contracts\Support\Arrayable<array-key, TZipValue>|iterable<array-key, TZipValue>  ...$items
+      * @return static<int, static<int, TValue|TZipValue>>
+      */
+-    public function zip($items)
++    public function zip($items): static
+     {
+         $iterables = func_get_args();
+ 
+@@ -1874,7 +1870,7 @@
+      * @param  \IteratorAggregate<TIteratorKey, TIteratorValue>|array<TIteratorKey, TIteratorValue>|(callable(): \Generator<TIteratorKey, TIteratorValue>)  $source
+      * @return \Traversable<TIteratorKey, TIteratorValue>
+      */
+-    protected function makeIterator($source)
++    protected function makeIterator($source): \Traversable|\ArrayIterator
+     {
+         if ($source instanceof IteratorAggregate) {
+             return $source->getIterator();
+@@ -1916,9 +1912,8 @@
+      *
+      * @param  string  $method
+      * @param  array<mixed>  $params
+-     * @return static
+-     */
+-    protected function passthru($method, array $params)
++     */
++    protected function passthru($method, array $params): static
+     {
+         return new static(function () use ($method, $params) {
+             yield from $this->collect()->$method(...$params);

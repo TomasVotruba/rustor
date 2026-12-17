@@ -1,0 +1,124 @@
+--- a/src/Illuminate/Pagination/AbstractCursorPaginator.php
++++ b/src/Illuminate/Pagination/AbstractCursorPaginator.php
+@@ -103,8 +103,9 @@
+      * Get the URL for a given cursor.
+      *
+      * @param  \Illuminate\Pagination\Cursor|null  $cursor
+-     */
+-    public function url($cursor): string
++     * @return string
++     */
++    public function url($cursor)
+     {
+         // If we have any extra query string key / value pairs that need to be added
+         // onto the URL, we will put them in query string form and then attach it
+@@ -123,8 +124,10 @@
+ 
+     /**
+      * Get the URL for the previous page.
+-     */
+-    public function previousPageUrl(): ?string
++     *
++     * @return string|null
++     */
++    public function previousPageUrl()
+     {
+         if (is_null($previousCursor = $this->previousCursor())) {
+             return null;
+@@ -135,8 +138,10 @@
+ 
+     /**
+      * The URL for the next page, or null.
+-     */
+-    public function nextPageUrl(): ?string
++     *
++     * @return string|null
++     */
++    public function nextPageUrl()
+     {
+         if (is_null($nextCursor = $this->nextCursor())) {
+             return null;
+@@ -348,8 +353,10 @@
+ 
+     /**
+      * Build the full fragment portion of a URL.
+-     */
+-    protected function buildFragment(): string
++     *
++     * @return string
++     */
++    protected function buildFragment()
+     {
+         return $this->fragment ? '#'.$this->fragment : '';
+     }
+@@ -361,7 +368,7 @@
+      * @param  array  $relations
+      * @return $this
+      */
+-    public function loadMorph($relation, $relations): static
++    public function loadMorph($relation, $relations)
+     {
+         $this->getCollection()->loadMorph($relation, $relations);
+ 
+@@ -375,7 +382,7 @@
+      * @param  array  $relations
+      * @return $this
+      */
+-    public function loadMorphCount($relation, $relations): static
++    public function loadMorphCount($relation, $relations)
+     {
+         $this->getCollection()->loadMorphCount($relation, $relations);
+ 
+@@ -402,7 +409,7 @@
+      *
+      * @phpstan-this-out static<TKey, TThroughValue>
+      */
+-    public function through(callable $callback): static
++    public function through(callable $callback)
+     {
+         $this->items->transform($callback);
+ 
+@@ -445,7 +452,7 @@
+      * @param  string  $name
+      * @return $this
+      */
+-    public function setCursorName($name): static
++    public function setCursorName($name)
+     {
+         $this->cursorName = $name;
+ 
+@@ -581,7 +588,7 @@
+      *
+      * @phpstan-this-out static<TSetKey, TSetValue>
+      */
+-    public function setCollection(Collection $collection): static
++    public function setCollection(Collection $collection)
+     {
+         $this->items = $collection;
+ 
+@@ -642,8 +649,10 @@
+ 
+     /**
+      * Render the contents of the paginator to HTML.
+-     */
+-    public function toHtml(): string
++     *
++     * @return string
++     */
++    public function toHtml()
+     {
+         return (string) $this->render();
+     }
+@@ -651,11 +660,10 @@
+     /**
+      * Make dynamic calls into the collection.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->forwardCallTo($this->getCollection(), $method, $parameters);
+     }

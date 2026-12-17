@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Events/NullDispatcher.php
++++ b/src/Illuminate/Events/NullDispatcher.php
+@@ -30,6 +30,7 @@
+      * @param  string|object  $event
+      * @param  mixed  $payload
+      * @param  bool  $halt
++     * @return void
+      */
+     public function dispatch($event, $payload = [], $halt = false): void
+     {
+@@ -121,11 +122,10 @@
+     /**
+      * Dynamically pass method calls to the underlying dispatcher.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->forwardDecoratedCallTo($this->dispatcher, $method, $parameters);
+     }

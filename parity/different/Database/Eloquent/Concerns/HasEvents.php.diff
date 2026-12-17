@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Eloquent/Concerns/HasEvents.php
++++ b/src/Illuminate/Database/Eloquent/Concerns/HasEvents.php
+@@ -107,7 +107,7 @@
+      *
+      * @throws \InvalidArgumentException
+      */
+-    private function resolveObserverClassName($class)
++    private function resolveObserverClassName($class): string
+     {
+         if (is_object($class)) {
+             return $class::class;

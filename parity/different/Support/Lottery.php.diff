@@ -1,0 +1,31 @@
+--- a/src/Illuminate/Support/Lottery.php
++++ b/src/Illuminate/Support/Lottery.php
+@@ -142,8 +142,8 @@
+     protected function runCallback(...$args)
+     {
+         return $this->wins()
+-            ? ($this->winner ?? fn (): bool => true)(...$args)
+-            : ($this->loser ?? fn (): bool => false)(...$args);
++            ? ($this->winner ?? fn (): true => true)(...$args)
++            : ($this->loser ?? fn (): false => false)(...$args);
+     }
+ 
+     /**
+@@ -175,7 +175,7 @@
+      */
+     public static function alwaysWin($callback = null): void
+     {
+-        self::setResultFactory(fn (): bool => true);
++        self::setResultFactory(fn (): true => true);
+ 
+         if ($callback === null) {
+             return;
+@@ -193,7 +193,7 @@
+      */
+     public static function alwaysLose($callback = null): void
+     {
+-        self::setResultFactory(fn (): bool => false);
++        self::setResultFactory(fn (): false => false);
+ 
+         if ($callback === null) {
+             return;

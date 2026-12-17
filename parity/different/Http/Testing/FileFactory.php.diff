@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Http/Testing/FileFactory.php
++++ b/src/Illuminate/Http/Testing/FileFactory.php
+@@ -53,7 +53,7 @@
+      *
+      * @throws \LogicException
+      */
+-    public function image($name, $width = 10, $height = 10): File
++    public function image($name, $width = 10, $height = 10): \Illuminate\Http\Testing\File
+     {
+         return new File($name, $this->generateImage(
+             $width, $height, pathinfo($name, PATHINFO_EXTENSION)

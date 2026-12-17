@@ -1,0 +1,13 @@
+Rector rules: ReturnTypeFromStrictTypedCallRector
+
+--- a/src/Illuminate/Container/Attributes/Authenticated.php
++++ b/src/Illuminate/Container/Attributes/Authenticated.php
+@@ -22,7 +22,7 @@
+      *
+      * @return \Illuminate\Contracts\Auth\Authenticatable|null
+      */
+-    public static function resolve(self $attribute, Container $container)
++    public static function resolve(self $attribute, Container $container): mixed
+     {
+         return call_user_func($container->make('auth')->userResolver(), $attribute->guard);
+     }

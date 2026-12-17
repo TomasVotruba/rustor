@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Support/Testing/Fakes/ExceptionHandlerFake.php
++++ b/src/Illuminate/Support/Testing/Fakes/ExceptionHandlerFake.php
+@@ -49,7 +49,7 @@
+     /**
+      * Get the underlying handler implementation.
+      */
+-    public function handler(): ExceptionHandler
++    public function handler(): \Illuminate\Contracts\Debug\ExceptionHandler
+     {
+         return $this->handler;
+     }

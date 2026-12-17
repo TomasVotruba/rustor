@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Foundation/Cloud/Events.php
++++ b/src/Illuminate/Foundation/Cloud/Events.php
+@@ -122,7 +122,7 @@
+      */
+     protected function format(array $payloads): string
+     {
+-        return array_reduce($payloads, function (string $carry, array $line) {
++        return array_reduce($payloads, function (string $carry, array $line): string {
+             if ($carry !== '') {
+                 $carry .= "\n";
+             }
+@@ -225,7 +225,7 @@
+ 
+         $meta = stream_get_meta_data($this->socket);
+ 
+-        return $prefix.array_reduce(array_keys($meta), function ($carry, int|string $key) use ($meta) {
++        return $prefix.array_reduce(array_keys($meta), function ($carry, string $key) use ($meta) {
+             try {
+                 return $carry.$key.': '.match ($meta[$key]) {
+                     true => 'true',

@@ -1,0 +1,69 @@
+--- a/src/Illuminate/Filesystem/FilesystemManager.php
++++ b/src/Illuminate/Filesystem/FilesystemManager.php
+@@ -206,7 +206,7 @@
+      *
+      * @return \Illuminate\Contracts\Filesystem\Filesystem
+      */
+-    public function createFtpDriver(array $config): FilesystemAdapter
++    public function createFtpDriver(array $config): \Illuminate\Filesystem\FilesystemAdapter
+     {
+         $config['root'] ??= '';
+ 
+@@ -223,7 +223,7 @@
+      *
+      * @return \Illuminate\Contracts\Filesystem\Filesystem
+      */
+-    public function createSftpDriver(array $config): FilesystemAdapter
++    public function createSftpDriver(array $config): \Illuminate\Filesystem\FilesystemAdapter
+     {
+         $provider = SftpConnectionProvider::fromArray($config);
+ 
+@@ -248,7 +248,7 @@
+      *
+      * @return \Illuminate\Contracts\Filesystem\Cloud
+      */
+-    public function createS3Driver(array $config): AwsS3V3Adapter
++    public function createS3Driver(array $config): \Illuminate\Filesystem\AwsS3V3Adapter
+     {
+         $s3Config = $this->formatS3Config($config);
+ 
+@@ -274,7 +274,7 @@
+      *
+      * @return \Illuminate\Contracts\Filesystem\Filesystem
+      */
+-    public function createReadThroughDriver(array $config, string $name = 'read-through'): ReadThroughFilesystem
++    public function createReadThroughDriver(array $config, string $name = 'read-through'): \Illuminate\Filesystem\ReadThroughFilesystem
+     {
+         if (empty($config['primary'])) {
+             throw new InvalidArgumentException('Read-through disk is missing "primary" configuration option.');
+@@ -367,7 +367,7 @@
+ 
+         return $this->build(tap(
+             is_string($config['disk']) ? $this->getConfig($config['disk']) : $config['disk'],
+-            function (&$parent) use ($config): void {
++            function (array &$parent) use ($config): void {
+                 if (empty($parent['prefix'])) {
+                     $parent['prefix'] = $config['prefix'];
+                 } else {
+@@ -395,7 +395,7 @@
+      *
+      * @return \League\Flysystem\FilesystemOperator
+      */
+-    protected function createFlysystem(FlysystemAdapter $adapter, array $config): Flysystem
++    protected function createFlysystem(FlysystemAdapter $adapter, array $config)
+     {
+         if ($config['read-only'] ?? false) {
+             $adapter = new ReadOnlyFilesystemAdapter($adapter);
+@@ -529,11 +529,10 @@
+     /**
+      * Dynamically call the default driver instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->disk()->$method(...$parameters);
+     }

@@ -1,0 +1,26 @@
+--- a/src/Illuminate/Database/Connectors/MySqlConnector.php
++++ b/src/Illuminate/Database/Connectors/MySqlConnector.php
+@@ -37,8 +37,10 @@
+      * Create a DSN string from a configuration.
+      *
+      * Chooses socket or host/port based on the 'unix_socket' config value.
++     *
++     * @return string
+      */
+-    protected function getDsn(array $config): string
++    protected function getDsn(array $config)
+     {
+         return $this->hasSocket($config)
+             ? $this->getSocketDsn($config)
+@@ -109,10 +111,8 @@
+ 
+     /**
+      * Get the sql_mode value.
+-     *
+-     * @return string|null
+      */
+-    protected function getSqlMode(PDO $connection, array $config)
++    protected function getSqlMode(PDO $connection, array $config): ?string
+     {
+         if (isset($config['modes'])) {
+             return implode(',', $config['modes']);

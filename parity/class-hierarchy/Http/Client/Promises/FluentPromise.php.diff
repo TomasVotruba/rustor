@@ -1,0 +1,17 @@
+Rector rules: KnownMagicClassMethodTypeRector, RemoveUselessParamTagRector
+
+--- a/src/Illuminate/Http/Client/Promises/FluentPromise.php
++++ b/src/Illuminate/Http/Client/Promises/FluentPromise.php
+@@ -72,11 +72,10 @@
+     /**
+      * Proxy requests to the underlying promise interface and update the local promise.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         $result = $this->forwardCallTo($this->guzzlePromise, $method, $parameters);
+ 

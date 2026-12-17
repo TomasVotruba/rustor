@@ -1,0 +1,73 @@
+--- a/src/Illuminate/Console/Scheduling/CronExpressionTimezoneConverter.php
++++ b/src/Illuminate/Console/Scheduling/CronExpressionTimezoneConverter.php
+@@ -39,10 +39,8 @@
+ 
+     /**
+      * Resolve the timezone used by the given event.
+-     *
+-     * @return \DateTimeZone
+-     */
+-    protected static function resolveEventTimezone(Event $event, DateTimeZone $defaultTimezone)
++     */
++    protected static function resolveEventTimezone(Event $event, DateTimeZone $defaultTimezone): \DateTimeZone
+     {
+         return $event->timezone instanceof DateTimeZone
+             ? $event->timezone
+@@ -152,7 +150,7 @@
+             return null;
+         }
+ 
+-        return array_map(function ($group) use ($parts): string {
++        return array_map(function (array $group) use ($parts): string {
+             [$parts[2], $parts[3]] = $group;
+ 
+             return implode(' ', $parts);
+@@ -265,7 +263,7 @@
+             $groups = [0 => static::mergeGroups($groups)];
+         }
+ 
+-        return array_map(fn ($group) => static::collapse($group, $min, $max), $groups);
++        return array_map(fn (array $group) => static::collapse($group, $min, $max), $groups);
+     }
+ 
+     /**
+@@ -273,7 +271,7 @@
+      *
+      * @return array<int, int>|null
+      */
+-    protected static function expand(string $field, int $min, int $max)
++    protected static function expand(string $field, int $min, int $max): ?array
+     {
+         if ($field === '*') {
+             return range($min, $max);
+@@ -332,7 +330,7 @@
+             $groups[$carry][] = $value + $offset - $carry * $mod;
+         }
+ 
+-        return array_map(function ($group) {
++        return array_map(function (array $group): array {
+             sort($group);
+ 
+             return $group;
+@@ -345,10 +343,10 @@
+      * @param  array<int, int>  $values
+      * @return array<int, int>
+      */
+-    protected static function shiftWrapped(array $values, int $offset, int $mod, int $min = 0)
++    protected static function shiftWrapped(array $values, int $offset, int $mod, int $min = 0): array
+     {
+         $shifted = array_values(array_unique(array_map(
+-            fn (int $value) => (($value + $offset - $min) % $mod + $mod) % $mod + $min, $values
++            fn (int $value): int => (($value + $offset - $min) % $mod + $mod) % $mod + $min, $values
+         )));
+ 
+         sort($shifted);
+@@ -362,7 +360,7 @@
+      * @param  array<int, array<int, int>>  $groups
+      * @return array<int, int>
+      */
+-    protected static function mergeGroups(array $groups)
++    protected static function mergeGroups(array $groups): array
+     {
+         $merged = array_merge(...array_values($groups));
+ 

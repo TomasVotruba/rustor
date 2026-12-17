@@ -1,0 +1,27 @@
+--- a/src/Illuminate/Queue/Jobs/Job.php
++++ b/src/Illuminate/Queue/Jobs/Job.php
+@@ -145,8 +145,10 @@
+ 
+     /**
+      * Determine if the job has been deleted or released.
+-     */
+-    public function isDeletedOrReleased(): bool
++     *
++     * @return bool
++     */
++    public function isDeletedOrReleased()
+     {
+         return $this->isDeleted() || $this->isReleased();
+     }
+@@ -226,8 +228,9 @@
+      * Determine if the current database transaction should be rolled back to level zero.
+      *
+      * @param  \Throwable|null  $e
+-     */
+-    protected function shouldRollBackDatabaseTransaction($e): bool
++     * @return bool
++     */
++    protected function shouldRollBackDatabaseTransaction($e)
+     {
+         return $e instanceof TimeoutExceededException &&
+             $this->container['config']['queue.failed.database'] &&

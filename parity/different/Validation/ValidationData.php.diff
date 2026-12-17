@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Validation/ValidationData.php
++++ b/src/Illuminate/Validation/ValidationData.php
+@@ -78,9 +78,8 @@
+      *
+      * @param  string  $attribute
+      * @param  array  $masterData
+-     * @return array
+      */
+-    public static function extractDataFromPath($attribute, $masterData)
++    public static function extractDataFromPath($attribute, $masterData): array
+     {
+         $results = [];
+ 
+@@ -103,7 +102,7 @@
+      * @param  string  $attribute
+      * @return string
+      */
+-    public static function getLeadingExplicitAttributePath($attribute)
++    public static function getLeadingExplicitAttributePath($attribute): ?string
+     {
+         return rtrim(explode('*', $attribute)[0], '.') ?: null;
+     }

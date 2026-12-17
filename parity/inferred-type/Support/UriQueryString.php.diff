@@ -1,0 +1,15 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnTypeFromStrictTypedCallRector
+
+--- a/src/Illuminate/Support/UriQueryString.php
++++ b/src/Illuminate/Support/UriQueryString.php
+@@ -47,9 +47,8 @@
+      *
+      * @param  string|null  $key
+      * @param  mixed  $default
+-     * @return mixed
+      */
+-    protected function data($key = null, $default = null)
++    protected function data($key = null, $default = null): mixed
+     {
+         return $this->get($key, $default);
+     }

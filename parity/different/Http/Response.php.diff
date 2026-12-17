@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Http/Response.php
++++ b/src/Illuminate/Http/Response.php
+@@ -89,8 +89,9 @@
+      * Determine if the given content should be turned into JSON.
+      *
+      * @param  mixed  $content
++     * @return bool
+      */
+-    protected function shouldBeJson($content): bool
++    protected function shouldBeJson($content)
+     {
+         return $content instanceof Arrayable ||
+                $content instanceof Jsonable ||

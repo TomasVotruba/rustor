@@ -1,0 +1,14 @@
+--- a/src/Illuminate/View/Compilers/Concerns/CompilesComponents.php
++++ b/src/Illuminate/View/Compilers/Concerns/CompilesComponents.php
+@@ -20,8 +20,9 @@
+      * Compile the component statements into valid PHP.
+      *
+      * @param  string  $expression
+-     */
+-    protected function compileComponent($expression): string
++     * @return string
++     */
++    protected function compileComponent($expression)
+     {
+         [$component, $alias, $data] = str_contains($expression, ',')
+             ? array_map(trim(...), explode(',', trim($expression, '()'), 3)) + ['', '', '']

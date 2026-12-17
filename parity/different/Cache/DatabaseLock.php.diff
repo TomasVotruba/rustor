@@ -1,0 +1,64 @@
+--- a/src/Illuminate/Cache/DatabaseLock.php
++++ b/src/Illuminate/Cache/DatabaseLock.php
+@@ -20,27 +20,6 @@
+     protected $connection;
+ 
+     /**
+-     * The database table name.
+-     *
+-     * @var string
+-     */
+-    protected $table;
+-
+-    /**
+-     * The prune probability odds.
+-     *
+-     * @var array{int, int}|null
+-     */
+-    protected $lottery;
+-
+-    /**
+-     * The default number of seconds that a lock should be held.
+-     *
+-     * @var int
+-     */
+-    protected $defaultTimeoutInSeconds;
+-
+-    /**
+      * Create a new lock instance.
+      *
+      * @param  string  $table
+@@ -50,14 +29,20 @@
+      * @param  array{int, int}|null  $lottery
+      * @param  int  $defaultTimeoutInSeconds
+      */
+-    public function __construct(Connection $connection, $table, $name, $seconds, $owner = null, $lottery = [2, 100], $defaultTimeoutInSeconds = 86400)
++    public function __construct(Connection $connection, /**
++     * The database table name.
++     */
++    protected $table, $name, $seconds, $owner = null, /**
++     * The prune probability odds.
++     */
++    protected $lottery = [2, 100], /**
++     * The default number of seconds that a lock should be held.
++     */
++    protected $defaultTimeoutInSeconds = 86400)
+     {
+         parent::__construct($name, $seconds, $owner);
+ 
+         $this->connection = $connection;
+-        $this->table = $table;
+-        $this->lottery = $lottery;
+-        $this->defaultTimeoutInSeconds = $defaultTimeoutInSeconds;
+     }
+ 
+     /**
+@@ -128,7 +113,7 @@
+      *
+      * @return int
+      */
+-    protected function expiresAt($seconds = null)
++    protected function expiresAt($seconds = null): float|int|array
+     {
+         $seconds ??= $this->seconds;
+ 

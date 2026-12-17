@@ -1,0 +1,57 @@
+--- a/src/Illuminate/Auth/AuthManager.php
++++ b/src/Illuminate/Auth/AuthManager.php
+@@ -120,9 +120,8 @@
+      * Create a session based authentication guard.
+      *
+      * @param  string  $name
+-     * @param  array  $config
+-     */
+-    public function createSessionDriver($name, $config): SessionGuard
++     */
++    public function createSessionDriver($name, array $config): \Illuminate\Auth\SessionGuard
+     {
+         $guard = new SessionGuard(
+             $name,
+@@ -153,9 +152,8 @@
+      * Create a token based authentication guard.
+      *
+      * @param  string  $name
+-     * @param  array  $config
+-     */
+-    public function createTokenDriver($name, $config): TokenGuard
++     */
++    public function createTokenDriver($name, array $config): \Illuminate\Auth\TokenGuard
+     {
+         // The token guard implements a basic API token based guard implementation
+         // that takes an API token field from the request and matches it to the
+@@ -226,7 +224,7 @@
+      */
+     public function viaRequest($driver, callable $callback)
+     {
+-        return $this->extend($driver, function () use ($callback) {
++        return $this->extend($driver, function () use ($callback): \Illuminate\Auth\RequestGuard {
+             $guard = new RequestGuard($callback, $this->app['request'], $this->createUserProvider());
+ 
+             $this->app->refresh('request', $guard, 'setRequest');
+@@ -266,7 +264,7 @@
+      *
+      * @return $this
+      */
+-    public function extend($driver, Closure $callback)
++    public function extend($driver, Closure $callback): static
+     {
+         try {
+             $callback = $this->bindCallbackToSelf($callback) ?? throw new RuntimeException('Unable to bind custom driver callback');
+@@ -328,11 +326,10 @@
+     /**
+      * Dynamically call the default driver instance.
+      *
+-     * @param  string  $method
+      * @param  array  $parameters
+      * @return mixed
+      */
+-    public function __call($method, $parameters)
++    public function __call(string $method, array $parameters)
+     {
+         return $this->guard()->{$method}(...$parameters);
+     }

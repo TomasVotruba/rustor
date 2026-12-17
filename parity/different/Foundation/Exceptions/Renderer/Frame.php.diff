@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Exceptions/Renderer/Frame.php
++++ b/src/Illuminate/Foundation/Exceptions/Renderer/Frame.php
+@@ -112,7 +112,7 @@
+      *
+      * @return string
+      */
+-    public function file()
++    public function file(): string|array
+     {
+         return match (true) {
+             ! isset($this->frame['file']) => '[internal function]',

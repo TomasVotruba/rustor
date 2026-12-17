@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Pipeline/Pipeline.php
++++ b/src/Illuminate/Pipeline/Pipeline.php
+@@ -306,11 +306,10 @@
+      * Handle the given exception.
+      *
+      * @param  mixed  $passable
+-     * @return mixed
+      *
+      * @throws \Throwable
+      */
+-    protected function handleException($passable, Throwable $e)
++    protected function handleException($passable, Throwable $e): never
+     {
+         throw $e;
+     }

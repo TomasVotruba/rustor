@@ -1,0 +1,65 @@
+--- a/src/Illuminate/View/ViewServiceProvider.php
++++ b/src/Illuminate/View/ViewServiceProvider.php
+@@ -64,7 +64,7 @@
+      * @param  \Illuminate\View\ViewFinderInterface  $finder
+      * @param  \Illuminate\Contracts\Events\Dispatcher  $events
+      */
+-    protected function createFactory($resolver, $finder, $events): Factory
++    protected function createFactory($resolver, $finder, $events): \Illuminate\View\Factory
+     {
+         return new Factory($resolver, $finder, $events);
+     }
+@@ -74,7 +74,7 @@
+      */
+     public function registerViewFinder(): void
+     {
+-        $this->app->bind('view.finder', function ($app): FileViewFinder {
++        $this->app->bind('view.finder', function (array $app): \Illuminate\View\FileViewFinder {
+             return new FileViewFinder($app['files'], $app['config']['view.paths']);
+         });
+     }
+@@ -84,7 +84,7 @@
+      */
+     public function registerBladeCompiler(): void
+     {
+-        $this->app->singleton('blade.compiler', function ($app) {
++        $this->app->singleton('blade.compiler', function (array $app) {
+             return tap(new BladeCompiler(
+                 $app['files'],
+                 $app['config']['view.compiled'],
+@@ -103,7 +103,7 @@
+      */
+     public function registerEngineResolver(): void
+     {
+-        $this->app->singleton('view.engine.resolver', function () {
++        $this->app->singleton('view.engine.resolver', function (): \Illuminate\View\Engines\EngineResolver {
+             $resolver = new EngineResolver;
+ 
+             // Next, we will register the various view engines with the resolver so that the
+@@ -124,7 +124,7 @@
+      */
+     public function registerFileEngine($resolver): void
+     {
+-        $resolver->register('file', function (): FileEngine {
++        $resolver->register('file', function (): \Illuminate\View\Engines\FileEngine {
+             return new FileEngine(Container::getInstance()->make('files'));
+         });
+     }
+@@ -136,7 +136,7 @@
+      */
+     public function registerPhpEngine($resolver): void
+     {
+-        $resolver->register('php', function (): PhpEngine {
++        $resolver->register('php', function (): \Illuminate\View\Engines\PhpEngine {
+             return new PhpEngine(Container::getInstance()->make('files'));
+         });
+     }
+@@ -148,7 +148,7 @@
+      */
+     public function registerBladeEngine($resolver): void
+     {
+-        $resolver->register('blade', function (): CompilerEngine {
++        $resolver->register('blade', function (): \Illuminate\View\Engines\CompilerEngine {
+             $app = Container::getInstance();
+ 
+             $compiler = new CompilerEngine(

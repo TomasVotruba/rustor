@@ -1,0 +1,67 @@
+--- a/src/Illuminate/Foundation/Application.php
++++ b/src/Illuminate/Foundation/Application.php
+@@ -235,10 +235,8 @@
+ 
+     /**
+      * Begin configuring a new Laravel application instance.
+-     *
+-     * @return \Illuminate\Foundation\Configuration\ApplicationBuilder
+-     */
+-    public static function configure(?string $basePath = null)
++     */
++    public static function configure(?string $basePath = null): \Illuminate\Foundation\Configuration\ApplicationBuilder
+     {
+         $basePath = match (true) {
+             is_string($basePath) => $basePath,
+@@ -264,7 +262,7 @@
+             isset($_SERVER['APP_BASE_PATH']) => $_SERVER['APP_BASE_PATH'],
+             default => dirname(array_values(array_filter(
+                 array_keys(ClassLoader::getRegisteredLoaders()),
+-                fn (int|string $path): bool => ! str_starts_with($path, 'phar://'),
++                fn (string $path): bool => ! str_starts_with($path, 'phar://'),
+             ))[0]),
+         };
+     }
+@@ -293,7 +291,7 @@
+         $this->instance(Container::class, $this);
+         $this->singleton(Mix::class);
+ 
+-        $this->singleton(PackageManifest::class, fn (): PackageManifest => new PackageManifest(
++        $this->singleton(PackageManifest::class, fn (): \Illuminate\Foundation\PackageManifest => new PackageManifest(
+             new Filesystem, $this->basePath(), $this->getCachedPackagesPath()
+         ));
+     }
+@@ -676,9 +674,8 @@
+      *
+      * @param  string  $basePath
+      * @param  string  $path
+-     * @return string
+-     */
+-    public function joinPaths($basePath, $path = '')
++     */
++    public function joinPaths($basePath, $path = ''): string
+     {
+         return join_paths($basePath, $path);
+     }
+@@ -1102,7 +1099,7 @@
+         // finished. This is useful when ordering the boot-up processes we run.
+         $this->fireAppCallbacks($this->bootingCallbacks);
+ 
+-        array_walk($this->serviceProviders, function ($p): void {
++        array_walk($this->serviceProviders, function (\Illuminate\Support\ServiceProvider $p): void {
+             $this->bootProvider($p);
+         });
+ 
+@@ -1375,10 +1372,8 @@
+ 
+     /**
+      * Determine if the application is currently down for maintenance.
+-     *
+-     * @return bool
+-     */
+-    public function isDownForMaintenance()
++     */
++    public function isDownForMaintenance(): bool
+     {
+         return $this->maintenanceMode()->active();
+     }

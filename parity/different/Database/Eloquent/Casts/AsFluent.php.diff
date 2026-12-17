@@ -1,0 +1,16 @@
+--- a/src/Illuminate/Database/Eloquent/Casts/AsFluent.php
++++ b/src/Illuminate/Database/Eloquent/Casts/AsFluent.php
+@@ -14,11 +14,11 @@
+      *
+      * @return \Illuminate\Contracts\Database\Eloquent\CastsAttributes<\Illuminate\Support\Fluent, string>
+      */
+-    public static function castUsing(array $arguments): CastsAttributes
++    public static function castUsing(array $arguments): \Illuminate\Contracts\Database\Eloquent\CastsAttributes
+     {
+         return new class implements CastsAttributes
+         {
+-            public function get($model, $key, $value, $attributes)
++            public function get($model, $key, $value, $attributes): ?\Illuminate\Support\Fluent
+             {
+                 return isset($value) ? new Fluent(Json::decode($value)) : null;
+             }

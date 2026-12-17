@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Session/Middleware/StartSession.php
++++ b/src/Illuminate/Session/Middleware/StartSession.php
+@@ -235,7 +235,7 @@
+      *
+      * @return int
+      */
+-    protected function getSessionLifetimeInSeconds()
++    protected function getSessionLifetimeInSeconds(): int|float
+     {
+         return ($this->manager->getSessionConfig()['lifetime'] ?? null) * 60;
+     }

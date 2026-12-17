@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Console/Migrations/MigrateMakeCommand.php
++++ b/src/Illuminate/Database/Console/Migrations/MigrateMakeCommand.php
+@@ -132,6 +132,8 @@
+ 
+     /**
+      * Prompt for missing input arguments using the returned questions.
++     *
++     * @return array
+      */
+     protected function promptForMissingArgumentsUsing(): array
+     {
