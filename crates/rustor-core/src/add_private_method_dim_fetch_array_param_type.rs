@@ -110,6 +110,14 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
                     }) => {
                         callbacks.insert(std::ptr::from_ref(callback) as usize);
                     }
+                    // e.g. $container['service'] = function ($container) { ... };
+                    Node::ExprAssign(ExprAssign {
+                        var: Some(Node::ExprArrayDimFetch(_)),
+                        expr: Some(callback @ Node::ExprClosure(_)),
+                        ..
+                    }) => {
+                        callbacks.insert(std::ptr::from_ref(callback) as usize);
+                    }
                     Node::ExprAssign(assign) => {
                         if let (Some(name), Some(callback @ Node::ExprClosure(_))) =
                             (variable_name(assign.var.as_ref()), &assign.expr)
@@ -1208,6 +1216,16 @@ $definition = [
         return $attributes['name'].'-options';
     },
 ];";
+        check(source, source);
+    }
+
+    /// rss-bridge: the container passes itself.
+    #[test]
+    fn skips_a_closure_assigned_to_an_array_offset() {
+        let source = r"<?php
+$container['cache'] = function ($c) {
+    return $c['cache_factory'];
+};";
         check(source, source);
     }
 }
