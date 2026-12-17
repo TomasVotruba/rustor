@@ -11,6 +11,7 @@ use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterf
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::rule::internal::docclass::Imports;
+use crate::rule::internal::nativeclass;
 use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
 use crate::rule::internal::nodewalk::inspect;
 
@@ -1739,6 +1740,54 @@ impl Collector {
             declared |= declaration.methods.contains_key(&method_key);
         }
         Some(declared)
+    }
+
+    /// Whether a parent class, an interface or an abstract method of a used trait declares the method, as Rector's
+    /// `hasParentClassMethod()` sees it: an unknown parent class counts as declaring it, an unknown interface or
+    /// trait does not.
+    pub fn has_parent_method(&self, class_fqn: &str, method_name: &str) -> bool {
+        let method_key = method_name.to_lowercase();
+        let Some(own) = self.class(&normalize(class_fqn)).filter(|class| !class.ambiguous) else {
+            return true;
+        };
+        let trait_method = |name: &String| self.trait_methods.get(name)?.as_ref()?.get(&method_key);
+
+        let mut interfaces = own.interfaces.clone();
+        let mut seen = HashSet::from([normalize(class_fqn)]);
+        let mut parent = own.parent.clone();
+        while !parent.is_empty() && seen.insert(parent.clone()) {
+            let Some(class) = self.class(&parent) else {
+                if !nativeclass::has_known_methods(&parent)
+                    || nativeclass::lookup_method(&parent, method_name).is_some()
+                {
+                    return true;
+                }
+                break;
+            };
+            if class.ambiguous
+                || class.methods.contains_key(&method_key)
+                || class.traits.iter().any(|name| trait_method(name).is_some())
+            {
+                return true;
+            }
+            interfaces.extend(class.interfaces.iter().cloned());
+            parent = class.parent.clone();
+        }
+        while let Some(name) = interfaces.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            match self.class(&name) {
+                Some(interface) if interface.methods.contains_key(&method_key) => return true,
+                Some(interface) => interfaces.extend(interface.interfaces.iter().cloned()),
+                None if nativeclass::lookup_method(&name, method_name).is_some() => return true,
+                None => {}
+            }
+        }
+        own.traits
+            .iter()
+            .find_map(trait_method)
+            .is_some_and(|method| method.is_abstract)
     }
 
     /// The lowercased fully qualified names of the class or interface itself
