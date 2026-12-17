@@ -26,7 +26,7 @@ use rustor_base::rule::internal::methodreturn::{
     add_types, always_returns, collect_returns, contains_yield, file_registry, public_protected_gate, type_identifier,
     type_text, write_count_in,
 };
-use rustor_base::rule::internal::nodeutil::{has_modifier, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
 const RESPONSE_CLASS: &str = "Symfony\\Component\\HttpFoundation\\Response";
@@ -90,10 +90,12 @@ impl AddPrivateMethodExactClassReturnType {
     }
 
     /// The class every return resolves to, or their union, its class names
-    /// fully qualified.
+    /// fully qualified. A returned parameter keeps its type as written, as in
+    /// Rector.
     fn resolve(
         &self,
         returns: &[&StmtReturn<'_>],
+        parameters: Option<&[Node<'_>]>,
         body: Body<'_, '_>,
         scopes: &Scopes<'_, '_>,
         imports: &Imports,
@@ -103,6 +105,9 @@ impl AddPrivateMethodExactClassReturnType {
             return None;
         }
         let type_name = self.resolve_exact_class_return(returns, body, scopes)?;
+        if returns_parameter_of_type(returns, parameters, &type_name) {
+            return Some(type_name);
+        }
         Some(imports.qualify_type(&type_name))
     }
 
@@ -228,8 +233,13 @@ impl AddPrivateMethodExactClassReturnType {
                     return true;
                 }
                 // outside a class `self` and `static` name no class
-                if let Some(type_name) = self.resolve(&returns, Body::Statements(statements), &scopes, &imports)
-                    && type_name != "self"
+                if let Some(type_name) = self.resolve(
+                    &returns,
+                    function.params.as_deref(),
+                    Body::Statements(statements),
+                    &scopes,
+                    &imports,
+                ) && type_name != "self"
                     && type_name != "static"
                 {
                     types.insert(address(node), type_name);
@@ -314,8 +324,13 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                 if controller_methods.contains(&address(node)) && returns_new_response(&returns, class_registry) {
                     return true;
                 }
-                if let Some(type_name) = self.resolve(&returns, Body::Statement(body), &scopes, &imports)
-                    && always_returns(body)
+                if let Some(type_name) = self.resolve(
+                    &returns,
+                    method.params.as_deref(),
+                    Body::Statement(body),
+                    &scopes,
+                    &imports,
+                ) && always_returns(body)
                 {
                     types.insert(address(node), type_name);
                 }
@@ -369,6 +384,27 @@ fn returns_new_response(returns: &[&StmtReturn<'_>], class_registry: &Registry) 
         class_name = name;
     }
     !class_name.is_empty() && class_registry.is_subtype_of(class_name, RESPONSE_CLASS)
+}
+
+/// Whether every return is a parameter declared with the type.
+fn returns_parameter_of_type(returns: &[&StmtReturn<'_>], parameters: Option<&[Node<'_>]>, type_name: &str) -> bool {
+    returns.iter().all(|return_node| {
+        let Some(returned) = variable_name(return_node.expr.as_ref()) else {
+            return false;
+        };
+        parameters.unwrap_or_default().iter().any(|parameter| {
+            matches!(parameter, Node::Parameter(parameter)
+                if variable_name(parameter.var.as_ref()) == Some(returned)
+                    && parameter.r#type.as_ref().and_then(type_text).as_deref() == Some(type_name))
+        })
+    })
+}
+
+fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
+    match expr? {
+        Node::ExprVariable(variable) => identifier_name(variable.name.as_ref()),
+        _ => None,
+    }
 }
 
 /// The class one return yields: the type to declare as written, and its fully
@@ -775,5 +811,14 @@ mod tests {
     fn function_leaves_a_method_to_the_method_siblings() {
         let source = "<?php\nfinal class Factory\n{\n    private function create()\n    {\n        return new Money(1);\n    }\n}";
         check_function(source, source);
+    }
+
+    #[test]
+    fn keeps_the_written_type_of_a_returned_parameter() {
+        assert_rule(
+            &AddPrivateMethodExactClassReturnType::new(),
+            "<?php\nnamespace App;\nclass A { private function add(Item $item) { return $item; } }",
+            "<?php\nnamespace App;\nclass A { private function add(Item $item): Item { return $item; } }",
+        );
     }
 }

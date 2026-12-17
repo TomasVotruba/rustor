@@ -251,9 +251,11 @@ fn run_sets(
             .filter(|rule| !skips.skips_rule(rule.name()))
             .collect(),
     );
-    let decision = match (import_flag, config.and_then(|config| config.import_names)) {
-        (None, Some(true)) => ImportNames::Always("rector.php imports names".to_string()),
-        (None, Some(false)) => ImportNames::Never("rector.php does not import names".to_string()),
+    let decision = match (import_flag, config) {
+        (None, Some(config)) if config.import_names == Some(true) => {
+            ImportNames::Always("rector.php imports names".to_string())
+        }
+        (None, Some(_)) => ImportNames::Qualified("rector.php does not import names".to_string()),
         _ => import_decision(import_flag, paths, convention),
     };
 
