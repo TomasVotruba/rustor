@@ -1188,6 +1188,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 .with_reflected_properties(data.reflection_writes.names().clone())
                 .with_trait_written_properties(data.reflection_writes.trait_written_names().clone())
                 .with_by_reference_functions(data.reflection_writes.by_reference_function_names().clone())
+                .with_hydrated_classes(data.reflection_writes.hydrated_classes().clone())
                 .with_collector(signatures()),
         ),
         Box::new(add_rector_refactor_param_tag::AddRectorRefactorParamTag::with_registry(

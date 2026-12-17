@@ -1,5 +1,5 @@
 //! Finds the property arguments bound to a by-reference parameter of a method
-//! the project declares.
+//! or constructor the project declares.
 
 use std::collections::HashSet;
 
@@ -30,25 +30,30 @@ pub(super) fn by_reference_arguments(root: &Node<'_>, collector: Option<&Collect
     let mut arguments = HashSet::new();
     let resolver = Resolver::new(root, None);
     objecttype::walk(root, &mut |node, scope| {
-        let (class_names, method_node, call_arguments) = match node {
+        let (class_names, method_name, call_arguments) = match node {
             Node::ExprMethodCall(call) => (
                 call.var.as_ref().and_then(|var| resolver.object_types(var, scope)),
-                call.method.as_ref(),
+                identifier_name(call.method.as_ref()),
                 &call.args,
             ),
             Node::ExprNullsafeMethodCall(call) => (
                 call.var.as_ref().and_then(|var| resolver.object_types(var, scope)),
-                call.method.as_ref(),
+                identifier_name(call.method.as_ref()),
                 &call.args,
             ),
             Node::ExprStaticCall(call) => (
                 call.class.as_ref().and_then(|class| resolver.class_types(class, scope)),
-                call.call.as_ref(),
+                identifier_name(call.call.as_ref()),
                 &call.args,
+            ),
+            Node::ExprNew(new) => (
+                new.class.as_ref().and_then(|class| resolver.class_types(class, scope)),
+                Some("__construct"),
+                &new.args,
             ),
             _ => return,
         };
-        let Some(method_name) = identifier_name(method_node) else {
+        let Some(method_name) = method_name else {
             return;
         };
         let call_arguments = call_arguments.as_deref().unwrap_or_default();

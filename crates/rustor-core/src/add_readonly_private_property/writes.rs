@@ -158,6 +158,7 @@ impl<'t, 'a> Scanner<'_, '_, 't, 'a> {
                 let callee = self.own_method(is_self_reference(call.class.as_ref()), call.call.as_ref());
                 self.record_arguments(call.args.as_deref().unwrap_or_default(), callee);
             }
+            Node::ExprNew(new) => self.record_arguments(new.args.as_deref().unwrap_or_default(), None),
             Node::StmtClassMethod(method) if method.ampersand_tkn.is_some() => {
                 if let Some(body) = method.stmt.as_ref() {
                     self.record_returns(body);

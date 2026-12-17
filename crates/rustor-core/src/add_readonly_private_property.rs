@@ -36,6 +36,7 @@ pub struct AddReadonlyPrivateProperty {
     reflected_properties: HashSet<String>,
     trait_written: HashSet<String>,
     by_reference_functions: HashSet<String>,
+    hydrated_classes: HashSet<String>,
 }
 
 impl AddReadonlyPrivateProperty {
@@ -72,6 +73,12 @@ impl AddReadonlyPrivateProperty {
     /// The properties a trait method writes across the project.
     pub fn with_trait_written_properties(mut self, trait_written: HashSet<String>) -> Self {
         self.trait_written = trait_written;
+        self
+    }
+
+    /// The classes a serializer hydrates across the project, by fully qualified name.
+    pub fn with_hydrated_classes(mut self, hydrated_classes: HashSet<String>) -> Self {
+        self.hydrated_classes = hydrated_classes;
         self
     }
 
@@ -114,6 +121,7 @@ impl Rule for AddReadonlyPrivateProperty {
             let marker = Marker {
                 class_registry,
                 reflected_properties: &self.reflected_properties,
+                hydrated_classes: &self.hydrated_classes,
                 trait_written: self.trait_written.union(local.trait_written_names()).cloned().collect(),
                 references: ReferenceSites {
                     functions: self
@@ -169,6 +177,7 @@ impl Rule for AddReadonlyPrivateProperty {
 struct Marker<'r> {
     class_registry: &'r Registry,
     reflected_properties: &'r HashSet<String>,
+    hydrated_classes: &'r HashSet<String>,
     trait_written: HashSet<String>,
     references: ReferenceSites,
 }
@@ -189,6 +198,14 @@ impl Marker<'_> {
             return;
         };
         let class_fqn = attributes_resolved_name(&class.attributes);
+        // a serializer writes the properties of the class it hydrates, inherited ones included
+        if class_fqn.is_some_and(|class_fqn| {
+            self.hydrated_classes
+                .iter()
+                .any(|hydrated| self.class_registry.is_subtype_of(hydrated, class_fqn))
+        }) {
+            return;
+        }
         // a used trait out of view may declare a same-named non-readonly property
         if class_fqn.is_some_and(|class_fqn| self.class_registry.uses_unresolved_trait(class_fqn)) {
             return;
@@ -2035,6 +2052,94 @@ final class Collector
         let collector = collected(r#"<?php namespace App; function fill(array &$items): void {}"#);
         let rule = AddReadonlyPrivateProperty::new(Some(Version::new(8, 1)))
             .with_by_reference_functions(collector.by_reference_function_names().clone());
+        assert_rule(&rule, source, source);
+    }
+
+    #[test]
+    fn skips_a_property_passed_to_a_by_reference_constructor_parameter() {
+        let source = r#"<?php
+final class AsyncContext
+{
+    public function __construct(ResponseInterface &$response)
+    {
+    }
+}
+
+final class AsyncResponse
+{
+    private ResponseInterface $response;
+
+    public function __construct(ResponseInterface $response)
+    {
+        $this->response = $response;
+    }
+
+    private static function passthru(self $r): AsyncContext
+    {
+        return new AsyncContext($r->response);
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn reflection_write_collector_records_bound_closure_writes() {
+        let collector = collected(
+            r#"<?php
+\Closure::bind(function () { $this->alpha = 'x'; }, $user, User::class)();
+$alter = Closure::bind(static function (User $user) { $user->beta = 'x'; }, null, User::class);
+(function () { $this->gamma = 'x'; })->bindTo($user, User::class);
+(fn () => $this->delta = 'x')->call($user);"#,
+        );
+        for want in ["alpha", "beta", "gamma", "delta"] {
+            assert!(
+                collector.names().contains(want),
+                "{want} not recorded: {:?}",
+                collector.names()
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_a_property_a_bound_closure_writes_writable() {
+        let source = r#"<?php
+final class InMemoryUser
+{
+    public function __construct(
+        private ?string $password,
+    ) {
+    }
+}"#;
+        let collector = collected(
+            r#"<?php \Closure::bind(static function (InMemoryUser $user) { $user->password = 'changed!'; }, null, InMemoryUser::class);"#,
+        );
+        let rule = AddReadonlyPrivateProperty::new(Some(Version::new(8, 1)))
+            .with_reflected_properties(collector.names().clone());
+        assert_rule(&rule, source, source);
+    }
+
+    #[test]
+    fn skips_the_parent_of_a_class_a_serializer_hydrates() {
+        let source = r#"<?php
+abstract class InheritedPrivatePropertyParent
+{
+    private \DateTimeImmutable $occurredOn;
+
+    public function __construct()
+    {
+        $this->occurredOn = new \DateTimeImmutable();
+    }
+}
+
+final class InheritedPrivatePropertyChild extends InheritedPrivatePropertyParent
+{
+}"#;
+        let collector = collected(
+            r#"<?php $serializer->denormalize(['occurredOn' => 'now'], InheritedPrivatePropertyChild::class);"#,
+        );
+        assert!(collector.hydrated_classes().contains("InheritedPrivatePropertyChild"));
+        let rule = AddReadonlyPrivateProperty::with_registry(Some(Version::new(8, 1)), registry(&[source]))
+            .with_hydrated_classes(collector.hydrated_classes().clone());
         assert_rule(&rule, source, source);
     }
 
