@@ -650,7 +650,7 @@ class Logger
     }
 }"#,
             ),
-            // leaves a method documented to return something else untouched
+            // types a method documented to return something else
             (
                 r#"<?php
 class Logger
@@ -669,13 +669,13 @@ class Logger
     /**
      * @return string
      */
-    public function record($message)
+    public function record($message): void
     {
         $this->messages[] = $message;
     }
 }"#,
             ),
-            // leaves a method with a @phpstan-return docblock untouched
+            // types a method with a @phpstan-return docblock
             (
                 r#"<?php
 class Logger
@@ -690,7 +690,7 @@ class Logger
 class Logger
 {
     /** @phpstan-return void */
-    public function record($message)
+    public function record($message): void
     {
         $this->messages[] = $message;
     }
@@ -779,7 +779,7 @@ class StandardController extends CommonController
     }
 }"#,
             ),
-            // keeps a method a subclass overrides with a `@return` tag, which keeps the override untyped and void a fatal error
+            // types a method and its override, whatever its @return tag says
             (
                 r#"<?php
 class Session
@@ -803,7 +803,7 @@ class MockSession extends Session
                 r#"<?php
 class Session
 {
-    public function regenerate($destroy = false)
+    public function regenerate($destroy = false): void
     {
         $this->regenerated = $destroy;
     }
@@ -814,7 +814,7 @@ class MockSession extends Session
     /**
      * @return bool
      */
-    public function regenerate($destroy = false)
+    public function regenerate($destroy = false): void
     {
         $this->didRegenerate = true;
     }

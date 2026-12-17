@@ -3,7 +3,8 @@
 //! concatenation, `new` of a plainly or fully qualified named class, of an
 //! anonymous class (`object`) or, inside a class-like, of
 //! `self`/`parent`/`static`, or a scalar, array or class typed parameter the body
-//! never writes. A ternary types as the union of its branches, and `$param ?? $fallback`
+//! never writes. A ternary types as the union of its branches, a `match` as
+//! that of its arms but the throwing ones, and `$param ?? $fallback`
 //! as the parameter's type, joined with the fallback's when the parameter is
 //! nullable. A key fetch `$item['key']` on the parameter of an array_map()
 //! callback types from the shape a `@param` tag gives the mapped items. Calls type
@@ -18,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
-    ExprArrayDimFetch, ExprArrowFunction, ExprClosure, ExprConstFetch, ExprFunctionCall, ExprMethodCall, ExprNew,
-    ExprPropertyFetch, ExprStaticCall, Node,
+    ExprArrayDimFetch, ExprArrowFunction, ExprClosure, ExprConstFetch, ExprFunctionCall, ExprMatch, ExprMethodCall,
+    ExprNew, ExprPropertyFetch, ExprStaticCall, Node,
 };
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
@@ -331,6 +332,7 @@ impl TypeResolver<'_> {
                 members.extend(self.resolve(node.if_false.as_ref()?)?);
                 return Some(members);
             }
+            Node::ExprMatch(node) => return self.match_type(node),
             Node::ExprBinaryCoalesce(node) => {
                 let parameter_type = self.parameter_type(node.left.as_ref())?;
                 let Some(non_null_type) = parameter_type.strip_prefix('?') else {
@@ -394,6 +396,46 @@ impl TypeResolver<'_> {
             _ => {}
         }
         Some(Members::from([expression_type(expr)?.to_string()]))
+    }
+
+    /// Types a `match` as the union of its arms; an arm that throws adds
+    /// nothing, unless all do. None when the match may narrow an arm's type.
+    fn match_type(&self, node: &ExprMatch<'_>) -> Option<Members> {
+        let arms = node.arms.as_deref().filter(|arms| !arms.is_empty())?;
+        let mut tested = variable_names(node.expr.as_ref()?);
+        for arm in arms {
+            if let Node::MatchArm(arm) = arm {
+                tested.extend(arm.exprs.iter().flatten().flat_map(variable_names));
+            }
+        }
+
+        let mut members = Members::default();
+        for arm in arms {
+            let Node::MatchArm(arm) = arm else {
+                return None;
+            };
+            let value = arm.return_expr.as_ref()?;
+            if matches!(value, Node::ExprThrow(_) | Node::ExprExit(_)) {
+                continue;
+            }
+            if boolexpr::is_true(value) {
+                members.insert("true".to_string());
+                continue;
+            }
+            if boolexpr::is_false(value) {
+                members.insert("false".to_string());
+                continue;
+            }
+            let arm_members = self.resolve(value)?;
+            if is_narrowable(value, &arm_members) && !tested.is_disjoint(&variable_names(value)) {
+                return None;
+            }
+            members.extend(arm_members);
+        }
+        if members.len() == 0 {
+            return Some(Members::from(["never".to_string()]));
+        }
+        Some(members.join_bool())
     }
 
     /// The single class, fully qualified, an expression's object is an instance
@@ -691,6 +733,23 @@ impl Members {
         }
     }
 
+    /// Merges `true` and `false`, or either beside `bool`, into `bool`.
+    fn join_bool(self) -> Self {
+        let is_boolean = |member: &str| matches!(member, "bool" | "true" | "false");
+        if self.iter().filter(|member| is_boolean(member)).count() < 2 {
+            return self;
+        }
+        let mut joined = Members::default();
+        for member in self.0 {
+            joined.insert(if is_boolean(&member) {
+                "bool".to_string()
+            } else {
+                member
+            });
+        }
+        joined
+    }
+
     pub(crate) fn contains(&self, member: &str) -> bool {
         self.0.iter().any(|known| known == member)
     }
@@ -809,6 +868,28 @@ fn subject<'t, 'a>(call: &'t ExprFunctionCall<'a>, position: usize) -> Option<&'
         return None;
     }
     argument.expr.as_ref()
+}
+
+/// The names of the variables an expression reads.
+fn variable_names<'a>(expr: &Node<'a>) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    inspect(expr, &mut |node| {
+        if let Node::ExprVariable(variable) = node {
+            names.extend(identifier_name(variable.name.as_ref()));
+        }
+        true
+    });
+    names
+}
+
+/// Whether a condition can leave the expression fewer types: PHPStan narrows
+/// a union, a `bool` and an object, not `new` or a plain scalar.
+fn is_narrowable(expr: &Node<'_>, members: &Members) -> bool {
+    !matches!(expr, Node::ExprNew(_))
+        && (members.len() > 1
+            || members
+                .iter()
+                .any(|member| !matches!(member.as_str(), "int" | "float" | "string" | "array" | "null")))
 }
 
 /// A class type, `?` prefixed when nullable, as members.
@@ -2082,6 +2163,51 @@ class Item
                 &class(callback),
                 &class(expected),
             );
+        }
+    }
+
+    #[test]
+    fn types_a_match_from_its_arms() {
+        let cases = [
+            ("($v)", "match ($v) { 1 => 'a', default => (string) $v }", "string"),
+            (
+                "($v)",
+                "match ($v) { 1 => 'a', 2 => 5, default => null }",
+                "string|int|null",
+            ),
+            ("($v)", "match ($v) { 1 => 'a', default => throw new E() }", "string"),
+            ("($v)", "match ($v) { 1 => throw new E(), default => exit }", "never"),
+            ("($v)", "match ($v) { 1 => true, default => false }", "bool"),
+            ("($v)", "match ($v) { 1 => true, default => 'a' }", "true|string"),
+            (
+                "(int $v)",
+                "match (true) { $v > 1 => $v, default => 'a' }",
+                "int|string",
+            ),
+            (
+                "(?string $v, $w)",
+                "match ($w) { 1 => 1, default => $v }",
+                "int|string|null",
+            ),
+        ];
+        for (parameters, expression, type_name) in cases {
+            assert_rule(
+                &AddArrowFunctionReturnType::new(None),
+                &format!("<?php\nfn {parameters} => {expression};"),
+                &format!("<?php\nfn {parameters}: {type_name} => {expression};"),
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_a_match_with_an_unproven_arm() {
+        for source in [
+            "<?php\nfn ($v) => match ($v) { 1 => 'a', default => $v };",
+            "<?php\nfn (?string $v) => match ($v) { null => 'a', default => $v };",
+            "<?php\nfn (bool $v) => match ($v) { true => $v, default => 'a' };",
+            "<?php\nfn ($v) => match ($v) { 1 => 'a', default => unknown_call() };",
+        ] {
+            assert_rule(&AddArrowFunctionReturnType::new(None), source, source);
         }
     }
 }

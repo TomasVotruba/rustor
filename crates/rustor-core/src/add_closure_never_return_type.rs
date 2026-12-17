@@ -8,7 +8,6 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodnever::is_never_body;
 use rustor_base::rule::internal::methodreturn::type_identifier;
-use rustor_base::rule::internal::nodeutil::has_return_annotation;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
 /// Types closures that always throw `never`.
@@ -41,9 +40,6 @@ impl Rule for AddClosureNeverReturnType {
                 return true;
             };
             if closure.return_type.is_some() || closure.ampersand_tkn.is_some() {
-                return true;
-            }
-            if has_return_annotation(closure.static_tkn) || has_return_annotation(closure.function_tkn) {
                 return true;
             }
             let statements = closure.stmts.as_deref().unwrap_or_default();
@@ -194,6 +190,15 @@ $fail = function () {
             &AddClosureNeverReturnType::new(Some(Version::new(8, 0))),
             source,
             source,
+        );
+    }
+
+    #[test]
+    fn ignores_a_return_tag() {
+        assert_rule(
+            &AddClosureNeverReturnType::new(None),
+            "<?php\n/** @return int */\nfunction ($value) { throw new Exception(); };",
+            "<?php\n/** @return int */\nfunction ($value): never { throw new Exception(); };",
         );
     }
 }
