@@ -109,6 +109,7 @@ impl Rule for AddArrowFunctionReturnType {
         let shapes = callback_shapes(root);
         let captured = captured_variables(root);
         let items = array_map_items(root);
+        let replacement_callbacks = replacement_callbacks(root);
         let no_scope = Scope::default();
 
         let mut types = HashMap::new();
@@ -126,7 +127,8 @@ impl Rule for AddArrowFunctionReturnType {
                         items: items.get(&address),
                     },
                     self.collector.as_deref(),
-                ) {
+                ) && (type_name == "string" || !replacement_callbacks.contains(&address))
+                {
                     types.insert(address, type_name);
                 }
             }
@@ -232,6 +234,49 @@ impl MappedItems {
             types.insert(self.parameter.clone(), "string".to_string());
         }
     }
+}
+
+/// The arrow functions, by address, passed to `preg_replace_callback()` or in the array of
+/// `preg_replace_callback_array()`, which must return a string.
+fn replacement_callbacks(root: &Node<'_>) -> HashSet<usize> {
+    let mut callbacks = HashSet::new();
+    inspect(root, &mut |node| {
+        let Node::ExprFunctionCall(call) = node else {
+            return true;
+        };
+        let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
+            return true;
+        };
+        let name = text(part.value).to_ascii_lowercase();
+        if name != "preg_replace_callback" && name != "preg_replace_callback_array" {
+            return true;
+        }
+        for argument in call.args.iter().flatten() {
+            let Node::Argument(argument) = argument else {
+                continue;
+            };
+            let values: Vec<&Node<'_>> = match &argument.expr {
+                Some(Node::ExprArray(array)) => array
+                    .items
+                    .iter()
+                    .flatten()
+                    .filter_map(|item| match item {
+                        Node::ExprArrayItem(item) => item.val.as_ref(),
+                        _ => None,
+                    })
+                    .collect(),
+                Some(expr) => vec![expr],
+                None => continue,
+            };
+            for value in values {
+                if let Node::ExprArrowFunction(callback) = value {
+                    callbacks.insert(std::ptr::from_ref::<ExprArrowFunction<'_>>(callback) as usize);
+                }
+            }
+        }
+        true
+    });
+    callbacks
 }
 
 /// The callbacks, by address, of `array_map(callback, $items)` over an array literal, or over a variable the file
@@ -1792,6 +1837,27 @@ class Item
             (
                 "$codes = ['00ad'];\narray_walk($codes, fn (&$code) => $code = preg_replace('/a/', 'b', $code))",
                 "$codes = ['00ad'];\narray_walk($codes, fn (&$code) => $code = preg_replace('/a/', 'b', $code))",
+            ),
+        ];
+        for (body, expected) in cases {
+            check_on(Some(Version::new(8, 2)), body, expected);
+        }
+    }
+
+    #[test]
+    fn types_replacement_callbacks_only_as_string() {
+        let cases = [
+            (
+                "$lastDeliveredId = preg_replace_callback('#\\d+$#', static fn (array $matches) => (int) $matches[0] + 1, array_key_last($range))",
+                "$lastDeliveredId = preg_replace_callback('#\\d+$#', static fn (array $matches) => (int) $matches[0] + 1, array_key_last($range))",
+            ),
+            (
+                "preg_replace_callback('#a#', static fn (array $matches) => strtoupper($matches[0]), $text)",
+                "preg_replace_callback('#a#', static fn (array $matches): string => strtoupper($matches[0]), $text)",
+            ),
+            (
+                "preg_replace_callback_array(['#a#' => static fn (array $matches) => \\count($matches)], $text)",
+                "preg_replace_callback_array(['#a#' => static fn (array $matches) => \\count($matches)], $text)",
             ),
         ];
         for (body, expected) in cases {
