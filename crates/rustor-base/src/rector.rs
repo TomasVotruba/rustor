@@ -38,6 +38,28 @@ impl<'a> FileContext<'a> {
     }
 }
 
+/// The rules that read types other rules add, so a change may give them new work. Running all rules again, as Rector
+/// does, doubles the run time and changes nothing more on laravel/framework.
+pub const REPEATED_RULES: [&str; 14] = [
+    "add-closure-return-type",
+    "add-method-strict-string-return-type",
+    "add-public-protected-method-call-return-type",
+    "add-public-protected-method-constant-return-type",
+    "add-public-protected-method-exact-class-return-type",
+    "add-public-protected-method-param-return-type",
+    "add-public-protected-method-property-return-type",
+    "constructor-property-promotion",
+    "remove-class-over-scalar-tags",
+    "remove-recasting",
+    "remove-redundant-tags",
+    "remove-useless-param-tag",
+    "remove-useless-return-tag",
+    "remove-useless-var-tag",
+];
+
+/// Stops two rules undoing each other from looping forever.
+const MAX_PASSES: usize = 10;
+
 /// An ordered set of rules.
 pub struct Rector {
     rules: Vec<Box<dyn Rule>>,
@@ -64,6 +86,7 @@ impl Rector {
     /// tree, in the order they fired, judged by comparing the printed tree
     /// before and after each rule. The source is what the root prints before any rule,
     /// print_into replaces the buffer contents with the printed root. Rules skipped tells true are left out.
+    /// Repeats [`REPEATED_RULES`] until they change nothing.
     pub fn process_tracked<'a>(
         &self,
         arena: &'a Arena,
@@ -77,14 +100,24 @@ impl Rector {
         let mut previous = source.to_vec();
         let mut current = Vec::with_capacity(source.len());
         let mut changed_by_rules = Vec::new();
-        for rule in &self.rules {
-            if skipped(rule.name()) || !rule.apply(root, &context) {
-                continue;
+        for pass in 0..MAX_PASSES {
+            let mut changed = false;
+            for rule in &self.rules {
+                let repeated = pass == 0 || REPEATED_RULES.contains(&rule.name());
+                if !repeated || skipped(rule.name()) || !rule.apply(root, &context) {
+                    continue;
+                }
+                print_into(root, &mut current);
+                if current != previous {
+                    changed = true;
+                    if !changed_by_rules.contains(&rule.name()) {
+                        changed_by_rules.push(rule.name());
+                    }
+                    std::mem::swap(&mut previous, &mut current);
+                }
             }
-            print_into(root, &mut current);
-            if current != previous {
-                changed_by_rules.push(rule.name());
-                std::mem::swap(&mut previous, &mut current);
+            if !changed {
+                break;
             }
         }
         changed_by_rules
