@@ -194,13 +194,17 @@ fn walk_statement_list<'t, 'a>(statements: Option<&'t [Node<'a>]>, returns: &mut
     }
 }
 
-/// Whether a `yield` or `yield from` appears anywhere in a method body, nested
-/// closures included, which is safe.
+/// Whether a method body itself holds a `yield` or `yield from`; one in a
+/// nested closure, function or class makes only that one a generator.
 pub fn contains_yield(method_body: &Node<'_>) -> bool {
     let mut found = false;
     inspect(method_body, &mut |node| {
         found |= matches!(node, Node::ExprYield(_) | Node::ExprYieldFrom(_));
         !found
+            && !matches!(
+                node,
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_)
+            )
     });
     found
 }
@@ -1147,6 +1151,10 @@ mod tests {
         method_body("<?php class A { function f() { return 1; } }", |stmt| {
             assert!(!contains_yield(stmt))
         });
+        method_body(
+            "<?php class A { function f() { return function () { yield 1; }; } }",
+            |stmt| assert!(!contains_yield(stmt)),
+        );
     }
 
     #[test]

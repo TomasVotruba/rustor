@@ -5,13 +5,12 @@
 //! below PHP 8.0, which lacks `static`. Requires PHP 7.0+.
 //!
 //! A public or protected method is held back when a subclass overrides it or
-//! its hierarchy cannot be proven. A method whose result another method returns
-//! under a `@return $this` docblock is left alone: `static` is wider than `$this`.
+//! its hierarchy cannot be proven.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use php_parser::ast::{ExprNew, Node, StmtClassMethod, StmtReturn};
+use php_parser::ast::{ExprNew, Node, StmtReturn};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
@@ -20,7 +19,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::has_final_modifier;
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::methodreturn::{
-    body_write_count, collect_returns, contains_yield, file_registry, type_overridable_methods,
+    body_write_count, contains_yield, file_registry, type_overridable_methods,
 };
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
@@ -72,8 +71,6 @@ impl Rule for AddMethodFluentReturnType {
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
         let closed_bodies = collect_closed_bodies(root);
-        let body_names = collect_body_names(root);
-        let returned_as_this = collect_returned_as_this(root);
 
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
@@ -99,12 +96,6 @@ impl Rule for AddMethodFluentReturnType {
             }
             let address = std::ptr::from_ref(method_body) as usize;
             if kind == Some(Kind::This) && static_allowed && !closed_bodies.contains(&address) {
-                if body_names
-                    .get(&address)
-                    .is_some_and(|name| returned_as_this.contains(name))
-                {
-                    return None;
-                }
                 changed = true;
                 typed_static.insert(address);
                 return Some("static".to_string());
@@ -312,84 +303,6 @@ fn collect_closed_bodies(root: &Node<'_>) -> HashSet<usize> {
     bodies
 }
 
-/// Each method body's lowercased method name, by body address.
-fn collect_body_names(root: &Node<'_>) -> HashMap<usize, String> {
-    let mut names = HashMap::new();
-    inspect(root, &mut |node| {
-        if let Node::StmtClassMethod(method) = node
-            && let Some(body) = &method.stmt
-            && let Some(name) = identifier_name(method.name.as_ref())
-        {
-            names.insert(std::ptr::from_ref(body) as usize, name.to_lowercase());
-        }
-        true
-    });
-    names
-}
-
-/// The lowercased names of methods called on the current object - `$this->name()`,
-/// `self::name()`, `static::name()` - whose result a method documented
-/// `@return $this` returns directly.
-fn collect_returned_as_this(root: &Node<'_>) -> HashSet<String> {
-    let mut names = HashSet::new();
-    inspect(root, &mut |node| {
-        let Node::StmtClassMethod(method) = node else {
-            return true;
-        };
-        let Some(body) = &method.stmt else {
-            return true;
-        };
-        if !documents_this_return(method) {
-            return true;
-        }
-        for return_node in collect_returns(body) {
-            if let Some(name) = return_node.expr.as_ref().and_then(self_call_name) {
-                names.insert(name);
-            }
-        }
-        true
-    });
-    names
-}
-
-fn documents_this_return(method: &StmtClassMethod<'_>) -> bool {
-    let Some((_, comment)) = docblock::doc_comment(docblock::method_leading_token(method)) else {
-        return false;
-    };
-    docblock::parse(comment)
-        .return_tag
-        .is_some_and(|return_tag| return_tag.r#type == "$this")
-}
-
-fn self_call_name(expr: &Node<'_>) -> Option<String> {
-    let (callee, method_name) = match expr {
-        Node::ExprMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),
-        Node::ExprNullsafeMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),
-        Node::ExprStaticCall(call) => (call.class.as_ref(), call.call.as_ref()),
-        _ => return None,
-    };
-    let callee = match callee {
-        Some(Node::ExprVariable(variable)) => variable.name.as_ref(),
-        callee => callee,
-    };
-    let callee_name = match callee {
-        Some(Node::Name(name)) if name.parts.as_ref().is_some_and(|parts| parts.len() == 1) => {
-            match name.parts.as_deref() {
-                Some([Node::NamePart(part)]) => Some(text(part.value)),
-                _ => identifier_name(callee),
-            }
-        }
-        callee => identifier_name(callee),
-    }?;
-    if !["$this", "self", "static"]
-        .iter()
-        .any(|keyword| callee_name.eq_ignore_ascii_case(keyword))
-    {
-        return None;
-    }
-    Some(identifier_name(method_name)?.to_lowercase())
-}
-
 #[cfg(test)]
 mod tests {
     use php_parser::version::Version;
@@ -410,6 +323,21 @@ mod tests {
             (
                 method("class", "public ", "", "return $this;"),
                 method("class", "public ", ": static", "return $this;"),
+            ),
+            // types static when only a nested closure yields
+            (
+                method(
+                    "class",
+                    "public ",
+                    "",
+                    "return new static(function () {\n            yield 1;\n        });",
+                ),
+                method(
+                    "class",
+                    "public ",
+                    ": static",
+                    "return new static(function () {\n            yield 1;\n        });",
+                ),
             ),
             // types self from $this in a final class
             (
@@ -580,10 +508,10 @@ class SpecialRepository extends Repository
 }"#
                 .to_string(),
             ),
-            // leaves a method whose result a @return $this method returns untouched
+            // types static a method whose result a @return $this method returns
             (
                 r#"<?php
-abstract class Subscriber
+class Subscriber
 {
     /**
      * @return $this
@@ -600,7 +528,7 @@ abstract class Subscriber
 }"#
                 .to_string(),
                 r#"<?php
-abstract class Subscriber
+class Subscriber
 {
     /**
      * @return $this
@@ -610,7 +538,7 @@ abstract class Subscriber
         return $this->addRepositories($names);
     }
 
-    protected function addRepositories(array $names)
+    protected function addRepositories(array $names): static
     {
         return $this;
     }
