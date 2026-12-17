@@ -199,10 +199,6 @@ impl<'t, 'a> Analysis<'t, 'a, '_> {
         }
         if let Some(method) = method {
             let owner = self.owners.get(&method_address(method)).copied();
-            // a non-private trait method may override a parent method of any class using the trait
-            if matches!(owner, Some(Node::StmtTrait(_))) && !has_modifier(method, "private") {
-                return;
-            }
             if parentmethod::has_parent_class_method(method, owner, self.class_registry) {
                 return;
             }
@@ -953,7 +949,7 @@ class SomeClass implements SomeInterface
     }
 
     #[test]
-    fn types_only_a_private_method_of_a_trait() {
+    fn types_every_method_of_a_trait() {
         check(
             r"<?php
 trait SomeTrait
@@ -976,12 +972,12 @@ trait SomeTrait
             r"<?php
 trait SomeTrait
 {
-    protected function renderLink($block)
+    protected function renderLink(array $block)
     {
         return $block['url'];
     }
 
-    public function renderImage($block)
+    public function renderImage(array $block)
     {
         return $block['url'];
     }

@@ -18,7 +18,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodnever::{body_statements, never_returns, type_functions, type_methods};
-use rustor_base::rule::internal::methodreturn::file_registry;
+use rustor_base::rule::internal::methodreturn::{file_registry, is_trait_locked};
 use rustor_base::rule::internal::methodvoid::is_private;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
@@ -147,6 +147,21 @@ struct Owner {
 fn method_owners<'a>(root: &Node<'a>, class_registry: &Registry) -> HashMap<*const StmtClassMethod<'a>, Owner> {
     let mut owners = HashMap::new();
     inspect(root, &mut |node| {
+        if let Node::StmtTrait(declaration) = node {
+            let trait_fqn = attributes_resolved_name(&declaration.attributes);
+            for statement in declaration.stmts.iter().flatten() {
+                if let Node::StmtClassMethod(method) = statement {
+                    let owner = Owner {
+                        is_abstract: false,
+                        // nothing extends a trait either
+                        is_anonymous: true,
+                        class_fqn: None,
+                        parent_guarded: is_trait_locked(method, trait_fqn, class_registry),
+                    };
+                    owners.insert(std::ptr::from_ref(&**method), owner);
+                }
+            }
+        }
         if let Node::StmtClass(class) = node {
             for statement in class.stmts.iter().flatten() {
                 if let Node::StmtClassMethod(method) = statement {
@@ -179,7 +194,7 @@ fn public_protected_gate<'a>(
     let Some(method_name) = identifier_name(method.name.as_ref()).filter(|name| !name.starts_with("__")) else {
         return false;
     };
-    // a trait or enum method is no class member and stays out
+    // an enum method is no class member and stays out
     let Some(owner) = owners
         .get(&std::ptr::from_ref(method))
         .filter(|owner| !owner.is_abstract)
@@ -932,7 +947,7 @@ abstract class Importer
     }
 }"#,
             ),
-            // leaves a trait method untouched
+            // types a trait method
             (
                 r#"<?php
 trait Importer
@@ -945,7 +960,7 @@ trait Importer
                 r#"<?php
 trait Importer
 {
-    public function run()
+    public function run(): never
     {
         throw new Exception();
     }

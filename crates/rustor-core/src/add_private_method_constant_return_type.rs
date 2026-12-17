@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtClass, StmtReturn};
+use php_parser::ast::{Node, StmtClass, StmtReturn, StmtTrait};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
@@ -133,9 +133,10 @@ fn collect_constants<'a>(root: &Node<'a>) -> (HashMap<*const Node<'a>, ConstantT
                     }
                 }
             }
-            Node::StmtClass(class) => {
-                let constant_types = own_constant_types(class);
-                for statement in class.stmts.iter().flatten() {
+            Node::StmtClass(StmtClass { stmts, .. }) | Node::StmtTrait(StmtTrait { stmts, .. }) => {
+                let statements = stmts.as_deref().unwrap_or_default();
+                let constant_types = own_constant_types(statements);
+                for statement in statements {
                     if let Node::StmtClassMethod(method) = statement
                         && let Some(body) = &method.stmt
                     {
@@ -150,9 +151,9 @@ fn collect_constants<'a>(root: &Node<'a>) -> (HashMap<*const Node<'a>, ConstantT
     (class_constants, global_constant_types)
 }
 
-fn own_constant_types(class: &StmtClass<'_>) -> ConstantTypes {
+fn own_constant_types(statements: &[Node<'_>]) -> ConstantTypes {
     let mut constant_types = HashMap::new();
-    for statement in class.stmts.iter().flatten() {
+    for statement in statements {
         let Node::StmtClassConstList(list) = statement else {
             continue;
         };
@@ -645,6 +646,15 @@ final class SomeClass
             &AddPrivateMethodConstantReturnType::with_version(Version::new(5, 6)),
             &source,
             &source,
+        );
+    }
+
+    #[test]
+    fn types_a_trait_method_returning_a_constant_of_the_trait() {
+        assert_rule(
+            &AddPrivateMethodConstantReturnType::public_protected(None, None),
+            "<?php\ntrait Named\n{\n    const NAME = 'x';\n    public function name()\n    {\n        return self::NAME;\n    }\n}",
+            "<?php\ntrait Named\n{\n    const NAME = 'x';\n    public function name(): string\n    {\n        return self::NAME;\n    }\n}",
         );
     }
 }

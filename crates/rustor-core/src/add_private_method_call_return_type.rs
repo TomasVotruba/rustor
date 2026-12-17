@@ -31,7 +31,8 @@ use rustor_base::rule::internal::docblock::function_leading_token;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::methodreturn::{
     add_types, always_returns, collect_returns, contains_yield, expression_type, file_registry, is_written,
-    merge_types, parameter_class, public_protected_gate, scalar_parameter_types, type_identifier, type_text,
+    merge_types, parameter_class, public_protected_gate, returns_untyped_this, scalar_parameter_types, type_identifier,
+    type_text,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
@@ -144,13 +145,16 @@ impl Rule for AddPrivateMethodCallReturnType {
 
             let mut types = HashMap::new();
             inspect(root, &mut |node| {
-                let Node::StmtClass(class) = node else {
-                    return true;
+                let (statements, in_trait) = match node {
+                    Node::StmtClass(class) => (class.stmts.as_deref().unwrap_or_default(), false),
+                    Node::StmtTrait(declaration) => (declaration.stmts.as_deref().unwrap_or_default(), true),
+                    _ => return true,
                 };
-                let class_info = ClassInfo::collect(class);
-                for statement in class.stmts.iter().flatten() {
+                let class_info = ClassInfo::collect(statements);
+                for statement in statements {
                     if let Node::StmtClassMethod(method) = statement
                         && method.return_type.is_none()
+                        && !(in_trait && returns_untyped_this(method))
                         && accept(method)
                         && let Some(type_name) = self.method_type(method, &class_info, &declarations)
                     {
@@ -544,12 +548,12 @@ struct ClassInfo {
 }
 
 impl ClassInfo {
-    fn collect(class: &StmtClass<'_>) -> Self {
+    fn collect(statements: &[Node<'_>]) -> Self {
         let mut info = ClassInfo {
             method_return_types: HashMap::new(),
             constant_types: HashMap::new(),
         };
-        for statement in class.stmts.iter().flatten() {
+        for statement in statements {
             match statement {
                 Node::StmtClassConstList(constants) => add_constant_types(constants, &mut info.constant_types),
                 Node::StmtClassMethod(method) => {
@@ -1276,5 +1280,14 @@ class Caller
         let source = "<?php\nclass Distance\n{\n    private function measure(int $delta)\n    {\n        return abs($delta);\n    }\n}";
         let expected = source.replacen("measure(int $delta)", "measure(int $delta): int", 1);
         check(source, &expected);
+    }
+
+    #[test]
+    fn types_only_a_static_call_in_a_trait() {
+        assert_rule(
+            &AddPrivateMethodCallReturnType::public_protected(None, None, None),
+            "<?php\ntrait Counts\n{\n    public static function all(): int\n    {\n        return 1;\n    }\n    public function viaSelf()\n    {\n        return self::all();\n    }\n    public function viaThis()\n    {\n        return $this->all();\n    }\n}",
+            "<?php\ntrait Counts\n{\n    public static function all(): int\n    {\n        return 1;\n    }\n    public function viaSelf(): int\n    {\n        return self::all();\n    }\n    public function viaThis()\n    {\n        return $this->all();\n    }\n}",
+        );
     }
 }
