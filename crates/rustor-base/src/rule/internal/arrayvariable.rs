@@ -47,13 +47,14 @@ const BUILTIN_TYPE_NAMES: &[&str] = &[
 /// variable known to hold only array literals. A method whose returns are all
 /// direct literals is left to the array-literal rules.
 pub fn resolve_return_type(returns: &[&StmtReturn<'_>], method_body: &Node<'_>) -> Option<String> {
-    resolve_from_writes(returns, &collect_writes(std::slice::from_ref(method_body), None, None))
+    let statements = std::slice::from_ref(method_body);
+    resolve_from_writes(returns, statements, &collect_writes(statements, None, None))
 }
 
 /// Like [`resolve_return_type`], for a body given as its statements, such as a
 /// closure's.
 pub fn resolve_return_type_in(returns: &[&StmtReturn<'_>], statements: &[Node<'_>]) -> Option<String> {
-    resolve_from_writes(returns, &collect_writes(statements, None, None))
+    resolve_from_writes(returns, statements, &collect_writes(statements, None, None))
 }
 
 /// Like [`resolve_return_type`], also counting an assignment from a call of one
@@ -65,13 +66,36 @@ pub fn resolve_return_type_with_array_methods(
     array_methods: &ArrayMethods,
     array_call: ArrayCall<'_>,
 ) -> Option<String> {
+    let statements = std::slice::from_ref(method_body);
     resolve_from_writes(
         returns,
-        &collect_writes(std::slice::from_ref(method_body), Some(array_methods), array_call),
+        statements,
+        &collect_writes(statements, Some(array_methods), array_call),
     )
 }
 
-fn resolve_from_writes(returns: &[&StmtReturn<'_>], writes: &WriteFacts) -> Option<String> {
+fn resolve_from_writes(returns: &[&StmtReturn<'_>], statements: &[Node<'_>], writes: &WriteFacts) -> Option<String> {
+    let top = match statements {
+        [Node::StmtStmtList(list)] => list.stmts.as_deref().unwrap_or_default(),
+        _ => statements,
+    };
+    // the index of the top-level statement holding each return, by address
+    let mut return_positions = HashMap::new();
+    for (index, statement) in top.iter().enumerate() {
+        for return_node in collect_returns(statement) {
+            return_positions.insert(std::ptr::from_ref(return_node) as usize, index);
+        }
+    }
+    // as Rector, the variable is surely an array from a top-level array assignment on, so returned after one
+    let assigned_before = |name: &str, position: usize| {
+        top[..position].iter().any(|statement| {
+            matches!(statement, Node::StmtExpression(expression)
+                if matches!(&expression.expr, Some(Node::ExprAssign(assign))
+                    if writes.array_assignments.contains(&(std::ptr::from_ref(&**assign) as usize))
+                        && matches!(&assign.var, Some(Node::ExprVariable(variable))
+                            if identifier_name(variable.name.as_ref()) == Some(name))))
+        })
+    };
     let mut saw_variable = false;
     for return_node in returns {
         match &return_node.expr {
@@ -80,6 +104,10 @@ fn resolve_from_writes(returns: &[&StmtReturn<'_>], writes: &WriteFacts) -> Opti
             Some(Node::ExprVariable(variable)) => {
                 let name = identifier_name(variable.name.as_ref())?;
                 if !writes.array_assigned.contains(name) || writes.other_write.contains(name) {
+                    return None;
+                }
+                let position = return_positions.get(&(std::ptr::from_ref(*return_node) as usize))?;
+                if !assigned_before(name, *position) {
                     return None;
                 }
                 saw_variable = true;
@@ -93,6 +121,8 @@ fn resolve_from_writes(returns: &[&StmtReturn<'_>], writes: &WriteFacts) -> Opti
 #[derive(Default)]
 struct WriteFacts {
     array_assigned: HashSet<String>,
+    /// The array assignments, by address.
+    array_assignments: HashSet<usize>,
     /// Variables written by anything but a plain array literal assignment.
     other_write: HashSet<String>,
 }
@@ -142,6 +172,68 @@ const BY_VALUE_FUNCTIONS: [&str; 7] = [
     "key_exists",
 ];
 
+/// Built-ins taking an array by reference at the first argument and leaving it an array.
+const ARRAY_KEEPING_FUNCTIONS: [&str; 20] = [
+    "array_multisort",
+    "array_pop",
+    "array_push",
+    "array_shift",
+    "array_splice",
+    "array_unshift",
+    "array_walk",
+    "array_walk_recursive",
+    "arsort",
+    "asort",
+    "krsort",
+    "ksort",
+    "natcasesort",
+    "natsort",
+    "rsort",
+    "shuffle",
+    "sort",
+    "uasort",
+    "uksort",
+    "usort",
+];
+
+/// Whether expr is a call to a native function that returns an array on every input, since PHP 7.0.
+fn is_native_array_call(expr: &Node<'_>) -> bool {
+    super::nativefunction::return_type(expr) == Some("array")
+        && !super::nativefunction::call_return_changed_in_php80(expr)
+}
+
+/// The arguments of a native function call that the function cannot leave anything but an array: those it takes by
+/// value, and the array an [`ARRAY_KEEPING_FUNCTIONS`] entry sorts or fills.
+fn native_array_safe_arguments(call: &php_parser::ast::ExprFunctionCall<'_>) -> Vec<usize> {
+    let Some(part) = super::funccall::single_name_part(call.function.as_ref()) else {
+        return Vec::new();
+    };
+    let name = text(part.value).to_lowercase();
+    let Some(parameters) = super::nativefunction::parameters(&name) else {
+        return Vec::new();
+    };
+    let keeps_array = ARRAY_KEEPING_FUNCTIONS.contains(&name.as_str());
+    let mut safe = Vec::new();
+    for (index, argument) in call.args.iter().flatten().enumerate() {
+        let Node::Argument(node) = argument else {
+            continue;
+        };
+        if node.name.is_some() || node.variadic_tkn.is_some() {
+            continue;
+        }
+        let parameter = parameters
+            .get(index)
+            .or_else(|| parameters.last().filter(|parameter| parameter.variadic));
+        let Some(parameter) = parameter else {
+            continue;
+        };
+        if !parameter.by_reference || (keeps_array && index == 0) {
+            safe.push(std::ptr::from_ref(argument.attributes()) as usize);
+        }
+    }
+    safe
+}
+
 /// [`collect_writes`], where method_by_reference makes passing a variable to a
 /// built-in that only reads it, like count(), or to a method it rules out
 /// taking it by reference no write.
@@ -154,7 +246,11 @@ fn collect_writes_with(
     let mut facts = WriteFacts::default();
     let mut read_arguments = HashSet::new();
     let mut visit = |node: &Node<'_>| match node {
-        Node::ExprFunctionCall(call) if method_by_reference.is_some() => {
+        Node::ExprFunctionCall(call) if method_by_reference.is_none() => {
+            read_arguments.extend(native_array_safe_arguments(call));
+        }
+        Node::ExprFunctionCall(call) => {
+            read_arguments.extend(native_array_safe_arguments(call));
             if super::funccall::single_name_part(call.function.as_ref())
                 .is_some_and(|part| BY_VALUE_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str()))
             {
@@ -199,13 +295,15 @@ fn collect_writes_with(
             let is_array = match &node.expr {
                 Some(Node::ExprArray(_)) => true,
                 Some(expr) => {
-                    array_call.is_some_and(|array_call| array_call(expr))
+                    is_native_array_call(expr)
+                        || array_call.is_some_and(|array_call| array_call(expr))
                         || array_method_call_name(expr, array_methods).is_some()
                 }
                 None => false,
             };
             if is_array {
                 facts.array_assigned.insert(name.to_string());
+                facts.array_assignments.insert(std::ptr::from_ref(&**node) as usize);
             } else {
                 facts.other_write.insert(name.to_string());
             }
@@ -382,6 +480,10 @@ fn return_doc_type(
     }
 
     let collector = collect_array_writes(body, name);
+    // a native array call or a sort leaves the items untyped, whatever else writes them
+    if collector.native_writes {
+        return Some("mixed[]".to_string());
+    }
     // any use besides the collected writes and the final return could change
     // the array in a way the walk does not model
     if collector.occurrences != collector.writes.len() + collector.iterations + 1 {
@@ -668,6 +770,8 @@ struct ArrayWriteCollector<'t, 'a> {
     writes: Vec<ArrayWrite<'t, 'a>>,
     /// By-value foreach loops over the variable, which read it unchanged.
     iterations: usize,
+    /// Whether a native array call is assigned to it or an [`ARRAY_KEEPING_FUNCTIONS`] entry takes it.
+    native_writes: bool,
 }
 
 fn collect_array_writes<'t, 'a>(body: &'t Node<'a>, name: &str) -> ArrayWriteCollector<'t, 'a> {
@@ -675,6 +779,7 @@ fn collect_array_writes<'t, 'a>(body: &'t Node<'a>, name: &str) -> ArrayWriteCol
         occurrences: 0,
         writes: Vec::new(),
         iterations: 0,
+        native_writes: false,
     };
     walk(body, &mut |node| match node {
         Node::StmtForeach(foreach) => {
@@ -683,6 +788,16 @@ fn collect_array_writes<'t, 'a>(body: &'t Node<'a>, name: &str) -> ArrayWriteCol
                 && identifier_name(variable.name.as_ref()) == Some(name)
             {
                 collector.iterations += 1;
+            }
+        }
+        Node::ExprFunctionCall(call) => {
+            if let Some(part) = super::funccall::single_name_part(call.function.as_ref())
+                && ARRAY_KEEPING_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str())
+                && let Some(Node::Argument(argument)) = call.args.as_deref().and_then(<[_]>::first)
+                && let Some(Node::ExprVariable(variable)) = &argument.expr
+                && identifier_name(variable.name.as_ref()) == Some(name)
+            {
+                collector.native_writes = true;
             }
         }
         // a variable-variable may reach any variable, so it counts too
@@ -699,6 +814,7 @@ fn collect_array_writes<'t, 'a>(body: &'t Node<'a>, name: &str) -> ArrayWriteCol
             match target {
                 Some(Node::ExprVariable(variable)) if !property_write => {
                     if identifier_name(variable.name.as_ref()) == Some(name) {
+                        collector.native_writes |= assign.expr.as_ref().is_some_and(is_native_array_call);
                         collector.writes.push(ArrayWrite {
                             assign,
                             dim_fetch: None,
