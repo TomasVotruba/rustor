@@ -55,7 +55,11 @@ pub fn returned_members(
                 Node::ExprVariable(_) => types.get(expr).map(Type::members),
                 _ => inferrer
                     .infer(expr, scope)
-                    .or_else(|| types.get(expr).map(Type::members)),
+                    // the subject types a replacing call returned on its own
+                    .or_else(|| match nativefunction::replacing_return_type(expr) {
+                        Some(_) => None,
+                        None => types.get(expr).map(Type::members),
+                    }),
             }
         {
             members.insert(address(expr), inferrer.normalize(inferred, scope));

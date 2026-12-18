@@ -255,6 +255,23 @@ pub fn union_return_type(expr: &Node<'_>) -> Option<&'static str> {
     (!closure).then_some(type_name)
 }
 
+/// The type of a call giving back what it replaces in, whatever the subject is. PHPStan reads it so once the call is
+/// assigned or part of another expression; returned on its own, the call is typed by its subject.
+pub fn replacing_return_type(expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    let name = text(single_name_part(call.function.as_ref())?.value).to_ascii_lowercase();
+    let type_name = match name.as_str() {
+        "str_ireplace" | "str_replace" | "substr_replace" => "string|array",
+        "preg_filter" | "preg_replace" | "preg_replace_callback" | "preg_replace_callback_array" => "string|array|null",
+        "mb_convert_encoding" => "string|array|false",
+        "strtr" => "string",
+        _ => return None,
+    };
+    (!is_first_class_callable(call.args.as_deref().unwrap_or_default())).then_some(type_name)
+}
+
 /// Like [`return_type`] and [`union_return_type`], for every other native function whose type does not depend on its
 /// arguments; may be nullable, as `?string`, or `mixed`.
 pub fn call_return_type(expr: &Node<'_>) -> Option<&'static str> {

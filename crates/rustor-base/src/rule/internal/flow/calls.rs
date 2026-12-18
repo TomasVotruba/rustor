@@ -50,6 +50,10 @@ impl<'a> Flow<'a, '_> {
         if is_first_class_callable(arguments.unwrap_or_default()) {
             return Some(Atom::class("Closure").into());
         }
+        // a check of the same call does not narrow it
+        if let Some(replacing) = nativefunction::replacing_return_type(expr) {
+            return Type::parse(replacing);
+        }
         let known = nativefunction::return_type(expr)
             .or_else(|| nativefunction::union_return_type(expr))
             .or_else(|| nativefunction::call_return_type(expr));
