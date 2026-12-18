@@ -219,7 +219,7 @@ impl Marker<'_> {
         }
         let constructor_writes = scan_writes(constructor_node, &class_methods, &self.references);
         let always_assigned = always_assigned_names(constructor);
-        let narrowed = narrowing::narrowed_names(constructor);
+        let narrowed = narrowing::narrowed_names(node, constructor);
         let nested_writes = scan_nested_scopes(node, &class_methods, &self.references);
         let uses_trait = class
             .stmts
@@ -770,7 +770,8 @@ class Mailer
             "null",
             "self::CODE",
             "['a' => 1, 'b' => [-2]]",
-            "'a' . PHP_EOL",
+            "__LINE__",
+            "[...['a']]",
         ] {
             let source = r#"<?php
 class Workbook
@@ -793,18 +794,28 @@ class Workbook
     }
 
     #[test]
-    fn marks_a_property_assigned_an_array_of_dynamic_values() {
-        let source = r#"<?php
+    fn marks_a_property_assigned_a_dynamic_value() {
+        for value in [
+            "['first' => $name]",
+            "[self::CODE => 1]",
+            "'a' . PHP_EOL",
+            "- -1",
+            "static::CODE",
+            "\"a $name\"",
+        ] {
+            let source = r#"<?php
 class Workbook
 {
-    private array $names;
+    private mixed $value;
 
     public function __construct(string $name)
     {
-        $this->names = ['first' => $name];
+        $this->value = VALUE;
     }
-}"#;
-        check(source, &source.replace("private array", "private readonly array"));
+}"#
+            .replace("VALUE", value);
+            check(&source, &source.replace("private mixed", "private readonly mixed"));
+        }
     }
 
     #[test]
@@ -814,6 +825,8 @@ class Workbook
             "// @phpstan-ignore assign.propertyType\n        $this->settings = $settings;",
             "/** @phpstan-ignore-next-line */\n        $this->settings = $settings;",
             "$this->settings = $settings; // @phpstan-ignore-line\n        $this->load();",
+            "/**\n         * @phpstan-ignore assign.propertyType\n */ $this->settings = $settings;",
+            "$this->settings = // @phpstan-ignore assign.propertyType\n            $settings;",
         ] {
             let source = r#"<?php
 class PageSettings

@@ -32,6 +32,7 @@ pub mod foreachcallback;
 pub mod funccall;
 pub mod funcname;
 pub mod groupsplit;
+pub mod headername;
 pub mod ifunwrap;
 pub mod inarraychain;
 pub mod inferparam;

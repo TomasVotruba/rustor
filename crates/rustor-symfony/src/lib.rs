@@ -14,6 +14,7 @@ pub mod authorization_checker_is_granted_extractor;
 pub mod authorization_checker_to_access_decision_manager_in_voter;
 pub mod binary_file_response_create_to_new_instance;
 pub mod cacheable_supports_method_to_get_supported_types;
+pub mod canonical_response_header_name;
 pub mod change_collection_type_option_name_from_type_to_entry_type;
 pub mod change_string_collection_option_to_constant;
 pub mod choice_list_to_choices_named_argument;
