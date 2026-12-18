@@ -788,7 +788,6 @@ struct MethodOwner {
     in_trait: bool,
     is_abstract: bool,
     is_anonymous: bool,
-    has_parents: bool,
     parent_fqn: Option<String>,
     has_extends: bool,
 }
@@ -877,11 +876,6 @@ where
                     in_trait: false,
                     is_abstract: has_abstract_modifier(class),
                     is_anonymous: class.name.is_none(),
-                    has_parents: class.extends.is_some()
-                        || class
-                            .implements
-                            .as_ref()
-                            .is_some_and(|implements| !implements.is_empty()),
                     parent_fqn: class
                         .extends
                         .as_ref()
@@ -914,9 +908,10 @@ where
         if owner.is_abstract {
             return false;
         }
-        // an anonymous class has no name to look its ancestors up by
-        if owner.is_anonymous {
-            return !owner.has_parents || unknown_parent_allowed;
+        // an anonymous class has no name to look its ancestors up by; interfaces
+        // block it no more than a named class
+        if owner.is_anonymous && owner.has_extends {
+            return unknown_parent_allowed;
         }
         match ancestry(owner, method_name, class_registry) {
             Ancestry::Free => true,

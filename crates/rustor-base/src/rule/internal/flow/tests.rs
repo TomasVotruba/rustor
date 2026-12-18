@@ -289,3 +289,18 @@ fn leaves_out_a_class_narrowed_to_an_unrelated_one() {
         ["-", "\\A"]
     );
 }
+
+#[test]
+fn narrows_a_list_check() {
+    assert_eq!(
+        returned(
+            "function run(array $config) { $queues = $config['queues'] ?? []; return array_is_list($queues) ? $queues : array_keys($queues); }"
+        ),
+        ["array"]
+    );
+    // a value that is no list may still be an array
+    assert_eq!(
+        returned("function run(?array $value) { if (array_is_list($value)) { return 1; } return $value; }"),
+        ["int", "array|null"]
+    );
+}
