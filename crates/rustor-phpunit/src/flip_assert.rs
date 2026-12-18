@@ -172,12 +172,16 @@ fn is_scalar_value(expr: Option<&Node<'_>>) -> bool {
             Node::ScalarString(_)
             | Node::ScalarLnumber(_)
             | Node::ScalarDnumber(_)
-            | Node::ScalarEncapsed(_)
-            | Node::ScalarHeredoc(_)
             | Node::ScalarMagicConstant(_)
             | Node::ExprConstFetch(_)
             | Node::ExprClassConstFetch(_),
         ) => true,
+        // a string with a variable, like "$result", can be the actual value
+        Some(Node::ScalarHeredoc(heredoc)) => heredoc
+            .parts
+            .iter()
+            .flatten()
+            .all(|part| matches!(part, Node::ScalarEncapsedStringPart(_))),
         _ => false,
     }
 }
@@ -220,6 +224,14 @@ mod tests {
                 r"$this->assertEquals(['transformations' => $transformations], $model->value);",
             ),
             (
+                r#"$this->assertSame("$result", 'expected');"#,
+                r#"$this->assertSame('expected', "$result");"#,
+            ),
+            (
+                "$this->assertSame($result, <<<TEXT\nexpected\nTEXT);",
+                "$this->assertSame(<<<TEXT\nexpected\nTEXT, $result);",
+            ),
+            (
                 r"\PHPUnit\Framework\Assert::assertSame($result, 'expected');",
                 r"\PHPUnit\Framework\Assert::assertSame('expected', $result);",
             ),
@@ -240,6 +252,8 @@ mod tests {
             r"$this->assertSame($result, [$model->x, $model->y]);",
             r"$this->assertSame($result->getId(), 'id-' . $id); $this->assertEquals($result, new Money($amount));",
             r"$this->assertSame(expected: $result->ids(), actual: [1, 2]);",
+            r#"$this->assertSame($expected, "$result"); $this->assertEquals($expected[0], "$result[0]");"#,
+            "$this->assertSame($expected, <<<TEXT\n$result\nTEXT);",
         ];
         for body in bodies {
             let source = TEMPLATE.replacen("BODY", body, 1);
