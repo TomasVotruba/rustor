@@ -159,7 +159,11 @@ impl ClassStringToClassConstant {
         known_names: &HashSet<String>,
     ) -> Option<Plan> {
         let literal = literal_text(string)?;
-        let (class_name, member) = literal.strip_prefix('\\').unwrap_or(&literal).split_once("::")?;
+        // ::class has no leading slash, the string value would change, e.g. for a router
+        if literal.starts_with('\\') {
+            return None;
+        }
+        let (class_name, member) = literal.split_once("::")?;
         if member.contains("::") || self.is_skipped(class_name) {
             return None;
         }
@@ -667,6 +671,12 @@ mod tests {
             "<?php namespace App; class Order { function run() { return new class { function run() { return 'App\\Order::index'; } }; } }",
             "<?php namespace App; class Order { function run() { return new class { function run() { return \\App\\Order::class . '::index'; } }; } }",
         );
+    }
+
+    #[test]
+    fn keeps_a_method_reference_with_a_leading_slash() {
+        let source = "<?php use App\\Order; $routes->get('order', '\\App\\Order::show'); $routes->get('order', '\\App\\Order::' . $method);";
+        check(source, source);
     }
 
     #[test]
