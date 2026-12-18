@@ -189,7 +189,7 @@ impl ConstructorPropertyPromotion {
         Some(Plan {
             constructor: constructor_index,
             promotions,
-            class_indent: indentation(node),
+            class_indent: close_brace_indentation(class),
             kept_statements: usize::from(parent_call.is_some()),
         })
     }
@@ -392,6 +392,18 @@ fn keeps_property_order(class_statements: &[Node<'_>], constructor_index: usize,
 
 fn slice<'t, 'a>(nodes: &'t Option<Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
     nodes.as_deref().unwrap_or_default()
+}
+
+/// The indentation of the class's closing brace: an anonymous class opens in the middle of a line.
+fn close_brace_indentation(class: &StmtClass<'_>) -> String {
+    let trivia = class.close_curly_bracket_tkn.and_then(|close| close.free_floating);
+    let text: std::vec::Vec<u8> = trivia
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|item| item.bytes().to_vec())
+        .collect();
+    let line = text.rsplit(|&byte| byte == b'\n').next().unwrap_or_default();
+    String::from_utf8_lossy(line).into_owned()
 }
 
 fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
@@ -1422,7 +1434,7 @@ fn can_lay_out(constructor: &StmtClassMethod<'_>) -> bool {
 
 /// Reprints the constructor signature the way Rector's printer does: each
 /// parameter on its own line one level deeper than the constructor, with a
-/// trailing comma, and the opening brace on its own line.
+/// trailing comma. The opening brace follows the closing parenthesis, as PSR-12 asks for.
 fn lay_out_parameters<'a>(
     arena: &'a Arena,
     constructor: &mut StmtClassMethod<'a>,
@@ -1464,11 +1476,7 @@ fn lay_out_parameters<'a>(
     if let Some(Node::StmtStmtList(body)) = &mut constructor.stmt
         && let Some(open) = body.open_curly_bracket_tkn
     {
-        body.open_curly_bracket_tkn = Some(tokens::with_trivia(
-            arena,
-            open,
-            tokens::whitespace(arena, &format!("\n{constructor_indent}")),
-        ));
+        body.open_curly_bracket_tkn = Some(tokens::with_trivia(arena, open, tokens::whitespace(arena, " ")));
     }
 }
 
@@ -1886,8 +1894,42 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
+    ) {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn promotes_in_an_anonymous_class() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Factory
+{
+    public function create(bool $ok): object
     {
+        return new class ($ok) {
+            private bool $ok;
+
+            public function __construct(bool $ok)
+            {
+                $this->ok = $ok;
+            }
+        };
+    }
+}"#,
+            r#"<?php
+class Factory
+{
+    public function create(bool $ok): object
+    {
+        return new class ($ok) {
+            public function __construct(
+                private bool $ok,
+            ) {
+            }
+        };
     }
 }"#,
         );
@@ -1916,8 +1958,7 @@ class Repository
     public function __construct(
         private string $name,
         protected int $limit,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -1943,8 +1984,7 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -1970,8 +2010,7 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
         // name is set
     }
 }"#,
@@ -1998,8 +2037,7 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2029,8 +2067,7 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 
     public function getName(): string
@@ -2064,8 +2101,7 @@ class Repository
 
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2136,8 +2172,7 @@ class Repository
     public function __construct(
         private string $name,
         private int $limit,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2162,8 +2197,7 @@ class Repository
 {
     public function __construct(
         private $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2198,8 +2232,7 @@ class Repository
          * @Id
          */
         public $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2232,8 +2265,7 @@ class Repository
      */
     public function __construct(
         private $ids,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2540,8 +2572,7 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2600,8 +2631,7 @@ class Repository
      */
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2639,8 +2669,7 @@ class Repository
          * @Assert\NotBlank()
          */
         private array $names,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2668,8 +2697,7 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2715,8 +2743,7 @@ class Repository
         /** The repository name */
         private string $name,
         int $limit,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2774,8 +2801,7 @@ class Article
 {
     public function __construct(
         private string $content,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2832,8 +2858,7 @@ class Repository
 {
     public function __construct(
         private readonly string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2858,8 +2883,7 @@ class Repository
 {
     public function __construct(
         private ?string $name = null,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2884,8 +2908,7 @@ class Repository
 {
     public function __construct(
         private object $entity,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2925,8 +2948,7 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -2951,8 +2973,7 @@ final class Repository
 {
     public function __construct(
         private(set) object $entity,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3069,8 +3090,7 @@ class Repository
 {
     public function __construct(
         private FileStorage $storage,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3095,8 +3115,7 @@ class Repository
 {
     public function __construct(
         private \FileStorage $storage,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3121,8 +3140,7 @@ class Repository
 {
     public function __construct(
         private ?\FileStorage $storage = null,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3182,8 +3200,7 @@ final class Repository
 {
     public function __construct(
         private ?string $name = null,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3211,8 +3228,7 @@ final class Repository
 {
     public function __construct(
         protected object $entity,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3252,8 +3268,7 @@ class Repository
 {
     public function __construct(
         private string $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3308,8 +3323,7 @@ final class Repository
 {
     public function __construct(
         private string|false $name = false,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3334,8 +3348,7 @@ final class Repository
 {
     public function __construct(
         private string|false|null $name = null,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3375,8 +3388,7 @@ final class Repository
 {
     public function __construct(
         private array $names = [],
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3474,8 +3486,7 @@ class CopyLocaleMessage
      */
     public function __construct(
         private array $identifier,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3514,8 +3525,7 @@ class NavigationItem
          * The name being displayed in the navigation.
          */
         protected $name,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3543,8 +3553,7 @@ class ArrayMetadata
 {
     public function __construct(
         private ?int $minItems,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3586,8 +3595,7 @@ class SingleSelection
     public function __construct(
         private array $displayProperties,
         private array $identifier,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3618,8 +3626,7 @@ class SingleSelection
          * @var string[] The listed columns
          */
         private array $displayProperties,
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3668,8 +3675,7 @@ final class Setting
             $this->value = $value;
         }
     },
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3748,8 +3754,7 @@ final class Article
 {
     public function __construct(
         public string $content = '',
-    )
-    {
+    ) {
     }
 }"#,
         );
@@ -3974,8 +3979,7 @@ class Repository
      */
     public function __construct(
         private $response,
-    )
-    {
+    ) {
     }
 }"#,
         );
