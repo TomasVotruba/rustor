@@ -1161,6 +1161,7 @@ const TYPE_DECLARATION: &[&str] = &[
     "add-behat-context-static-property-type",
     "narrow-array-callback-nullable-param-type",
     "add-method-get-repository-return-type",
+    "own-class-name-to-self",
 ];
 
 /// Rector set `type-declaration-docblocks`.

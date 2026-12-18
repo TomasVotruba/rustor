@@ -869,6 +869,222 @@ class Repository
     }
 
     #[test]
+    fn types_a_variable_merged_with_a_native_array_call() {
+        assert_rule(
+            &AddPrivateMethodArrayVariableReturnType::default(),
+            r#"<?php
+class Repository
+{
+    private function items(array $items)
+    {
+        $values = [];
+        foreach ($items as $item) {
+            $values = array_merge($values, $item);
+        }
+        return $values;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    /**
+     * @return mixed[]
+     */
+    private function items(array $items): array
+    {
+        $values = [];
+        foreach ($items as $item) {
+            $values = array_merge($values, $item);
+        }
+        return $values;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_variable_filled_by_array_push() {
+        assert_rule(
+            &AddPrivateMethodArrayVariableReturnType::default(),
+            r#"<?php
+class Repository
+{
+    private function items(array $items)
+    {
+        $values = [];
+        foreach ($items as $item) {
+            array_push($values, ...$item);
+        }
+        return $values;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    /**
+     * @return mixed[]
+     */
+    private function items(array $items): array
+    {
+        $values = [];
+        foreach ($items as $item) {
+            array_push($values, ...$item);
+        }
+        return $values;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_variable_assigned_a_native_array_call_then_sorted() {
+        assert_rule(
+            &AddPrivateMethodArrayVariableReturnType::default(),
+            r#"<?php
+class Repository
+{
+    private function items(array $items)
+    {
+        $values = array_values($items);
+        sort($values);
+        return $values;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    /**
+     * @return mixed[]
+     */
+    private function items(array $items): array
+    {
+        $values = array_values($items);
+        sort($values);
+        return $values;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_variable_read_by_a_native_function() {
+        assert_rule(
+            &AddPrivateMethodArrayVariableReturnType::default(),
+            r#"<?php
+class Repository
+{
+    private function items()
+    {
+        $values = [];
+        if (count($values) > 0) {
+            $values[] = 1;
+        }
+        return $values;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    private function items(): array
+    {
+        $values = [];
+        if (count($values) > 0) {
+            $values[] = 1;
+        }
+        return $values;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_untyped_parameter_given_an_array_in_a_branch_untouched() {
+        assert_rule(
+            &AddPrivateMethodArrayVariableReturnType::default(),
+            r#"<?php
+class Repository
+{
+    private function items($items)
+    {
+        if (is_string($items)) {
+            $items = ['disk' => $items];
+        }
+        return $items;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    private function items($items)
+    {
+        if (is_string($items)) {
+            $items = ['disk' => $items];
+        }
+        return $items;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_variable_returned_before_its_array_assignment_untouched() {
+        assert_rule(
+            &AddPrivateMethodArrayVariableReturnType::default(),
+            r#"<?php
+class Repository
+{
+    private function items($items)
+    {
+        if (rand(0, 1)) {
+            return $items;
+        }
+        $items = [];
+        return $items;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    private function items($items)
+    {
+        if (rand(0, 1)) {
+            return $items;
+        }
+        $items = [];
+        return $items;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_variable_passed_by_reference_to_a_native_function_untouched() {
+        assert_rule(
+            &AddPrivateMethodArrayVariableReturnType::default(),
+            r#"<?php
+class Repository
+{
+    private function items()
+    {
+        $values = [];
+        preg_match('/a/', 'a', $values);
+        return $values;
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    private function items()
+    {
+        $values = [];
+        preg_match('/a/', 'a', $values);
+        return $values;
+    }
+}"#,
+        );
+    }
+
+    #[test]
     fn leaves_a_variable_written_by_a_compound_assignment_untouched() {
         assert_rule(
             &AddPrivateMethodArrayVariableReturnType::default(),
