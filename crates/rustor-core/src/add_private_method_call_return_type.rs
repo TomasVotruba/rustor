@@ -16,7 +16,9 @@
 //! [`AddPrivateMethodCallReturnType::public_protected`] public and protected
 //! methods no override or unknown ancestor blocks.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtClassConstList, StmtClassMethod, StmtFunction};
@@ -29,6 +31,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::docblock::function_leading_token;
 use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn::{
     add_types, always_returns, collect_returns, contains_yield, expression_type, file_registry, is_written,
     merge_types, parameter_class, public_protected_gate, returns_untyped_this, scalar_parameter_types, type_identifier,
@@ -143,6 +146,17 @@ impl Rule for AddPrivateMethodCallReturnType {
                 _ => Box::new(|method: &StmtClassMethod<'a>| has_modifier(method, "private")),
             };
 
+            let lazy = OnceCell::new();
+            let tree: &Node<'a> = root;
+            let inferred = || {
+                Rc::clone(lazy.get_or_init(|| {
+                    Rc::new(infer::returned_members(
+                        tree,
+                        self.class_registry.as_deref(),
+                        self.signatures.as_deref(),
+                    ))
+                }))
+            };
             let mut types = HashMap::new();
             inspect(root, &mut |node| {
                 let (statements, in_trait) = match node {
@@ -156,7 +170,7 @@ impl Rule for AddPrivateMethodCallReturnType {
                         && method.return_type.is_none()
                         && !(in_trait && returns_untyped_this(method))
                         && accept(method)
-                        && let Some(type_name) = self.method_type(method, &class_info, &declarations)
+                        && let Some(type_name) = self.method_type(method, &class_info, &declarations, &inferred)
                     {
                         types.insert(address(statement), type_name);
                     }
@@ -182,6 +196,7 @@ impl AddPrivateMethodCallReturnType {
         method: &StmtClassMethod<'_>,
         class: &ClassInfo,
         declarations: &Declarations<'_, '_>,
+        inferred: &dyn Fn() -> Rc<HashMap<usize, infer::Members>>,
     ) -> Option<String> {
         let body = method.stmt.as_ref()?;
         let returns = collect_returns(body);
@@ -203,7 +218,8 @@ impl AddPrivateMethodCallReturnType {
                 .external_call_type(expr)
                 .or_else(|| self.function_call_type(expr, declarations))
                 .or_else(|| self.signature_call_type(expr, Some(method)))
-                .or_else(|| self.native_call_type(expr, Some(method)));
+                .or_else(|| self.native_call_type(expr, Some(method)))
+                .or_else(|| self.inferred_call_type(expr, inferred));
             if let Some(type_name) = delegated {
                 type_names.push(type_name);
                 delegates = true;
@@ -272,6 +288,18 @@ impl AddPrivateMethodCallReturnType {
             type_names.push(type_name);
         }
         merge_normalized(&type_names, self.php_version.as_ref())
+    }
+
+    /// Types a call whose receiver [`infer`] resolves, from the return type its method declares.
+    fn inferred_call_type(
+        &self,
+        expr: &Node<'_>,
+        inferred: &dyn Fn() -> Rc<HashMap<usize, infer::Members>>,
+    ) -> Option<String> {
+        if !matches!(expr, Node::ExprMethodCall(_) | Node::ExprStaticCall(_)) || self.below(8) {
+            return None;
+        }
+        infer::type_text(inferred().get(&std::ptr::from_ref(expr).addr())?)
     }
 
     /// Types a call to a native function from its PHP 8.0+ signature; below
@@ -1213,9 +1241,9 @@ class Caller
                 "",
             ),
             (
-                "leaves an instance call returning static untouched",
+                "types an instance call returning static by its class",
                 "return $caller->fresh();",
-                "",
+                ": \\Lib\\Caller",
             ),
             ("leaves an unknown method untouched", "return Caller::missing();", ""),
         ];

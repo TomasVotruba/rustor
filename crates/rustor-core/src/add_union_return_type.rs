@@ -21,7 +21,9 @@ use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_return_type_forbidden, text};
@@ -33,6 +35,7 @@ use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_acce
 pub struct AddUnionReturnType {
     php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddUnionReturnType {
@@ -43,7 +46,14 @@ impl AddUnionReturnType {
         AddUnionReturnType {
             php_version,
             class_registry,
+            signatures: None,
         }
+    }
+
+    /// Also types what the project's signatures prove a method call returns.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 
     fn below(&self, major: u64, minor: u64) -> bool {
@@ -72,6 +82,32 @@ impl Rule for AddUnionReturnType {
         let public_protected_gate = methodreturn::public_protected_gate(root, class_registry);
         let class_methods = class_methods(root);
         let no_methods = ThisMethods::new();
+        // only a composite or a call needs what infer proves
+        let mut needs_inference = false;
+        inspect(root, &mut |node| {
+            if let Node::StmtReturn(statement) = node
+                && matches!(
+                    statement.expr,
+                    Some(
+                        Node::ExprTernary(_)
+                            | Node::ExprMatch(_)
+                            | Node::ExprBinaryCoalesce(_)
+                            | Node::ExprMethodCall(_)
+                            | Node::ExprStaticCall(_)
+                            | Node::ExprVariable(_)
+                    )
+                )
+            {
+                needs_inference = true;
+            }
+            !needs_inference
+        });
+        let inferred = Rc::new(if needs_inference {
+            infer::returned_members(root, Some(class_registry), self.signatures.as_deref())
+        } else {
+            HashMap::new()
+        });
+        let inferred = || Rc::clone(&inferred);
 
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -93,6 +129,7 @@ impl Rule for AddUnionReturnType {
                         statements: list.stmts.as_deref().unwrap_or_default(),
                         params: method.params.as_deref().unwrap_or_default(),
                         this_methods,
+                        inferred: &inferred,
                     };
                     if let Some(type_name) = self.resolve(&body) {
                         changed = true;
@@ -107,6 +144,7 @@ impl Rule for AddUnionReturnType {
                         statements: function.stmts.as_deref().unwrap_or_default(),
                         params: function.params.as_deref().unwrap_or_default(),
                         this_methods: &no_methods,
+                        inferred: &inferred,
                     };
                     if let Some(type_name) = self.resolve(&body) {
                         changed = true;
@@ -192,6 +230,8 @@ struct Body<'t, 'a> {
     statements: &'t [Node<'a>],
     params: &'t [Node<'a>],
     this_methods: &'t ThisMethods,
+    /// What [`infer`] proves each returned expression holds, by address.
+    inferred: &'t dyn Fn() -> Rc<HashMap<usize, infer::Members>>,
 }
 
 impl<'t, 'a> Body<'t, 'a> {
@@ -270,6 +310,14 @@ impl AddUnionReturnType {
 
     /// The types one returned expression may hold.
     fn classify(&self, expr: &Node<'_>, body: &Body<'_, '_>) -> Option<Vec<Member>> {
+        self.classify_syntax(expr, body).or_else(|| {
+            let inferred = (body.inferred)();
+            let members = inferred.get(&std::ptr::from_ref(expr).addr())?;
+            Some(members.iter().map(|member| inferred_member(member)).collect())
+        })
+    }
+
+    fn classify_syntax(&self, expr: &Node<'_>, body: &Body<'_, '_>) -> Option<Vec<Member>> {
         match expr {
             Node::ExprConstFetch(node) => {
                 let Some(Node::Name(name)) = &node.r#const else {
@@ -380,7 +428,7 @@ impl AddUnionReturnType {
         let mut has_null = false;
         for current in members {
             match current.key.as_str() {
-                "mixed" | "void" | "never" | "iterable" | "static" | "self" | "parent" => return None,
+                "mixed" | "void" | "never" | "iterable" | "self" | "parent" => return None,
                 "null" => {
                     has_null = true;
                     continue;
@@ -451,6 +499,19 @@ impl AddUnionReturnType {
             folded.push(current);
         }
         folded
+    }
+}
+
+/// A member [`infer`] spells, a class with a leading backslash.
+fn inferred_member(member: &str) -> Member {
+    match member.strip_prefix('\\') {
+        Some(class_name) => Member {
+            text: member.to_string(),
+            key: class_name.to_lowercase(),
+            class_like: true,
+            intersection: false,
+        },
+        None => builtin(member),
     }
 }
 
@@ -769,14 +830,14 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_variable_returned_before_a_later_write_untouched() {
+    fn types_a_variable_returned_before_a_later_write_by_its_value_there() {
         check(
             &method(
                 "public function run()",
                 "$size = 5;\n        if (rand(0, 1)) {\n            return $size;\n        }\n        $size = 'a';\n        return 1.5;",
             ),
             &method(
-                "public function run()",
+                "public function run(): int|float",
                 "$size = 5;\n        if (rand(0, 1)) {\n            return $size;\n        }\n        $size = 'a';\n        return 1.5;",
             ),
         );

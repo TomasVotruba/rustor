@@ -35,6 +35,7 @@ pub mod groupsplit;
 pub mod headername;
 pub mod ifunwrap;
 pub mod inarraychain;
+pub mod infer;
 pub mod inferparam;
 pub mod inferreditem;
 pub mod issetcoalesce;

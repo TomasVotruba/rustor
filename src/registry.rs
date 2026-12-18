@@ -1209,10 +1209,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_type_to_const::AddTypeToConst::new(data.php_version)
                 .with_project_constants(Arc::clone(&project_constants)),
         ),
-        Box::new(add_union_return_type::AddUnionReturnType::with_registry(
-            data.php_version,
-            Some(registry()),
-        )),
+        Box::new(
+            add_union_return_type::AddUnionReturnType::with_registry(data.php_version, Some(registry()))
+                .with_signatures(signatures()),
+        ),
         Box::new(add_var_array_doc_from_constructor_param::AddVarArrayDocFromConstructorParam),
         Box::new(add_var_array_doc_from_dim_fetch_assign::AddVarArrayDocFromDimFetchAssign),
         Box::new(add_var_array_doc_from_getter_return::AddVarArrayDocFromGetterReturn),
