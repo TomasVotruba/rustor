@@ -3,7 +3,8 @@
 //! mattered; assertNotEquals() becomes assertNotSame(). Arrays qualify when
 //! both are literals with the same keys in the same order and scalar values of
 //! matching types. An enum case expected value qualifies whatever it meets; a
-//! class constant, of this file or another, is typed by its literal value. A
+//! class constant, of this file or another, is typed by its literal value, and
+//! a method or static call by the native return type its class declares. A
 //! bool or null literal, a numeric string, and a nullable or unknown value are
 //! declined, as are calls in a class that is no test case, like an anonymous one.
 
@@ -14,12 +15,14 @@ use php_parser::ast::{Attributes, ExprArray, ExprClassConstFetch, Node};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use php_parser::visitor::walk::for_each_child;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::phpunit::{
     by_value_assert_calls, call_name, call_positional_arguments, extends_test_case, rename_call, test_case_calls,
 };
@@ -104,6 +107,7 @@ impl ConstantCollector {
 #[derive(Default)]
 pub struct AssertEqualsToSame {
     constants: Option<Arc<ConstantCollector>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AssertEqualsToSame {
@@ -115,7 +119,14 @@ impl AssertEqualsToSame {
     pub fn with_constants(constants: Arc<ConstantCollector>) -> Self {
         AssertEqualsToSame {
             constants: Some(constants),
+            signatures: None,
         }
+    }
+
+    /// Also types the method and static calls by the return type the collected classes declare.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -148,25 +159,25 @@ impl AssertEqualsToSame {
         let mut outside_test_case = HashSet::new();
         collect_calls_outside_test_case(root, false, &mut outside_test_case);
         let mut renames = HashMap::new();
-        let mut types: Option<Checker<'_, '_>> = None;
-        inspect(root, &mut |node| {
+        let mut types: Option<Checker<'_, '_, '_>> = None;
+        objecttype::walk(root, &mut |node, scope| {
             if !calls.contains(node) || outside_test_case.contains(&call_key(node)) {
-                return true;
+                return;
             }
             let new_name = match call_name(node).unwrap_or_default().to_ascii_lowercase().as_str() {
                 "assertequals" => "assertSame",
                 "assertnotequals" => "assertNotSame",
-                _ => return true,
+                _ => return,
             };
             let Some(arguments) = call_positional_arguments(node) else {
-                return true;
+                return;
             };
             // a fourth argument is the delta of PHPUnit's old assertEquals() signature
             if arguments.len() < 2 || arguments.len() > 3 {
-                return true;
+                return;
             }
             let (Some(expected), Some(actual)) = (&arguments[0].expr, &arguments[1].expr) else {
-                return true;
+                return;
             };
             let types = types.get_or_insert_with(|| {
                 let by_value_calls = by_value_assert_calls(root);
@@ -174,12 +185,15 @@ impl AssertEqualsToSame {
                     resolver: Resolver::with_by_value_calls(root, &|call| by_value_calls.contains(call)),
                     constants: class_constants(root),
                     project_constants: self.constants.as_deref(),
+                    calls: self.signatures.as_deref().map(|signatures| CallTypes {
+                        objects: objecttype::Resolver::new(root, None).with_signatures(signatures),
+                        signatures,
+                    }),
                 }
             });
-            if types.is_strict_safe(expected, actual) {
+            if types.is_strict_safe(expected, actual, scope) {
                 renames.insert(call_key(node), new_name);
             }
-            true
         });
         renames
     }
@@ -223,16 +237,82 @@ impl Constant<'_, '_> {
     }
 }
 
-struct Checker<'t, 'a> {
+/// Types a call by the native return type of the method it reaches.
+struct CallTypes<'t, 'a, 'r> {
+    objects: objecttype::Resolver<'t, 'a, 'r>,
+    signatures: &'r Collector,
+}
+
+impl<'t, 'a> CallTypes<'t, 'a, '_> {
+    /// The kind of a method or static call, or of a local whose only definition is one.
+    fn kind(&self, expr: &Node<'a>, scope: &Scope<'t, 'a>) -> Kind {
+        match expr {
+            Node::ExprBrackets(brackets) => brackets
+                .expr
+                .as_ref()
+                .map_or(Kind::Unknown, |inner| self.kind(inner, scope)),
+            Node::ExprVariable(variable) => identifier_name(variable.name.as_ref())
+                .and_then(|name| self.objects.sole_definition(name, scope))
+                .and_then(|(value, _)| value)
+                .filter(|value| is_call(value))
+                .map_or(Kind::Unknown, |value| self.kind(value, scope)),
+            Node::ExprMethodCall(call) => self.returned_kind(
+                call.var
+                    .as_ref()
+                    .and_then(|object| self.objects.object_types(object, scope)),
+                call.method.as_ref(),
+            ),
+            Node::ExprStaticCall(call) => self.returned_kind(
+                call.class
+                    .as_ref()
+                    .and_then(|class| self.objects.class_types(class, scope)),
+                call.call.as_ref(),
+            ),
+            _ => Kind::Unknown,
+        }
+    }
+
+    /// The kind the method returns on every one of the classes.
+    fn returned_kind(&self, class_names: Option<Vec<String>>, method: Option<&Node<'_>>) -> Kind {
+        let (Some(class_names), Some(method_name)) = (class_names, identifier_name(method)) else {
+            return Kind::Unknown;
+        };
+        let mut kinds = class_names.iter().map(|class_name| {
+            let method = self.signatures.declared_method(class_name, method_name);
+            match method.map(|method| method.return_type.text.as_str()) {
+                Some("string") => Kind::String,
+                Some("int") => Kind::Int,
+                Some("float") => Kind::Float,
+                Some("bool") => Kind::Bool,
+                _ => Kind::Unknown,
+            }
+        });
+        let Some(first) = kinds.next() else {
+            return Kind::Unknown;
+        };
+        if kinds.all(|kind| kind == first) {
+            first
+        } else {
+            Kind::Unknown
+        }
+    }
+}
+
+fn is_call(expr: &Node<'_>) -> bool {
+    matches!(expr, Node::ExprMethodCall(_) | Node::ExprStaticCall(_))
+}
+
+struct Checker<'t, 'a, 'r> {
     resolver: Resolver<'t, 'a>,
     constants: HashMap<String, &'t Node<'a>>,
     project_constants: Option<&'t ConstantCollector>,
+    calls: Option<CallTypes<'t, 'a, 'r>>,
 }
 
-impl<'t, 'a> Checker<'t, 'a> {
+impl<'t, 'a> Checker<'t, 'a, '_> {
     /// Whether expected and actual are of one scalar type, so == and === agree
     /// on them.
-    fn is_strict_safe(&self, expected: &'t Node<'a>, actual: &'t Node<'a>) -> bool {
+    fn is_strict_safe(&self, expected: &'t Node<'a>, actual: &'t Node<'a>, scope: &Scope<'t, 'a>) -> bool {
         // an enum case equals only itself, so == and === agree whatever it meets
         if let Node::ExprClassConstFetch(fetch) = expected
             && self.constant_value(fetch).is_some_and(|value| value.is_enum_case())
@@ -242,9 +322,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         if self.is_constant_bool_or_null(expected) || is_numeric_string(expected) {
             return false;
         }
-        let expected_kind = self.kind(expected);
+        let expected_kind = self.kind(expected, scope);
         match expected_kind {
-            Kind::Int | Kind::Float | Kind::String | Kind::Bool => self.kind(actual) == expected_kind,
+            Kind::Int | Kind::Float | Kind::String | Kind::Bool => self.kind(actual, scope) == expected_kind,
             Kind::Array => {
                 let (Some(expected_array), Some(actual_array)) =
                     (self.literal_array(expected), self.literal_array(actual))
@@ -257,9 +337,13 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    fn kind(&self, expr: &'t Node<'a>) -> Kind {
+    fn kind(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>) -> Kind {
         let Node::ExprClassConstFetch(fetch) = expr else {
-            return self.resolver.kind(expr);
+            let kind = self.resolver.kind(expr);
+            return match &self.calls {
+                Some(calls) if kind == Kind::Unknown => calls.kind(expr, scope),
+                _ => kind,
+            };
         };
         match self.constant_value(fetch) {
             Some(Constant::Local(value))
@@ -448,6 +532,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{AssertEqualsToSame, ConstantCollector};
+    use rustor_base::classsignature::Collector;
     use rustor_base::testing::{assert_rule, with_root};
 
     #[test]
@@ -550,5 +635,59 @@ mod tests {
             source,
             expected,
         );
+    }
+
+    /// Runs the rule on the body of a test method, with the Book and Sheet classes collected.
+    fn assert_call_rule(body: &str, expected_body: &str) {
+        let classes = "<?php\nnamespace App;\nclass Book {\n    public static function load(): Book {}\n    public function getSheet(): Sheet {}\n}\nclass Sheet {\n    public function getTitle(): string {}\n    public function getIndex(): int {}\n    public function getName(): ?string {}\n    public function getValue(): mixed {}\n    public static function letter(int $index): string {}\n}\n";
+        let test = |body: &str| {
+            format!(
+                "<?php\nuse App\\Book;\nuse App\\Sheet;\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {{\n    public function test() {{\n        {body}\n    }}\n}}\n"
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(classes, |_, root| signatures.collect(root));
+        assert_rule(
+            &AssertEqualsToSame::new().with_signatures(Arc::new(signatures)),
+            &test(body),
+            &test(expected_body),
+        );
+    }
+
+    #[test]
+    fn narrows_calls_by_their_declared_return_type() {
+        assert_call_rule(
+            "$book = new Book(); self::assertEquals('A', $book->getSheet()->getTitle());",
+            "$book = new Book(); self::assertSame('A', $book->getSheet()->getTitle());",
+        );
+        assert_call_rule(
+            "self::assertEquals('A', Sheet::letter(1));",
+            "self::assertSame('A', Sheet::letter(1));",
+        );
+        assert_call_rule(
+            "$book = Book::load(); self::assertEquals(1, $book->getSheet()->getIndex());",
+            "$book = Book::load(); self::assertSame(1, $book->getSheet()->getIndex());",
+        );
+    }
+
+    #[test]
+    fn narrows_a_local_holding_a_call() {
+        assert_call_rule(
+            "$title = Sheet::letter(1); self::assertEquals('A', $title);",
+            "$title = Sheet::letter(1); self::assertSame('A', $title);",
+        );
+    }
+
+    #[test]
+    fn skips_calls_of_another_nullable_or_mixed_type() {
+        for body in [
+            "$sheet = new Sheet(); self::assertEquals('A', $sheet->getIndex());",
+            "$sheet = new Sheet(); self::assertEquals('', $sheet->getName());",
+            "$sheet = new Sheet(); self::assertEquals('A', $sheet->getValue());",
+            "$sheet = new Sheet(); self::assertEquals('1', $sheet->getTitle());",
+            "self::assertEquals('A', $sheet->getTitle());",
+        ] {
+            assert_call_rule(body, body);
+        }
     }
 }
