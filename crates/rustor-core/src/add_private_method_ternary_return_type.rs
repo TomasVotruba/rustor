@@ -600,11 +600,15 @@ mod tests {
 
     #[test]
     fn types_a_ternary_of_self_constants() {
-        let body = "return $number ? self::FIRST : self::SECOND;";
-        check(
-            &with_constants(&get_value("", body)),
-            &with_constants(&get_value(": string", body)),
-        );
+        for body in [
+            "return $number ? self::FIRST : self::SECOND;",
+            "return $number ? self::FIRST : self::OTHER;",
+        ] {
+            check(
+                &with_constants(&get_value("", body)),
+                &with_constants(&get_value(": string", body)),
+            );
+        }
     }
 
     #[test]
@@ -612,7 +616,6 @@ mod tests {
         for body in [
             "return $number ? self::FIRST : self::THIRD;",
             "return $number ? static::FIRST : self::SECOND;",
-            "return $number ? self::FIRST : self::OTHER;",
         ] {
             let source = with_constants(&get_value("", body));
             check(&source, &source);

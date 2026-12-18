@@ -45,10 +45,53 @@ fn joins_branches() {
 }
 
 #[test]
-fn leaves_out_a_variable_one_branch_sets() {
+fn skips_a_path_leaving_a_variable_undefined() {
+    let cases = [
+        ("if ($flag) { $value = 1; } return $value;", "int"),
+        ("foreach ($flag as $item) { $value = 'x'; } return $value;", "string"),
+        ("$value = 1; if ($flag) { unset($value); } return $value;", "int"),
+        (
+            "if ($flag) { $value = 'x'; } if (! isset($value)) { $value = 1; } return $value;",
+            "string|int",
+        ),
+        ("return $value;", "-"),
+        ("$value = 1; unset($value); return $value;", "-"),
+    ];
+    for (body, expected) in cases {
+        let source = format!("function run($flag) {{ {body} }}");
+        assert_eq!(returned(&source), [expected], "{body}");
+    }
+}
+
+#[test]
+fn leaves_out_a_variable_one_branch_leaves_unknown() {
+    let cases = [
+        "function run($value, $flag) { if ($flag) { $value = 1; } return $value; }",
+        "function run($flag) { $value = other(); if ($flag) { $value = 1; } return $value; }",
+        "function run($flag) { preg_match('/a/', $flag, $value); if ($flag) { $value = 1; } return $value; }",
+        "function run($flag) { foreach ($flag as $value) {} if ($flag) { $value = 1; } return $value; }",
+        "function run($flag) { if ($flag) { [$value] = $flag; } else { $value = 1; } return $value; }",
+        "function run($flag) { if ($flag) { $_GET = 1; } return $_GET; }",
+        "$run = function () use ($value) { if (rand()) { $value = 1; } return $value; };",
+    ];
+    for source in cases {
+        assert_eq!(returned(source), ["-"], "{source}");
+    }
+}
+
+#[test]
+fn leaves_out_a_concatenated_array() {
     assert_eq!(
-        returned("function run($flag) { if ($flag) { $value = 1; } return $value; }"),
+        returned("function run(array $items) { $text = $items . 'x'; return $text; }"),
         ["-"]
+    );
+    assert_eq!(
+        returned("function run(array $items) { $items .= 'x'; return $items; }"),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function run($value) { $value .= 'x'; return $value; }"),
+        ["string"]
     );
 }
 
@@ -316,4 +359,19 @@ fn keeps_an_array_a_native_function_sorts_or_steps_through() {
         ),
         ["array", "array", "-", "-"]
     );
+}
+
+#[test]
+fn types_constants_of_the_class() {
+    let cases = [
+        ("const NAME = 'one';", "string"),
+        ("const NAME = 2 * 3;", "int"),
+        ("const OTHER = 1.5; const NAME = self::OTHER;", "float"),
+        ("const int|string NAME = 5;", "int"),
+        ("const OTHER = 1;", "-"),
+    ];
+    for (constants, expected) in cases {
+        let source = format!("class A {{ {constants} function run() {{ return self::NAME; }} }}");
+        assert_eq!(returned(&source), [expected], "{constants}");
+    }
 }

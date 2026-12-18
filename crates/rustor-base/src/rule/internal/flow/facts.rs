@@ -16,6 +16,8 @@ pub struct Facts<'a> {
     opaque: bool,
     /// Variables bound by reference, global, static, or touched in a `finally`.
     untracked: HashSet<&'a str>,
+    /// Every variable named, nested functions included.
+    variables: HashSet<&'a str>,
     /// Properties written or narrowed in the body, which PHPStan types by the last write or check.
     narrowed_properties: HashSet<&'a str>,
     /// How often the body calls each function or method. PHPStan narrows a repeated call by the checks of the first.
@@ -39,6 +41,14 @@ impl<'a> Facts<'a> {
         !self.opaque && !self.untracked.contains(variable)
     }
 
+    /// The variables named here that start out undefined, without the bound ones, `$this` and superglobals.
+    pub fn undefined<'f>(&'f self, bound: &'f Facts<'a>) -> impl Iterator<Item = &'a str> + use<'a, 'f> {
+        self.variables
+            .difference(&bound.variables)
+            .copied()
+            .filter(|name| !name.starts_with("$_") && !matches!(*name, "$this" | "$GLOBALS"))
+    }
+
     pub fn narrows_property(&self, property: &str) -> bool {
         self.narrowed_properties.contains(property)
     }
@@ -52,6 +62,7 @@ impl<'a> Facts<'a> {
     fn read(&mut self, node: &Node<'a>) {
         match node {
             Node::StmtGoto(_) => self.opaque = true,
+            Node::ExprVariable(variable) => self.variables.extend(identifier_name(variable.name.as_ref())),
             Node::ExprAssignReference(assign) => {
                 self.untrack(assign.var.as_ref());
                 self.untrack(assign.expr.as_ref());
