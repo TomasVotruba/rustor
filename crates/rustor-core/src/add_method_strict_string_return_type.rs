@@ -647,7 +647,11 @@ class SpecialRepository extends Repository
                 "<?php\nclass Grammar\n{{\n    protected function whereNull($column){return_type}\n    {{\n        return $column . ' is null';\n    }}\n}}\n\nfinal class MySqlGrammar extends Grammar\n{{\n    protected function whereNull($column){return_type}\n    {{\n        return $column ? sprintf('%s is null', $column) : 'null';\n    }}\n}}"
             )
         };
-        assert_rule(&AddMethodStrictStringReturnType::new(None), &source(""), &source(": string"));
+        assert_rule(
+            &AddMethodStrictStringReturnType::new(None),
+            &source(""),
+            &source(": string"),
+        );
     }
 
     #[test]
