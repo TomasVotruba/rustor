@@ -126,19 +126,33 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprAssignConcat(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, concat),
             Node::ExprAssignPlus(assign) => {
-                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |left, right| {
-                    plus(left?, right?)
+                let mixed = is_untyped_read(assign.expr.as_ref()?);
+                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |left, right| match right {
+                    None if mixed => with_mixed(left?),
+                    _ => plus(left?, right?),
                 })
             }
-            Node::ExprAssignMinus(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
-                math(Math::Keep, l?, r?)
-            }),
-            Node::ExprAssignMul(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
-                math(Math::Keep, l?, r?)
-            }),
-            Node::ExprAssignDiv(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
-                math(Math::Widen, l?, r?)
-            }),
+            Node::ExprAssignMinus(assign) => {
+                let mixed = is_untyped_read(assign.expr.as_ref()?);
+                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| match r {
+                    None if mixed => with_mixed(l?),
+                    _ => math(Math::Keep, l?, r?),
+                })
+            }
+            Node::ExprAssignMul(assign) => {
+                let mixed = is_untyped_read(assign.expr.as_ref()?);
+                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| match r {
+                    None if mixed => with_mixed(l?),
+                    _ => math(Math::Keep, l?, r?),
+                })
+            }
+            Node::ExprAssignDiv(assign) => {
+                let mixed = is_untyped_read(assign.expr.as_ref()?);
+                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| match r {
+                    None if mixed => with_mixed(l?),
+                    _ => math(Math::Widen, l?, r?),
+                })
+            }
             Node::ExprAssignPow(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
                 math(Math::Widen, l?, r?)
             }),
@@ -491,6 +505,34 @@ fn concat(left: Option<&Type>, right: Option<&Type>) -> Option<Type> {
     let mut sides = left.into_iter().chain(right);
     let may_be_array = sides.any(|side| side.atoms().contains(&Atom::Array));
     (!may_be_array).then(|| Atom::String.into())
+}
+
+/// An operand PHPStan reads as `mixed` when this pass does not know it: an untyped variable, property or call.
+fn is_untyped_read(expr: &Node<'_>) -> bool {
+    matches!(
+        expr,
+        Node::ExprVariable(_)
+            | Node::ExprPropertyFetch(_)
+            | Node::ExprStaticPropertyFetch(_)
+            | Node::ExprArrayDimFetch(_)
+            | Node::ExprMethodCall(_)
+            | Node::ExprStaticCall(_)
+    )
+}
+
+/// A number added to, taken from, multiplied or divided by `mixed`: an int may grow into a float.
+fn with_mixed(known: &Type) -> Option<Type> {
+    if !is_number(known) {
+        return None;
+    }
+    let mut atoms = Vec::new();
+    for atom in known.atoms() {
+        if *atom == Atom::Int {
+            atoms.push(Atom::Int);
+        }
+        atoms.push(Atom::Float);
+    }
+    Some(atoms.into_iter().collect())
 }
 
 fn plus(left: &Type, right: &Type) -> Option<Type> {
