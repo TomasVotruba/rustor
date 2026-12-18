@@ -182,6 +182,19 @@ grows over 15% or peak memory over 20%. To compare two builds locally:
 scripts/bench.py <base-binary> <head-binary> <laravel-checkout> --runs 5
 ```
 
+Size
+----
+
+What one install puts on disk, on Linux x86-64:
+
+| Tool | Size |
+|---|---:|
+| Rector dev-main (`c47130a`), `vendor/` with `rector/rector` and `phpstan/phpstan` | 107.4 MB |
+| reco (`0bfe08d`), `go build ./cmd/reco` | 56.3 MB |
+| **rustor** (`06f8066`), `cargo build --release` | **20.8 MB** |
+
+Rustor is ~5x smaller than Rector and ~2.7x smaller than reco, a single binary with no PHP or other runtime needed.
+
 Rector parity
 -------------
 
