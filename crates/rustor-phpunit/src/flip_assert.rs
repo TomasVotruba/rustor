@@ -9,7 +9,7 @@ use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodewalk::{leading_token, set_leading_trivia};
+use rustor_base::rule::internal::nodewalk::{leading_token, set_leading_trivia, token_text};
 use rustor_base::rule::internal::phpunit::{TestClasses, array_items, call_of};
 
 /// The asserts taking the expected value first.
@@ -83,11 +83,27 @@ fn is_flip_needed(first: Option<&Node<'_>>, second: Option<&Node<'_>>) -> bool {
     if is_expected_value(first, false) {
         return false;
     }
+    // e.g. assertSame($expectedKeys, SomeClass::KEYS)
+    if is_named_expected(first) {
+        return false;
+    }
     if is_expected_value(second, false) {
         return true;
     }
     // e.g. assertSame($object->getValues(), [$a, $b])
     matches!(unwrap(second), Some(Node::ExprArray(array)) if is_computed(first) && is_literal_array(array, true))
+}
+
+/// `$expected`, `$expectedKeys['id']`, `$this->expectedIds` or `self::$expected`.
+fn is_named_expected(expr: Option<&Node<'_>>) -> bool {
+    let name = match unwrap(expr) {
+        Some(Node::ExprArrayDimFetch(fetch)) => return is_named_expected(fetch.var.as_ref()),
+        Some(variable @ Node::ExprVariable(_)) => token_text(variable),
+        Some(Node::ExprPropertyFetch(fetch)) => identifier_name(fetch.prop.as_ref()).unwrap_or_default().to_string(),
+        Some(Node::ExprStaticPropertyFetch(fetch)) => fetch.prop.as_ref().map(token_text).unwrap_or_default(),
+        _ => return false,
+    };
+    name.trim_start_matches('$').starts_with("expected")
 }
 
 fn is_expected_value(expr: Option<&Node<'_>>, allow_variables: bool) -> bool {
@@ -253,6 +269,8 @@ mod tests {
             r"$this->assertSame($result->getId(), 'id-' . $id); $this->assertEquals($result, new Money($amount));",
             r"$this->assertSame(expected: $result->ids(), actual: [1, 2]);",
             r#"$this->assertSame($expected, "$result"); $this->assertEquals($expected[0], "$result[0]");"#,
+            r"$this->assertSame($expected, Config::KEYS); $this->assertSame($expectedItems['keys'], Config::KEYS);",
+            r"$this->assertSame($this->expectedKeys, Config::KEYS); $this->assertSame(self::$expectedKeys, Config::KEYS);",
             "$this->assertSame($expected, <<<TEXT\n$result\nTEXT);",
         ];
         for body in bodies {
