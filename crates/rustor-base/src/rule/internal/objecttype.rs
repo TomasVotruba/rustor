@@ -220,7 +220,7 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
         }
     }
 
-    /// Also resolves a method call on a resolved object to the classes every method it may reach declares as
+    /// Also resolves a method or static call on a resolved class to the classes every method it may reach declares as
     /// its return type. An override returns a subtype, so it holds for any subclass.
     pub fn with_signatures(mut self, signatures: &'r Collector) -> Self {
         self.signatures = Some(signatures);
@@ -341,23 +341,39 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
                 self.type_names(type_node, scope)
             }
             Node::ExprMethodCall(call) => {
-                let signatures = self.signatures?;
-                let method_name = identifier_name(call.method.as_ref())?;
-                let mut names: Vec<String> = Vec::new();
-                for class_name in self.object_types_seen(call.var.as_ref()?, scope, seen)? {
-                    let method = signatures.declared_method(&class_name, method_name)?;
-                    if method.by_reference_return {
-                        return None;
-                    }
-                    let (name, _) = nullable_class_of(&method.return_type.source)?;
-                    if !names.contains(&name) {
-                        names.push(name);
-                    }
+                let class_names = self.object_types_seen(call.var.as_ref()?, scope, seen)?;
+                self.returned_types(&class_names, call.method.as_ref())
+            }
+            Node::ExprStaticCall(call) => {
+                let class = call.class.as_ref()?;
+                if !matches!(
+                    class,
+                    Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_)
+                ) {
+                    return None;
                 }
-                (!names.is_empty()).then_some(names)
+                self.returned_types(&self.class_types(class, scope)?, call.call.as_ref())
             }
             _ => None,
         }
+    }
+
+    /// The classes the method returns, called on an instance of one of the classes.
+    fn returned_types(&self, class_names: &[String], method: Option<&Node<'_>>) -> Option<Vec<String>> {
+        let signatures = self.signatures?;
+        let method_name = identifier_name(method)?;
+        let mut names: Vec<String> = Vec::new();
+        for class_name in class_names {
+            let method = signatures.declared_method(class_name, method_name)?;
+            if method.by_reference_return {
+                return None;
+            }
+            let (name, _) = nullable_class_of(&method.return_type.source)?;
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        (!names.is_empty()).then_some(names)
     }
 
     /// Reads the classes a declared type allows: a class name, a nullable one, or a
