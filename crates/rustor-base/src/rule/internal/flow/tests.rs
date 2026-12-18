@@ -401,3 +401,16 @@ fn types_replacing_calls_by_either_subject() {
         assert_eq!(returned(&source).join(" "), expected, "{body}");
     }
 }
+
+#[test]
+fn adds_an_untyped_read_to_a_number_as_mixed() {
+    assert_eq!(
+        returned(
+            "function run($deleted) { $total = 0; $total += $deleted; return $total; }
+            function rate($factor) { $rate = 1.5; $rate *= $factor; return $rate; }
+            function each(array $items) { $total = 0; foreach ($items as $item) { $total -= $item; } return $total; }
+            function words($name) { $text = 'a'; $text += $name; return $text; }"
+        ),
+        ["int|float", "float", "int|float", "-"]
+    );
+}
