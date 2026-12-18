@@ -788,6 +788,12 @@ class SomeClass
     }
 
     #[test]
+    fn keeps_a_property_used_in_a_property_hook() {
+        let source = "<?php\nabstract class SomeClass\n{\n    private array $map = [];\n\n    protected array $items {\n        get => $this->map;\n        set (array $items) { $this->map = $items; }\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
     fn keeps_grouped_properties() {
         check(
             "<?php\nclass SomeClass\n{\n    private $first, $second;\n}",
