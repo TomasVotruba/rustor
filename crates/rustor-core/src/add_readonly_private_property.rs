@@ -2,6 +2,7 @@
 //! thing that ever writes it (PHP 8.1+). Marking a whole class `readonly` is
 //! left to the readonly-class rule.
 
+mod narrowing;
 mod references;
 mod reflection;
 mod writes;
@@ -218,6 +219,7 @@ impl Marker<'_> {
         }
         let constructor_writes = scan_writes(constructor_node, &class_methods, &self.references);
         let always_assigned = always_assigned_names(constructor);
+        let narrowed = narrowing::narrowed_names(constructor);
         let nested_writes = scan_nested_scopes(node, &class_methods, &self.references);
         let uses_trait = class
             .stmts
@@ -249,6 +251,7 @@ impl Marker<'_> {
                         && count(&class_writes.total, name) == 1
                         && count(&constructor_writes.plain_this_assign, name) == 1
                         && always_assigned.contains(*name)
+                        && !narrowed.contains(*name)
                         && !trait_declares(name)
                 });
             if eligible_names {
@@ -755,6 +758,95 @@ class Mailer
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn skips_a_property_assigned_a_constant_value() {
+        for value in [
+            "-1",
+            "0",
+            "'en'",
+            "false",
+            "null",
+            "self::CODE",
+            "['a' => 1, 'b' => [-2]]",
+            "'a' . PHP_EOL",
+        ] {
+            let source = r#"<?php
+class Workbook
+{
+    private mixed $countryCode;
+
+    public function __construct()
+    {
+        $this->countryCode = VALUE;
+    }
+
+    public function hasCountry(): bool
+    {
+        return $this->countryCode !== -1;
+    }
+}"#
+            .replace("VALUE", value);
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn marks_a_property_assigned_an_array_of_dynamic_values() {
+        let source = r#"<?php
+class Workbook
+{
+    private array $names;
+
+    public function __construct(string $name)
+    {
+        $this->names = ['first' => $name];
+    }
+}"#;
+        check(source, &source.replace("private array", "private readonly array"));
+    }
+
+    #[test]
+    fn skips_a_property_whose_assignment_phpstan_ignores() {
+        for assignment in [
+            "$this->settings = $settings; //* @phpstan-ignore assign.propertyType (unknown shape)",
+            "// @phpstan-ignore assign.propertyType\n        $this->settings = $settings;",
+            "/** @phpstan-ignore-next-line */\n        $this->settings = $settings;",
+            "$this->settings = $settings; // @phpstan-ignore-line\n        $this->load();",
+        ] {
+            let source = r#"<?php
+class PageSettings
+{
+    /** @var object{scale: int}&stdClass */
+    private stdClass $settings;
+
+    public function __construct(stdClass $settings)
+    {
+        ASSIGNMENT
+    }
+}"#
+            .replace("ASSIGNMENT", assignment);
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn marks_a_property_next_to_an_ignored_statement() {
+        let source = r#"<?php
+class PageSettings
+{
+    private stdClass $settings;
+
+    public function __construct(stdClass $settings)
+    {
+        $settings->load(); // @phpstan-ignore method.notFound
+        $this->settings = $settings;
+        // @phpstan-ignore method.notFound
+        $settings->reload();
+    }
+}"#;
+        check(source, &source.replace("private stdClass", "private readonly stdClass"));
     }
 
     #[test]
