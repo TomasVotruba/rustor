@@ -514,8 +514,29 @@ pub fn type_overridable_methods<'a>(
     class_registry: &crate::classresolver::Registry,
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) {
+    type_overridable(arena, root, class_registry, true, resolve);
+}
+
+/// [`type_overridable_methods`] holding back a public or protected method of a class with an unknown parent, unless
+/// a known parent declares it, as Rector's override guard does.
+pub fn type_overridable_methods_of_known_parents<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    class_registry: &crate::classresolver::Registry,
+    resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
+) {
+    type_overridable(arena, root, class_registry, false, resolve);
+}
+
+fn type_overridable<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    class_registry: &crate::classresolver::Registry,
+    unknown_parent_allowed: bool,
+    resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
+) {
     let check = OverrideCheck::new(root, class_registry);
-    let gate = gate(root, class_registry, true, check.excused());
+    let gate = gate(root, class_registry, unknown_parent_allowed, check.excused());
     type_methods_checked(
         arena,
         root,

@@ -964,7 +964,8 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_method_native_call_return_type::AddMethodNativeCallReturnType::with_registry(
                 data.php_version,
                 Some(registry()),
-            ),
+            )
+            .with_signatures(signatures()),
         ),
         Box::new(
             add_method_nullable_return_type::AddMethodNullableReturnType::with_registry(
