@@ -2,8 +2,10 @@
 //! explicit if. A `||` guard runs its right side when the left one is false, so its condition is
 //! negated. Like Rector it only fires when the left side is a bool.
 
+use std::collections::{HashMap, HashSet};
+
 use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, StmtIf, StmtStmtList};
-use php_parser::token::TokenId;
+use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::text;
@@ -28,20 +30,82 @@ impl Rule for InlineIfToExplicitIf {
         // only a statement list: a braceless if body followed by an else would
         // hand that else to the new if
         let mut changed = false;
+        let mut close_curlies = HashSet::new();
         nodewalk::rewrite_statements(root, &mut |statements| {
             for statement in statements.iter_mut() {
                 // a guard is taken apart even when building the if fails
                 changed |= guard(statement).is_some();
-                if let Some(replacement) = explicit_if(arena, statement) {
+                if let Some((replacement, close_curly)) = explicit_if(arena, statement) {
                     *statement = replacement;
+                    close_curlies.insert(close_curly);
                 }
             }
         });
+        if !close_curlies.is_empty() {
+            move_trailing_comments(arena, root, &close_curlies);
+        }
         changed
     }
 }
 
-fn explicit_if<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
+/// Moves a comment written after a guard on its line, now after the closing brace of the if, behind
+/// the body statement it describes.
+fn move_trailing_comments<'a>(arena: &'a Arena, root: &mut Node<'a>, close_curlies: &HashSet<*const Token<'a>>) {
+    // by token address: the trivia to add before a brace, and the trivia left on the token after it
+    let mut rewritten: HashMap<*const Token<'a>, std::vec::Vec<Token<'a>>> = HashMap::new();
+    let mut previous: Option<&'a Token<'a>> = None;
+    nodewalk::for_each_token(root, &mut |token| {
+        if let Some(close_curly) = previous.replace(token)
+            && close_curlies.contains(&std::ptr::from_ref(close_curly))
+            && let Some(length) = trailing_comment_length(token)
+        {
+            let trivia = token.free_floating.unwrap_or_default();
+            let mut moved = trivia[..length].to_vec();
+            let mut rest = trivia[length..].to_vec();
+            // a line comment can carry the line break itself
+            if let Some(comment) = moved.last_mut()
+                && let Some(text) = comment.bytes().strip_suffix(b"\n")
+            {
+                comment.value = Some(arena.alloc_slice_copy(text));
+                rest.splice(
+                    0..0,
+                    tokens::whitespace(arena, "\n").unwrap_or_default().iter().copied(),
+                );
+            }
+            moved.extend_from_slice(close_curly.free_floating.unwrap_or_default());
+            rewritten.insert(close_curly, moved);
+            rewritten.entry(token).or_insert(rest);
+        }
+    });
+    nodewalk::for_each_token_mut(root, &mut |slot| {
+        if let Some(trivia) = rewritten.remove(&std::ptr::from_ref(*slot)) {
+            *slot = tokens::with_trivia(arena, slot, Some(arena.alloc_slice_copy(&trivia)));
+        }
+    });
+}
+
+/// How many pieces of the trivia form a comment closing the line the previous token sits on.
+fn trailing_comment_length(token: &Token<'_>) -> Option<usize> {
+    let trivia = token.free_floating?;
+    let comment = usize::from(trivia.first()?.id == TokenId::T_WHITESPACE);
+    if trivia[..comment].iter().any(|space| space.bytes().contains(&b'\n')) {
+        return None;
+    }
+    let text = trivia
+        .get(comment)
+        .filter(|item| item.id == TokenId::T_COMMENT)?
+        .bytes();
+    let ends_line = text.ends_with(b"\n")
+        || match trivia.get(comment + 1) {
+            Some(next) => next.id == TokenId::T_WHITESPACE && next.bytes().contains(&b'\n'),
+            // the end of the file
+            None => token.bytes().is_empty(),
+        };
+    (ends_line && !text.trim_ascii_end().contains(&b'\n')).then_some(comment + 1)
+}
+
+/// The if, with its closing brace.
+fn explicit_if<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<(Node<'a>, *const Token<'a>)> {
     let negate = guard(node)?;
     let indent = indentation(node);
     let statement_trivia = leading_token(node)?.free_floating;
@@ -74,6 +138,7 @@ fn explicit_if<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
     let open_curly = tokens::char_token(arena, b'{');
     // a `?>` the parser folded into the semicolon follows the if
     let close_curly = tokens::token(arena, TokenId::char(b'}'), &format!("}}{close_tag}"));
+    let close_curly = tokens::with_trivia(arena, close_curly, tokens::whitespace(arena, &format!("\n{indent}")));
     let body = StmtStmtList {
         open_curly_bracket_tkn: Some(tokens::with_trivia(arena, open_curly, tokens::whitespace(arena, " "))),
         stmts: Some(php_parser::ast::Vec::from_iter_in(
@@ -85,14 +150,10 @@ fn explicit_if<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
             .node(arena)],
             arena,
         )),
-        close_curly_bracket_tkn: Some(tokens::with_trivia(
-            arena,
-            close_curly,
-            tokens::whitespace(arena, &format!("\n{indent}")),
-        )),
+        close_curly_bracket_tkn: Some(close_curly),
         ..Default::default()
     };
-    Some(
+    Some((
         StmtIf {
             if_tkn: Some(tokens::with_trivia(arena, if_tkn, statement_trivia)),
             open_parenthesis_tkn: Some(tokens::with_trivia(arena, open, tokens::whitespace(arena, " "))),
@@ -102,7 +163,8 @@ fn explicit_if<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
             ..Default::default()
         }
         .node(arena),
-    )
+        std::ptr::from_ref(close_curly),
+    ))
 }
 
 /// Whether the statement is a bool guard to rewrite, and if so whether its
@@ -228,6 +290,30 @@ mod tests {
         check(
             "<?php\nfunction run($userId) {\n    // a comment\n    is_null($userId) && $userId = 5;\n}",
             "<?php\nfunction run($userId) {\n    // a comment\n    if (is_null($userId)) {\n        $userId = 5;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn moves_a_comment_behind_the_statement_into_the_if() {
+        check(
+            "<?php\ndefined('A') || define('A', 1); // first\ndefined('B') || define('B', 2);   # second\n\n// own line\nrun();",
+            "<?php\nif (!defined('A')) {\n    define('A', 1); // first\n}\nif (!defined('B')) {\n    define('B', 2);   # second\n}\n\n// own line\nrun();",
+        );
+    }
+
+    #[test]
+    fn moves_a_comment_behind_the_last_statement() {
+        check(
+            "<?php\nfunction run($id) {\n    is_null($id) && $id = 5; // default\n}\nis_null($id) && $id = 5; /* default */\n",
+            "<?php\nfunction run($id) {\n    if (is_null($id)) {\n        $id = 5; // default\n    }\n}\nif (is_null($id)) {\n    $id = 5; /* default */\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_comment_leading_the_next_statement() {
+        check(
+            "<?php\nis_null($id) && $id = 5; /* next */ run();",
+            "<?php\nif (is_null($id)) {\n    $id = 5;\n} /* next */ run();",
         );
     }
 
