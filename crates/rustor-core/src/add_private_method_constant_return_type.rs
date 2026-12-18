@@ -1,7 +1,7 @@
 //! Adds a return type to a private method whose every return reads a constant:
 //! a `self::NAME` constant the class declares itself, typed natively or holding
 //! a literal value, a `NAME` constant the file declares with `const` and a
-//! literal value, or a `Foo::class` name, which is always a string. Requires
+//! literal value, a constant of PHP or its extensions, or a `Foo::class` name, which is always a string. Requires
 //! PHP 7.0+. [`AddPrivateMethodConstantReturnType::public_protected`] builds the
 //! sibling typing public and protected methods, held back when they may be
 //! overridden.
@@ -16,6 +16,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn;
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, text};
 use rustor_base::rule::internal::nodewalk::inspect;
 
@@ -201,10 +202,11 @@ fn global_constant_fetch_type(
         return None;
     };
     let name = resolved_name(fetch.r#const.as_ref()?)?;
-    global_constant_types
-        .get(name)
-        .filter(|type_name| !type_name.is_empty())
-        .cloned()
+    match global_constant_types.get(name) {
+        Some(type_name) => Some(type_name.clone()).filter(|type_name| !type_name.is_empty()),
+        // one of PHP or its extensions, as no file declares it
+        None => nativefunction::constant_type(name).map(str::to_string),
+    }
 }
 
 /// A constant's native type when declared (PHP 8.3+), or else the type of its
@@ -420,12 +422,25 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_global_constant_untouched() {
-        assert_rule(
-            &AddPrivateMethodConstantReturnType::new(),
-            &run("", "", "return PHP_EOL;"),
-            &run("", "", "return PHP_EOL;"),
-        );
+    fn types_a_constant_of_php_or_its_extensions() {
+        let cases = [
+            ("return PHP_EOL;", ": string"),
+            ("return \\PHP_INT_MAX;", ": int"),
+            ("return M_PI;", ": float"),
+            (
+                "if ($x) { return PASSWORD_ARGON2I; } return PASSWORD_DEFAULT;",
+                ": string",
+            ),
+            // a constant PHP does not know stays untyped
+            ("return SOME_UNKNOWN_CONSTANT;", ""),
+        ];
+        for (body, return_type) in cases {
+            assert_rule(
+                &AddPrivateMethodConstantReturnType::new(),
+                &run("", "", body),
+                &run("", return_type, body),
+            );
+        }
     }
 
     #[test]

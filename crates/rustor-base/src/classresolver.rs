@@ -835,6 +835,32 @@ fn plain_type<'a>(expr: &Node<'a>) -> Option<&'a str> {
         Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some("$this") => {
             return Some("static");
         }
+        Node::ExprCastBool(_)
+        | Node::ExprBooleanNot(_)
+        | Node::ExprBinaryIdentical(_)
+        | Node::ExprBinaryNotIdentical(_)
+        | Node::ExprBinaryEqual(_)
+        | Node::ExprBinaryNotEqual(_)
+        | Node::ExprBinarySmaller(_)
+        | Node::ExprBinarySmallerOrEqual(_)
+        | Node::ExprBinaryGreater(_)
+        | Node::ExprBinaryGreaterOrEqual(_)
+        | Node::ExprBinaryBooleanAnd(_)
+        | Node::ExprBinaryBooleanOr(_)
+        | Node::ExprInstanceOf(_)
+        | Node::ExprIsset(_)
+        | Node::ExprEmpty(_) => return Some("bool"),
+        Node::ExprCastInt(_) => return Some("int"),
+        Node::ExprCastDouble(_) => return Some("float"),
+        Node::ExprCastArray(_) => return Some("array"),
+        Node::ExprConstFetch(fetch) => {
+            let name = resolved_name(fetch.r#const.as_ref()?)?;
+            let short = name.rsplit('\\').next().unwrap_or(name);
+            if short.eq_ignore_ascii_case("true") || short.eq_ignore_ascii_case("false") {
+                return Some("bool");
+            }
+            return crate::rule::internal::nativefunction::constant_type(name);
+        }
         Node::ExprFunctionCall(_) => {
             return crate::rule::internal::nativefunction::return_type(expr)
                 .filter(|type_name| ["string", "array", "int", "float"].contains(type_name));
@@ -1425,6 +1451,29 @@ class Child extends Base
         );
         let overrides = registry.descendant_overrides("Base", "setFilters").expect("resolvable");
         assert_eq!(overrides.len(), 1);
+    }
+
+    #[test]
+    fn descendant_overrides_read_casts_checks_and_constants() {
+        let registry = registry(
+            "<?php\nclass Base\n{\n    protected function unique($e) { return false; }\n    protected function algorithm() { return PASSWORD_ARGON2I; }\n    protected function count() { return 1; }\n}\n\nclass Cast extends Base\n{\n    protected function unique($e) { return (bool) preg_match('/a/', $e); }\n    protected function algorithm() { return PASSWORD_ARGON2ID; }\n    protected function count() { return (int) '1'; }\n}\n\nclass Check extends Base\n{\n    protected function unique($e) { return '23505' === $e; }\n}",
+        );
+        let return_types = |method: &str| -> Vec<Option<String>> {
+            let mut found: Vec<Option<String>> = registry
+                .descendant_overrides("Base", method)
+                .unwrap()
+                .iter()
+                .map(|found| found.return_type.clone())
+                .collect();
+            found.sort();
+            found
+        };
+        assert_eq!(
+            return_types("unique"),
+            [Some("bool".to_string()), Some("bool".to_string())]
+        );
+        assert_eq!(return_types("algorithm"), [Some("string".to_string())]);
+        assert_eq!(return_types("count"), [Some("int".to_string())]);
     }
 
     #[test]
