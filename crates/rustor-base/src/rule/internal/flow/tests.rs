@@ -375,3 +375,29 @@ fn types_constants_of_the_class() {
         assert_eq!(returned(&source), [expected], "{constants}");
     }
 }
+
+#[test]
+fn types_replacing_calls_by_either_subject() {
+    let cases = [
+        ("$text = str_replace('a', 'b', $text); return $text;", "string|array"),
+        (
+            "$text = preg_replace('/a/', 'b', $text); return $text;",
+            "string|array|null",
+        ),
+        ("return preg_replace('/a/', 'b', $text) ?? 5;", "string|array|int"),
+        (
+            "$text = str_replace('a', 'b', $text); $text = str_replace('b', 'c', $text); return $text;",
+            "string|array",
+        ),
+        ("$text = str_replace('a', 'b', $text) . 'x'; return $text;", "-"),
+        (
+            "$text = str_replace('a', 'b', $text); if (is_string($text)) { return $text; } return 5;",
+            "string int",
+        ),
+        ("$text = strtr($text, []); return $text;", "string"),
+    ];
+    for (body, expected) in cases {
+        let source = format!("function run(string $text) {{ {body} }}");
+        assert_eq!(returned(&source).join(" "), expected, "{body}");
+    }
+}
