@@ -304,3 +304,16 @@ fn narrows_a_list_check() {
         ["int", "array|null"]
     );
 }
+
+#[test]
+fn keeps_an_array_a_native_function_sorts_or_steps_through() {
+    assert_eq!(
+        returned(
+            "function run() { $items = [3, 1]; sort($items); return $items; }
+            function last() { $items = [3, 1]; end($items); return $items; }
+            function unknown($items) { sort($items); return $items; }
+            function other() { $items = [3, 1]; preg_match('/a/', 'a', $items); return $items; }"
+        ),
+        ["array", "array", "-", "-"]
+    );
+}

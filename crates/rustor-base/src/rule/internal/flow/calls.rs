@@ -5,6 +5,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use super::{Atom, Flow, Type};
 use crate::classsignature::Method;
+use crate::rule::internal::arrayvariable::ARRAY_KEEPING_FUNCTIONS;
 use crate::rule::internal::callarg::is_first_class_callable;
 use crate::rule::internal::funccall::single_name_part;
 use crate::rule::internal::nativeclass;
@@ -25,6 +26,7 @@ impl<'a> Flow<'a, '_> {
             return None;
         };
         let name = text(part.value);
+        let kept = self.kept_array(name, arguments);
         if let Some(parameters) = nativefunction::parameters(name) {
             self.arguments(arguments, |position, named| {
                 by_reference(
@@ -41,6 +43,9 @@ impl<'a> Flow<'a, '_> {
             self.arguments(arguments, |position, named| {
                 declared.is_none_or(|declared| method_by_reference(declared, position, named))
             });
+        }
+        if let Some(kept) = kept {
+            self.write(kept, Some(Atom::Array.into()));
         }
         if is_first_class_callable(arguments.unwrap_or_default()) {
             return Some(Atom::class("Closure").into());
@@ -190,6 +195,28 @@ impl<'a> Flow<'a, '_> {
             signatures.is_none_or(|signatures| signatures.any_method_takes_by_reference(name, position))
                 || nativeclass::any_method_takes_by_reference(name, position)
         });
+    }
+
+    /// The array variable a native function sorts, fills or steps through by reference, which stays an array.
+    fn kept_array(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<&'a str> {
+        let name = name.trim_start_matches('\\').to_ascii_lowercase();
+        if !ARRAY_KEEPING_FUNCTIONS.contains(&name.as_str())
+            && !["end", "reset", "next", "prev"].contains(&name.as_str())
+        {
+            return None;
+        }
+        let Some(Node::Argument(argument)) = arguments?.first() else {
+            return None;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return None;
+        }
+        let Some(Node::ExprVariable(variable)) = &argument.expr else {
+            return None;
+        };
+        let variable = identifier_name(variable.name.as_ref())?;
+        let known = self.read(variable)?;
+        (!known.atoms().is_empty() && known.atoms().iter().all(|atom| *atom == Atom::Array)).then_some(variable)
     }
 
     /// Walks the arguments. One passed by reference may come back as anything; takes_reference answers by position
