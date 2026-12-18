@@ -124,8 +124,13 @@ fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
     if !is_plain_target(target) || token_text(target) != token_text(left) {
         return None;
     }
-    // Rector leaves a string-offset xor alone
-    if matches!(left, Node::ExprArrayDimFetch(_)) && matches!(expr, Node::ExprBinaryBitwiseXor(_)) {
+    // PHP throws on a combined assign to a string offset, like `$bytes[0] &= "\x7F"`
+    if matches!(left, Node::ExprArrayDimFetch(_))
+        && matches!(
+            expr,
+            Node::ExprBinaryBitwiseAnd(_) | Node::ExprBinaryBitwiseOr(_) | Node::ExprBinaryBitwiseXor(_)
+        )
+    {
         return None;
     }
 
@@ -325,8 +330,8 @@ mod tests {
     }
 
     #[test]
-    fn keeps_an_array_dim_xor() {
-        let source = "<?php\n$items[0] = $items[0] ^ 1;";
+    fn keeps_a_bitwise_operator_on_a_possible_string_offset() {
+        let source = "<?php\n$d[0] = $d[0] & \"\\xFC\";\n$h[1] = $h[1] | chr(0x80);\n$items[0] = $items[0] ^ 1;";
         assert_rule(&CombinedAssign, source, source);
     }
 
