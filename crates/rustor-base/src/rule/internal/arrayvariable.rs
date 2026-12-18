@@ -10,6 +10,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::walk;
 
 use super::docblock;
+use super::flow::{Atom, TypeMap};
 use super::methodreturn::{body_write_count, collect_returns, is_written};
 use super::nodeutil::{identifier_name, text};
 
@@ -173,7 +174,7 @@ const BY_VALUE_FUNCTIONS: [&str; 7] = [
 ];
 
 /// Built-ins taking an array by reference at the first argument and leaving it an array.
-const ARRAY_KEEPING_FUNCTIONS: [&str; 20] = [
+pub(crate) const ARRAY_KEEPING_FUNCTIONS: [&str; 20] = [
     "array_multisort",
     "array_pop",
     "array_push",
@@ -937,4 +938,61 @@ fn array_literal_assignment<'a>(statement: &Node<'a>) -> Option<&'a str> {
     };
     let name = identifier_name(variable.name.as_ref())?;
     (!name.is_empty() && !name.starts_with("$_") && name != "$GLOBALS" && name != "$this").then_some(name)
+}
+
+/// The array return type Rector's strict new-array rule reads from native types: a variable a top-level statement
+/// assigns an array, never assigned anything else, and every return an array, the variable itself when single.
+pub fn resolve_from_flow(returns: &[&StmtReturn<'_>], method_body: &Node<'_>, types: &TypeMap) -> Option<String> {
+    let is_array = |expr: &Node<'_>| {
+        types
+            .get(expr)
+            .is_some_and(|found| !found.atoms().is_empty() && found.atoms().iter().all(|atom| *atom == Atom::Array))
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for statement in super::methodnever::body_statements(method_body) {
+        if let Node::StmtExpression(expression) = statement
+            && let Some(Node::ExprAssign(assign)) = &expression.expr
+            && let Some(Node::ExprVariable(variable)) = &assign.var
+            && let Some(name) = identifier_name(variable.name.as_ref())
+            && assign.expr.as_ref().is_some_and(is_array)
+        {
+            names.push(name);
+        }
+    }
+    if names.is_empty() || returns.iter().any(|return_node| return_node.expr.is_none()) {
+        return None;
+    }
+    let mut overridden = HashSet::new();
+    super::nodewalk::inspect(method_body, &mut |node| match node {
+        Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => false,
+        Node::ExprAssign(assign) => {
+            if let Some(Node::ExprVariable(variable)) = &assign.var
+                && let Some(name) = identifier_name(variable.name.as_ref())
+                && let Some(expr) = &assign.expr
+                && !matches!(expr, Node::ExprArray(_))
+                && !is_array(expr)
+            {
+                overridden.insert(name);
+            }
+            true
+        }
+        _ => true,
+    });
+    names.retain(|name| !overridden.contains(name));
+    if names.is_empty() {
+        return None;
+    }
+    let exprs: Vec<&Node<'_>> = returns
+        .iter()
+        .filter_map(|return_node| return_node.expr.as_ref())
+        .collect();
+    if let [only] = exprs.as_slice() {
+        let Node::ExprVariable(variable) = only else {
+            return None;
+        };
+        if !identifier_name(variable.name.as_ref()).is_some_and(|name| names.contains(&name)) {
+            return None;
+        }
+    }
+    exprs.iter().all(|expr| is_array(expr)).then(|| "array".to_string())
 }

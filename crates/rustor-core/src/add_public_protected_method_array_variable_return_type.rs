@@ -20,7 +20,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arrayvariable::{
-    ArrayMethods, add_return_doc_with_array_methods, resolve_return_type_with_array_methods,
+    ArrayMethods, add_return_doc_with_array_methods, resolve_from_flow, resolve_return_type_with_array_methods,
 };
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::methodreturn::{file_registry, is_written, overridable_gate, type_methods_matching};
@@ -94,6 +94,26 @@ struct ParameterInfo {
     written: bool,
 }
 
+/// Bodies of methods with a `@return` tag besides `mixed`, by address, which Rector leaves as they are.
+fn documented_bodies(root: &Node<'_>) -> HashSet<usize> {
+    let mut bodies = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClassMethod(method) = node
+            && let Some(body) = &method.stmt
+            && let Some((_, doc)) = docblock::doc_comment(docblock::leading_token(method))
+            && doc.lines().any(|line| {
+                line.split_once("@return")
+                    .and_then(|(_, rest)| rest.split_whitespace().next())
+                    .is_some_and(|type_name| !type_name.eq_ignore_ascii_case("mixed"))
+            })
+        {
+            bodies.insert(std::ptr::from_ref(body) as usize);
+        }
+        true
+    });
+    bodies
+}
+
 impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
     fn name(&self) -> &'static str {
         "add-public-protected-method-array-variable-return-type"
@@ -117,6 +137,8 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
         let is_typable = overridable_gate(root, class_registry);
         let (array_methods_by_body, parameters_by_body) = collect_array_methods(root);
         let empty = ArrayMethods::new();
+        let documented = documented_bodies(root);
+        let types = (!documented.is_empty()).then(|| context.types(root, self.collector.as_deref()));
 
         let mut candidates: HashSet<*const StmtClassMethod<'a>> = HashSet::new();
         type_methods_matching(
@@ -135,7 +157,11 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
                 let parameters = parameters_by_body.get(&address);
                 let array_call = |expr: &Node<'_>| self.is_parameter_array_call(expr, parameters);
                 let array_methods = array_methods_by_body.get(&address).unwrap_or(&empty);
-                resolve_return_type_with_array_methods(returns, body, array_methods, Some(&array_call))
+                resolve_return_type_with_array_methods(returns, body, array_methods, Some(&array_call)).or_else(|| {
+                    // a documented method needs no docblock written, so native types alone decide
+                    let types = types.as_deref().filter(|_| documented.contains(&address))?;
+                    resolve_from_flow(returns, body, types)
+                })
             },
         );
 
@@ -272,6 +298,96 @@ class Repository
         $values = [];
         $values[] = 1;
         return $values;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_documented_method_by_the_native_types_of_its_array_variable() {
+        // the overridden one is no array alone, the union rule types it
+        assert_rule(
+            &AddPublicProtectedMethodArrayVariableReturnType::default(),
+            r#"<?php
+class Store
+{
+    /**
+     * @return array<array-key, bool>
+     */
+    public function foreverMany(array $values)
+    {
+        $results = [];
+        foreach (array_chunk($values, 250, true) as $chunk) {
+            $results += array_fill_keys(array_keys($chunk), true);
+        }
+
+        return $results;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function lastSorted()
+    {
+        $items = [3, 1];
+        sort($items);
+        end($items);
+
+        return $items;
+    }
+
+    /**
+     * @return array<int, int>|string
+     */
+    public function overridden($flag)
+    {
+        $items = [3, 1];
+        if ($flag) {
+            $items = implode(',', $items);
+        }
+
+        return $items;
+    }
+}"#,
+            r#"<?php
+class Store
+{
+    /**
+     * @return array<array-key, bool>
+     */
+    public function foreverMany(array $values): array
+    {
+        $results = [];
+        foreach (array_chunk($values, 250, true) as $chunk) {
+            $results += array_fill_keys(array_keys($chunk), true);
+        }
+
+        return $results;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function lastSorted(): array
+    {
+        $items = [3, 1];
+        sort($items);
+        end($items);
+
+        return $items;
+    }
+
+    /**
+     * @return array<int, int>|string
+     */
+    public function overridden($flag)
+    {
+        $items = [3, 1];
+        if ($flag) {
+            $items = implode(',', $items);
+        }
+
+        return $items;
     }
 }"#,
         );
