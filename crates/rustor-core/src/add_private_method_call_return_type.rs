@@ -152,6 +152,7 @@ impl Rule for AddPrivateMethodCallReturnType {
                 Rc::clone(lazy.get_or_init(|| {
                     Rc::new(infer::returned_members(
                         tree,
+                        context,
                         self.class_registry.as_deref(),
                         self.signatures.as_deref(),
                     ))

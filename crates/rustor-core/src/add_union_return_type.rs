@@ -108,7 +108,7 @@ impl Rule for AddUnionReturnType {
             !needs_inference
         });
         let inferred = Rc::new(if needs_inference {
-            infer::returned_members(root, Some(class_registry), self.signatures.as_deref())
+            infer::returned_members(root, context, Some(class_registry), self.signatures.as_deref())
         } else {
             HashMap::new()
         });
@@ -315,11 +315,16 @@ impl AddUnionReturnType {
 
     /// The types one returned expression may hold.
     fn classify(&self, expr: &Node<'_>, body: &Body<'_, '_>) -> Option<Vec<Member>> {
-        self.classify_syntax(expr, body).or_else(|| {
+        let inferred = || {
             let inferred = (body.inferred)();
             let members = inferred.get(&std::ptr::from_ref(expr).addr())?;
             Some(members.iter().map(|member| inferred_member(member)).collect())
-        })
+        };
+        // the flow pass orders the types of a local as PHPStan does
+        if matches!(expr, Node::ExprVariable(_)) {
+            return inferred().or_else(|| self.classify_syntax(expr, body));
+        }
+        self.classify_syntax(expr, body).or_else(inferred)
     }
 
     fn classify_syntax(&self, expr: &Node<'_>, body: &Body<'_, '_>) -> Option<Vec<Member>> {
@@ -520,6 +525,24 @@ fn inferred_member(member: &str) -> Member {
     }
 }
 
+/// Reads the members of a type written as text; None for an intersection or a class not fully qualified.
+fn added_type_members(type_text: &str) -> Option<Vec<Member>> {
+    let (nullable, type_text) = match type_text.strip_prefix('?') {
+        Some(rest) => (true, rest),
+        None => (false, type_text),
+    };
+    let names = type_text.split('|').chain(nullable.then_some("null"));
+    names
+        .map(|name| {
+            let is_builtin = [
+                "int", "float", "string", "bool", "false", "true", "array", "null", "callable", "iterable", "object",
+            ]
+            .contains(&name);
+            (is_builtin || (name.starts_with('\\') && !name.contains('&'))).then(|| inferred_member(name))
+        })
+        .collect()
+}
+
 fn is_variable_named(node: Option<&Node<'_>>, name: &str) -> bool {
     matches!(node, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some(name))
 }
@@ -635,6 +658,8 @@ fn type_members(type_node: &Node<'_>) -> Option<Vec<Member>> {
                 intersection: true,
             }])
         }
+        // a type an earlier rule of this run added is one identifier, `string|false` whole
+        Node::Identifier(node) if text(node.value).contains(['|', '?', '&']) => added_type_members(text(node.value)),
         Node::Identifier(node) => Some(vec![builtin(&text(node.value).to_lowercase())]),
         Node::Name(_) | Node::NameFullyQualified(_) => {
             let type_text = methodreturn::type_text(type_node)?;
@@ -1053,6 +1078,36 @@ function run($value): int|string
                 "if (rand(0, 1)) {\n            return $items;\n        }\n        return '10';",
             ),
         );
+    }
+
+    #[test]
+    fn types_a_local_by_the_path_that_reaches_the_return() {
+        check_on(
+            None,
+            &method(
+                "public function run(?string $value)",
+                "if ($value === null) {\n            $value = [];\n        }\n        return $value;",
+            ),
+            &method(
+                "public function run(?string $value): string|array",
+                "if ($value === null) {\n            $value = [];\n        }\n        return $value;",
+            ),
+        );
+    }
+
+    #[test]
+    fn reads_a_union_an_earlier_rule_added() {
+        let members = |type_text: &str| {
+            super::added_type_members(type_text)
+                .map(|members| members.into_iter().map(|member| member.text).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            members("string|false"),
+            Some(vec!["string".to_string(), "false".to_string()])
+        );
+        assert_eq!(members("?\\Foo"), Some(vec!["\\Foo".to_string(), "null".to_string()]));
+        assert_eq!(members("(\\Foo&\\Bar)|null"), None);
+        assert_eq!(members("Foo|null"), None);
     }
 
     #[test]

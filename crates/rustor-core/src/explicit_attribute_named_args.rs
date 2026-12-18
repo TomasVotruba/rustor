@@ -190,7 +190,7 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         let actual = with_root(source, |arena, root| {
-            let context = FileContext { arena, path: None };
+            let context = FileContext::new(arena, root);
             let mut signatures = Collector::new();
             signatures.collect(root);
             let before = rustor_base::testing::print(root);

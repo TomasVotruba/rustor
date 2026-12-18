@@ -1,0 +1,463 @@
+//! Walks the statements: where paths split, meet and end.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use php_parser::ast::{Node, StmtForeach, StmtSwitch, StmtTry};
+use php_parser::visitor::nsresolver::resolved_name;
+
+use super::facts::Facts;
+use super::{Atom, ClassScope, Env, Flow, Jump, Type, join};
+use crate::classsignature::type_of;
+use crate::rule::internal::boolexpr;
+use crate::rule::internal::nodeutil::{identifier_name, text};
+
+/// Rounds after which a loop variable still changing its type is given up.
+const MAX_LOOP_ROUNDS: usize = 6;
+
+impl<'a> Flow<'a, '_> {
+    pub(super) fn statements<'t>(&mut self, statements: impl IntoIterator<Item = &'t Node<'a>>)
+    where
+        'a: 't,
+    {
+        for statement in statements {
+            self.statement(statement);
+        }
+    }
+
+    pub(super) fn statement(&mut self, node: &Node<'a>) {
+        match node {
+            // declarations are hoisted, so they count on a dead path too
+            Node::StmtFunction(function) => {
+                let outer_class = std::mem::take(&mut self.class);
+                let body = function.stmts.as_deref().unwrap_or_default();
+                self.callable(function.params.as_deref().unwrap_or_default(), body, Env::new());
+                self.class = outer_class;
+            }
+            Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtEnum(_) => self.class_like(node),
+            _ if self.env.is_none() => {}
+            Node::Root(root) => self.statements(root.stmts.iter().flatten()),
+            Node::StmtNamespace(namespace) => self.statements(namespace.stmts.iter().flatten()),
+            Node::StmtStmtList(list) => self.statements(list.stmts.iter().flatten()),
+            Node::StmtDeclare(declare) => self.optional_statement(declare.stmt.as_ref()),
+            Node::StmtExpression(statement) => {
+                self.optional(statement.expr.as_ref());
+            }
+            Node::StmtEcho(echo) => {
+                for expr in echo.exprs.iter().flatten() {
+                    self.expression(expr);
+                }
+            }
+            Node::StmtReturn(statement) => {
+                self.optional(statement.expr.as_ref());
+                self.die();
+            }
+            Node::StmtThrow(statement) => {
+                self.optional(statement.expr.as_ref());
+                self.die();
+            }
+            Node::StmtIf(statement) => {
+                let mut after = None;
+                let mut otherwise = self.branch(statement.cond.as_ref(), statement.stmt.as_ref(), &mut after);
+                for else_if in statement.else_if.iter().flatten() {
+                    if let Node::StmtElseIf(else_if) = else_if {
+                        self.env = otherwise;
+                        otherwise = self.branch(else_if.cond.as_ref(), else_if.stmt.as_ref(), &mut after);
+                    }
+                }
+                self.env = otherwise;
+                if let Some(Node::StmtElse(r#else)) = &statement.r#else {
+                    self.optional_statement(r#else.stmt.as_ref());
+                }
+                self.env = join(self.env.take(), after);
+            }
+            Node::StmtWhile(statement) => self.repeat(
+                |flow| flow.optional_condition(statement.cond.as_ref()),
+                |flow| flow.optional_statement(statement.stmt.as_ref()),
+                |_| {},
+                BreakOrder::Last,
+            ),
+            Node::StmtFor(statement) => {
+                for expr in statement.init.iter().flatten() {
+                    self.expression(expr);
+                }
+                self.repeat(
+                    |flow| {
+                        let Some((last, others)) = statement.cond.as_deref().unwrap_or_default().split_last() else {
+                            return (flow.env.take(), None);
+                        };
+                        for expr in others {
+                            flow.expression(expr);
+                        }
+                        flow.condition(last)
+                    },
+                    |flow| flow.optional_statement(statement.stmt.as_ref()),
+                    |flow| {
+                        for expr in statement.r#loop.iter().flatten() {
+                            flow.expression(expr);
+                        }
+                    },
+                    BreakOrder::Last,
+                );
+            }
+            Node::StmtDo(statement) => self.do_while(statement.stmt.as_ref(), statement.cond.as_ref()),
+            Node::StmtForeach(foreach) => self.foreach(foreach),
+            Node::StmtSwitch(switch) => self.switch(switch),
+            Node::StmtBreak(statement) => self.jump(statement.expr.as_ref(), |jump| &mut jump.breaks),
+            Node::StmtContinue(statement) => self.jump(statement.expr.as_ref(), |jump| &mut jump.continues),
+            Node::StmtTry(statement) => self.r#try(statement),
+            Node::StmtUnset(unset) => {
+                for var in unset.vars.iter().flatten() {
+                    if let Node::ExprVariable(variable) = var {
+                        if let Some(name) = identifier_name(variable.name.as_ref()) {
+                            self.write(name, None);
+                        }
+                    } else {
+                        self.expression(var);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn optional_statement(&mut self, statement: Option<&Node<'a>>) {
+        if let Some(statement) = statement {
+            self.statement(statement);
+        }
+    }
+
+    /// Walks the body under its condition, adds its end to after and returns the path the condition rules out.
+    fn branch(
+        &mut self,
+        condition: Option<&Node<'a>>,
+        body: Option<&Node<'a>>,
+        after: &mut Option<Env<'a>>,
+    ) -> Option<Env<'a>> {
+        let (taken, otherwise) = self.optional_condition(condition);
+        self.env = taken;
+        self.optional_statement(body);
+        *after = join(self.env.take(), after.take());
+        otherwise
+    }
+
+    /// Walks a loop until the types at its start settle: the condition, splitting who enters from who leaves, the
+    /// body and the step.
+    fn repeat(
+        &mut self,
+        mut condition: impl FnMut(&mut Self) -> (Option<Env<'a>>, Option<Env<'a>>),
+        mut body: impl FnMut(&mut Self),
+        mut step: impl FnMut(&mut Self),
+        break_order: BreakOrder,
+    ) {
+        let mut start = self.env.take();
+        let before = start.clone();
+        let mut round = 0;
+        loop {
+            self.env = start.clone();
+            let (enter, leave) = condition(self);
+            self.env = enter;
+            self.jumps.push(Jump::default());
+            body(self);
+            let jump = self.jumps.pop().unwrap_or_default();
+            self.env = newest_first(self.env.take(), jump.continues);
+            if self.env.is_some() {
+                step(self);
+            }
+            let end = self.env.take();
+            let next = join(end.clone(), start.clone());
+            if next == start {
+                let mut breaks = jump.breaks;
+                let mut after = breaks.iter().cloned().map(Some).fold(leave, join);
+                if break_order == BreakOrder::First {
+                    breaks.reverse();
+                    breaks.extend(end);
+                } else {
+                    breaks.splice(0..0, end);
+                }
+                breaks.extend(before);
+                for (name, value) in after.iter_mut().flatten() {
+                    value.order_by(breaks.iter().filter_map(|env| env.get(name)));
+                }
+                self.env = after;
+                return;
+            }
+            round += 1;
+            start = settle(start, next, round);
+        }
+    }
+
+    fn do_while(&mut self, body: Option<&Node<'a>>, condition: Option<&Node<'a>>) {
+        let mut start = self.env.take();
+        let mut round = 0;
+        loop {
+            self.env = start.clone();
+            self.jumps.push(Jump::default());
+            self.optional_statement(body);
+            let jump = self.jumps.pop().unwrap_or_default();
+            self.env = newest_first(self.env.take(), jump.continues);
+            let (again, leave) = self.optional_condition(condition);
+            let next = join(again, start.clone());
+            if next == start {
+                self.env = jump.breaks.into_iter().map(Some).fold(leave, join);
+                return;
+            }
+            round += 1;
+            start = settle(start, next, round);
+        }
+    }
+
+    fn foreach(&mut self, foreach: &StmtForeach<'a>) {
+        self.optional(foreach.expr.as_ref());
+        self.repeat(
+            |flow| {
+                let leave = flow.env.clone();
+                for target in [&foreach.key, &foreach.var].into_iter().flatten() {
+                    flow.assign(target, None);
+                }
+                (flow.env.take(), leave)
+            },
+            |flow| flow.optional_statement(foreach.stmt.as_ref()),
+            |_| {},
+            BreakOrder::First,
+        );
+    }
+
+    fn switch(&mut self, switch: &StmtSwitch<'a>) {
+        self.optional(switch.cond.as_ref());
+        if let Some(subject) = &switch.cond {
+            self.forget_union(subject);
+        }
+        let cases = switch.cases.as_deref().unwrap_or_default();
+        let mut unmatched = self.env.take();
+        let mut has_default = false;
+        self.jumps.push(Jump::default());
+        let mut fallthrough = None;
+        for case in cases {
+            let statements = match case {
+                Node::StmtCase(case) => {
+                    self.env = unmatched.take();
+                    if let Some(condition) = &case.cond {
+                        self.expression(condition);
+                        self.forget_unions_in(condition);
+                    }
+                    unmatched = self.env.take();
+                    &case.stmts
+                }
+                Node::StmtDefault(case) => {
+                    has_default = true;
+                    &case.stmts
+                }
+                _ => continue,
+            };
+            self.env = join(unmatched.clone(), fallthrough);
+            self.statements(statements.iter().flatten());
+            fallthrough = self.env.take();
+        }
+        let jump = self.jumps.pop().unwrap_or_default();
+        let mut ends = jump.breaks;
+        ends.extend(jump.continues);
+        ends.extend(fallthrough);
+        self.env = newest_first(None, ends);
+        if !has_default {
+            self.env = join(unmatched, self.env.take());
+        }
+    }
+
+    fn jump(&mut self, levels: Option<&Node<'a>>, side: for<'j> fn(&'j mut Jump<'a>) -> &'j mut Vec<Env<'a>>) {
+        let levels = match levels {
+            Some(Node::ScalarLnumber(number)) => text(number.value).parse().unwrap_or(1),
+            _ => 1_usize,
+        };
+        let env = self.env.take();
+        if let Some(index) = self.jumps.len().checked_sub(levels.max(1))
+            && let Some(jump) = self.jumps.get_mut(index)
+        {
+            side(jump).extend(env);
+        }
+    }
+
+    fn r#try(&mut self, statement: &StmtTry<'a>) {
+        self.tries.push(self.env.clone().unwrap_or_default());
+        self.statements(statement.stmts.iter().flatten());
+        let mut after = self.env.take();
+        let thrown = self.tries.last().cloned();
+        for catch in statement.catches.iter().flatten() {
+            let Node::StmtCatch(catch) = catch else {
+                continue;
+            };
+            self.env = thrown.clone();
+            if let Some(Node::ExprVariable(variable)) = &catch.var
+                && let Some(name) = identifier_name(variable.name.as_ref())
+            {
+                let types = catch.types.iter().flatten();
+                let caught: Option<Type> = types.map(|name| Some(Atom::class(resolved_name(name)?))).collect();
+                self.write(name, caught);
+            }
+            self.statements(catch.stmts.iter().flatten());
+            after = join(self.env.take(), after);
+        }
+        let thrown = self.tries.pop();
+        self.env = after;
+        // the variables a finally touches are untracked, so it changes no type after it
+        if let Some(Node::StmtFinally(finally)) = &statement.finally {
+            let after = self.env.take();
+            self.env = thrown;
+            self.statements(finally.stmts.iter().flatten());
+            let completes = self.env.take().is_some();
+            self.env = after.filter(|_| completes);
+        }
+    }
+
+    pub(super) fn class_like(&mut self, node: &Node<'a>) {
+        let (statements, parent, is_trait) = match node {
+            Node::StmtClass(class) => (&class.stmts, class.extends.as_ref(), false),
+            Node::StmtEnum(declaration) => (&declaration.stmts, None, false),
+            Node::StmtTrait(declaration) => (&declaration.stmts, None, true),
+            _ => return,
+        };
+        let name = if is_trait { None } else { resolved_name(node) };
+        let mut class = ClassScope {
+            name: name.unwrap_or_default().trim_start_matches('\\').to_string(),
+            parent: parent.and_then(resolved_name).unwrap_or_default().to_string(),
+            ..ClassScope::default()
+        };
+        let mut properties = HashMap::new();
+        for statement in statements.iter().flatten() {
+            match statement {
+                Node::StmtPropertyList(list) => {
+                    for property in list.props.iter().flatten() {
+                        if let Node::StmtProperty(property) = property {
+                            declare_property(&mut properties, &class, property.var.as_ref(), list.r#type.as_ref());
+                        }
+                    }
+                }
+                Node::StmtClassMethod(method) => {
+                    for parameter in method.params.iter().flatten() {
+                        if let Node::Parameter(parameter) = parameter
+                            && parameter.modifiers.is_some()
+                        {
+                            let declared = parameter.r#type.as_ref();
+                            declare_property(&mut properties, &class, parameter.var.as_ref(), declared);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        class.properties = Rc::new(properties);
+        let outer_class = std::mem::replace(&mut self.class, class);
+        for statement in statements.iter().flatten() {
+            if let Node::StmtClassMethod(method) = statement
+                && let Some(Node::StmtStmtList(body)) = &method.stmt
+            {
+                let modifiers = method.modifiers.iter().flatten();
+                self.class.has_this = !modifiers
+                    .filter_map(|modifier| identifier_name(Some(modifier)))
+                    .any(|modifier| modifier.eq_ignore_ascii_case("static"));
+                let parameters = method.params.as_deref().unwrap_or_default();
+                self.callable(parameters, body.stmts.as_deref().unwrap_or_default(), Env::new());
+            }
+        }
+        self.class = outer_class;
+    }
+
+    /// Walks the body of a function, method or closure with its parameters typed as declared.
+    pub(super) fn callable(&mut self, parameters: &[Node<'a>], body: &[Node<'a>], mut env: Env<'a>) {
+        self.declare_parameters(parameters, &mut env);
+        let facts = Facts::collect(parameters.iter().chain(body));
+        self.function(facts, env, |flow| flow.statements(body));
+    }
+
+    pub(super) fn declare_parameters(&self, parameters: &[Node<'a>], env: &mut Env<'a>) {
+        for parameter in parameters {
+            let Node::Parameter(parameter) = parameter else {
+                continue;
+            };
+            let Some(Node::ExprVariable(variable)) = &parameter.var else {
+                continue;
+            };
+            let Some(name) = identifier_name(variable.name.as_ref()) else {
+                continue;
+            };
+            let mut declared = declared_type(parameter.r#type.as_ref(), &self.class);
+            if parameter.default_value.as_ref().is_some_and(is_null) {
+                declared = declared.map(|declared| declared.union(&Atom::Null.into()));
+            }
+            if parameter.variadic_tkn.is_some() {
+                declared = Some(Atom::Array.into());
+            }
+            super::set(env, name, declared);
+        }
+    }
+}
+
+/// Where PHPStan puts the types a `break` leaves a loop with, around those at the end of the body.
+#[derive(Clone, Copy, PartialEq)]
+enum BreakOrder {
+    First,
+    Last,
+}
+
+/// Merges paths into one, each before those that came earlier.
+fn newest_first<'a>(first: Option<Env<'a>>, paths: Vec<Env<'a>>) -> Option<Env<'a>> {
+    paths.into_iter().fold(first, |merged, path| join(Some(path), merged))
+}
+
+/// The start of the next round. A variable that keeps changing is given up, so the loop surely settles.
+fn settle<'a>(start: Option<Env<'a>>, next: Option<Env<'a>>, round: usize) -> Option<Env<'a>> {
+    if round < MAX_LOOP_ROUNDS {
+        return next;
+    }
+    let start = start?;
+    let mut next = next?;
+    next.retain(|name, value| start.get(name) == Some(value));
+    Some(next)
+}
+
+fn declare_property(
+    properties: &mut HashMap<String, Type>,
+    class: &ClassScope,
+    variable: Option<&Node<'_>>,
+    declared: Option<&Node<'_>>,
+) {
+    if let Some(Node::ExprVariable(variable)) = variable
+        && let Some(name) = identifier_name(variable.name.as_ref())
+        && let Some(declared) = declared_type(declared, class)
+    {
+        properties.insert(name.trim_start_matches('$').to_string(), declared);
+    }
+}
+
+fn declared_type(node: Option<&Node<'_>>, class: &ClassScope) -> Option<Type> {
+    let (node, nullable) = match node? {
+        Node::Nullable(nullable) => (nullable.expr.as_ref()?, true),
+        node => (node, false),
+    };
+    if let Some(name) = resolved_name(node)
+        && name.eq_ignore_ascii_case("self")
+    {
+        let own: Type = (!class.name.is_empty()).then(|| Atom::class(&class.name))?.into();
+        return Some(if nullable { own.union(&Atom::Null.into()) } else { own });
+    }
+    let declared = Type::parse(&type_of(Some(node)).source)?;
+    Some(if nullable {
+        declared.union(&Atom::Null.into())
+    } else {
+        declared
+    })
+}
+
+pub(super) fn is_null(expr: &Node<'_>) -> bool {
+    crate::rule::internal::funccall::is_constant(expr, "null")
+}
+
+pub(super) fn bool_literal(expr: &Node<'_>) -> Option<bool> {
+    if boolexpr::is_true(expr) {
+        Some(true)
+    } else if boolexpr::is_false(expr) {
+        Some(false)
+    } else {
+        None
+    }
+}

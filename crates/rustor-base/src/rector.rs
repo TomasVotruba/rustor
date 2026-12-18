@@ -1,9 +1,14 @@
 //! Applies AST refactoring rules to parsed PHP source.
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 
 use php_parser::ast::{Arena, Node};
 use php_parser::visitor::nsresolver::resolve_names;
+
+use crate::classsignature::Collector;
+use crate::rule::internal::flow::TypeMap;
 
 /// A single AST refactoring. Rules mutate the tree in place.
 pub trait Rule: Send + Sync {
@@ -21,12 +26,18 @@ pub struct FileContext<'a> {
     pub arena: &'a Arena,
     /// The file the root was parsed from; None when unknown.
     pub path: Option<&'a Path>,
+    /// The types of the tree as it is, with the address of the signatures they were read with.
+    types: RefCell<Option<(Option<usize>, Rc<TypeMap>)>>,
 }
 
 impl<'a> FileContext<'a> {
     pub fn new(arena: &'a Arena, root: &mut Node<'a>) -> Self {
         resolve_names(arena, root);
-        FileContext { arena, path: None }
+        FileContext {
+            arena,
+            path: None,
+            types: RefCell::new(None),
+        }
     }
 
     /// A context for the root of the file at path.
@@ -35,6 +46,30 @@ impl<'a> FileContext<'a> {
             path: Some(path),
             ..FileContext::new(arena, root)
         }
+    }
+
+    /// The type of every expression the flow pass proves, walked once and shared by the rules until one changes the
+    /// tree. A rule reads it before its own changes.
+    pub fn types(&self, root: &Node<'_>, signatures: Option<&Collector>) -> Rc<TypeMap> {
+        let key = signatures.map(|signatures| std::ptr::from_ref(signatures).addr());
+        let mut cached = self.types.borrow_mut();
+        if let Some((known, types)) = &*cached
+            && *known == key
+        {
+            return Rc::clone(types);
+        }
+        let types = Rc::new(TypeMap::of(root, signatures));
+        *cached = Some((key, Rc::clone(&types)));
+        types
+    }
+
+    /// Applies a rule and forgets the types once it may have changed the tree.
+    fn apply(&self, rule: &dyn Rule, root: &mut Node<'a>) -> bool {
+        let maybe_changed = rule.apply(root, self);
+        if maybe_changed {
+            self.types.take();
+        }
+        maybe_changed
     }
 }
 
@@ -56,7 +91,7 @@ impl Rector {
     pub fn process<'a>(&self, arena: &'a Arena, root: &mut Node<'a>) {
         let context = FileContext::new(arena, root);
         for rule in &self.rules {
-            rule.apply(root, &context);
+            context.apply(rule.as_ref(), root);
         }
     }
 
@@ -78,7 +113,7 @@ impl Rector {
         let mut current = Vec::with_capacity(source.len());
         let mut changed_by_rules = Vec::new();
         for rule in &self.rules {
-            if skipped(rule.name()) || !rule.apply(root, &context) {
+            if skipped(rule.name()) || !context.apply(rule.as_ref(), root) {
                 continue;
             }
             print_into(root, &mut current);

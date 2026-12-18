@@ -128,8 +128,11 @@ impl AddPrivateMethodTernaryReturnType {
             let imports = docclass::collect(root);
             let lazy = std::cell::OnceCell::new();
             let tree: &Node<'a> = root;
-            let inferred =
-                || std::rc::Rc::clone(lazy.get_or_init(|| std::rc::Rc::new(infer::returned_members(tree, None, None))));
+            let inferred = || {
+                std::rc::Rc::clone(
+                    lazy.get_or_init(|| std::rc::Rc::new(infer::returned_members(tree, context, None, None))),
+                )
+            };
             inspect(root, &mut |node| {
                 let Node::StmtFunction(function) = node else {
                     return true;
@@ -219,7 +222,12 @@ impl Rule for AddPrivateMethodTernaryReturnType {
             let tree: &Node<'a> = root;
             let inferred = || {
                 std::rc::Rc::clone(lazy.get_or_init(|| {
-                    std::rc::Rc::new(infer::returned_members(tree, self.class_registry.as_deref(), None))
+                    std::rc::Rc::new(infer::returned_members(
+                        tree,
+                        context,
+                        self.class_registry.as_deref(),
+                        None,
+                    ))
                 }))
             };
             let mut types = HashMap::new();
