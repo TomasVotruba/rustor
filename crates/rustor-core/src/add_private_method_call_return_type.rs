@@ -29,7 +29,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
-use rustor_base::rule::internal::docblock::function_leading_token;
+use rustor_base::rule::internal::docblock::{self, doc_comment, function_leading_token, property_leading_token};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn::{
@@ -225,6 +225,7 @@ impl AddPrivateMethodCallReturnType {
                 .or_else(|| self.function_call_type(expr, declarations))
                 .or_else(|| self.signature_call_type(expr, Some(method)))
                 .or_else(|| self.native_call_type(expr, Some(method)))
+                .or_else(|| self.call_user_func_type(expr, method, class))
                 .or_else(|| self.inferred_call_type(expr, inferred));
             if let Some(type_name) = delegated {
                 type_names.push(type_name);
@@ -306,6 +307,48 @@ impl AddPrivateMethodCallReturnType {
             return None;
         }
         infer::type_text(inferred().get(&std::ptr::from_ref(expr).addr())?)
+    }
+
+    /// `mixed` for `call_user_func()` or `call_user_func_array()` of a property or a parameter, as PHPStan reads
+    /// its callable; a docblock naming what the callable returns is left alone, Rector would read it.
+    fn call_user_func_type(&self, expr: &Node<'_>, method: &StmtClassMethod<'_>, class: &ClassInfo) -> Option<String> {
+        let Node::ExprFunctionCall(call) = expr else {
+            return None;
+        };
+        let name = text(single_name_part(call.function.as_ref())?.value).to_lowercase();
+        if self.below(8) || !["call_user_func", "call_user_func_array"].contains(&name.as_str()) {
+            return None;
+        }
+        let Some(Node::Argument(argument)) = call.args.as_deref().and_then(<[_]>::first) else {
+            return None;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return None;
+        }
+        let mut callable = argument.expr.as_ref()?;
+        if let Node::ExprArrayDimFetch(fetch) = callable {
+            callable = fetch.var.as_ref()?;
+        }
+        let doc_line = match callable {
+            Node::ExprPropertyFetch(fetch) if fetch.var.as_ref().is_some_and(is_this_variable) => {
+                let property = identifier_name(fetch.prop.as_ref())?;
+                let doc = class.property_docs.get(property)?;
+                doc.lines().find(|line| line.contains("@var")).unwrap_or("").to_string()
+            }
+            Node::ExprVariable(variable) => {
+                let name = identifier_name(variable.name.as_ref())?;
+                if !method_parameter_names(method).contains(&name) {
+                    return None;
+                }
+                let doc = doc_comment(docblock::leading_token(method)).map_or("", |(_, doc)| doc);
+                doc.lines()
+                    .find(|line| line.contains("@param") && line.contains(name))
+                    .unwrap_or("")
+                    .to_string()
+            }
+            _ => return None,
+        };
+        (!declares_callable_return(&doc_line)).then(|| "mixed".to_string())
     }
 
     /// Types a call to a native function from its PHP 8.0+ signature; below
@@ -581,6 +624,8 @@ struct ClassInfo {
     /// Every method the class declares, lowercased.
     declared_methods: HashSet<String>,
     constant_types: HashMap<String, String>,
+    /// The doc comment of each property, by name without `$`.
+    property_docs: HashMap<String, String>,
 }
 
 impl ClassInfo {
@@ -589,10 +634,23 @@ impl ClassInfo {
             method_return_types: HashMap::new(),
             declared_methods: HashSet::new(),
             constant_types: HashMap::new(),
+            property_docs: HashMap::new(),
         };
         for statement in statements {
             match statement {
                 Node::StmtClassConstList(constants) => add_constant_types(constants, &mut info.constant_types),
+                Node::StmtPropertyList(list) => {
+                    let doc = doc_comment(property_leading_token(list)).map_or("", |(_, doc)| doc);
+                    for property in list.props.iter().flatten() {
+                        if let Node::StmtProperty(property) = property
+                            && let Some(Node::ExprVariable(variable)) = &property.var
+                            && let Some(name) = identifier_name(variable.name.as_ref())
+                        {
+                            info.property_docs
+                                .insert(name.trim_start_matches('$').to_string(), doc.to_string());
+                        }
+                    }
+                }
                 Node::StmtClassMethod(method) => {
                     if let Some(name) = identifier_value(method.name.as_ref()) {
                         info.declared_methods.insert(name.to_lowercase());
@@ -669,6 +727,39 @@ fn self_call_method_name<'a>(expr: &Node<'a>) -> Option<&'a str> {
         }
         _ => None,
     }
+}
+
+/// The names of the method's parameters, with `$`.
+fn method_parameter_names<'a>(method: &StmtClassMethod<'a>) -> Vec<&'a str> {
+    method
+        .params
+        .iter()
+        .flatten()
+        .filter_map(|parameter| match parameter {
+            Node::Parameter(parameter) => match &parameter.var {
+                Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether a doc line types a callable or a Closure with what it returns, besides `mixed`.
+fn declares_callable_return(line: &str) -> bool {
+    let lowered = line.to_lowercase();
+    ["callable(", "closure("].iter().any(|signature| {
+        lowered.match_indices(signature).any(|(index, _)| {
+            let rest = &lowered[index + signature.len()..];
+            let Some(close) = rest.find(')') else {
+                return false;
+            };
+            let after = rest[close + 1..].trim_start();
+            after
+                .strip_prefix(':')
+                .is_some_and(|returned| !returned.trim_start().starts_with("mixed"))
+        })
+    })
 }
 
 fn is_this_variable(node: &Node<'_>) -> bool {
@@ -1251,6 +1342,54 @@ class Caller
         };
         let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(Collector::new()));
         assert_rule(&rule, &source(""), &source(": string"));
+    }
+
+    #[test]
+    fn types_call_user_func_of_a_property_or_a_parameter_as_mixed() {
+        let source = |resolve: &str, handle: &str, run: &str| {
+            format!(
+                "<?php
+final class Runner
+{{
+    /**
+     * @var callable
+     */
+    private $resolver;
+
+    /**
+     * @var \\Closure(): bool
+     */
+    private $check;
+
+    private $handlers = [];
+
+    private function resolve(){resolve}
+    {{
+        return call_user_func($this->resolver);
+    }}
+
+    private function check()
+    {{
+        return call_user_func($this->check);
+    }}
+
+    private function handle($name, $value){handle}
+    {{
+        return call_user_func($this->handlers[$name], $value);
+    }}
+
+    private function run(callable $callback, array $arguments){run}
+    {{
+        return call_user_func_array($callback, $arguments);
+    }}
+}}"
+            )
+        };
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(Collector::new()));
+        assert_rule(&rule, &source("", "", ""), &source(": mixed", ": mixed", ": mixed"));
+        let below =
+            AddPrivateMethodCallReturnType::with_collector(Some(Version::new(7, 4)), Arc::new(Collector::new()));
+        assert_rule(&below, &source("", "", ""), &source("", "", ""));
     }
 
     #[test]
