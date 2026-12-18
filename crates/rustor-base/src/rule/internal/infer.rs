@@ -179,7 +179,23 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
         let [class_name] = class_names.as_slice() else {
             return None;
         };
-        let source = &signatures.method(class_name, method_name)?.return_type.source;
+        let source = match signatures.method(class_name, method_name) {
+            Some(method) => method.return_type.source.clone(),
+            // a method of a built-in class, from its signature
+            None => {
+                let owner = signatures.builtin_method_owner(class_name, method_name)?;
+                let declared = super::nativefunction::method_return_type(&owner, method_name)?;
+                declared
+                    .split('|')
+                    .map(|member| match member.strip_prefix('\\') {
+                        Some(class) if !class.is_empty() => format!("\\{class}"),
+                        _ => member.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|")
+            }
+        };
+        let source = &source;
         if source.is_empty() {
             return None;
         }

@@ -17,7 +17,7 @@
 //! methods no override or unknown ancestor blocks.
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -210,9 +210,15 @@ impl AddPrivateMethodCallReturnType {
         for return_node in &returns {
             let expr = return_node.expr.as_ref()?;
             if let Some(method_name) = self_call_method_name(expr) {
-                type_names.push(class.method_return_types.get(method_name)?.clone());
-                delegates = true;
-                continue;
+                if let Some(type_name) = class.method_return_types.get(method_name) {
+                    type_names.push(type_name.clone());
+                    delegates = true;
+                    continue;
+                }
+                // an inherited method is left to the inference below
+                if class.declared_methods.contains(&method_name.to_lowercase()) {
+                    return None;
+                }
             }
             let delegated = declarations
                 .external_call_type(expr)
@@ -572,6 +578,8 @@ fn is_builtin_type(type_name: &str) -> bool {
 /// keyed by method name, and the literal type of each of its constants.
 struct ClassInfo {
     method_return_types: HashMap<String, String>,
+    /// Every method the class declares, lowercased.
+    declared_methods: HashSet<String>,
     constant_types: HashMap<String, String>,
 }
 
@@ -579,12 +587,16 @@ impl ClassInfo {
     fn collect(statements: &[Node<'_>]) -> Self {
         let mut info = ClassInfo {
             method_return_types: HashMap::new(),
+            declared_methods: HashSet::new(),
             constant_types: HashMap::new(),
         };
         for statement in statements {
             match statement {
                 Node::StmtClassConstList(constants) => add_constant_types(constants, &mut info.constant_types),
                 Node::StmtClassMethod(method) => {
+                    if let Some(name) = identifier_value(method.name.as_ref()) {
+                        info.declared_methods.insert(name.to_lowercase());
+                    }
                     let (Some(return_type), Some(name)) = (&method.return_type, identifier_value(method.name.as_ref()))
                     else {
                         continue;
@@ -1218,8 +1230,32 @@ class Caller
 }";
 
     #[test]
+    fn types_a_call_of_a_method_a_built_in_parent_declares() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nfinal class Items extends \\ArrayObject\n{{\n    private function all(){return_type}\n    {{\n        return $this->getArrayCopy();\n    }}\n}}"
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(&source(""), |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
+        assert_rule(&rule, &source(""), &source(": array"));
+    }
+
+    #[test]
+    fn types_a_call_of_a_built_in_method_on_a_typed_parameter() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nfinal class Reader\n{{\n    private function name(\\ReflectionProperty $property){return_type}\n    {{\n        return $property->getName();\n    }}\n}}"
+            )
+        };
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(Collector::new()));
+        assert_rule(&rule, &source(""), &source(": string"));
+    }
+
+    #[test]
     fn signatures() {
-        let cases: [(&str, &str, &str); 6] = [
+        let cases: [(&str, &str, &str); 8] = [
             (
                 "types a static call on a named class",
                 "return Caller::count();",
@@ -1246,6 +1282,16 @@ class Caller
                 ": \\Lib\\Caller",
             ),
             ("leaves an unknown method untouched", "return Caller::missing();", ""),
+            (
+                "types a call of a built-in class created in place",
+                "return (new \\finfo(FILEINFO_MIME_TYPE))->buffer('');",
+                ": string|false",
+            ),
+            (
+                "types a call of a built-in class held by a local variable",
+                "$formatter = new \\NumberFormatter('en', \\NumberFormatter::DECIMAL); return $formatter->format(1);",
+                ": string|false",
+            ),
         ];
         let mut signatures = Collector::new();
         with_root(OTHER, |_, root| signatures.collect(root));
