@@ -557,6 +557,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::console_exception_to_error_event_constant::ConsoleExceptionToErrorEventConstant),
         Box::new(symfony::console_execute_return_int::ConsoleExecuteReturnInt::with_registry(registry(), signatures())),
         Box::new(symfony::constraint_options_to_named_arguments::ConstraintOptionsToNamedArguments),
+        Box::new(symfony::canonical_response_header_name::CanonicalResponseHeaderName::with_project(registry(), signatures())),
         Box::new(symfony::constraint_url_option::ConstraintUrlOption::with_registry(registry())),
         Box::new(symfony::constraint_validator_validate_to_validate_in_context::ConstraintValidatorValidateToValidateInContext::with_registry(registry())),
         Box::new(symfony::container_builder_compile_env_argument::ContainerBuilderCompileEnvArgument::with_registry(registry())),
@@ -1259,6 +1260,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(call_user_method_to_call_user_func::CallUserMethodToCallUserFunc::new(
             data.php_version,
         )),
+        Box::new(canonical_header_name::CanonicalHeaderName),
         Box::new(change_array_push_to_array_assign::ChangeArrayPushToArrayAssign::new()),
         Box::new(change_if_else_value_assign_to_early_return::ChangeIfElseValueAssignToEarlyReturn::new()),
         Box::new(chr_arg_modulo::ChrArgModulo::new(data.php_version)),

@@ -17,6 +17,10 @@ const FRAMEWORK_PARENTS: &[(&str, &str)] = &[
     ("Symfony\\Component\\HttpFoundation\\BinaryFileResponse", RESPONSE_CLASS),
     ("Symfony\\Component\\HttpFoundation\\StreamedResponse", RESPONSE_CLASS),
     (
+        "Symfony\\Component\\HttpFoundation\\EventStreamResponse",
+        "Symfony\\Component\\HttpFoundation\\StreamedResponse",
+    ),
+    (
         "Symfony\\Component\\HttpFoundation\\StreamedJsonResponse",
         "Symfony\\Component\\HttpFoundation\\StreamedResponse",
     ),

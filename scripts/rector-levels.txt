@@ -234,6 +234,7 @@ coding-style UseClassKeywordForClassNameResolutionRector
 coding-style SplitGroupedPropertiesRector
 coding-style SplitGroupedClassConstantsRector
 coding-style RemoveUselessAliasInUseStatementRector
+coding-style CanonicalHeaderNameRector
 php-version-based VarToPublicPropertyRector
 php-version-based ContinueToBreakInSwitchRector
 php-version-based ExplicitPublicClassMethodRector

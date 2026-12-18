@@ -106,6 +106,7 @@ const CODING_STYLE: &[&str] = &[
     "split-grouped-properties",
     "split-grouped-class-constants",
     "remove-useless-alias-in-use-statement",
+    "canonical-header-name",
 ];
 
 /// Rector set `configs`.
@@ -926,6 +927,7 @@ const SYMFONY_CODE_QUALITY: &[&str] = &[
     "response-return-type-controller-action",
     "event-subscriber-method-return-void",
     "response-status-code",
+    "canonical-response-header-name",
     "remove-unused-request-param",
     "param-type-from-route-required-regex",
     "load-validator-metadata-to-attribute",
