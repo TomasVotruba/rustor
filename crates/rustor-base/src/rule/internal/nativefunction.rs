@@ -6,6 +6,7 @@ use super::callarg::{is_first_class_callable, string_value};
 use super::funccall::{is_constant, single_name_part};
 use super::nodeutil::text;
 
+mod methods;
 mod parameters;
 mod php80;
 mod pure;
@@ -301,10 +302,14 @@ fn method_return_type_of(class_name: &str, method_name: &str) -> Option<&'static
 
 /// The type a native class's method declares.
 pub fn method_return_type(class_name: &str, method_name: &str) -> Option<&'static str> {
-    method_return_type_of(
-        &class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase(),
-        &method_name.to_lowercase(),
-    )
+    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();
+    let method_name = method_name.to_lowercase();
+    method_return_type_of(&class_name, &method_name).or_else(|| {
+        let index = methods::METHOD_RETURNS
+            .binary_search_by(|(class, method, _)| (*class, *method).cmp(&(class_name.as_str(), method_name.as_str())))
+            .ok()?;
+        Some(methods::METHOD_RETURNS[index].2)
+    })
 }
 
 /// The item class of the array a native class's method returns when it does
@@ -481,5 +486,15 @@ mod tests {
             })
         );
         assert_eq!(lookup("unknown_function"), None);
+    }
+
+    #[test]
+    fn reads_a_built_in_method_return_type_from_the_generated_table() {
+        assert_eq!(
+            Some("string|false"),
+            super::method_return_type("\\NumberFormatter", "format")
+        );
+        assert_eq!(Some("array"), super::method_return_type("arrayobject", "GETARRAYCOPY"));
+        assert_eq!(None, super::method_return_type("ArrayObject", "missing"));
     }
 }

@@ -428,6 +428,29 @@ impl Collector {
     /// declaration walking up from the class's parent. None when a class on the
     /// way is unknown, declared twice or uses a trait, or when no class
     /// declares it. PHP's own exception classes are known by their constructor.
+    /// The built-in class a call of the method on an instance of the class reaches: the class itself when not
+    /// collected, else its first ancestor that is not, when no collected class on the way declares the method.
+    pub fn builtin_method_owner(&self, class_fqn: &str, method_name: &str) -> Option<String> {
+        let method_key = method_name.to_lowercase();
+        let mut name = normalize(class_fqn);
+        let mut seen = HashSet::new();
+        loop {
+            if !seen.insert(name.clone()) {
+                return None;
+            }
+            let Some(declaration) = self.class(&name) else {
+                return Some(name);
+            };
+            if declaration.ambiguous || declaration.uses_traits || declaration.methods.contains_key(&method_key) {
+                return None;
+            }
+            if declaration.parent.is_empty() {
+                return None;
+            }
+            name = declaration.parent.clone();
+        }
+    }
+
     pub fn parent_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
         let current = self.class(&normalize(class_fqn))?;
         if current.ambiguous || current.is_interface {
