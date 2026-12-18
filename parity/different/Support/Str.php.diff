@@ -58,15 +58,6 @@
      {
          $radius = $options['radius'] ?? 100;
          $omission = $options['omission'] ?? '...';
-@@ -786,7 +786,7 @@
-      * @param  string  $value
-      * @return ($value is '' ? '' : non-empty-string&lowercase-string)
-      */
--    public static function lower($value)
-+    public static function lower($value): string
-     {
-         return mb_strtolower($value, 'UTF-8');
-     }
 @@ -898,9 +898,8 @@
       *
       * @param  string  $pattern
@@ -140,15 +131,6 @@
      {
          return static::pluralStudly($value, $count);
      }
-@@ -1129,7 +1126,7 @@
-      * @param  string|null  $encoding
-      * @return ($haystack is '' ? false : ($needle is '' ? false : int|false))
-      */
--    public static function position($haystack, $needle, $offset = 0, $encoding = null)
-+    public static function position($haystack, $needle, $offset = 0, $encoding = null): int|false
-     {
-         return mb_strpos($haystack, (string) $needle, $offset, $encoding);
-     }
 @@ -1328,7 +1325,7 @@
  
              $subject = static::isAscii($term)
@@ -167,15 +149,6 @@
      {
          if ($replace instanceof Closure) {
              return preg_replace_callback($pattern, $replace, $subject, $limit);
-@@ -1511,7 +1508,7 @@
-      * @param  string  $value
-      * @return ($value is '' ? '' : non-empty-string&uppercase-string)
-      */
--    public static function upper($value)
-+    public static function upper($value): string
-     {
-         return mb_strtoupper($value, 'UTF-8');
-     }
 @@ -1520,9 +1517,8 @@
       * Convert the given string to proper case.
       *
@@ -250,18 +223,7 @@
      {
          if (! is_array($string) && (is_array($offset) || is_array($length))) {
              return substr_replace($string, $replace, $offset, $length);
-@@ -1922,9 +1918,8 @@
-      *
-      * @param  array<string, string>  $map
-      * @param  string  $subject
--     * @return string
-      */
--    public static function swap(array $map, $subject)
-+    public static function swap(array $map, $subject): string
-     {
-         return strtr($subject, $map);
-     }
-@@ -1961,7 +1956,7 @@
+@@ -1960,7 +1956,7 @@
       * @param  bool  $strict
       * @return ($strict is true ? ($string is '' ? '' : string|false) : ($string is '' ? '' : string))
       */
@@ -270,34 +232,7 @@
      {
          return base64_decode($string, $strict);
      }
-@@ -1972,7 +1967,7 @@
-      * @param  string  $string
-      * @return ($string is '' ? '' : non-empty-string)
-      */
--    public static function lcfirst($string)
-+    public static function lcfirst($string): string
-     {
-         return mb_lcfirst($string, 'UTF-8');
-     }
-@@ -1983,7 +1978,7 @@
-      * @param  string  $string
-      * @return ($string is '' ? '' : non-empty-string)
-      */
--    public static function ucfirst($string)
-+    public static function ucfirst($string): string
-     {
-         return mb_ucfirst($string, 'UTF-8');
-     }
-@@ -1995,7 +1990,7 @@
-      * @param  string  $separators
-      * @return ($string is '' ? '' : non-empty-string)
-      */
--    public static function ucwords($string, $separators = " \t\r\n\f\v")
-+    public static function ucwords($string, $separators = " \t\r\n\f\v"): ?string
-     {
-         $pattern = '/(^|['.preg_quote($separators, '/').'])(\p{Ll})/u';
- 
-@@ -2010,7 +2005,7 @@
+@@ -2009,7 +2005,7 @@
       * @param  string  $string
       * @return ($string is '' ? array{} : string[])
       */
@@ -306,7 +241,7 @@
      {
          return preg_split('/(?=\p{Lu})/u', $string, -1, PREG_SPLIT_NO_EMPTY);
      }
-@@ -2022,7 +2017,7 @@
+@@ -2021,7 +2017,7 @@
       * @param  string|null  $characters
       * @return non-negative-int
       */
@@ -315,7 +250,7 @@
      {
          return str_word_count($string, 0, $characters);
      }
-@@ -2047,7 +2042,7 @@
+@@ -2046,7 +2042,7 @@
  
          $replaced = [];
  
@@ -324,7 +259,7 @@
              $replaced[] = $match[0];
  
              return "\x1A";
-@@ -2061,7 +2056,7 @@
+@@ -2060,7 +2056,7 @@
  
          $index = 0;
  

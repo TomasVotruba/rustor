@@ -20,7 +20,19 @@
      {
          try {
              $json = json_encode($this->jsonSerialize(), $options | JSON_THROW_ON_ERROR);
-@@ -252,19 +251,16 @@
+@@ -224,10 +223,8 @@
+ 
+     /**
+      * Get the JSON serialization options that should be applied to the resource response.
+-     *
+-     * @return int
+      */
+-    public function jsonOptions()
++    public function jsonOptions(): int
+     {
+         return 0;
+     }
+@@ -254,19 +251,16 @@
       * Set the string that should wrap the outer-most resource array.
       *
       * @param  string  $value

@@ -54,14 +54,3 @@
  
          return (new Collection($this->commandsAfterResponse[$command]))->filter(fn ($command) => $callback($command));
      }
-@@ -830,9 +830,8 @@
-      * Serialize and unserialize the command to simulate the queueing process.
-      *
-      * @param  mixed  $command
--     * @return mixed
-      */
--    protected function serializeAndRestoreCommand($command)
-+    protected function serializeAndRestoreCommand($command): mixed
-     {
-         return unserialize(serialize($command));
-     }

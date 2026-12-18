@@ -6,7 +6,7 @@
       * @param  string|null  $message
 -     * @return \Illuminate\Translation\PotentiallyTranslatedString
       */
--    protected function pendingPotentiallyTranslatedString($attribute, $message): object
+-    protected function pendingPotentiallyTranslatedString($attribute, $message)
 +    protected function pendingPotentiallyTranslatedString($attribute, $message): \Illuminate\Translation\PotentiallyTranslatedString
      {
          $destructor = $message === null

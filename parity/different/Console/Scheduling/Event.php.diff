@@ -67,14 +67,3 @@
  
          return $this;
      }
-@@ -902,9 +899,8 @@
-      * Format the given command string with a normalized PHP binary path.
-      *
-      * @param  string  $command
--     * @return string
-      */
--    public static function normalizeCommand($command)
-+    public static function normalizeCommand($command): string
-     {
-         return str_replace([
-             Application::phpBinary(),

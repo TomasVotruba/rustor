@@ -12,14 +12,3 @@
              $ignore = array_merge($ignore, $configuration['dont-discover'] ?? []);
          })->reject(function ($configuration, $package) use ($ignore, $ignoreAll) {
              return $ignoreAll || in_array($package, $ignore) || empty($configuration);
-@@ -139,9 +139,8 @@
-      * Format the given package name.
-      *
-      * @param  string  $package
--     * @return string
-      */
--    protected function format($package)
-+    protected function format($package): string
-     {
-         return str_replace($this->vendorPath.'/', '', $package);
-     }

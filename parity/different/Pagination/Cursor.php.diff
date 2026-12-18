@@ -35,19 +35,7 @@
       */
      public function toArray(): array
      {
-@@ -94,10 +87,8 @@
- 
-     /**
-      * Get the encoded string representation of the cursor to construct a URL.
--     *
--     * @return string
-      */
--    public function encode()
-+    public function encode(): string
-     {
-         return str_replace(['+', '/', '='], ['-', '_', ''], base64_encode(json_encode($this->toArray())));
-     }
-@@ -106,9 +97,8 @@
+@@ -104,9 +97,8 @@
       * Get a cursor instance from the encoded string representation.
       *
       * @param  string|null  $encodedString

@@ -33,12 +33,9 @@
              // Reset only the numeric keys...
              $parameters = array_merge($parameters);
  
-@@ -350,9 +350,9 @@
-      * @param  array  $parameters
-      * @return string
+@@ -352,7 +352,7 @@
       */
--    protected function replaceNamedParameters($path, &$parameters)
-+    protected function replaceNamedParameters($path, &$parameters): ?string
+     protected function replaceNamedParameters($path, &$parameters): ?string
      {
 -        return preg_replace_callback('/\{(.*?)(\?)?\}/', function ($m) use (&$parameters) {
 +        return preg_replace_callback('/\{(.*?)(\?)?\}/', function (array $m) use (&$parameters) {

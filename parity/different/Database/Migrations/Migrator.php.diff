@@ -17,14 +17,3 @@
  
          return $this->rollbackMigrations(
              $migrations, $paths, ['pretend' => $pretend]
-@@ -618,9 +619,8 @@
-      * Get the name of the migration.
-      *
-      * @param  string  $path
--     * @return string
-      */
--    public function getMigrationName($path)
-+    public function getMigrationName($path): string
-     {
-         return str_replace('.php', '', basename($path));
-     }

@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Http/Client/Response.php
 +++ b/src/Illuminate/Http/Client/Response.php
-@@ -126,7 +126,7 @@
-      * @param  int-mask<JSON_BIGINT_AS_STRING, JSON_INVALID_UTF8_IGNORE, JSON_INVALID_UTF8_SUBSTITUTE, JSON_OBJECT_AS_ARRAY, JSON_THROW_ON_ERROR>|null  $flags
-      * @return object|null
-      */
--    public function object($flags = null)
-+    public function object($flags = null): mixed
-     {
-         return json_decode($this->body(), false, flags: $flags ?? self::$defaultJsonDecodingFlags);
-     }
 @@ -378,7 +378,7 @@
       *
       * @throws \Illuminate\Http\Client\RequestException

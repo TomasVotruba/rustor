@@ -18,14 +18,3 @@
  
          $notifications = new Collection($this->notificationsFor($notifiable, $notification));
  
-@@ -393,9 +393,8 @@
-      * Serialize and unserialize the notification to simulate the queueing process.
-      *
-      * @param  mixed  $notification
--     * @return mixed
-      */
--    protected function serializeAndRestoreNotification($notification)
-+    protected function serializeAndRestoreNotification($notification): mixed
-     {
-         return unserialize(serialize($notification));
-     }

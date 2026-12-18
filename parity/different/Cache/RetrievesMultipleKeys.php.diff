@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Cache/RetrievesMultipleKeys.php
++++ b/src/Illuminate/Cache/RetrievesMultipleKeys.php
+@@ -12,10 +12,8 @@
+      * Retrieve multiple items from the cache by key.
+      *
+      * Items not found in the cache will have a null value.
+-     *
+-     * @return array
+      */
+-    public function many(array $keys)
++    public function many(array $keys): array
+     {
+         $return = [];
+ 

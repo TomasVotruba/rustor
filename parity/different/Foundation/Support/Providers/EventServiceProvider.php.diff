@@ -1,13 +1,6 @@
 --- a/src/Illuminate/Foundation/Support/Providers/EventServiceProvider.php
 +++ b/src/Illuminate/Foundation/Support/Providers/EventServiceProvider.php
-@@ -140,13 +140,13 @@
-     public function discoverEvents()
-     {
-         return (new LazyCollection($this->discoverEventsWithin()))
--            ->flatMap(function ($directory) {
-+            ->flatMap(function ($directory): array|false {
-                 return glob($directory, GLOB_ONLYDIR);
-             })
+@@ -146,7 +146,7 @@
              ->reject(function ($directory): bool {
                  return ! is_dir($directory);
              })

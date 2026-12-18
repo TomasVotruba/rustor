@@ -20,18 +20,7 @@
  
          $message = strtr($message, $tokens);
  
-@@ -373,9 +372,8 @@
-      *
-      * @param  string  $message
-      * @param  string  $value
--     * @return string
-      */
--    protected function replaceAttributePlaceholder($message, $value)
-+    protected function replaceAttributePlaceholder($message, $value): string
-     {
-         return strtr($message, [
-             ':attribute' => $value,
-@@ -408,7 +406,7 @@
+@@ -407,7 +406,7 @@
      protected function replacePositionPlaceholder($message, $attribute)
      {
          return $this->replaceIndexOrPositionPlaceholder(
@@ -40,7 +29,7 @@
          );
      }
  
-@@ -426,7 +424,7 @@
+@@ -425,7 +424,7 @@
          }
  
          return $this->replaceIndexOrPositionPlaceholder(
@@ -49,7 +38,7 @@
          );
      }
  
-@@ -472,10 +470,8 @@
+@@ -471,10 +470,8 @@
  
      /**
       * Get the word for a index or position segment.
