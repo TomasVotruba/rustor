@@ -3,7 +3,8 @@
 //! concatenation, `new` of a plainly or fully qualified named class, of an
 //! anonymous class (`object`) or, inside a class-like, of
 //! `self`/`parent`/`static`, or a scalar, array or class typed parameter the body
-//! never writes. A ternary types as the union of its branches, a `match` as
+//! never writes. A ternary types as the union of its branches, an untyped
+//! parameter narrowed by an `is_*()` or `instanceof` check, a `match` as
 //! that of its arms but the throwing ones, and `$param ?? $fallback`
 //! as the parameter's type, joined with the fallback's when the parameter is
 //! nullable. A key fetch `$item['key']` on the parameter of an array_map()
@@ -345,6 +346,7 @@ pub(crate) fn array_map_items(root: &Node<'_>) -> HashMap<usize, MappedItems> {
 
 /// Resolves an expression to the set of types it may evaluate to, "null" among
 /// them when it may be null.
+#[derive(Clone)]
 pub(crate) struct TypeResolver<'c> {
     pub(crate) parameter_types: HashMap<String, String>,
     /// Untyped by-value parameters, named with their `$`, never written.
@@ -373,7 +375,8 @@ impl TypeResolver<'_> {
             Node::ExprArrowFunction(_) | Node::ExprClosure(_) => return Some(Members::from(["\\Closure".to_string()])),
             Node::ExprTernary(node) => {
                 let if_true = node.if_true.as_ref()?;
-                let mut members = self.resolve(if_true)?;
+                let narrowed = node.cond.as_ref().and_then(|condition| self.narrowed(condition));
+                let mut members = narrowed.as_ref().unwrap_or(self).resolve(if_true)?;
                 members.extend(self.resolve(node.if_false.as_ref()?)?);
                 return Some(members);
             }
@@ -703,6 +706,46 @@ impl TypeResolver<'_> {
         subject(call, 2)
             .and_then(|expr| self.resolve(expr))
             .is_some_and(|members| members.len() == 1 && members.contains("string"))
+    }
+
+    /// The resolver for the branch a check of an untyped parameter selects:
+    /// `is_string($value)` makes it a string, `$value instanceof Foo` a Foo.
+    fn narrowed(&self, condition: &Node<'_>) -> Option<Self> {
+        let untyped = |expr: Option<&Node<'_>>| match expr {
+            Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref())
+                .filter(|name| self.untyped_parameters.contains(*name))
+                .map(str::to_string),
+            _ => None,
+        };
+        let mut narrowed = self.clone();
+        match condition {
+            Node::ExprFunctionCall(call) => {
+                let checked = match text(funccall::single_name_part(call.function.as_ref())?.value)
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "is_string" => "string",
+                    "is_int" | "is_integer" | "is_long" => "int",
+                    "is_float" | "is_double" => "float",
+                    "is_bool" => "bool",
+                    "is_array" => "array",
+                    _ => return None,
+                };
+                let [Node::Argument(argument)] = call.args.as_deref()? else {
+                    return None;
+                };
+                let name = untyped(argument.expr.as_ref())?;
+                narrowed.parameter_types.insert(name, checked.to_string());
+            }
+            Node::ExprInstanceOf(check) => {
+                let name = untyped(check.expr.as_ref())?;
+                narrowed
+                    .object_parameters
+                    .insert(name, class_name(check.class.as_ref()?)?);
+            }
+            _ => return None,
+        }
+        Some(narrowed)
     }
 
     fn parameter_type(&self, expr: Option<&Node<'_>>) -> Option<&str> {
@@ -1649,6 +1692,11 @@ class NodeBuilder implements NodeParentInterface
             ),
             // method on new
             ("fn () => (new Item())->name()", "fn (): string => (new Item())->name()"),
+            // method on a parameter narrowed by instanceof
+            (
+                "fn ($value) => $value instanceof Item ? $value->name() : rawurlencode((string) $value)",
+                "fn ($value): string => $value instanceof Item ? $value->name() : rawurlencode((string) $value)",
+            ),
             // static method
             ("fn () => Item::count()", "fn (): int => Item::count()"),
             ("fn () => Item::create()", "fn (): \\App\\Item => Item::create()"),
@@ -2013,6 +2061,15 @@ class NodeBuilder implements NodeParentInterface
             (
                 "fn ($value) => $value instanceof Item",
                 "fn ($value): bool => $value instanceof Item",
+            ),
+            // a parameter narrowed by the check
+            (
+                "fn ($id) => is_int($id) ? $id : (string) $id",
+                "fn ($id): int|string => is_int($id) ? $id : (string) $id",
+            ),
+            (
+                "fn ($value) => is_string($value) ? $value : 'Closure'",
+                "fn ($value): string => is_string($value) ? $value : 'Closure'",
             ),
             // isset
             (

@@ -2,7 +2,8 @@
 //! is a ternary with both branches of the same type: literals, casts, string
 //! concatenation, native function calls of one return type or nested ternaries,
 //! as in `return $flag ? 100 : 500;`. A branch may also read a `self::` constant
-//! the enclosing class declares with a literal value. Requires PHP 7.0+.
+//! the enclosing class declares with a literal value. Several returns, each a
+//! full ternary, take the one type they share. Requires PHP 7.0+.
 //!
 //! From PHP 7.1 a short ternary falling back to null, `return $value ?: null;`,
 //! is typed too when $value is a call to a method of the enclosing class -
@@ -20,7 +21,9 @@ use php_parser::ast::{ExprClassConstFetch, ExprTernary, Node, StmtClass, StmtCla
 use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn::{
@@ -46,6 +49,7 @@ pub struct AddPrivateMethodTernaryReturnType {
     php_version: Option<Version>,
     mode: Mode,
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddPrivateMethodTernaryReturnType {
@@ -68,6 +72,7 @@ impl AddPrivateMethodTernaryReturnType {
             php_version,
             mode: Mode::PublicProtected,
             class_registry,
+            ..Self::default()
         }
     }
 
@@ -80,13 +85,20 @@ impl AddPrivateMethodTernaryReturnType {
         }
     }
 
+    /// Also types the calls the project's signatures declare, and keeps the
+    /// arguments of such calls from looking passed by reference.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
+    }
+
     fn below(&self, major: u64, minor: u64) -> bool {
         self.php_version
             .is_some_and(|version| version.less(&Version::new(major, minor)))
     }
 
-    /// The type of a body whose single return is a ternary, its class names
-    /// fully qualified.
+    /// The type of a body whose returns are ternaries, its class names fully
+    /// qualified.
     fn resolve<'t, 'a>(
         &self,
         returns: &[&'t StmtReturn<'a>],
@@ -95,29 +107,43 @@ impl AddPrivateMethodTernaryReturnType {
         imports: &Imports,
         inferred: &dyn Fn() -> std::rc::Rc<HashMap<usize, infer::Members>>,
     ) -> Option<String> {
-        let [return_node] = returns else {
-            return None;
-        };
         if body.contains_yield() {
             return None;
         }
+        let [return_node] = returns else {
+            // several full ternaries take PHPStan's native type of them all
+            let mut members = Vec::new();
+            for return_node in returns {
+                let expr = return_node.expr.as_ref()?;
+                if !matches!(expr, Node::ExprTernary(ternary) if ternary.if_true.is_some()) {
+                    return None;
+                }
+                members.extend(inferred().get(&std::ptr::from_ref(expr).addr())?.iter().cloned());
+            }
+            let type_name = infer::single_type(&members, self.php_version.as_ref())?;
+            // as Rector types a fluent method of a class nothing extends
+            if type_name == "static" && class.is_some_and(|class| class.is_final) {
+                return Some("self".to_string());
+            }
+            return Some(imports.qualify_type(&type_name));
+        };
         let Some(Node::ExprTernary(ternary)) = &return_node.expr else {
             return None;
+        };
+        // PHPStan's native type of the ternary, when it is no union besides null
+        let native = || {
+            infer::single_type(
+                inferred().get(&std::ptr::from_ref(return_node.expr.as_ref()?).addr())?,
+                self.php_version.as_ref(),
+            )
         };
         let type_name = if ternary.if_true.is_none() {
             if self.below(7, 1) {
                 return None;
             }
-            short_ternary_type(class, ternary, return_node, body)?
+            short_ternary_type(class, ternary, return_node, body).or_else(native)?
         } else {
-            match ternary_type(class, ternary) {
-                Some(type_name) => type_name,
-                // PHPStan's native type of the ternary, when it is no union besides null
-                None => infer::single_type(
-                    inferred().get(&std::ptr::from_ref(return_node.expr.as_ref()?).addr())?,
-                    self.php_version.as_ref(),
-                )?,
-            }
+            ternary_type(class, ternary).or_else(native)?
         };
         Some(imports.qualify_type(&type_name))
     }
@@ -129,9 +155,9 @@ impl AddPrivateMethodTernaryReturnType {
             let lazy = std::cell::OnceCell::new();
             let tree: &Node<'a> = root;
             let inferred = || {
-                std::rc::Rc::clone(
-                    lazy.get_or_init(|| std::rc::Rc::new(infer::returned_members(tree, context, None, None))),
-                )
+                std::rc::Rc::clone(lazy.get_or_init(|| {
+                    std::rc::Rc::new(infer::returned_members(tree, context, None, self.signatures.as_deref()))
+                }))
             };
             inspect(root, &mut |node| {
                 let Node::StmtFunction(function) = node else {
@@ -226,7 +252,7 @@ impl Rule for AddPrivateMethodTernaryReturnType {
                         tree,
                         context,
                         self.class_registry.as_deref(),
-                        None,
+                        self.signatures.as_deref(),
                     ))
                 }))
             };
@@ -319,6 +345,7 @@ fn value_type(class: Option<&ClassInfo>, expr: &Node<'_>) -> Option<String> {
 /// declares itself, and the native return type of each of its methods.
 struct ClassInfo {
     name: String,
+    is_final: bool,
     constant_types: HashMap<String, String>,
     method_return_types: HashMap<String, String>,
 }
@@ -327,6 +354,7 @@ impl ClassInfo {
     fn collect(class: &StmtClass<'_>) -> Self {
         let mut info = ClassInfo {
             name: identifier_name(class.name.as_ref()).unwrap_or_default().to_string(),
+            is_final: classscope::is_final_or_anonymous(class),
             constant_types: HashMap::new(),
             method_return_types: HashMap::new(),
         };
@@ -497,8 +525,11 @@ fn address(node: &Node<'_>) -> usize {
 mod tests {
     use php_parser::version::Version;
 
+    use std::sync::Arc;
+
     use super::AddPrivateMethodTernaryReturnType;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     /// A class with a private getValue() method.
     fn get_value(return_type: &str, body: &str) -> String {
@@ -522,7 +553,7 @@ mod tests {
 
     #[test]
     fn apply() {
-        let typed: [(&str, &str); 8] = [
+        let typed: [(&str, &str); 12] = [
             ("return $number ? 100 : 500;", ": int"),
             ("return $number ? 'yes' : 'no ' . $number;", ": string"),
             ("return $number ? -1.5 : 2.0;", ": float"),
@@ -535,6 +566,19 @@ mod tests {
             ),
             // PHPStan's native type of the ternary, int or null
             ("return $number ? 100 : null;", ": ?int"),
+            // a truthy native call or null
+            ("return rtrim($number) ?: null;", ": ?string"),
+            ("return strpos($number, 'x') ?: null;", ": ?int"),
+            // several ternaries of one type
+            (
+                "if ($other) { return $number ? 1 : 2; } return $number ? 3 : 4;",
+                ": int",
+            ),
+            // a property narrowed by the check
+            (
+                "return $number->zone instanceof \\DateTimeZone ? $number->zone : new \\DateTimeZone('UTC');",
+                ": \\DateTimeZone",
+            ),
         ];
         for (body, return_type) in typed {
             check(&get_value("", body), &get_value(return_type, body));
@@ -547,6 +591,7 @@ mod tests {
             "return $number ?: 100;",
             "if ($other) { return 1; } return $number ? 1 : 2;",
             "if ($other) { return $number ? 1 : 2; }",
+            "if ($other) { return $number ? 1 : 2; } return $number ? 'a' : 'b';",
         ];
         for body in untouched {
             check(&get_value("", body), &get_value("", body));
@@ -640,6 +685,46 @@ mod tests {
     fn public_protected_leaves_a_method_of_a_class_with_an_unknown_parent_untouched() {
         let source = "<?php\nfinal class SomeClass extends VendorClass\n{\n    public function getValue($number)\n    {\n        return $number ? 100 : 500;\n    }\n}";
         check_public_protected(source, source);
+    }
+
+    #[test]
+    fn public_protected_types_a_method_of_an_anonymous_class_implementing_an_interface() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\ninterface Caster\n{{\n    public function get($value);\n}}\n\n$caster = new class implements Caster\n{{\n    public function get($value){return_type}\n    {{\n        return $value ? 1.5 : 2.5;\n    }}\n}};"
+            )
+        };
+        check_public_protected(&source(""), &source(": float"));
+    }
+
+    #[test]
+    fn public_protected_types_several_fluent_ternaries() {
+        let source = |class: &str, return_type: &str| {
+            format!(
+                "<?php\n{class} SomeClass\n{{\n    public function check($status){return_type}\n    {{\n        if (is_callable($status)) {{\n            return $status() ? $this : throw new \\RuntimeException();\n        }}\n\n        return $status === 200 ? $this : throw new \\RuntimeException();\n    }}\n}}"
+            )
+        };
+        check_public_protected(&source("class", ""), &source("class", ": static"));
+        // as Rector types a fluent method of a class nothing extends
+        check_public_protected(&source("final class", ""), &source("final class", ": self"));
+    }
+
+    #[test]
+    fn public_protected_reads_the_signatures_of_the_calls() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nfinal class Text\n{{\n    public static function quoted(string $value): bool\n    {{\n        return $value !== '';\n    }}\n}}\n\nfinal class SomeClass\n{{\n    public function strip(string $value){return_type}\n    {{\n        return Text::quoted($value) ? substr($value, 1, -1) : $value;\n    }}\n}}"
+            )
+        };
+        // a call of unknown signature may take $value by reference
+        check_public_protected(&source(""), &source(""));
+        let mut signatures = Collector::new();
+        with_root(&source(""), |_, root| signatures.collect(root));
+        assert_rule(
+            &AddPrivateMethodTernaryReturnType::public_protected(None, None).with_signatures(Arc::new(signatures)),
+            &source(""),
+            &source(": string"),
+        );
     }
 
     #[test]

@@ -1124,15 +1124,20 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_private_method_property_return_type::AddPrivateMethodPropertyReturnType::with_version,
         )),
         Box::new(add_private_method_string_param_type::AddPrivateMethodStringParamType::new(data.php_version)),
-        Box::new(add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::function(data.php_version)),
+        Box::new(
+            add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::function(data.php_version)
+                .with_signatures(signatures()),
+        ),
         Box::new(
             add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::public_protected(
                 data.php_version,
                 Some(registry()),
-            ),
+            )
+            .with_signatures(signatures()),
         ),
         Box::new(
-            add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::with_version(data.php_version),
+            add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::with_version(data.php_version)
+                .with_signatures(signatures()),
         ),
         Box::new(
             add_private_property_constructor_type::AddPrivatePropertyConstructorType::with_collector(

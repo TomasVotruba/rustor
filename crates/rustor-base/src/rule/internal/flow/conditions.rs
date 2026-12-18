@@ -223,7 +223,8 @@ fn narrow_check<'a>(condition: &Node<'a>, call: &ExprFunctionCall<'a>, env: Env<
             "is_int" | "is_integer" | "is_long" => Atom::Int.into(),
             "is_float" | "is_double" => Atom::Float.into(),
             "is_bool" => Type::bool(),
-            "is_array" => Atom::Array.into(),
+            // a list on success, any value still on failure
+            "is_array" | "array_is_list" => Atom::Array.into(),
             "is_null" => Atom::Null.into(),
             _ => return None,
         })
@@ -234,7 +235,12 @@ fn narrow_check<'a>(condition: &Node<'a>, call: &ExprFunctionCall<'a>, env: Env<
     let Some(name) = argument.expr.as_ref().and_then(subject) else {
         return both(env);
     };
+    let is_list_check = single_name_part(call.function.as_ref())
+        .is_some_and(|part| text(part.value).eq_ignore_ascii_case("array_is_list"));
     split(env, name, |known| {
+        if is_list_check {
+            return (Some(checked.clone()), known.cloned());
+        }
         let Some(known) = known else {
             return (Some(checked.clone()), None);
         };

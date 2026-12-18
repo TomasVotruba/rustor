@@ -380,7 +380,6 @@ pub fn single_type(members: &[String], php_version: Option<&php_parser::version:
 
 /// The members a branch selected by the check holds: `is_array($value) ? $value : ...` holds an array.
 fn narrowed(condition: &Node<'_>, branch: &Node<'_>) -> Option<Members> {
-    let branch_name = variable_name(branch)?;
     match condition {
         Node::ExprFunctionCall(call) => {
             let function = super::funccall::single_name_part(call.function.as_ref())?;
@@ -396,16 +395,35 @@ fn narrowed(condition: &Node<'_>, branch: &Node<'_>) -> Option<Members> {
             let [Node::Argument(argument)] = call.args.as_deref()? else {
                 return None;
             };
-            (variable_name(argument.expr.as_ref()?)? == branch_name).then(|| vec![checked.to_string()])
+            same_read(argument.expr.as_ref()?, branch).then(|| vec![checked.to_string()])
         }
         Node::ExprInstanceOf(check) => {
-            if variable_name(check.expr.as_ref()?)? != branch_name {
+            if !same_read(check.expr.as_ref()?, branch) {
                 return None;
             }
             let class = php_parser::visitor::nsresolver::resolved_name(check.class.as_ref()?)?;
             Some(vec![class_member(class)])
         }
         _ => None,
+    }
+}
+
+/// Whether both read the same variable, or the same property of it: `$event->timezone`.
+fn same_read(checked: &Node<'_>, branch: &Node<'_>) -> bool {
+    match (checked, branch) {
+        (Node::ExprVariable(_), Node::ExprVariable(_)) => {
+            variable_name(checked).is_some_and(|name| variable_name(branch) == Some(name))
+        }
+        (Node::ExprPropertyFetch(checked), Node::ExprPropertyFetch(branch)) => {
+            identifier_name(checked.prop.as_ref())
+                .is_some_and(|name| identifier_name(branch.prop.as_ref()) == Some(name))
+                && checked
+                    .var
+                    .as_ref()
+                    .zip(branch.var.as_ref())
+                    .is_some_and(|(checked, branch)| same_read(checked, branch))
+        }
+        _ => false,
     }
 }
 
@@ -509,6 +527,19 @@ function run($value, string $key) {
 }"#
             ),
             vec![Some("array|array".to_string())]
+        );
+    }
+
+    #[test]
+    fn narrows_a_checked_property() {
+        assert_eq!(
+            returned(
+                r#"<?php
+function run($event) {
+    return $event->zone instanceof \DateTimeZone ? $event->zone : new \DateTimeZone('UTC');
+}"#
+            ),
+            vec![Some("\\DateTimeZone|\\DateTimeZone".to_string())]
         );
     }
 
