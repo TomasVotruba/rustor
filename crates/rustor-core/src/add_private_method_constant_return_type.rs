@@ -105,9 +105,7 @@ impl Rule for AddPrivateMethodConstantReturnType {
                 &built
             }
         };
-        let gate = methodreturn::public_protected_gate(root, class_registry);
-        methodreturn::type_methods_matching(context.arena, root, &mut |method| gate(method), &mut resolve);
-        typed
+        methodreturn::type_public_protected_methods(context.arena, root, class_registry, &mut resolve)
     }
 }
 

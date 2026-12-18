@@ -476,6 +476,41 @@ class SpecialRepository extends Repository
 }"#
                 .to_string(),
             ),
+            // types a public method a subclass overrides returning a string too
+            (
+                r#"<?php
+class Repository
+{
+    public function handle($value)
+    {
+        return $value . 'x';
+    }
+}
+class SpecialRepository extends Repository
+{
+    public function handle($value)
+    {
+        return 'special';
+    }
+}"#
+                .to_string(),
+                r#"<?php
+class Repository
+{
+    public function handle($value): string
+    {
+        return $value . 'x';
+    }
+}
+class SpecialRepository extends Repository
+{
+    public function handle($value)
+    {
+        return 'special';
+    }
+}"#
+                .to_string(),
+            ),
             // leaves a trait method a subclass of its user overrides untouched
             (
                 r#"<?php

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtReturn};
+use php_parser::ast::Node;
 use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
@@ -55,22 +55,17 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
                 &built
             }
         };
-        let is_typable = methodreturn::overridable_gate(root, class_registry);
-        let mut every = methodreturn::every_return(|expr| matches!(expr?, Node::ExprArray(_)).then_some("array"));
-        let mut changed = false;
-        let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
-            let type_name = every(returns, body);
-            changed |= type_name.is_some();
-            type_name
-        };
-        methodreturn::type_methods_matching(
+        let check = methodreturn::OverrideCheck::new(root, class_registry);
+        let is_typable = methodreturn::overridable_gate_excusing(root, class_registry, &check);
+        let mut resolve = methodreturn::every_return(|expr| matches!(expr?, Node::ExprArray(_)).then_some("array"));
+        methodreturn::type_methods_checked(
             context.arena,
             root,
             // no visibility modifier means public; the constructor family cannot carry a return type
             &mut |method| !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method),
+            &|method, type_name| check.fits(method, type_name, class_registry),
             &mut resolve,
-        );
-        changed
+        )
     }
 }
 

@@ -439,7 +439,45 @@ final class Finder
     }
 
     #[test]
-    fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
+    fn leaves_a_public_method_a_same_file_subclass_overrides_apart_untouched() {
+        check(
+            r#"<?php
+class Repository
+{
+    public function handle($field)
+    {
+        return strlen($field);
+    }
+}
+
+class ChildRepository extends Repository
+{
+    public function handle($field)
+    {
+        return 'five';
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function handle($field)
+    {
+        return strlen($field);
+    }
+}
+
+class ChildRepository extends Repository
+{
+    public function handle($field)
+    {
+        return 'five';
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_public_method_a_same_file_subclass_overrides_alike() {
         check(
             r#"<?php
 class Repository
@@ -460,7 +498,7 @@ class ChildRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function handle($field)
+    public function handle($field): int
     {
         return strlen($field);
     }

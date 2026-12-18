@@ -23,8 +23,8 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::methodreturn::{
-    add_types, always_returns, collect_returns, contains_yield, file_registry, public_protected_gate, type_identifier,
-    type_text, write_count_in,
+    self, add_types, always_returns, collect_returns, contains_yield, file_registry, type_identifier, type_text,
+    write_count_in,
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
@@ -294,8 +294,13 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                 }
             };
             let public_protected = self.mode == Mode::PublicProtected;
+            let check = methodreturn::OverrideCheck::new(root, class_registry);
             let accept: Box<dyn Fn(&StmtClassMethod<'a>) -> bool + '_> = if public_protected {
-                Box::new(public_protected_gate(root, class_registry))
+                Box::new(methodreturn::public_protected_gate_excusing(
+                    root,
+                    class_registry,
+                    &check,
+                ))
             } else {
                 Box::new(|method: &StmtClassMethod<'a>| has_modifier(method, "private"))
             };
@@ -331,6 +336,7 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                     &scopes,
                     &imports,
                 ) && always_returns(body)
+                    && check.fits(method, &type_name, class_registry)
                 {
                     types.insert(address(node), type_name);
                 }

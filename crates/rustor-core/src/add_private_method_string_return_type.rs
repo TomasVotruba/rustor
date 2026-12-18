@@ -13,9 +13,7 @@ use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodreturn::{
-    every_return, file_registry, public_protected_gate, type_methods, type_methods_matching,
-};
+use rustor_base::rule::internal::methodreturn::{self, every_return, file_registry, type_methods};
 
 /// Types methods returning string literals only.
 #[derive(Default)]
@@ -80,9 +78,7 @@ impl Rule for AddPrivateMethodStringReturnType {
                 &built
             }
         };
-        let gate = public_protected_gate(root, class_registry);
-        type_methods_matching(context.arena, root, &mut |method| gate(method), &mut resolve);
-        changed
+        methodreturn::type_public_protected_methods(context.arena, root, class_registry, &mut resolve)
     }
 }
 
