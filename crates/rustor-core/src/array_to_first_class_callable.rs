@@ -5,7 +5,8 @@
 //! declaring an array return type, a constant, property or parameter default,
 //! an attribute, an unpacked argument, a `callback`/`factory`/
 //! `validation_groups` config value, Symfony's `setFactory()`, an event
-//! handler, which `off()` or `removeListener()` finds by `===`, and a Laravel
+//! handler, which `off()` or `removeListener()` finds by `===`, `with()` on a
+//! mock, which compares it with the passed argument, and a Laravel
 //! `AsCollection` cast map, serialized into the cast string. A method of
 //! another object has to be public, and one named through another class's
 //! `::class` has to be public and static.
@@ -490,8 +491,8 @@ fn is_array_not_accepting_closure(return_type: Option<&Node<'_>>) -> bool {
 /// constant, a property default or a parameter default, an unpacked argument,
 /// a `callback`, `factory` or `validation_groups` config value, the first
 /// argument of `setFactory()`, the arguments of register_shutdown_function(),
-/// forward_static_call() and an event handler call, a Yii `events()` method
-/// and Laravel's `AsCollection::of()`/`using()`.
+/// forward_static_call(), an event handler call and `with()` on a mock, a Yii
+/// `events()` method and Laravel's `AsCollection::of()`/`using()`.
 fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
     let mut skipped = HashSet::new();
     let skip_all = |scope: Option<&Node<'_>>, skipped: &mut HashSet<usize>| {
@@ -540,7 +541,7 @@ fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
                 {
                     skip_argument(first, &mut skipped);
                 }
-                if name.is_some_and(is_event_handler_call) {
+                if name.is_some_and(is_event_handler_call) || is_mock_with(name, typed.var.as_ref()) {
                     for argument in typed.args.iter().flatten() {
                         skip_argument(argument, &mut skipped);
                     }
@@ -598,6 +599,38 @@ fn is_event_handler_call(name: &str) -> bool {
     ]
     .iter()
     .any(|handler| name.eq_ignore_ascii_case(handler))
+}
+
+/// Whether a call is `with()` on a mock, after the call that sets or checks the
+/// expectation: `$mock->expects('call')->once()->with([$object, 'run'])`.
+fn is_mock_with(name: Option<&str>, caller: Option<&Node<'_>>) -> bool {
+    if !name.is_some_and(|name| name.eq_ignore_ascii_case("with")) {
+        return false;
+    }
+    let mut caller = caller;
+    while let Some(Node::ExprMethodCall(call)) = caller {
+        if identifier_name(call.method.as_ref()).is_some_and(is_mock_expectation) {
+            return true;
+        }
+        caller = call.var.as_ref();
+    }
+    false
+}
+
+/// Whether a method sets or checks a call of a mock, in PHPUnit, Mockery or Laravel doubles.
+fn is_mock_expectation(name: &str) -> bool {
+    [
+        "method",
+        "expects",
+        "allows",
+        "received",
+        "shouldReceive",
+        "shouldNotReceive",
+        "shouldHaveReceived",
+        "shouldNotHaveReceived",
+    ]
+    .iter()
+    .any(|expectation| name.eq_ignore_ascii_case(expectation))
 }
 
 /// Whether a call is Laravel's `AsCollection::of()` or `AsCollection::using()`,
@@ -1098,6 +1131,21 @@ mod tests {
     fn leaves_a_listener_of_laravel_event_fake_untouched() {
         keeps(
             "<?php class PostEventSubscriber { public static function handlePostCreated($event) {} public function subscribe(Dispatcher $events) { $events->listen('post-created', [PostEventSubscriber::class, 'handlePostCreated']); } } class A { public function run() { Event::assertListening('post-created', [PostEventSubscriber::class, 'handlePostCreated']); } }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_argument_of_with_on_a_mock_untouched() {
+        keeps(
+            "<?php class ATest { public function test($mock) { $mock->expects($this->once())->method('call')->with([$this, 'run']); $mock->shouldReceive('call')->once()->with([$this, 'run'], []); $mock->expects('call')->with([$this, 'run']); $mock->received('call')->times(1)->with([$this, 'run'], []); } public function run() {} }",
+        );
+    }
+
+    #[test]
+    fn converts_an_argument_of_with_on_another_object() {
+        check(
+            "<?php class A { public function test($query) { $query->latest()->with([$this, 'run']); } public function run() {} }",
+            "<?php class A { public function test($query) { $query->latest()->with($this->run(...)); } public function run() {} }",
         );
     }
 
