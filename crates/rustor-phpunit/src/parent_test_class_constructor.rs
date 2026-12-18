@@ -2,16 +2,17 @@
 //! passing a name to TestCase, whose constructor requires one from PHPUnit 10
 //! on.
 
-use php_parser::ast::{Node, StmtClass};
+use php_parser::ast::{Node, StmtClass, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::parse_members;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::{extends_test_case, is_test_method};
 
 /// Adds `public function __construct() { parent::__construct(static::class); }`
-/// to a concrete class extending a test case. A `*Test` or `*TestCase` class
+/// to a concrete class extending a test case. A `*Test` or `*TestCase` class,
+/// a class with a test method, as PHPUnit passes its name to the constructor,
 /// and a class with a constructor of its own are left alone.
 pub struct ParentTestClassConstructor;
 
@@ -31,17 +32,22 @@ impl Rule for ParentTestClassConstructor {
             if !extends_test_case(class) || should_skip(class) {
                 return true;
             }
+            let statements = class.stmts.get_or_insert_with(|| Vec::new_in(arena));
+            let after_traits = statements
+                .iter()
+                .rposition(|statement| matches!(statement, Node::StmtTraitUse(_)))
+                .map_or(0, |position| position + 1);
+            let line_breaks = if after_traits == 0 { "\n" } else { "\n\n" };
             let code = format!(
-                "\n{indent}public function __construct()\n{indent}{{\n{indent}    \
+                "{line_breaks}{indent}public function __construct()\n{indent}{{\n{indent}    \
                  parent::__construct(static::class);\n{indent}}}"
             );
-            let Some(mut members) = parse_members(arena, &code) else {
+            let Some(members) = parse_members(arena, &code) else {
                 return true;
             };
-            if let Some(existing) = class.stmts.take() {
-                members.extend(existing);
+            for (offset, member) in members.into_iter().enumerate() {
+                statements.insert(after_traits + offset, member);
             }
-            class.stmts = Some(members);
             changed = true;
             true
         });
@@ -65,7 +71,8 @@ fn should_skip(class: &StmtClass<'_>) -> bool {
     }
     class.stmts.iter().flatten().any(|statement| {
         matches!(statement, Node::StmtClassMethod(method)
-            if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct")))
+            if is_test_method(method)
+                || identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct")))
     })
 }
 
@@ -122,6 +129,55 @@ namespace App {
     }
 }",
         );
+    }
+
+    #[test]
+    fn adds_the_constructor_after_trait_uses() {
+        assert_rule(
+            &ParentTestClassConstructor,
+            r"<?php
+final class MockingHelper extends \PHPUnit\Framework\TestCase
+{
+    use SomeTrait;
+
+    public function mock()
+    {
+    }
+}",
+            r"<?php
+final class MockingHelper extends \PHPUnit\Framework\TestCase
+{
+    use SomeTrait;
+
+    public function __construct()
+    {
+        parent::__construct(static::class);
+    }
+
+    public function mock()
+    {
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_class_with_a_test_method_untouched() {
+        let source = r"<?php
+final class Summary_taxes_test extends \PHPUnit\Framework\TestCase
+{
+    public function testTotal()
+    {
+    }
+}
+final class AttributeCheck extends \PHPUnit\Framework\TestCase
+{
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function total()
+    {
+    }
+}";
+        assert_rule(&ParentTestClassConstructor, source, source);
     }
 
     #[test]
