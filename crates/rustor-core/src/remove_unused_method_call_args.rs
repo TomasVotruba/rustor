@@ -18,7 +18,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::file_registry;
-use rustor_base::rule::internal::{funccall, nodeutil, nodewalk, samefile, sideeffect};
+use rustor_base::rule::internal::{funcname, nodeutil, nodewalk, samefile, sideeffect};
 
 /// Functions that read the arguments a function was called with, past its
 /// declared parameters.
@@ -94,7 +94,7 @@ impl Rule for RemoveUnusedMethodCallArgs {
         {
             changed |= trim_function_calls(context.arena, root, &functions);
         }
-        changed |= trim_native_calls(context.arena, root);
+        changed |= trim_native_calls(context.arena, root, signatures);
         changed
     }
 }
@@ -278,10 +278,10 @@ fn call_arguments_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<(&'t mut Argumen
     }
 }
 
-/// Trims calls to a native function past its parameter count. An unqualified
-/// call whose name the file also declares as a function may resolve to that
-/// one instead.
-fn trim_native_calls<'a>(arena: &'a Arena, root: &mut Node<'a>) -> bool {
+/// Trims calls to a native function past its parameter count. A `use function`
+/// import names another function, and an unqualified call may resolve to one
+/// the file or its namespace declares instead.
+fn trim_native_calls<'a>(arena: &'a Arena, root: &mut Node<'a>, signatures: &Collector) -> bool {
     let mut declared = std::collections::HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::StmtFunction(function) = node
@@ -292,37 +292,47 @@ fn trim_native_calls<'a>(arena: &'a Arena, root: &mut Node<'a>) -> bool {
         true
     });
 
-    let mut changed = false;
-    nodewalk::inspect_mut(root, &mut |node| {
-        let Node::ExprFunctionCall(call) = node else {
-            return true;
-        };
+    let mut parameter_counts = HashMap::new();
+    funcname::calls(root, &mut |call, name| {
         let arguments = call.args.as_deref().unwrap_or_default();
         if arguments.is_empty() || has_named_argument(arguments) || is_first_class_callable(arguments) {
-            return true;
+            return;
         }
-        let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
-            return true;
-        };
-        let name = nodeutil::text(part.value).to_lowercase();
-        if matches!(call.function, Some(Node::Name(_))) && declared.contains(&name) {
-            return true;
-        }
+        let name = name.to_lowercase();
         let Some(parameter_count) = native::parameter_count(&name) else {
-            return true;
+            return;
         };
         if arguments.len() <= parameter_count {
-            return true;
+            return;
         }
-        changed |= trim_arguments(
-            arena,
-            &mut call.args,
-            &mut call.separator_tkns,
-            &vec![String::new(); parameter_count],
-        );
+        if let Some(function @ Node::Name(_)) = call.function.as_ref()
+            && (declared.contains(&name) || is_namespaced_function(function, signatures))
+        {
+            return;
+        }
+        parameter_counts.insert(std::ptr::from_ref(&call.attributes) as usize, parameter_count);
+    });
+    if parameter_counts.is_empty() {
+        return false;
+    }
+
+    let mut changed = false;
+    nodewalk::inspect_mut(root, &mut |node| {
+        if let Some(&parameter_count) = parameter_counts.get(&address(node))
+            && let Some((arguments, separators)) = call_arguments_mut(node)
+        {
+            changed |= trim_arguments(arena, arguments, separators, &vec![String::new(); parameter_count]);
+        }
         true
     });
     changed
+}
+
+/// Whether an unqualified name reaches a function its namespace declares,
+/// possibly in another file.
+fn is_namespaced_function(function: &Node<'_>, signatures: &Collector) -> bool {
+    resolved_name(function)
+        .is_some_and(|name| name.trim_start_matches('\\').contains('\\') && signatures.function(name).is_some())
 }
 
 /// Trims unqualified calls to the functions the file declares.
@@ -582,8 +592,12 @@ fn has_named_argument(arguments: &[Node<'_>]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveUnusedMethodCallArgs;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classresolver::Registry;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedMethodCallArgs::new(), source, expected);
@@ -1262,6 +1276,53 @@ function strlen()
         check(
             r#"<?php if (function_exists($name, 'abc')) { strlen('a', 1); }"#,
             r#"<?php if (function_exists($name)) { strlen('a'); }"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_to_an_imported_function_named_as_a_native_one() {
+        let source = r#"<?php
+namespace App;
+
+use function Sentry\flush;
+
+flush(7);"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn trims_a_call_to_an_imported_native_function() {
+        check(
+            r#"<?php
+namespace App;
+
+use function strlen;
+
+strlen('a', 'b');"#,
+            r#"<?php
+namespace App;
+
+use function strlen;
+
+strlen('a');"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_to_a_function_of_the_namespace_declared_in_another_file() {
+        let mut signatures = Collector::new();
+        with_root(
+            "<?php namespace Sentry; function flush(?int $timeout = null): void {}",
+            |_, root| signatures.collect(root),
+        );
+        let rule = RemoveUnusedMethodCallArgs::with_registry(Arc::new(Registry::default()), Arc::new(signatures));
+
+        let source = "<?php namespace Sentry; flush(7);";
+        assert_rule(&rule, source, source);
+        assert_rule(
+            &rule,
+            "<?php namespace Other; flush(7);",
+            "<?php namespace Other; flush();",
         );
     }
 
