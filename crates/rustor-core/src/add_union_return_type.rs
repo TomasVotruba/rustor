@@ -95,6 +95,11 @@ impl Rule for AddUnionReturnType {
                             | Node::ExprMethodCall(_)
                             | Node::ExprStaticCall(_)
                             | Node::ExprVariable(_)
+                            | Node::ExprBinaryPlus(_)
+                            | Node::ExprBinaryMinus(_)
+                            | Node::ExprBinaryMul(_)
+                            | Node::ExprBinaryDiv(_)
+                            | Node::ExprUnaryMinus(_)
                     )
                 )
             {
@@ -683,6 +688,37 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         check_on(Some(Version::new(8, 0)), source, expected);
+    }
+
+    #[test]
+    fn types_arithmetic_as_phpstan_reads_its_native_type() {
+        let cases = [
+            ("return $a + 1;", ": int|float"),
+            ("return $a + $b;", ": float|int|array"),
+            ("return $a - $b;", ": int|float"),
+            ("return $a * 2;", ": int|float"),
+            ("return $a / $b;", ": int|float"),
+            ("return $i / 2;", ": int|float"),
+            ("return $i + $a;", ": int|float"),
+            ("return -$a;", ": int|float"),
+            ("return $i - $a + 3;", ": int|float"),
+            ("return $a + $b + $c;", ": float|int|array"),
+            // one type is left to the numeric rules
+            ("return $i + 1;", ""),
+            ("return $f + $a;", ""),
+            // an array operand adds an array or fails
+            ("return [] + $a;", ""),
+            ("return ($a ?? []) + $b;", ": float|int|array"),
+        ];
+        for (body, return_type) in cases {
+            check(
+                &method("public function run($a, $b, $c, int $i, float $f)", body),
+                &method(
+                    &format!("public function run($a, $b, $c, int $i, float $f){return_type}"),
+                    body,
+                ),
+            );
+        }
     }
 
     fn check_php82(source: &str, expected: &str) {

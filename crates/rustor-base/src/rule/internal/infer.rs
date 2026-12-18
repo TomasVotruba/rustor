@@ -123,11 +123,86 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
                 Some(type_name) => Some(type_members(type_name)),
                 None => self.leaf(expr, scope),
             },
-            Node::ExprMethodCall(call) => self
-                .leaf(expr, scope)
-                .or_else(|| self.declared_return(call.var.as_ref()?, call.method.as_ref(), scope)),
+            // PHPStan reads the type a method declares, not its body
+            Node::ExprMethodCall(call) => self.declared_return(call.var.as_ref()?, call.method.as_ref(), scope),
+            Node::ExprBinaryPlus(node) => {
+                self.arithmetic(Operator::Plus, node.left.as_ref()?, node.right.as_ref()?, scope)
+            }
+            Node::ExprBinaryMinus(node) => {
+                self.arithmetic(Operator::Minus, node.left.as_ref()?, node.right.as_ref()?, scope)
+            }
+            Node::ExprBinaryMul(node) => {
+                self.arithmetic(Operator::Mul, node.left.as_ref()?, node.right.as_ref()?, scope)
+            }
+            Node::ExprBinaryDiv(node) => {
+                self.arithmetic(Operator::Div, node.left.as_ref()?, node.right.as_ref()?, scope)
+            }
+            Node::ExprUnaryMinus(node) => Some(match self.operand(node.expr.as_ref()?, scope)? {
+                Operand::Int => vec!["int".to_string()],
+                Operand::Float => vec!["float".to_string()],
+                Operand::Array => return None,
+                _ => vec!["int".to_string(), "float".to_string()],
+            }),
             _ => self.leaf(expr, scope),
         }
+    }
+
+    /// What an arithmetic operand holds as PHPStan reads its native type; an expression this inference cannot
+    /// read is taken as `mixed`.
+    fn operand(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Operand> {
+        let Some(members) = self.infer(expr, scope) else {
+            // a read this inference cannot type is mixed to PHPStan too, a composite may not be
+            let plain = matches!(
+                expr,
+                Node::ExprVariable(_)
+                    | Node::ExprPropertyFetch(_)
+                    | Node::ExprStaticPropertyFetch(_)
+                    | Node::ExprArrayDimFetch(_)
+                    | Node::ExprMethodCall(_)
+                    | Node::ExprStaticCall(_)
+                    | Node::ExprFunctionCall(_)
+                    | Node::ExprBinaryCoalesce(_)
+            ) || matches!(expr, Node::ExprBrackets(brackets) if matches!(brackets.expr, Some(Node::ExprBinaryCoalesce(_))));
+            return plain.then_some(Operand::Mixed);
+        };
+        let all_in =
+            |allowed: &[&str]| !members.is_empty() && members.iter().all(|member| allowed.contains(&member.as_str()));
+        if all_in(&["int"]) {
+            Some(Operand::Int)
+        } else if all_in(&["float"]) {
+            Some(Operand::Float)
+        } else if all_in(&["int", "float"]) {
+            Some(Operand::Number)
+        } else if all_in(&["array"]) {
+            Some(Operand::Array)
+        } else if all_in(&["int", "float", "array"]) {
+            Some(Operand::Mixed)
+        } else if all_in(&["string", "bool", "true", "false", "null"]) {
+            Some(Operand::Scalar)
+        } else {
+            None
+        }
+    }
+
+    /// The type of `+`, `-`, `*` or `/`, spelled as Rector writes it.
+    fn arithmetic(
+        &self,
+        operator: Operator,
+        left: &Node<'_>,
+        right: &Node<'_>,
+        scope: &Scope<'t, 'a>,
+    ) -> Option<Members> {
+        let left = self.operand(left, scope)?;
+        let right = self.operand(right, scope)?;
+        let members: &[&str] = match (left, right) {
+            (Operand::Array, Operand::Array) if operator == Operator::Plus => &["array"],
+            (Operand::Array, _) | (_, Operand::Array) => return None,
+            (Operand::Float, _) | (_, Operand::Float) => &["float"],
+            (Operand::Int, Operand::Int) if operator != Operator::Div => &["int"],
+            (Operand::Mixed, Operand::Mixed) if operator == Operator::Plus => &["float", "int", "array"],
+            _ => &["int", "float"],
+        };
+        Some(members.iter().map(|member| (*member).to_string()).collect())
     }
 
     /// A ternary holds either branch, the one a check selects narrowed by it. A short ternary holds its
@@ -214,6 +289,26 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
             .any(|member| ["void", "never"].contains(&member.as_str())))
         .then_some(members)
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Operator {
+    Plus,
+    Minus,
+    Mul,
+    Div,
+}
+
+/// What an arithmetic operand holds.
+#[derive(Clone, Copy, PartialEq)]
+enum Operand {
+    Int,
+    Float,
+    Number,
+    /// A string, a bool or null, never an array.
+    Scalar,
+    Array,
+    Mixed,
 }
 
 /// The members as one declared type: `?T` for one type and null, a union with null last otherwise.
