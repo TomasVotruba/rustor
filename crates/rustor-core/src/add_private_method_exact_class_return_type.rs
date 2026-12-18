@@ -146,10 +146,19 @@ impl AddPrivateMethodExactClassReturnType {
                 ..ReturnedClass::default()
             });
         }
-        if let Some(type_name) = anonymous_class_type(return_node, body) {
+        if let Some((parent, only_extends, type_name)) = anonymous_class(return_node, body) {
+            // one that only extends is typed as its parent, as PHPStan reads it
+            if let Some(parent) = parent.clone().filter(|_| only_extends) {
+                return Some(ReturnedClass {
+                    type_name: format!("\\{parent}"),
+                    qualified_name: parent.to_lowercase(),
+                    ..ReturnedClass::default()
+                });
+            }
             return Some(ReturnedClass {
                 type_name,
                 anonymous: true,
+                parent,
                 ..ReturnedClass::default()
             });
         }
@@ -166,7 +175,7 @@ impl AddPrivateMethodExactClassReturnType {
         Some(ReturnedClass {
             type_name,
             qualified_name,
-            anonymous: false,
+            ..ReturnedClass::default()
         })
     }
 
@@ -174,8 +183,11 @@ impl AddPrivateMethodExactClassReturnType {
     /// Only classes with a known fully qualified name are joined, so two
     /// spellings of one class collapse into one member.
     fn union_of(&self, classes: &[ReturnedClass]) -> Option<String> {
-        // an anonymous class has no name to join, yet every member is an object
-        if classes.iter().any(|returned| returned.anonymous) {
+        // an anonymous class extending nothing has no name to join, yet every member is an object
+        if classes
+            .iter()
+            .any(|returned| returned.anonymous && returned.parent.is_none())
+        {
             return Some("object".to_string());
         }
         if self.below(8, 0) {
@@ -184,11 +196,15 @@ impl AddPrivateMethodExactClassReturnType {
         let mut members = Vec::new();
         let mut seen = HashSet::new();
         for returned in classes {
-            if returned.qualified_name.is_empty() {
+            let (type_name, qualified_name) = match &returned.parent {
+                Some(parent) => (format!("\\{parent}"), parent.to_lowercase()),
+                None => (returned.type_name.clone(), returned.qualified_name.clone()),
+            };
+            if qualified_name.is_empty() {
                 return None;
             }
-            if seen.insert(returned.qualified_name.as_str()) {
-                members.push(returned.type_name.as_str());
+            if seen.insert(qualified_name) {
+                members.push(type_name);
             }
         }
         Some(members.join("|"))
@@ -420,6 +436,8 @@ struct ReturnedClass {
     type_name: String,
     qualified_name: String,
     anonymous: bool,
+    /// The class an anonymous class extends, which a union names for it.
+    parent: Option<String>,
 }
 
 /// A method body, or the statements of a function.
@@ -457,10 +475,11 @@ impl<'t, 'a> Body<'t, 'a> {
 /// The type of the anonymous class a return yields: `return new class {}`
 /// directly, or a variable assigned one by a statement at the top of the body,
 /// before the return and never written again.
-fn anonymous_class_type(return_node: &StmtReturn<'_>, body: Body<'_, '_>) -> Option<String> {
+/// The anonymous class returned: the class it extends, whether it implements nothing, and its type alone.
+fn anonymous_class(return_node: &StmtReturn<'_>, body: Body<'_, '_>) -> Option<(Option<String>, bool, String)> {
     let expr = return_node.expr.as_ref()?;
     if let Some(class) = anonymous_class_from_new(expr) {
-        return Some(class_type(class));
+        return Some(anonymous_class_types(class));
     }
     let Node::ExprVariable(variable) = expr else {
         return None;
@@ -490,7 +509,7 @@ fn anonymous_class_type(return_node: &StmtReturn<'_>, body: Body<'_, '_>) -> Opt
         if statement_end > return_start {
             return None;
         }
-        return anonymous_class_from_new(assign.expr.as_ref()?).map(class_type);
+        return anonymous_class_from_new(assign.expr.as_ref()?).map(anonymous_class_types);
     }
     None
 }
@@ -507,6 +526,19 @@ fn anonymous_class_from_new<'t, 'a>(expr: &'t Node<'a>) -> Option<&'t StmtClass<
 
 /// Declares the one interface an anonymous class implements, and `object` for
 /// any other anonymous class.
+fn anonymous_class_types(class: &StmtClass<'_>) -> (Option<String>, bool, String) {
+    let parent = class
+        .extends
+        .as_ref()
+        .and_then(resolved_name)
+        .map(|parent| parent.trim_start_matches('\\').to_string());
+    (
+        parent,
+        class.implements.as_deref().is_none_or(<[_]>::is_empty),
+        class_type(class),
+    )
+}
+
 fn class_type(class: &StmtClass<'_>) -> String {
     if class.extends.is_none()
         && let Some([interface]) = class.implements.as_deref()
@@ -605,6 +637,28 @@ mod tests {
     #[test]
     fn types_an_anonymous_class_implementing_two_interfaces_as_object() {
         check_typed("return new class implements Countable, Stringable {};", ": object");
+    }
+
+    #[test]
+    fn types_an_anonymous_class_that_only_extends_as_its_parent() {
+        check_typed("return new class extends Money {};", ": \\Money");
+        check_typed(
+            "if ($x) { return new class extends Money {}; }\n        return new Money(1);",
+            ": \\Money",
+        );
+    }
+
+    #[test]
+    fn names_the_parent_of_an_anonymous_class_in_a_union() {
+        check_typed(
+            "if ($x) { return new class extends Money implements Countable {}; }\n        return new Money(1);",
+            ": \\Money",
+        );
+        check_typed(
+            "if ($x) { return new class extends Money implements Countable {}; }\n        return new Coupon();",
+            ": \\Money|\\Coupon",
+        );
+        check_typed("return new class extends Money implements Countable {};", ": object");
     }
 
     #[test]

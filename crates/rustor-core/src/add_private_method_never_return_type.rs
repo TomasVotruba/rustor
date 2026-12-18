@@ -211,6 +211,10 @@ fn public_protected_gate<'a>(
     let Some(class_fqn) = &owner.class_fqn else {
         return false;
     };
+    // Rector leaves a class an anonymous class extends alone
+    if class_registry.is_extended_anonymously(class_fqn) {
+        return false;
+    }
     class_registry
         .descendant_overrides(class_fqn, method_name)
         .is_some_and(|overrides| {

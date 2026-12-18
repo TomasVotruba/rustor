@@ -80,6 +80,8 @@ pub struct Registry {
     instantiated: HashSet<String>,
     /// Lowercased names.
     anonymous_parents: HashSet<String>,
+    /// Anonymous classes, by the lowercased name they extend.
+    anonymous_children: HashMap<String, Vec<ClassData>>,
     extended_names: OnceLock<HashSet<String>>,
     children_by_parent: OnceLock<HashMap<String, Vec<String>>>,
     users_by_trait: OnceLock<HashMap<String, Vec<String>>>,
@@ -118,6 +120,9 @@ impl Registry {
         }
         self.instantiated.extend(other.instantiated);
         self.anonymous_parents.extend(other.anonymous_parents);
+        for (parent, children) in other.anonymous_children {
+            self.anonymous_children.entry(parent).or_default().extend(children);
+        }
     }
 
     fn collect_nodes(&mut self, root: &Node<'_>, traits_only: bool) {
@@ -146,10 +151,12 @@ impl Registry {
             .to_string();
 
         let Some(class_fqn) = attributes_resolved_name(&node.attributes) else {
-            // an anonymous class has no name to key it by, only what it extends counts
+            // an anonymous class has no name to key it by, it is kept under what it extends
             if !parent.is_empty() {
                 self.invalidate();
                 self.anonymous_parents.insert(key(&parent));
+                let data = class_data(ANONYMOUS_CLASS, parent.clone(), node);
+                self.anonymous_children.entry(key(&parent)).or_default().push(data);
             }
             return;
         };
@@ -158,47 +165,7 @@ impl Registry {
             self.instantiated.insert(key(class_fqn));
         }
 
-        let stmts = node.stmts.as_deref().unwrap_or_default();
-        let mut data = ClassData {
-            parent,
-            interfaces: resolved_list(node.implements.as_deref()),
-            traits: trait_fqns(stmts),
-            properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
-            property_visibility: declared_properties(stmts).into_iter().collect(),
-            property_types: property_types(stmts),
-            doc_returns: doc_returns(stmts),
-            ..ClassData::default()
-        };
-
-        for stmt in stmts {
-            let Node::StmtClassMethod(method) = stmt else {
-                continue;
-            };
-            let Some(method_name) = identifier_name(method.name.as_ref()) else {
-                continue;
-            };
-
-            // visibility and the declaration are kept for variadic methods too
-            data.visibility.insert(
-                method_name.to_string(),
-                modifiers_visibility(method.modifiers.as_deref()),
-            );
-            data.overrides.insert(
-                method_name.to_string(),
-                override_of(class_fqn, method_name, node, method),
-            );
-
-            // a variadic swallows any argument count, so it is left unrecorded
-            if is_variadic(method.params.as_deref()) {
-                continue;
-            }
-            data.methods
-                .insert(method_name.to_string(), parameter_names(method.params.as_deref()));
-            if reads_arguments(method) {
-                data.reads_arguments.insert(method_name.to_string());
-            }
-        }
-
+        let data = class_data(class_fqn, parent, node);
         self.add(class_fqn, data);
     }
 
@@ -480,6 +447,11 @@ impl Registry {
         }
     }
 
+    /// Whether an anonymous class extends the class directly.
+    pub fn is_extended_anonymously(&self, class_fqn: &str) -> bool {
+        self.anonymous_children.contains_key(&key(class_fqn))
+    }
+
     /// Every collected class below the class declaring the method, or None when
     /// unresolvable under the same conditions as
     /// [`Registry::descendant_declares_method`].
@@ -574,8 +546,10 @@ impl Registry {
         let mut seen: HashSet<&str> = HashSet::from([class_fqn.as_str()]);
         let mut pending = vec![class_fqn.as_str()];
         while let Some(current_fqn) = pending.pop() {
-            if self.anonymous_parents.contains(current_fqn) {
-                return None;
+            for child in self.anonymous_children.get(current_fqn).into_iter().flatten() {
+                if visit(child) {
+                    return Some(());
+                }
             }
             for child_fqn in children.get(current_fqn).into_iter().flatten() {
                 if !seen.insert(child_fqn) {
@@ -755,6 +729,56 @@ fn doc_returns(stmts: &[Node<'_>]) -> HashMap<String, String> {
     doc_returns
 }
 
+/// The name an anonymous class's overrides carry.
+pub const ANONYMOUS_CLASS: &str = "class@anonymous";
+
+/// What the registry keeps of a class, named class_fqn.
+fn class_data(class_fqn: &str, parent: String, node: &StmtClass<'_>) -> ClassData {
+    let stmts = node.stmts.as_deref().unwrap_or_default();
+    let mut data = ClassData {
+        parent,
+
+        interfaces: resolved_list(node.implements.as_deref()),
+        traits: trait_fqns(stmts),
+        properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
+        property_visibility: declared_properties(stmts).into_iter().collect(),
+        property_types: property_types(stmts),
+        doc_returns: doc_returns(stmts),
+        ..ClassData::default()
+    };
+
+    for stmt in stmts {
+        let Node::StmtClassMethod(method) = stmt else {
+            continue;
+        };
+        let Some(method_name) = identifier_name(method.name.as_ref()) else {
+            continue;
+        };
+
+        // visibility and the declaration are kept for variadic methods too
+        data.visibility.insert(
+            method_name.to_string(),
+            modifiers_visibility(method.modifiers.as_deref()),
+        );
+        data.overrides.insert(
+            method_name.to_string(),
+            override_of(class_fqn, method_name, node, method),
+        );
+
+        // a variadic swallows any argument count, so it is left unrecorded
+        if is_variadic(method.params.as_deref()) {
+            continue;
+        }
+        data.methods
+            .insert(method_name.to_string(), parameter_names(method.params.as_deref()));
+        if reads_arguments(method) {
+            data.reads_arguments.insert(method_name.to_string());
+        }
+    }
+
+    data
+}
+
 fn override_of(class_fqn: &str, method_name: &str, class: &StmtClass<'_>, node: &StmtClassMethod<'_>) -> Override {
     let method = classsignature::method(node).unwrap_or_else(|| Method {
         name: method_name.to_string(),
@@ -808,6 +832,9 @@ fn plain_type<'a>(expr: &Node<'a>) -> Option<&'a str> {
             };
         }
         Node::ExprBrackets(brackets) => return plain_type(brackets.expr.as_ref()?),
+        Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some("$this") => {
+            return Some("static");
+        }
         Node::ExprFunctionCall(_) => {
             return crate::rule::internal::nativefunction::return_type(expr)
                 .filter(|type_name| ["string", "array", "int", "float"].contains(type_name));
@@ -1326,12 +1353,10 @@ class Child extends Base
     #[test]
     fn descendant_declares_method_anonymous_child() {
         let registry = registry(
-            "<?php\nclass Base\n{\n    protected function setFilters($name) {}\n}\n\n$extension = new class extends Base {};",
+            "<?php\nclass Base\n{\n    protected function setFilters($name) {}\n}\n\n$extension = new class extends Base {};\n$other = new class extends Base {\n    protected function setFilters($name) {}\n};",
         );
-        assert_eq!(
-            registry.descendant_declares_method("Base", "setFilters"),
-            (false, false)
-        );
+        assert_eq!(registry.descendant_declares_method("Base", "setFilters"), (true, true));
+        assert_eq!(registry.descendant_declares_method("Base", "other"), (false, true));
     }
 
     #[test]
@@ -1411,9 +1436,12 @@ class Child extends Base
     #[test]
     fn descendant_overrides_anonymous_child() {
         let registry = registry(
-            "<?php\nclass Base\n{\n    protected function setFilters($name) {}\n}\n\n$extension = new class extends Base {};",
+            "<?php\nclass Base\n{\n    public function setFilters($name)\n    {\n        return $this;\n    }\n}\n\n$extension = new class extends Base {\n    public function setFilters($name)\n    {\n        return $this;\n    }\n};",
         );
-        assert!(registry.descendant_overrides("Base", "setFilters").is_none());
+        let overrides = registry.descendant_overrides("Base", "setFilters").unwrap();
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].class_fqn, super::ANONYMOUS_CLASS);
+        assert_eq!(overrides[0].return_type.as_deref(), Some("static"));
     }
 
     #[test]
@@ -1746,8 +1774,9 @@ class Base implements \Countable, LISTING
         assert_eq!(registry.lookup_method_parameter_count(r"app\child", "run"), Some(1));
         assert_eq!(registry.inherits_visible_method(r"App\base", "run"), (true, true));
         assert_eq!(registry.inherits_visible_property(r"App\base", "value"), (true, true));
-        // an anonymous class extends Base, so the hierarchy below it is unprovable
-        assert!(registry.descendant_overrides(r"app\base", "run").is_none());
+        // neither Child nor the anonymous class extending Base, found by its lowercased name, overrides run()
+        assert!(registry.descendant_overrides(r"app\base", "run").unwrap().is_empty());
+        assert_eq!(registry.descendant_declares_method(r"APP\BASE", "run"), (false, true));
         // each interface once, spelled as first written walking up from the class
         assert_eq!(registry.interfaces_of(r"app\child"), [r"App\LISTING", "countable"]);
     }
