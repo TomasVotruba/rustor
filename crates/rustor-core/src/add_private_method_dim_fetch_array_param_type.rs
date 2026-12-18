@@ -665,6 +665,8 @@ fn should_stop(node: &Node<'_>, name: &str) -> bool {
         Node::ExprStaticPropertyFetch(fetch) => is_fetch_on(fetch.class.as_ref(), name),
         Node::ExprInstanceOf(instance_of) => is_variable(instance_of.expr.as_ref(), name),
         Node::ExprAssign(assign) => is_reassign_and_use_as_arg(assign, name),
+        // an array cannot be an array key
+        Node::ExprArrayDimFetch(fetch) => is_variable(fetch.dim.as_ref(), name),
         _ => false,
     }
 }
@@ -1033,6 +1035,23 @@ class SkipIntegerOffset
     private function resolve($item)
     {
         return $item[0];
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_parameter_used_as_an_array_key() {
+        let source = r"<?php
+final class SkipParamUsedAsArrayKey
+{
+    public function edit($line, string $description): void
+    {
+        $items = $this->items;
+        if (isset($items[$line])) {
+            $line = &$items[$line];
+            $line['description'] = $description;
+        }
     }
 }";
         check(source, source);
