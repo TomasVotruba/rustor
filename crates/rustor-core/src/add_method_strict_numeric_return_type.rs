@@ -12,7 +12,9 @@ use php_parser::ast::Node;
 use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativetype::{self, Resolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
@@ -32,6 +34,7 @@ enum Kind {
 pub struct AddMethodStrictNumericReturnType {
     php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddMethodStrictNumericReturnType {
@@ -45,7 +48,13 @@ impl AddMethodStrictNumericReturnType {
         AddMethodStrictNumericReturnType {
             php_version,
             class_registry,
+            signatures: None,
         }
+    }
+    /// Also types what the project's signatures prove a method call returns.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -70,7 +79,7 @@ impl Rule for AddMethodStrictNumericReturnType {
                 &built
             }
         };
-        let native_numbers = native_numbers(root);
+        let native_numbers = native_numbers(root, &context.types(root, self.signatures.as_deref()));
         let empty = HashMap::new();
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
@@ -106,17 +115,23 @@ impl Rule for AddMethodStrictNumericReturnType {
 }
 
 /// The returned expressions, by address, whose native type is `int` or `float`, as PHPStan reads it.
-fn native_numbers(root: &Node<'_>) -> HashMap<usize, &'static str> {
+fn native_numbers(root: &Node<'_>, types: &TypeMap) -> HashMap<usize, &'static str> {
     let resolver = Resolver::with_options(root, &|_| false, nativetype::Options::STRICT_RETURNS);
     let mut numbers = HashMap::new();
     inspect(root, &mut |node| {
         if let Node::StmtReturn(statement) = node
             && let Some(expr) = &statement.expr
         {
-            let type_name = match resolver.kind(expr) {
-                nativetype::Kind::Int => "int",
-                nativetype::Kind::Float => "float",
-                _ => return true,
+            let is_variable = matches!(expr, Node::ExprVariable(_));
+            let type_name = match types.get(expr) {
+                Some(known) if known.is(&Atom::Int) => "int",
+                Some(known) if known.is(&Atom::Float) => "float",
+                _ if is_variable => return true,
+                _ => match resolver.kind(expr) {
+                    nativetype::Kind::Int => "int",
+                    nativetype::Kind::Float => "float",
+                    _ => return true,
+                },
             };
             numbers.insert(std::ptr::from_ref(expr).addr(), type_name);
         }
@@ -431,5 +446,25 @@ class SpecialRepository extends Repository
             &source,
             &source,
         );
+    }
+
+    #[test]
+    fn types_a_number_proven_along_the_paths() {
+        let cases = [
+            ("return match ($value) { 1 => 10, default => strlen($value) };", ": int"),
+            ("if ($value) { $total = 1.5; }\n        return $total;", ": float"),
+            ("if (! is_int($value)) { return 0; }\n        return $value;", ": int"),
+            (
+                "$total = 1.5;\n        if ($value) { $total = 2; }\n        return $total;",
+                "",
+            ),
+        ];
+        for (body, return_type) in cases {
+            assert_rule(
+                &AddMethodStrictNumericReturnType::new(),
+                &method("private ", "$value", "", body),
+                &method("private ", "$value", return_type, body),
+            );
+        }
     }
 }

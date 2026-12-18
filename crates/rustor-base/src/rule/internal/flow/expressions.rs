@@ -1,6 +1,7 @@
 //! Types the expressions and applies what they write.
 
 use php_parser::ast::{ExprClosure, Node};
+use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use super::facts::Facts;
@@ -56,7 +57,11 @@ impl<'a> Flow<'a, '_> {
             Node::ExprArray(_) | Node::ExprCastArray(_) => self.children(expr, Atom::Array.into()),
             Node::ExprCastInt(_) => self.children(expr, Atom::Int.into()),
             Node::ExprCastDouble(_) => self.children(expr, Atom::Float.into()),
-            Node::ExprCastString(_) | Node::ExprBinaryConcat(_) => self.children(expr, Atom::String.into()),
+            Node::ExprCastString(_) => self.children(expr, Atom::String.into()),
+            Node::ExprBinaryConcat(binary) => {
+                let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
+                concat(left.as_ref(), right.as_ref())
+            }
             Node::ExprCastBool(_)
             | Node::ExprInstanceOf(_)
             | Node::ExprBinaryEqual(_)
@@ -97,8 +102,12 @@ impl<'a> Flow<'a, '_> {
                 ) {
                     self.optional(fetch.class.as_ref());
                 }
-                let is_class = identifier_name(fetch.r#const.as_ref())?.eq_ignore_ascii_case("class");
-                is_class.then(|| Atom::String.into())
+                let name = identifier_name(fetch.r#const.as_ref())?;
+                if name.eq_ignore_ascii_case("class") {
+                    return Some(Atom::String.into());
+                }
+                let is_self = resolved_name(fetch.class.as_ref()?)?.eq_ignore_ascii_case("self");
+                self.class.constants.get(name).filter(|_| is_self).cloned()
             }
             Node::ExprAssign(assign) => {
                 let value = self.optional(assign.expr.as_ref());
@@ -115,9 +124,7 @@ impl<'a> Flow<'a, '_> {
                 self.assign(target, value.clone());
                 value
             }
-            Node::ExprAssignConcat(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |_, _| {
-                Some(Atom::String.into())
-            }),
+            Node::ExprAssignConcat(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, concat),
             Node::ExprAssignPlus(assign) => {
                 self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |left, right| {
                     plus(left?, right?)
@@ -470,12 +477,20 @@ impl<'a> Flow<'a, '_> {
             }
         }
         let parameters = closure.params.as_deref().unwrap_or_default();
-        self.callable(parameters, closure.stmts.as_deref().unwrap_or_default(), env);
+        let uses = closure.uses.as_deref().unwrap_or_default();
+        self.callable(parameters, uses, closure.stmts.as_deref().unwrap_or_default(), env);
     }
 }
 
 fn is_number(known: &Type) -> bool {
     !known.is_never() && known.atoms().iter().all(|atom| matches!(atom, Atom::Int | Atom::Float))
+}
+
+/// A string, unless a side may be an array, which PHPStan gives an error type.
+fn concat(left: Option<&Type>, right: Option<&Type>) -> Option<Type> {
+    let mut sides = left.into_iter().chain(right);
+    let may_be_array = sides.any(|side| side.atoms().contains(&Atom::Array));
+    (!may_be_array).then(|| Atom::String.into())
 }
 
 fn plus(left: &Type, right: &Type) -> Option<Type> {

@@ -16,7 +16,9 @@ use php_parser::ast::Node;
 use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn::{
     contains_yield, file_registry, is_written, method_parameter_types, type_overridable_methods,
 };
@@ -39,13 +41,14 @@ enum Kind {
 pub struct AddMethodStrictStringReturnType {
     php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddMethodStrictStringReturnType {
     pub fn new(php_version: Option<Version>) -> Self {
         AddMethodStrictStringReturnType {
             php_version,
-            class_registry: None,
+            ..Self::default()
         }
     }
 
@@ -55,7 +58,13 @@ impl AddMethodStrictStringReturnType {
         AddMethodStrictStringReturnType {
             php_version,
             class_registry: Some(class_registry),
+            signatures: None,
         }
+    }
+    /// Also types what the project's signatures prove a method call returns.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -72,7 +81,8 @@ impl Rule for AddMethodStrictStringReturnType {
             return false;
         }
         let parameter_types = method_parameter_types(root);
-        let (mut native_strings, array_concats) = native_strings(root);
+        let (mut native_strings, array_concats) =
+            native_strings(root, &context.types(root, self.signatures.as_deref()));
         native_strings.extend(
             returned_replacement_types(root)
                 .into_iter()
@@ -135,7 +145,7 @@ const STRING_OR_ARRAY_FUNCTIONS: &[&str] = &[
 /// PHPStan reads it with the PHP 8 signatures of native functions; and the
 /// returned concatenations of a value that may be an array, which PHPStan
 /// does not type as string.
-fn native_strings(root: &Node<'_>) -> (HashSet<usize>, HashSet<usize>) {
+fn native_strings(root: &Node<'_>, types: &TypeMap) -> (HashSet<usize>, HashSet<usize>) {
     let resolver = Resolver::with_options(root, &|_| false, nativetype::Options::STRICT_RETURNS);
     let mut strings = HashSet::new();
     let mut array_concats = HashSet::new();
@@ -143,10 +153,13 @@ fn native_strings(root: &Node<'_>) -> (HashSet<usize>, HashSet<usize>) {
         if let Node::StmtReturn(statement) = node
             && let Some(expr) = &statement.expr
         {
+            let is_flow_string = types.get(expr).is_some_and(|known| known.is(&Atom::String));
             if concats_array(expr, &resolver) {
                 array_concats.insert(std::ptr::from_ref(expr).addr());
-            } else if resolver.kind(expr) == nativetype::Kind::String
-                || nativefunction::call_return_type(expr) == Some("string")
+            } else if is_flow_string
+                || (!matches!(expr, Node::ExprVariable(_))
+                    && (resolver.kind(expr) == nativetype::Kind::String
+                        || nativefunction::call_return_type(expr) == Some("string")))
             {
                 strings.insert(std::ptr::from_ref(expr).addr());
             }
@@ -662,5 +675,35 @@ class SpecialRepository extends Repository
             &source,
             &source,
         );
+    }
+
+    #[test]
+    fn types_string_proven_along_the_paths() {
+        let bodies = [
+            "$value = implode('@', $value);\n        if ($this->flag) { $value .= '!'; }\n        return $value;",
+            "return match ($value) { 1 => 'one', default => 'other' };",
+            "if ($value) { $name = 'x'; }\n        return $name;",
+            "if (! is_string($value)) { throw new \\Exception(); }\n        return $value;",
+        ];
+        for body in bodies {
+            assert_rule(
+                &AddMethodStrictStringReturnType::new(None),
+                &method("private ", "$value", "", body),
+                &method("private ", "$value", ": string", body),
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_a_local_that_may_hold_another_type() {
+        let bodies = [
+            "$text = $items . 'x';\n        return $text;",
+            "return match ($items) { [] => 'none', default => 5 };",
+            "$text = 'x';\n        if ($items) { $text = null; }\n        return $text;",
+        ];
+        for body in bodies {
+            let source = method("private ", "array $items", "", body);
+            assert_rule(&AddMethodStrictStringReturnType::new(None), &source, &source);
+        }
     }
 }

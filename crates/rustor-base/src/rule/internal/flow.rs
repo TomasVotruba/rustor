@@ -49,7 +49,8 @@ impl TypeMap {
     }
 }
 
-/// The variables of known type on the current path, `$` included. One that is missing may hold anything.
+/// The variables of known type on the current path, `$` included. One that is missing may hold anything, one of
+/// the never type is undefined.
 type Env<'a> = HashMap<&'a str, Type>;
 
 /// The class-like the walk is in.
@@ -62,6 +63,8 @@ struct ClassScope {
     has_this: bool,
     /// The declared types of the instance properties, by name without `$`.
     properties: Rc<HashMap<String, Type>>,
+    /// The types of the constants declared here, by name.
+    constants: HashMap<String, Type>,
 }
 
 /// What reaches the end and the next round of a loop or `switch` by `break` and `continue`.
@@ -99,7 +102,7 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn read(&self, name: &str) -> Option<Type> {
-        self.env.as_ref()?.get(name).cloned()
+        self.env.as_ref()?.get(name).filter(|known| !known.is_never()).cloned()
     }
 
     /// Writes a variable; None stops knowing its type.

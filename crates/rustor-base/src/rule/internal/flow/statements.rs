@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use php_parser::ast::{Node, StmtForeach, StmtSwitch, StmtTry};
+use php_parser::ast::{Node, StmtClassConstList, StmtForeach, StmtSwitch, StmtTry};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::facts::Facts;
@@ -31,7 +31,7 @@ impl<'a> Flow<'a, '_> {
             Node::StmtFunction(function) => {
                 let outer_class = std::mem::take(&mut self.class);
                 let body = function.stmts.as_deref().unwrap_or_default();
-                self.callable(function.params.as_deref().unwrap_or_default(), body, Env::new());
+                self.callable(function.params.as_deref().unwrap_or_default(), &[], body, Env::new());
                 self.class = outer_class;
             }
             Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtEnum(_) => self.class_like(node),
@@ -110,7 +110,7 @@ impl<'a> Flow<'a, '_> {
                 for var in unset.vars.iter().flatten() {
                     if let Node::ExprVariable(variable) = var {
                         if let Some(name) = identifier_name(variable.name.as_ref()) {
-                            self.write(name, None);
+                            self.write(name, Some(Type::never()));
                         }
                     } else {
                         self.expression(var);
@@ -348,6 +348,11 @@ impl<'a> Flow<'a, '_> {
         class.properties = Rc::new(properties);
         let outer_class = std::mem::replace(&mut self.class, class);
         for statement in statements.iter().flatten() {
+            if let Node::StmtClassConstList(list) = statement {
+                self.declare_constants(list);
+            }
+        }
+        for statement in statements.iter().flatten() {
             if let Node::StmtClassMethod(method) = statement
                 && let Some(Node::StmtStmtList(body)) = &method.stmt
             {
@@ -356,16 +361,33 @@ impl<'a> Flow<'a, '_> {
                     .filter_map(|modifier| identifier_name(Some(modifier)))
                     .any(|modifier| modifier.eq_ignore_ascii_case("static"));
                 let parameters = method.params.as_deref().unwrap_or_default();
-                self.callable(parameters, body.stmts.as_deref().unwrap_or_default(), Env::new());
+                self.callable(parameters, &[], body.stmts.as_deref().unwrap_or_default(), Env::new());
             }
         }
         self.class = outer_class;
     }
 
-    /// Walks the body of a function, method or closure with its parameters typed as declared.
-    pub(super) fn callable(&mut self, parameters: &[Node<'a>], body: &[Node<'a>], mut env: Env<'a>) {
+    /// Types the constants by their value, as PHPStan reads `self::NAME` even when a type is declared.
+    fn declare_constants(&mut self, list: &StmtClassConstList<'a>) {
+        for constant in list.consts.iter().flatten() {
+            let Node::StmtConstant(constant) = constant else {
+                continue;
+            };
+            if let Some(value) = self.optional(constant.expr.as_ref())
+                && let Some(name) = identifier_name(constant.name.as_ref())
+            {
+                self.class.constants.insert(name.to_string(), value);
+            }
+        }
+    }
+
+    /// Walks the body of a function, method or closure with its parameters typed as declared. Any other local but
+    /// the used ones starts undefined, so a path that never writes it adds nothing where paths meet.
+    pub(super) fn callable(&mut self, parameters: &[Node<'a>], uses: &[Node<'a>], body: &[Node<'a>], mut env: Env<'a>) {
         self.declare_parameters(parameters, &mut env);
         let facts = Facts::collect(parameters.iter().chain(body));
+        let bound = Facts::collect(parameters.iter().chain(uses));
+        env.extend(facts.undefined(&bound).map(|name| (name, Type::never())));
         self.function(facts, env, |flow| flow.statements(body));
     }
 

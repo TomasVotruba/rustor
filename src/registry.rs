@@ -247,6 +247,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 /// The void and scalar return type rules, gated by the PHP version of the project.
 pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     let registry = || Arc::clone(&data.registry);
+    let signatures = || Arc::clone(&data.signatures);
     vec![
         Box::new(data.php_version.map_or_else(
             add_private_method_bool_return_type::AddPrivateMethodBoolReturnType::new,
@@ -305,13 +306,15 @@ pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_method_strict_string_return_type::AddMethodStrictStringReturnType::with_registry(
                 data.php_version,
                 registry(),
-            ),
+            )
+            .with_signatures(signatures()),
         ),
         Box::new(
             add_method_strict_numeric_return_type::AddMethodStrictNumericReturnType::with_registry(
                 data.php_version,
                 Some(registry()),
-            ),
+            )
+            .with_signatures(signatures()),
         ),
     ]
 }

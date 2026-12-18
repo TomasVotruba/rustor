@@ -242,7 +242,7 @@ impl<'a> Flow<'a, '_> {
             }
             if let Some(Node::ExprVariable(variable)) = target
                 && let Some(name) = identifier_name(variable.name.as_ref())
-                && self.read(name).is_some()
+                && self.env.as_ref().is_some_and(|env| env.contains_key(name))
                 && takes_reference(position, identifier_name(argument.name.as_ref()))
             {
                 self.write(name, None);
