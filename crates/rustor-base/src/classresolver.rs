@@ -808,6 +808,10 @@ fn plain_type<'a>(expr: &Node<'a>) -> Option<&'a str> {
             };
         }
         Node::ExprBrackets(brackets) => return plain_type(brackets.expr.as_ref()?),
+        Node::ExprFunctionCall(_) => {
+            return crate::rule::internal::nativefunction::return_type(expr)
+                .filter(|type_name| ["string", "array", "int", "float"].contains(type_name));
+        }
         Node::ExprTernary(ternary) => vec![ternary.if_true.as_ref()?, ternary.if_false.as_ref()?],
         Node::ExprMatch(node) => {
             let mut arms = Vec::new();
