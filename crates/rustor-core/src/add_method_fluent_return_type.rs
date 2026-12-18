@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{ExprNew, Node, StmtReturn};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::attributes_resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
@@ -70,8 +70,6 @@ impl Rule for AddMethodFluentReturnType {
         let static_allowed = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
-        let closed_bodies = collect_closed_bodies(root);
-
         let file_wide;
         let class_registry = match self.class_registry.as_deref() {
             Some(class_registry) => class_registry,
@@ -80,6 +78,7 @@ impl Rule for AddMethodFluentReturnType {
                 &file_wide
             }
         };
+        let closed_bodies = collect_closed_bodies(root, class_registry);
         let mut changed = false;
         let mut typed_static = HashSet::new();
         type_overridable_methods(context.arena, root, class_registry, &mut |returns, method_body| {
@@ -282,20 +281,33 @@ fn up_front_assignment<'t, 'a>(
 }
 
 /// The method bodies of final and anonymous classes and of enums, by address,
-/// where no subclass exists and `self` says all `static` would.
-fn collect_closed_bodies(root: &Node<'_>) -> HashSet<usize> {
+/// where no subclass exists and `self` says all `static` would. A method whose parent returns `static` or `$this`
+/// is left out, as `self` there breaks the parent's contract.
+fn collect_closed_bodies(root: &Node<'_>, class_registry: &Registry) -> HashSet<usize> {
     let mut bodies = HashSet::new();
     inspect(root, &mut |node| {
-        let stmts = match node {
-            Node::StmtClass(class) if class.name.is_none() || has_final_modifier(class) => class.stmts.as_deref(),
-            Node::StmtEnum(node) => node.stmts.as_deref(),
+        let (stmts, parent) = match node {
+            Node::StmtClass(class) if class.name.is_none() || has_final_modifier(class) => {
+                (class.stmts.as_deref(), class.extends.as_ref().and_then(resolved_name))
+            }
+            Node::StmtEnum(node) => (node.stmts.as_deref(), None),
             _ => return true,
         };
         for stmt in stmts.unwrap_or_default() {
             if let Node::StmtClassMethod(method) = stmt
                 && let Some(body) = &method.stmt
             {
-                bodies.insert(std::ptr::from_ref(body) as usize);
+                let parent_static = parent
+                    .zip(identifier_name(method.name.as_ref()))
+                    .is_some_and(|(parent, name)| {
+                        class_registry
+                            .inherited_override(parent, name)
+                            .and_then(|parent_method| parent_method.return_type.as_deref())
+                            .is_some_and(|return_type| return_type.eq_ignore_ascii_case("static"))
+                    });
+                if !parent_static {
+                    bodies.insert(std::ptr::from_ref(body) as usize);
+                }
             }
         }
         true
@@ -307,7 +319,10 @@ fn collect_closed_bodies(root: &Node<'_>) -> HashSet<usize> {
 mod tests {
     use php_parser::version::Version;
 
+    use std::sync::Arc;
+
     use super::AddMethodFluentReturnType;
+    use rustor_base::classresolver::Registry;
     use rustor_base::testing::assert_rule;
 
     fn method(class_keyword: &str, visibility: &str, return_type: &str, body: &str) -> String {
@@ -638,6 +653,21 @@ class Timer
         for (source, expected) in cases {
             assert_rule(&AddMethodFluentReturnType::new(None), &source, &expected);
         }
+    }
+
+    #[test]
+    fn types_static_in_an_anonymous_class_overriding_a_fluent_parent() {
+        let source = |parent: &str, child: &str| {
+            format!(
+                "<?php\nclass Base\n{{\n    public function useKey($key){parent}\n    {{\n        return $this;\n    }}\n}}\n\n$base = new class extends Base {{\n    public function useKey($key){child}\n    {{\n        return $this;\n    }}\n\n    public function chain(){child}\n    {{\n        return $this;\n    }}\n}};"
+            )
+        };
+        let mut registry = Registry::new();
+        rustor_base::testing::with_root(&source("", ""), |_, root| registry.collect(root));
+        let rule = AddMethodFluentReturnType::with_registry(None, Arc::new(registry));
+        // self in the anonymous class would break the parent's static, a method of its own keeps self
+        let expected = source(": static", ": static").replacen("chain(): static", "chain(): self", 1);
+        assert_rule(&rule, &source("", ""), &expected);
     }
 
     #[test]

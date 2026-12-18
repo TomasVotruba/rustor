@@ -856,7 +856,7 @@ class MockSession extends Session
     }
 }"#,
             ),
-            // keeps a method whose class an anonymous class extends
+            // types a method an anonymous subclass leaves alone, as Rector does
             (
                 r#"<?php
 class Logger
@@ -871,7 +871,7 @@ $logger = new class extends Logger {};"#,
                 r#"<?php
 class Logger
 {
-    public function record($message)
+    public function record($message): void
     {
         $this->messages[] = $message;
     }
