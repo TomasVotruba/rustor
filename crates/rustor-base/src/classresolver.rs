@@ -782,25 +782,58 @@ fn plain_return_type(method: &StmtClassMethod<'_>) -> Option<String> {
     }
     let mut type_name = None;
     for statement in collect_returns(body) {
-        let plain = match statement.expr.as_ref()? {
-            Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ExprBinaryConcat(_) | Node::ExprCastString(_) => {
-                "string"
-            }
-            Node::ExprArray(_) => "array",
-            Node::ScalarLnumber(_) => "int",
-            Node::ScalarDnumber(_) => "float",
-            Node::ExprNew(new) => match new.class.as_ref().and_then(resolved_name) {
-                Some(name) if !["self", "static", "parent"].contains(&name.to_lowercase().as_str()) => name,
-                _ => return None,
-            },
-            _ => return None,
-        };
+        let plain = plain_type(statement.expr.as_ref()?)?;
         if type_name.is_some_and(|type_name| type_name != plain) {
             return None;
         }
         type_name = Some(plain);
     }
     type_name.map(str::to_string)
+}
+
+/// The type an expression plainly has: a string, an array, an int, a float, a class created with `new`, or the one
+/// every branch of a full ternary or arm of a match has.
+fn plain_type<'a>(expr: &Node<'a>) -> Option<&'a str> {
+    let branches: Vec<&Node<'a>> = match expr {
+        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ExprBinaryConcat(_) | Node::ExprCastString(_) => {
+            return Some("string");
+        }
+        Node::ExprArray(_) => return Some("array"),
+        Node::ScalarLnumber(_) => return Some("int"),
+        Node::ScalarDnumber(_) => return Some("float"),
+        Node::ExprNew(new) => {
+            return match new.class.as_ref().and_then(resolved_name) {
+                Some(name) if !["self", "static", "parent"].contains(&name.to_lowercase().as_str()) => Some(name),
+                _ => None,
+            };
+        }
+        Node::ExprBrackets(brackets) => return plain_type(brackets.expr.as_ref()?),
+        Node::ExprFunctionCall(_) => {
+            return crate::rule::internal::nativefunction::return_type(expr)
+                .filter(|type_name| ["string", "array", "int", "float"].contains(type_name));
+        }
+        Node::ExprTernary(ternary) => vec![ternary.if_true.as_ref()?, ternary.if_false.as_ref()?],
+        Node::ExprMatch(node) => {
+            let mut arms = Vec::new();
+            for arm in node.arms.iter().flatten() {
+                let Node::MatchArm(arm) = arm else {
+                    return None;
+                };
+                arms.push(arm.return_expr.as_ref()?);
+            }
+            arms
+        }
+        _ => return None,
+    };
+    let mut found = None;
+    for branch in branches {
+        let plain = plain_type(branch)?;
+        if found.is_some_and(|found| found != plain) {
+            return None;
+        }
+        found = Some(plain);
+    }
+    found
 }
 
 /// Whether the method body returns a value or yields, in its own scope.

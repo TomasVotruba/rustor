@@ -641,6 +641,20 @@ class SpecialRepository extends Repository
     }
 
     #[test]
+    fn types_a_method_whose_override_returns_a_native_string_call() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nclass Grammar\n{{\n    protected function whereNull($column){return_type}\n    {{\n        return $column . ' is null';\n    }}\n}}\n\nfinal class MySqlGrammar extends Grammar\n{{\n    protected function whereNull($column){return_type}\n    {{\n        return $column ? sprintf('%s is null', $column) : 'null';\n    }}\n}}"
+            )
+        };
+        assert_rule(
+            &AddMethodStrictStringReturnType::new(None),
+            &source(""),
+            &source(": string"),
+        );
+    }
+
+    #[test]
     fn skips_below_php70() {
         let source = method("public ", "$value", "", "return $value . 'x';");
         assert_rule(
