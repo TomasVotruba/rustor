@@ -544,6 +544,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::authorization_checker_to_access_decision_manager_in_voter::AuthorizationCheckerToAccessDecisionManagerInVoter::new()),
         Box::new(symfony::binary_file_response_create_to_new_instance::BinaryFileResponseCreateToNewInstance),
         Box::new(symfony::cacheable_supports_method_to_get_supported_types::CacheableSupportsMethodToGetSupportedTypes::new()),
+        Box::new(symfony::canonical_response_header_name::CanonicalResponseHeaderName::with_registry(registry())),
         Box::new(symfony::change_collection_type_option_name_from_type_to_entry_type::ChangeCollectionTypeOptionNameFromTypeToEntryType::with_registry(registry())),
         Box::new(symfony::change_string_collection_option_to_constant::ChangeStringCollectionOptionToConstant::with_registry(registry())),
         Box::new(symfony::choice_list_to_choices_named_argument::ChoiceListToChoicesNamedArgument::new()),
@@ -1259,6 +1260,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(call_user_method_to_call_user_func::CallUserMethodToCallUserFunc::new(
             data.php_version,
         )),
+        Box::new(canonical_header_name::CanonicalHeaderName),
         Box::new(change_array_push_to_array_assign::ChangeArrayPushToArrayAssign::new()),
         Box::new(change_if_else_value_assign_to_early_return::ChangeIfElseValueAssignToEarlyReturn::new()),
         Box::new(chr_arg_modulo::ChrArgModulo::new(data.php_version)),
