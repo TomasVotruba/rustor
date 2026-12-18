@@ -14,7 +14,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::classsignature::{self, Method};
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
-use crate::rule::internal::methodreturn::collect_returns;
+use crate::rule::internal::methodreturn::{always_returns, collect_returns};
 use crate::rule::internal::methodvoid::takes_void;
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
@@ -30,6 +30,9 @@ pub struct Override {
     pub returns_value: bool,
     /// Whether the void rules type it, visibility aside, see [`takes_void`].
     pub takes_void: bool,
+    /// The native return type with class names fully qualified, or the one every return gives it plainly: a
+    /// string, an array, an int, a float or a class created with `new`.
+    pub return_type: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -760,10 +763,44 @@ fn override_of(class_fqn: &str, method_name: &str, class: &StmtClass<'_>, node: 
     });
     Override {
         class_fqn: class_fqn.to_string(),
-        method,
         returns_value: returns_value(node),
         takes_void: takes_void(class, node),
+        return_type: if method.return_type.text.is_empty() {
+            plain_return_type(node)
+        } else {
+            Some(method.return_type.source.clone()).filter(|source| !source.is_empty())
+        },
+        method,
     }
+}
+
+/// The type every return of the method gives plainly, when the body cannot fall off its end.
+fn plain_return_type(method: &StmtClassMethod<'_>) -> Option<String> {
+    let body = method.stmt.as_ref()?;
+    if !always_returns(body) {
+        return None;
+    }
+    let mut type_name = None;
+    for statement in collect_returns(body) {
+        let plain = match statement.expr.as_ref()? {
+            Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ExprBinaryConcat(_) | Node::ExprCastString(_) => {
+                "string"
+            }
+            Node::ExprArray(_) => "array",
+            Node::ScalarLnumber(_) => "int",
+            Node::ScalarDnumber(_) => "float",
+            Node::ExprNew(new) => match new.class.as_ref().and_then(resolved_name) {
+                Some(name) if !["self", "static", "parent"].contains(&name.to_lowercase().as_str()) => name,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if type_name.is_some_and(|type_name| type_name != plain) {
+            return None;
+        }
+        type_name = Some(plain);
+    }
+    type_name.map(str::to_string)
 }
 
 /// Whether the method body returns a value or yields, in its own scope.
@@ -1176,6 +1213,36 @@ class Child extends Base
         );
         assert!(registry.overridden_below_trait_users("Formats", "handle"));
         assert!(!registry.overridden_below_trait_users("Formats", "other"));
+    }
+
+    #[test]
+    fn override_return_types() {
+        let registry = registry(
+            r#"<?php
+class Base
+{
+    public function name() {}
+    public function label() {}
+    public function make() {}
+    public function code() {}
+}
+class Child extends Base
+{
+    public function name() { return 'a' . 'b'; }
+    public function label() { if (true) { return 'a'; } return 1; }
+    public function make() { return new \Child(); }
+    public function code(): int { return 1; }
+}"#,
+        );
+        let return_type = |method: &str| {
+            registry.descendant_overrides("Base", method).expect("resolvable")[0]
+                .return_type
+                .clone()
+        };
+        assert_eq!(return_type("name").as_deref(), Some("string"));
+        assert_eq!(return_type("label"), None);
+        assert_eq!(return_type("make").as_deref(), Some("Child"));
+        assert_eq!(return_type("code").as_deref(), Some("int"));
     }
 
     #[test]
