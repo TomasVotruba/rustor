@@ -666,7 +666,7 @@ mod tests {
         let source = "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test()\n    {\n        $repository = $this->createMock(Repository::class);\n        $versions = $this->createMock(VersionService::class);\n        $logger = $this->createMock(LoggerInterface::class);\n\n        $service = new Service($repository, $versions, $logger);\n        $someMock->with(\n            $this->callback(fn ($data): bool => $data['url'] === 'http://example.com')\n        );\n    }\n}";
         let expected = "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test()\n    {\n        $service = new Service($this->createMock(Repository::class), $this->createMock(VersionService::class), $this->createMock(LoggerInterface::class));\n        $someMock->with(\n            $this->callback(function ($data): bool {\n                $this->assertSame('http://example.com', $data['url']);\n                return true;\n            })\n        );\n    }\n}";
         let actual = with_root(source, |arena, root| {
-            let context = FileContext { arena, path: None };
+            let context = FileContext::new(arena, root);
             for rule in [
                 &BareCreateMockAssignToDirectUse as &dyn Rule,
                 &WithCallbackIdenticalToStandaloneAsserts,

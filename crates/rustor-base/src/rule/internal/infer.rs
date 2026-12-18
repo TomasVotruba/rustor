@@ -1,7 +1,8 @@
 //! Infers the native type an expression may hold, as PHPStan does without docblocks: the union of what each
 //! branch of a ternary, `match` or `??` holds, narrowed by the `is_*()`, `instanceof` and null checks of a
 //! ternary, over the scalar kinds of [`nativetype`] and the classes of [`objecttype`]. Method and static calls
-//! take the return type the project's signatures declare.
+//! take the return type the project's signatures declare. What this leaves open, the types of the [`super::flow`]
+//! pass answer.
 //!
 //! Members are spelled as Rector writes them: `int`, `?`-free `null`, `true`, `false` and fully qualified class
 //! names with a leading backslash, in order of appearance.
@@ -10,11 +11,13 @@ use std::collections::HashMap;
 
 use php_parser::ast::{ExprTernary, Node};
 
+use super::flow::Type;
 use super::nativefunction;
 use super::nativetype::{self, Kind};
 use super::nodeutil::{identifier_name, text};
 use super::objecttype::{self, Scope};
 use crate::classsignature::Collector;
+use crate::rector::FileContext;
 
 /// The members an expression may hold; empty for one that never completes, like `throw`.
 pub type Members = Vec<String>;
@@ -23,6 +26,7 @@ pub type Members = Vec<String>;
 /// returned.
 pub fn returned_members(
     root: &Node<'_>,
+    context: &FileContext<'_>,
     class_registry: Option<&crate::classresolver::Registry>,
     signatures: Option<&Collector>,
 ) -> HashMap<usize, Members> {
@@ -37,6 +41,7 @@ pub fn returned_members(
         objects,
         signatures,
     };
+    let types = context.types(root, signatures);
     let mut members = HashMap::new();
     objecttype::walk(root, &mut |node, scope| {
         let expr = match node {
@@ -45,7 +50,13 @@ pub fn returned_members(
             _ => None,
         };
         if let Some(expr) = expr
-            && let Some(inferred) = inferrer.infer(expr, scope)
+            && let Some(inferred) = match expr {
+                // a local is what its last write or check on the path left it
+                Node::ExprVariable(_) => types.get(expr).map(Type::members),
+                _ => inferrer
+                    .infer(expr, scope)
+                    .or_else(|| types.get(expr).map(Type::members)),
+            }
         {
             members.insert(address(expr), inferrer.normalize(inferred, scope));
         }
@@ -445,10 +456,10 @@ fn address(node: &Node<'_>) -> usize {
 mod tests {
     use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::visitor::nsresolver::resolve_names;
     use php_parser::{Config, parse};
 
     use super::returned_members;
+    use crate::rector::FileContext;
     use crate::rule::internal::nodewalk::inspect;
 
     /// The members of each returned expression, in source order.
@@ -459,8 +470,8 @@ mod tests {
         };
         let result = parse(&arena, source.as_bytes(), config).expect("supported version");
         let mut root = result.root.expect("root node");
-        resolve_names(&arena, &mut root);
-        let members = returned_members(&root, None, None);
+        let context = FileContext::new(&arena, &mut root);
+        let members = returned_members(&root, &context, None, None);
         let mut found = Vec::new();
         inspect(&root, &mut |node| {
             if let php_parser::ast::Node::StmtReturn(statement) = node

@@ -1,0 +1,291 @@
+use php_parser::ast::Node;
+
+use super::TypeMap;
+use crate::classsignature::Collector;
+use crate::rule::internal::nodewalk::inspect;
+use crate::testing::with_root;
+
+/// The type of each returned expression in source order, `-` for one the pass does not prove.
+fn returned(source: &str) -> Vec<String> {
+    with_root(&format!("<?php\n{source}"), |_, root| {
+        let mut signatures = Collector::new();
+        signatures.collect(root);
+        let types = TypeMap::of(root, Some(&signatures));
+        let mut found = Vec::new();
+        inspect(root, &mut |node| {
+            if let Node::StmtReturn(statement) = node
+                && let Some(expr) = &statement.expr
+            {
+                found.push(
+                    types
+                        .get(expr)
+                        .map_or("-".to_string(), |known| known.members().join("|")),
+                );
+            }
+            true
+        });
+        found
+    })
+}
+
+#[test]
+fn reads_the_last_write() {
+    assert_eq!(
+        returned("function run() { $value = 1; $value = 'one'; return $value; }"),
+        ["string"]
+    );
+}
+
+#[test]
+fn joins_branches() {
+    assert_eq!(
+        returned("function run($flag) { if ($flag) { $value = 1; } else { $value = 'one'; } return $value; }"),
+        ["string|int"]
+    );
+}
+
+#[test]
+fn leaves_out_a_variable_one_branch_sets() {
+    assert_eq!(
+        returned("function run($flag) { if ($flag) { $value = 1; } return $value; }"),
+        ["-"]
+    );
+}
+
+#[test]
+fn drops_a_branch_that_ends() {
+    assert_eq!(
+        returned("function run(?string $value) { if ($value === null) { throw new \\Exception(); } return $value; }"),
+        ["string"]
+    );
+    assert_eq!(
+        returned("function run(?string $value) { $value ?? throw new \\Exception(); return $value; }"),
+        ["string"]
+    );
+}
+
+#[test]
+fn narrows_checks() {
+    assert_eq!(
+        returned("function run($value) { if (is_string($value) || is_int($value)) { return $value; } return $value; }"),
+        ["string|int", "-"]
+    );
+    assert_eq!(
+        returned(
+            "function run(int|string|null $value) { if (! is_int($value) && $value) { return $value; } return 1; }"
+        ),
+        ["string", "int"]
+    );
+    assert_eq!(
+        returned("class A {} function run($value) { return $value instanceof A ? $value : null; }"),
+        ["\\A|null"]
+    );
+}
+
+#[test]
+fn narrows_a_compared_literal() {
+    assert_eq!(
+        returned(
+            "function run(string|int|null $value) { if ($value === 'a' || $value === null) { return 1.5; } return $value; }"
+        ),
+        ["float", "string|int"]
+    );
+}
+
+#[test]
+fn narrows_an_assignment_in_a_condition() {
+    assert_eq!(
+        returned(
+            "class A { public function find(): ?A { return null; } }
+            function run(A $a) { if ($found = $a->find()) { return $found; } return $found; }"
+        ),
+        ["null", "\\A", "null"]
+    );
+}
+
+#[test]
+fn leaves_out_a_union_narrowed_by_an_unknown_check() {
+    assert_eq!(
+        returned("function run(int|string $value) { if (is_numeric($value)) { return $value; } return 1; }"),
+        ["-", "int"]
+    );
+}
+
+#[test]
+fn settles_a_loop() {
+    assert_eq!(
+        returned("function run() { $value = null; foreach ([1] as $item) { $value = 'one'; } return $value; }"),
+        ["string|null"]
+    );
+    assert_eq!(
+        returned("function run() { $a = 1; $b = 1; while (rand()) { $b = $a; $a = 'one'; } return $b; }"),
+        ["string|int"]
+    );
+    assert_eq!(
+        returned("function run() { $value = 1; while (true) { $value = 'one'; break; } return $value; }"),
+        ["string"]
+    );
+}
+
+#[test]
+fn follows_try() {
+    assert_eq!(
+        returned(
+            "function run() { $value = 1; try { $value = 'one'; work(); } catch (\\Exception) { return $value; } return $value; }"
+        ),
+        ["int|string", "string"]
+    );
+    assert_eq!(
+        returned("function run() { $value = 1; try { work(); } finally { $value = 'one'; } return $value; }"),
+        ["-"]
+    );
+}
+
+#[test]
+fn follows_switch() {
+    assert_eq!(
+        returned(
+            "function run($key) { switch ($key) { case 1: $value = 1; break; case 2: $value = 'two'; break;
+            default: throw new \\Exception(); } return $value; }"
+        ),
+        ["string|int"]
+    );
+}
+
+#[test]
+fn joins_match_arms() {
+    assert_eq!(
+        returned(
+            "function run($key) { return match ($key) { 1 => 1, 2 => 'two', default => throw new \\Exception() }; }"
+        ),
+        ["int|string"]
+    );
+}
+
+#[test]
+fn leaves_out_a_variable_written_behind_the_back() {
+    assert_eq!(
+        returned("function run() { $value = 1; $other = &$value; return $value; }"),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function run() { $value = 1; global $value; return $value; }"),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function run() { $value = 1; extract([]); return $value; }"),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function run() { $value = 1; preg_match('a', 'b', $value); return $value; }"),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function change(&$value) {} function run() { $value = 1; change($value); return $value; }"),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function keep($value) {} function run() { $value = 1; keep($value); return $value; }"),
+        ["int"]
+    );
+}
+
+#[test]
+fn types_calls_by_their_declaration() {
+    assert_eq!(
+        returned(
+            "class A { public function self(): static { return $this; } public function name(): string { return ''; } }
+            function run() { $a = new A(); $b = $a->self(); return $b; }
+            function name() { $a = new A(); return $a->self()->name(); }"
+        ),
+        ["static", "string", "\\A", "string"]
+    );
+}
+
+#[test]
+fn leaves_out_a_repeated_nullable_call() {
+    assert_eq!(
+        returned(
+            "class A { public ?A $next = null; public function next(): ?A { if ($this->next()) { return $this->next(); } return $this->next; } }"
+        ),
+        ["-", "-"]
+    );
+}
+
+#[test]
+fn types_properties() {
+    assert_eq!(
+        returned(
+            "class A { public function __construct(private string $name) {} public function name() { return $this->name; } }"
+        ),
+        ["string"]
+    );
+}
+
+#[test]
+fn computes_numbers() {
+    assert_eq!(
+        returned(
+            "function run(int $a, float $b) { $c = $a; $c += 2; if ($a) { return $c; } if ($b) { return $c * $b; } return $a / $c; }"
+        ),
+        ["int", "float", "int|float"]
+    );
+}
+
+#[test]
+fn types_closures_apart() {
+    assert_eq!(
+        returned(
+            "function run() { $value = 1; $closure = function () use ($value) { return $value; }; $value = 'a'; return $closure; }"
+        ),
+        ["int", "\\Closure"]
+    );
+}
+
+/// Each order was read from the union type Rector writes.
+#[test]
+fn orders_a_union_as_phpstan_merges_paths() {
+    let classes = "class A {} class B {} class C {}";
+    for (body, expected) in [
+        (
+            "if (f()) { $x = new A(); } elseif (f()) { $x = new B(); } else { $x = new C(); }",
+            "\\C|\\B|\\A",
+        ),
+        ("$x = new A(); if (f()) { $x = new B(); }", "\\A|\\B"),
+        ("f() ? $x = new A() : $x = new B();", "\\A|\\B"),
+        (
+            "$x = new A(); foreach ([1] as $i) { $x = new B(); if ($i) { $x = new C(); break; } }",
+            "\\C|\\B|\\A",
+        ),
+        (
+            "$x = new A(); while (f()) { if (f()) { $x = new C(); break; } $x = new B(); }",
+            "\\B|\\C|\\A",
+        ),
+        (
+            "do { $x = new A(); if (f()) { $x = new B(); break; } } while (f());",
+            "\\A|\\B",
+        ),
+        (
+            "try { $x = new A(); f(); } catch (\\Exception) { $x = new B(); }",
+            "\\B|\\A",
+        ),
+        (
+            "$x = f(); if (! is_array($x) && ! $x instanceof A) { $x = [1]; }",
+            "\\A|array",
+        ),
+    ] {
+        assert_eq!(
+            returned(&format!("{classes} function run() {{ {body} return $x; }}")),
+            [expected],
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn leaves_out_a_class_narrowed_to_an_unrelated_one() {
+    assert_eq!(
+        returned("interface A {} interface B {} function run(A $a) { if ($a instanceof B) { return $a; } return $a; }"),
+        ["-", "\\A"]
+    );
+}

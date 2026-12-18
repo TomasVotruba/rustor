@@ -1,0 +1,513 @@
+//! Types the expressions and applies what they write.
+
+use php_parser::ast::{ExprClosure, Node};
+use php_parser::visitor::walk::for_each_child;
+
+use super::facts::Facts;
+use super::{Atom, Env, Flow, Type, join};
+use crate::rule::internal::funccall::single_name_part;
+use crate::rule::internal::inarraychain::node_id;
+use crate::rule::internal::nodeutil::{identifier_name, text};
+
+/// A binary operator on numbers.
+#[derive(Clone, Copy, PartialEq)]
+enum Math {
+    /// `+`, `-` and `*`
+    Keep,
+    /// `/` and `**`, that may turn two ints into a float
+    Widen,
+    /// `%`, `<<` and `>>`
+    Int,
+}
+
+impl<'a> Flow<'a, '_> {
+    pub(super) fn optional(&mut self, expr: Option<&Node<'a>>) -> Option<Type> {
+        self.expression(expr?)
+    }
+
+    /// Walks an expression, records its type and returns it.
+    pub(super) fn expression(&mut self, expr: &Node<'a>) -> Option<Type> {
+        self.env.as_ref()?;
+        let found = self.infer(expr);
+        match &found {
+            Some(found) => self.types.insert(node_id(expr), found.clone()),
+            // an earlier round of a loop may have known more
+            None => self.types.remove(&node_id(expr)),
+        };
+        found
+    }
+
+    fn infer(&mut self, expr: &Node<'a>) -> Option<Type> {
+        match expr {
+            Node::ExprBrackets(brackets) => self.optional(brackets.expr.as_ref()),
+            Node::ExprErrorSuppress(suppress) => self.optional(suppress.expr.as_ref()),
+            Node::ExprVariable(variable) => match identifier_name(variable.name.as_ref())? {
+                "$this" => self.class.has_this.then(|| Atom::Static.into()),
+                name => self.read(name),
+            },
+            Node::ScalarLnumber(_) => Some(Atom::Int.into()),
+            Node::ScalarDnumber(_) => Some(Atom::Float.into()),
+            Node::ScalarString(_) => Some(Atom::String.into()),
+            Node::ScalarMagicConstant(constant) => {
+                let is_line = text(constant.value).eq_ignore_ascii_case("__LINE__");
+                Some(if is_line { Atom::Int } else { Atom::String }.into())
+            }
+            Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) => self.children(expr, Atom::String.into()),
+            Node::ExprArray(_) | Node::ExprCastArray(_) => self.children(expr, Atom::Array.into()),
+            Node::ExprCastInt(_) => self.children(expr, Atom::Int.into()),
+            Node::ExprCastDouble(_) => self.children(expr, Atom::Float.into()),
+            Node::ExprCastString(_) | Node::ExprBinaryConcat(_) => self.children(expr, Atom::String.into()),
+            Node::ExprCastBool(_)
+            | Node::ExprInstanceOf(_)
+            | Node::ExprBinaryEqual(_)
+            | Node::ExprBinaryNotEqual(_)
+            | Node::ExprBinaryIdentical(_)
+            | Node::ExprBinaryNotIdentical(_)
+            | Node::ExprBinaryGreater(_)
+            | Node::ExprBinaryGreaterOrEqual(_)
+            | Node::ExprBinarySmaller(_)
+            | Node::ExprBinarySmallerOrEqual(_)
+            | Node::ExprBinaryLogicalXor(_)
+            | Node::ExprIsset(_)
+            | Node::ExprEmpty(_) => self.children(expr, Type::bool()),
+            Node::ExprBinarySpaceship(_) => self.children(expr, Atom::Int.into()),
+            Node::ExprBooleanNot(_)
+            | Node::ExprBinaryBooleanAnd(_)
+            | Node::ExprBinaryBooleanOr(_)
+            | Node::ExprBinaryLogicalAnd(_)
+            | Node::ExprBinaryLogicalOr(_) => {
+                let (holds, fails) = self.condition(expr);
+                self.env = join(holds, fails);
+                Some(Type::bool())
+            }
+            Node::ExprConstFetch(fetch) => {
+                let name = text(single_name_part(fetch.r#const.as_ref())?.value);
+                let atom = match name.to_ascii_lowercase().as_str() {
+                    "true" => Atom::True,
+                    "false" => Atom::False,
+                    "null" => Atom::Null,
+                    _ => return None,
+                };
+                Some(atom.into())
+            }
+            Node::ExprClassConstFetch(fetch) => {
+                if !matches!(
+                    fetch.class,
+                    Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_))
+                ) {
+                    self.optional(fetch.class.as_ref());
+                }
+                let is_class = identifier_name(fetch.r#const.as_ref())?.eq_ignore_ascii_case("class");
+                is_class.then(|| Atom::String.into())
+            }
+            Node::ExprAssign(assign) => {
+                let value = self.optional(assign.expr.as_ref());
+                self.assign(assign.var.as_ref()?, value.clone());
+                value
+            }
+            Node::ExprAssignReference(assign) => {
+                self.optional(assign.expr.as_ref());
+                None
+            }
+            Node::ExprAssignCoalesce(assign) => {
+                let target = assign.var.as_ref()?;
+                let (value, _) = self.coalesce(target, assign.expr.as_ref()?);
+                self.assign(target, value.clone());
+                value
+            }
+            Node::ExprAssignConcat(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |_, _| {
+                Some(Atom::String.into())
+            }),
+            Node::ExprAssignPlus(assign) => {
+                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |left, right| {
+                    plus(left?, right?)
+                })
+            }
+            Node::ExprAssignMinus(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
+                math(Math::Keep, l?, r?)
+            }),
+            Node::ExprAssignMul(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
+                math(Math::Keep, l?, r?)
+            }),
+            Node::ExprAssignDiv(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
+                math(Math::Widen, l?, r?)
+            }),
+            Node::ExprAssignPow(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
+                math(Math::Widen, l?, r?)
+            }),
+            Node::ExprAssignMod(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
+                math(Math::Int, l?, r?)
+            }),
+            Node::ExprAssignShiftLeft(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
+                math(Math::Int, l?, r?)
+            }),
+            Node::ExprAssignShiftRight(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
+                math(Math::Int, l?, r?)
+            }),
+            Node::ExprAssignBitwiseAnd(assign) => {
+                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| bitwise(l?, r?))
+            }
+            Node::ExprAssignBitwiseOr(assign) => {
+                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| bitwise(l?, r?))
+            }
+            Node::ExprAssignBitwiseXor(assign) => {
+                self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| bitwise(l?, r?))
+            }
+            Node::ExprBinaryPlus(binary) => {
+                let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
+                plus(&left?, &right?)
+            }
+            Node::ExprBinaryMinus(binary) => self.math(Math::Keep, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryMul(binary) => self.math(Math::Keep, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryDiv(binary) => self.math(Math::Widen, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryPow(binary) => self.math(Math::Widen, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryMod(binary) => self.math(Math::Int, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryShiftLeft(binary) => self.math(Math::Int, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryShiftRight(binary) => self.math(Math::Int, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryBitwiseAnd(binary) => {
+                let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
+                bitwise(&left?, &right?)
+            }
+            Node::ExprBinaryBitwiseOr(binary) => {
+                let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
+                bitwise(&left?, &right?)
+            }
+            Node::ExprBinaryBitwiseXor(binary) => {
+                let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
+                bitwise(&left?, &right?)
+            }
+            Node::ExprUnaryMinus(minus) => self.optional(minus.expr.as_ref()).filter(is_number),
+            Node::ExprUnaryPlus(plus) => self.optional(plus.expr.as_ref()).filter(is_number),
+            Node::ExprPreInc(step) => self.step(step.var.as_ref()).1,
+            Node::ExprPreDec(step) => self.step(step.var.as_ref()).1,
+            Node::ExprPostInc(step) => self.step(step.var.as_ref()).0,
+            Node::ExprPostDec(step) => self.step(step.var.as_ref()).0,
+            Node::ExprTernary(ternary) => {
+                let condition = ternary.cond.as_ref()?;
+                let (holds, fails) = self.condition(condition);
+                self.env = holds;
+                let chosen = match &ternary.if_true {
+                    Some(if_true) => self.value(Some(if_true)),
+                    None => self.types.get(&node_id(condition)).map(Type::truthy),
+                };
+                let after = self.env.take();
+                self.env = fails;
+                let other = self.value(ternary.if_false.as_ref());
+                self.env = join(after, self.env.take());
+                Some(chosen?.union(&other?))
+            }
+            Node::ExprBinaryCoalesce(coalesce) => {
+                let left = coalesce.left.as_ref()?;
+                let (value, throws) = self.coalesce(left, coalesce.right.as_ref()?);
+                if throws
+                    && let Node::ExprVariable(variable) = left
+                    && let Some(name) = identifier_name(variable.name.as_ref())
+                    && let Some(known) = self.env.as_mut().and_then(|env| env.get_mut(name))
+                {
+                    *known = known.without_null();
+                }
+                value
+            }
+            Node::ExprMatch(node) => {
+                let is_true = node
+                    .expr
+                    .as_ref()
+                    .is_some_and(|subject| super::statements::bool_literal(subject) == Some(true));
+                self.optional(node.expr.as_ref());
+                if let Some(subject) = &node.expr {
+                    self.forget_union(subject);
+                }
+                let mut unmatched = self.env.take();
+                let mut after = None;
+                let mut value = Some(Type::never());
+                // the default arm is taken last wherever it stands
+                let arms = node.arms.as_deref().unwrap_or_default();
+                let is_default = |arm: &&Node<'a>| matches!(arm, Node::MatchArm(arm) if arm.exprs.is_none());
+                for arm in arms
+                    .iter()
+                    .filter(|arm| !is_default(arm))
+                    .chain(arms.iter().filter(is_default))
+                {
+                    let Node::MatchArm(arm) = arm else {
+                        continue;
+                    };
+                    let mut taken = None;
+                    for condition in arm.exprs.iter().flatten() {
+                        self.env = unmatched.take();
+                        if is_true {
+                            let (holds, fails) = self.condition(condition);
+                            taken = join(taken, holds);
+                            unmatched = fails;
+                        } else {
+                            self.expression(condition);
+                            taken = join(taken, self.env.clone());
+                            unmatched = self.env.take();
+                        }
+                    }
+                    self.env = if arm.exprs.is_none() { unmatched.take() } else { taken };
+                    let result = self.value(arm.return_expr.as_ref());
+                    value = value.zip(result).map(|(value, result)| value.union(&result));
+                    after = join(self.env.take(), after);
+                }
+                self.env = after;
+                value
+            }
+            Node::ExprThrow(throw) => {
+                self.optional(throw.expr.as_ref());
+                self.die();
+                Some(Type::never())
+            }
+            Node::ExprExit(exit) => {
+                self.optional(exit.expr.as_ref());
+                self.die();
+                Some(Type::never())
+            }
+            Node::ExprClone(clone) => self
+                .optional(clone.expr.as_ref())
+                .filter(|known| known.atoms().iter().all(Atom::is_object)),
+            Node::ExprClosure(closure) => {
+                self.closure(closure);
+                Some(Atom::class("Closure").into())
+            }
+            Node::ExprArrowFunction(function) => {
+                let mut env = self.env.clone().unwrap_or_default();
+                let parameters = function.params.as_deref().unwrap_or_default();
+                self.declare_parameters(parameters, &mut env);
+                let facts = Facts::collect(parameters.iter().chain(&function.expr));
+                self.function(facts, env, |flow| {
+                    flow.optional(function.expr.as_ref());
+                });
+                Some(Atom::class("Closure").into())
+            }
+            Node::ExprNew(new) => {
+                let class = new.class.as_ref()?;
+                if let Node::StmtClass(declaration) = class {
+                    self.arguments(declaration.args.as_deref(), |_, _| true);
+                    self.class_like(class);
+                    return None;
+                }
+                let atom = self.class_atom(class);
+                if atom.is_none() {
+                    self.expression(class);
+                }
+                self.constructor_arguments(atom.as_ref(), new.args.as_deref());
+                atom.map(Type::from)
+            }
+            Node::ExprPropertyFetch(fetch) => {
+                let object = self.optional(fetch.var.as_ref());
+                let property = identifier_name(fetch.prop.as_ref())?;
+                self.property(&object?, property)
+            }
+            Node::ExprFunctionCall(call) => self.function_call(expr, call),
+            Node::ExprMethodCall(call) => {
+                let object = self.optional(call.var.as_ref());
+                self.method_call(object.as_ref(), call.method.as_ref(), call.args.as_deref())
+            }
+            Node::ExprNullsafeMethodCall(call) => {
+                let object = self.optional(call.var.as_ref());
+                let before = self.env.clone();
+                let called = object.as_ref().map(Type::without_null);
+                let value = self.method_call(called.as_ref(), call.method.as_ref(), call.args.as_deref());
+                self.env = join(before, self.env.take());
+                let object = object?;
+                Some(if object.atoms().contains(&Atom::Null) {
+                    value?.union(&Atom::Null.into())
+                } else {
+                    value?
+                })
+            }
+            Node::ExprStaticCall(call) => self.static_call(call),
+            Node::ExprYield(_) | Node::ExprYieldFrom(_) => {
+                self.children(expr, Type::never());
+                None
+            }
+            _ => {
+                self.children(expr, Type::never());
+                None
+            }
+        }
+    }
+
+    /// The type of a branch, never when the path to it or its value cannot complete.
+    fn value(&mut self, expr: Option<&Node<'a>>) -> Option<Type> {
+        if self.env.is_none() {
+            return Some(Type::never());
+        }
+        let value = self.optional(expr);
+        if self.env.is_none() { Some(Type::never()) } else { value }
+    }
+
+    /// Walks the expressions right below a node whose type does not depend on them.
+    fn children(&mut self, expr: &Node<'a>, value: Type) -> Option<Type> {
+        for_each_child(expr, &mut |child| match child {
+            Node::ExprArrayItem(item) => {
+                self.optional(item.key.as_ref());
+                self.optional(item.val.as_ref());
+            }
+            Node::Argument(argument) => {
+                self.optional(argument.expr.as_ref());
+            }
+            Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_) => {}
+            _ => {
+                self.expression(child);
+            }
+        });
+        Some(value)
+    }
+
+    fn operands(&mut self, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> (Option<Type>, Option<Type>) {
+        (self.optional(left), self.optional(right))
+    }
+
+    fn math(&mut self, operator: Math, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Option<Type> {
+        let (left, right) = self.operands(left, right);
+        math(operator, &left?, &right?)
+    }
+
+    fn compound(
+        &mut self,
+        target: &Node<'a>,
+        operand: &Node<'a>,
+        combine: impl FnOnce(Option<&Type>, Option<&Type>) -> Option<Type>,
+    ) -> Option<Type> {
+        let left = self.expression(target);
+        let right = self.expression(operand);
+        let value = combine(left.as_ref(), right.as_ref());
+        self.assign(target, value.clone());
+        value
+    }
+
+    /// `??`, with whether its right side never completes.
+    fn coalesce(&mut self, left: &Node<'a>, right: &Node<'a>) -> (Option<Type>, bool) {
+        let known = self.expression(left);
+        let before = self.env.clone();
+        let other = self.value(Some(right));
+        let throws = self.env.is_none();
+        self.env = join(before, self.env.take());
+        let value = known
+            .zip(other)
+            .map(|(known, other)| known.without_null().union(&other));
+        (value, throws)
+    }
+
+    /// The type before and after `++` or `--`.
+    fn step(&mut self, target: Option<&Node<'a>>) -> (Option<Type>, Option<Type>) {
+        let Some(target) = target else {
+            return (None, None);
+        };
+        let before = self.expression(target);
+        let after = before.clone().filter(is_number);
+        self.assign(target, after.clone());
+        (before, after)
+    }
+
+    /// Writes a value to a variable, an array item, a property or each variable of a list.
+    pub(super) fn assign(&mut self, target: &Node<'a>, value: Option<Type>) {
+        match target {
+            Node::ExprVariable(variable) => {
+                if let Some(name) = identifier_name(variable.name.as_ref()) {
+                    self.write(name, value);
+                }
+            }
+            Node::ExprBrackets(brackets) => {
+                if let Some(target) = &brackets.expr {
+                    self.assign(target, value);
+                }
+            }
+            Node::ExprArrayDimFetch(fetch) => {
+                self.optional(fetch.dim.as_ref());
+                let mut base = fetch.var.as_ref();
+                while let Some(Node::ExprArrayDimFetch(outer)) = base {
+                    self.optional(outer.dim.as_ref());
+                    base = outer.var.as_ref();
+                }
+                match base {
+                    Some(Node::ExprVariable(variable)) => {
+                        let Some(name) = identifier_name(variable.name.as_ref()) else {
+                            return;
+                        };
+                        // an item write keeps an array an array and an object an object
+                        let kept = self
+                            .read(name)
+                            .filter(|known| known.is(&Atom::Array) || known.atoms().iter().all(Atom::is_object));
+                        self.write(name, kept);
+                    }
+                    Some(base) => {
+                        self.expression(base);
+                    }
+                    None => {}
+                }
+            }
+            Node::ExprArray(array) => self.assign_items(array.items.as_deref()),
+            Node::ExprList(list) => self.assign_items(list.items.as_deref()),
+            Node::ExprPropertyFetch(fetch) => {
+                self.optional(fetch.var.as_ref());
+            }
+            _ => {}
+        }
+    }
+
+    fn assign_items(&mut self, items: Option<&[Node<'a>]>) {
+        for item in items.unwrap_or_default() {
+            if let Node::ExprArrayItem(item) = item {
+                self.optional(item.key.as_ref());
+                if let Some(target) = &item.val {
+                    self.assign(target, None);
+                }
+            }
+        }
+    }
+
+    fn closure(&mut self, closure: &ExprClosure<'a>) {
+        let mut env = Env::new();
+        for used in closure.uses.iter().flatten() {
+            if let Node::ExprClosureUse(used) = used
+                && let Some(Node::ExprVariable(variable)) = &used.var
+                && let Some(name) = identifier_name(variable.name.as_ref())
+                && let Some(known) = self.read(name)
+            {
+                env.insert(name, known);
+            }
+        }
+        let parameters = closure.params.as_deref().unwrap_or_default();
+        self.callable(parameters, closure.stmts.as_deref().unwrap_or_default(), env);
+    }
+}
+
+fn is_number(known: &Type) -> bool {
+    !known.is_never() && known.atoms().iter().all(|atom| matches!(atom, Atom::Int | Atom::Float))
+}
+
+fn plus(left: &Type, right: &Type) -> Option<Type> {
+    if left.is(&Atom::Array) && right.is(&Atom::Array) {
+        return Some(Atom::Array.into());
+    }
+    math(Math::Keep, left, right)
+}
+
+fn math(operator: Math, left: &Type, right: &Type) -> Option<Type> {
+    if !is_number(left) || !is_number(right) {
+        return None;
+    }
+    if operator == Math::Int {
+        return Some(Atom::Int.into());
+    }
+    let mut atoms = Vec::new();
+    for left in left.atoms() {
+        for right in right.atoms() {
+            if *left == Atom::Int && *right == Atom::Int {
+                atoms.push(Atom::Int);
+                if operator == Math::Widen {
+                    atoms.push(Atom::Float);
+                }
+            } else {
+                atoms.push(Atom::Float);
+            }
+        }
+    }
+    Some(atoms.into_iter().collect())
+}
+
+fn bitwise(left: &Type, right: &Type) -> Option<Type> {
+    (left.is(&Atom::Int) && right.is(&Atom::Int)).then(|| Atom::Int.into())
+}
