@@ -1369,6 +1369,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(finalize_classes_without_children::FinalizeClassesWithoutChildren::with_registry(registry(), mocks())),
         Box::new(finalize_test_case_class::FinalizeTestCaseClass::with_registry(
             registry(),
+            signatures(),
         )),
         Box::new(
             fix_class_case_sensitivity_var_docblock::FixClassCaseSensitivityVarDocblock::with_registry(registry()),

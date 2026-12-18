@@ -10,6 +10,7 @@ use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
@@ -21,6 +22,7 @@ const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
 #[derive(Default)]
 pub struct FinalizeTestCaseClass {
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl FinalizeTestCaseClass {
@@ -28,11 +30,12 @@ impl FinalizeTestCaseClass {
         Self::default()
     }
 
-    /// Resolves the test case ancestry and the extended classes against
-    /// project-wide data.
-    pub fn with_registry(class_registry: Arc<Registry>) -> Self {
+    /// Resolves the extended classes against project-wide data, the test case
+    /// ancestry also through vendor classes.
+    pub fn with_registry(class_registry: Arc<Registry>, signatures: Arc<Collector>) -> Self {
         FinalizeTestCaseClass {
             class_registry: Some(class_registry),
+            signatures: Some(signatures),
         }
     }
 }
@@ -70,7 +73,11 @@ impl Rule for FinalizeTestCaseClass {
             }
             if !class_registry.is_unique(class_fqn)
                 || class_registry.is_extended(class_fqn)
-                || !class_registry.is_subtype_of(class_fqn, TEST_CASE_CLASS)
+                || !(class_registry.is_subtype_of(class_fqn, TEST_CASE_CLASS)
+                    || self
+                        .signatures
+                        .as_ref()
+                        .is_some_and(|signatures| signatures.is_subtype_of(class_fqn, TEST_CASE_CLASS)))
             {
                 return true;
             }
@@ -114,8 +121,12 @@ fn has_modifier(class: &StmtClass<'_>, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::FinalizeTestCaseClass;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classresolver::Registry;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     #[test]
     fn applies() {
@@ -159,5 +170,23 @@ mod tests {
         for (source, expected) in cases {
             assert_rule(&FinalizeTestCaseClass::new(), source, expected);
         }
+    }
+
+    #[test]
+    fn finalizes_a_test_whose_vendor_parent_extends_test_case() {
+        let vendor = "<?php namespace CodeIgniter\\Test; abstract class CIUnitTestCase extends \\PHPUnit\\Framework\\TestCase {}";
+        let source = "<?php\nuse CodeIgniter\\Test\\CIUnitTestCase;\nclass LoginTest extends CIUnitTestCase {}";
+        let mut registry = Registry::new();
+        let mut signatures = Collector::new();
+        with_root(vendor, |_, root| signatures.collect(root));
+        with_root(source, |_, root| {
+            registry.collect(root);
+            signatures.collect(root);
+        });
+        assert_rule(
+            &FinalizeTestCaseClass::with_registry(Arc::new(registry), Arc::new(signatures)),
+            source,
+            "<?php\nuse CodeIgniter\\Test\\CIUnitTestCase;\nfinal class LoginTest extends CIUnitTestCase {}",
+        );
     }
 }
