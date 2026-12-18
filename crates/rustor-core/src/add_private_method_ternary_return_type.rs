@@ -22,6 +22,7 @@ use php_parser::version::Version;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::{self, Imports};
+use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn::{
     add_types, always_returns, collect_returns, contains_yield, file_registry, public_protected_gate, type_identifier,
     type_text, write_count_in,
@@ -92,6 +93,7 @@ impl AddPrivateMethodTernaryReturnType {
         body: Body<'t, 'a>,
         class: Option<&ClassInfo>,
         imports: &Imports,
+        inferred: &dyn Fn() -> std::rc::Rc<HashMap<usize, infer::Members>>,
     ) -> Option<String> {
         let [return_node] = returns else {
             return None;
@@ -108,7 +110,14 @@ impl AddPrivateMethodTernaryReturnType {
             }
             short_ternary_type(class, ternary, return_node, body)?
         } else {
-            ternary_type(class, ternary)?
+            match ternary_type(class, ternary) {
+                Some(type_name) => type_name,
+                // PHPStan's native type of the ternary, when it is no union besides null
+                None => infer::single_type(
+                    inferred().get(&std::ptr::from_ref(return_node.expr.as_ref()?).addr())?,
+                    self.php_version.as_ref(),
+                )?,
+            }
         };
         Some(imports.qualify_type(&type_name))
     }
@@ -117,6 +126,10 @@ impl AddPrivateMethodTernaryReturnType {
         let mut types: HashMap<usize, String> = HashMap::new();
         {
             let imports = docclass::collect(root);
+            let lazy = std::cell::OnceCell::new();
+            let tree: &Node<'a> = root;
+            let inferred =
+                || std::rc::Rc::clone(lazy.get_or_init(|| std::rc::Rc::new(infer::returned_members(tree, None, None))));
             inspect(root, &mut |node| {
                 let Node::StmtFunction(function) = node else {
                     return true;
@@ -130,7 +143,8 @@ impl AddPrivateMethodTernaryReturnType {
                     return true;
                 }
                 // a function has no class scope, even one declared inside a method
-                if let Some(type_name) = self.resolve(&returns, Body::Statements(statements), None, &imports) {
+                if let Some(type_name) = self.resolve(&returns, Body::Statements(statements), None, &imports, &inferred)
+                {
                     types.insert(address(node), type_name);
                 }
                 true
@@ -201,6 +215,13 @@ impl Rule for AddPrivateMethodTernaryReturnType {
                 true
             });
 
+            let lazy = std::cell::OnceCell::new();
+            let tree: &Node<'a> = root;
+            let inferred = || {
+                std::rc::Rc::clone(lazy.get_or_init(|| {
+                    std::rc::Rc::new(infer::returned_members(tree, self.class_registry.as_deref(), None))
+                }))
+            };
             let mut types = HashMap::new();
             inspect(root, &mut |node| {
                 let Node::StmtClassMethod(method) = node else {
@@ -217,7 +238,7 @@ impl Rule for AddPrivateMethodTernaryReturnType {
                     return true;
                 }
                 let class = classes.get(&address(node)).map(|info| &**info);
-                if let Some(type_name) = self.resolve(&returns, Body::Statement(body), class, &imports)
+                if let Some(type_name) = self.resolve(&returns, Body::Statement(body), class, &imports, &inferred)
                     && always_returns(body)
                 {
                     types.insert(address(node), type_name);
@@ -492,7 +513,7 @@ mod tests {
 
     #[test]
     fn apply() {
-        let typed: [(&str, &str); 7] = [
+        let typed: [(&str, &str); 8] = [
             ("return $number ? 100 : 500;", ": int"),
             ("return $number ? 'yes' : 'no ' . $number;", ": string"),
             ("return $number ? -1.5 : 2.0;", ": float"),
@@ -503,6 +524,8 @@ mod tests {
                 "$other = $number * 2; return $other > 10 ? 'big' : 'small';",
                 ": string",
             ),
+            // PHPStan's native type of the ternary, int or null
+            ("return $number ? 100 : null;", ": ?int"),
         ];
         for (body, return_type) in typed {
             check(&get_value("", body), &get_value(return_type, body));
@@ -511,7 +534,6 @@ mod tests {
         let untouched = [
             "return $number ? 100 : 'none';",
             "return $number ? 1 : 1.5;",
-            "return $number ? 100 : null;",
             "return $number ? 100 : $number;",
             "return $number ?: 100;",
             "if ($other) { return 1; } return $number ? 1 : 2;",
