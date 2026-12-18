@@ -1,13 +1,13 @@
 //! Walks the statements: where paths split, meet and end.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use php_parser::ast::{Node, StmtClassConstList, StmtForeach, StmtSwitch, StmtTry};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::facts::Facts;
-use super::{Atom, ClassScope, Env, Flow, Jump, Type, join};
+use super::{Atom, ClassScope, Env, Flow, Jump, Place, Type, join};
 use crate::classsignature::type_of;
 use crate::rule::internal::boolexpr;
 use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
@@ -31,7 +31,12 @@ impl<'a> Flow<'a, '_> {
             Node::StmtFunction(function) => {
                 let outer_class = std::mem::take(&mut self.class);
                 let body = function.stmts.as_deref().unwrap_or_default();
-                self.callable(function.params.as_deref().unwrap_or_default(), &[], body, Env::new());
+                self.callable(
+                    function.params.as_deref().unwrap_or_default(),
+                    &[],
+                    body,
+                    Env::default(),
+                );
                 self.class = outer_class;
             }
             Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtEnum(_) => self.class_like(node),
@@ -117,6 +122,9 @@ impl<'a> Flow<'a, '_> {
                         }
                     } else {
                         self.expression(var);
+                        if let Some(Place::Property(object, property)) = Place::of(var) {
+                            self.write_property(object, property, None);
+                        }
                     }
                 }
             }
@@ -179,8 +187,15 @@ impl<'a> Flow<'a, '_> {
                     breaks.splice(0..0, end);
                 }
                 breaks.extend(before);
-                for (name, value) in after.iter_mut().flatten() {
-                    value.order_by(breaks.iter().filter_map(|env| env.get(name)));
+                if let Some(after) = &mut after {
+                    for (name, value) in &mut after.variables {
+                        value.order_by(breaks.iter().filter_map(|env| env.variables.get(name)));
+                    }
+                    for (place, value) in &mut after.properties {
+                        if let Some(value) = value {
+                            value.order_by(breaks.iter().filter_map(|env| env.properties.get(place)?.as_ref()));
+                        }
+                    }
                 }
                 self.env = after;
                 return;
@@ -332,12 +347,22 @@ impl<'a> Flow<'a, '_> {
             ..ClassScope::default()
         };
         let mut properties = HashMap::new();
+        let mut plain = HashSet::new();
+        let mut readonly = HashSet::new();
         for statement in statements.iter().flatten() {
             match statement {
                 Node::StmtPropertyList(list) => {
                     for property in list.props.iter().flatten() {
                         if let Node::StmtProperty(property) = property {
                             declare_property(&mut properties, &class, property.var.as_ref(), list.r#type.as_ref());
+                            let name = property_name(property.var.as_ref());
+                            let modifiers = list.modifiers.as_deref();
+                            if list.hooks.is_none() && !has_modifier(modifiers, "static") {
+                                plain.extend(name.clone());
+                            }
+                            if has_modifier(modifiers, "readonly") {
+                                readonly.extend(name);
+                            }
                         }
                     }
                 }
@@ -348,6 +373,13 @@ impl<'a> Flow<'a, '_> {
                         {
                             let declared = parameter.r#type.as_ref();
                             declare_property(&mut properties, &class, parameter.var.as_ref(), declared);
+                            let name = property_name(parameter.var.as_ref());
+                            if parameter.hooks.is_none() {
+                                plain.extend(name.clone());
+                            }
+                            if has_modifier(parameter.modifiers.as_deref(), "readonly") {
+                                readonly.extend(name);
+                            }
                         }
                     }
                 }
@@ -355,6 +387,8 @@ impl<'a> Flow<'a, '_> {
             }
         }
         class.properties = Rc::new(properties);
+        class.plain_properties = Rc::new(plain);
+        class.readonly_properties = Rc::new(readonly);
         let outer_class = std::mem::replace(&mut self.class, class);
         for statement in statements.iter().flatten() {
             if let Node::StmtClassConstList(list) = statement {
@@ -370,7 +404,12 @@ impl<'a> Flow<'a, '_> {
                     .filter_map(|modifier| identifier_name(Some(modifier)))
                     .any(|modifier| modifier.eq_ignore_ascii_case("static"));
                 let parameters = method.params.as_deref().unwrap_or_default();
-                self.callable(parameters, &[], body.stmts.as_deref().unwrap_or_default(), Env::new());
+                self.callable(
+                    parameters,
+                    &[],
+                    body.stmts.as_deref().unwrap_or_default(),
+                    Env::default(),
+                );
             }
         }
         self.class = outer_class;
@@ -396,7 +435,8 @@ impl<'a> Flow<'a, '_> {
         self.declare_parameters(parameters, &mut env);
         let facts = Facts::collect(parameters.iter().chain(body));
         let bound = Facts::collect(parameters.iter().chain(uses));
-        env.extend(facts.undefined(&bound).map(|name| (name, Type::never())));
+        env.variables
+            .extend(facts.undefined(&bound).map(|name| (name, Type::never())));
         self.function(facts, env, |flow| flow.statements(body));
     }
 
@@ -418,7 +458,7 @@ impl<'a> Flow<'a, '_> {
             if parameter.variadic_tkn.is_some() {
                 declared = Some(Atom::Array.into());
             }
-            super::set(env, name, declared);
+            env.set(name, declared);
         }
     }
 }
@@ -442,7 +482,13 @@ fn settle<'a>(start: Option<Env<'a>>, next: Option<Env<'a>>, round: usize) -> Op
     }
     let start = start?;
     let mut next = next?;
-    next.retain(|name, value| start.get(name) == Some(value));
+    next.variables
+        .retain(|name, value| start.variables.get(name) == Some(value));
+    for (place, value) in &mut next.properties {
+        if start.properties.get(place) != Some(value) {
+            *value = None;
+        }
+    }
     Some(next)
 }
 
@@ -452,12 +498,29 @@ fn declare_property(
     variable: Option<&Node<'_>>,
     declared: Option<&Node<'_>>,
 ) {
-    if let Some(Node::ExprVariable(variable)) = variable
-        && let Some(name) = identifier_name(variable.name.as_ref())
+    if let Some(name) = property_name(variable)
         && let Some(declared) = declared_type(declared, class)
     {
-        properties.insert(name.trim_start_matches('$').to_string(), declared);
+        properties.insert(name, declared);
     }
+}
+
+fn property_name(variable: Option<&Node<'_>>) -> Option<String> {
+    let Some(Node::ExprVariable(variable)) = variable else {
+        return None;
+    };
+    Some(
+        identifier_name(variable.name.as_ref())?
+            .trim_start_matches('$')
+            .to_string(),
+    )
+}
+
+fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
+    let modifiers = modifiers.unwrap_or_default().iter();
+    modifiers
+        .filter_map(|modifier| identifier_name(Some(modifier)))
+        .any(|modifier| modifier.eq_ignore_ascii_case(name))
 }
 
 fn declared_type(node: Option<&Node<'_>>, class: &ClassScope) -> Option<Type> {

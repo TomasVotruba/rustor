@@ -130,6 +130,8 @@ pub struct Method {
     /// The position of the parameter typed `class-string<T>` for a `@template T`
     /// the method returns as `@return T`, so a `Foo::class` argument makes it return a Foo.
     pub class_string_param: Option<usize>,
+    /// Set when the docblock says `@return void` or `@phpstan-impure`.
+    pub documents_side_effects: bool,
     /// Set when the `@return` type names a `@template` of the method or its class-like.
     pub returns_template: bool,
 }
@@ -1724,6 +1726,29 @@ impl Collector {
             name = current.parent.clone();
         }
         None
+    }
+
+    /// Whether a class or its parents surely declare the non-static property without hooks, so a read gives back
+    /// what was last written.
+    pub fn is_plain_property(&self, class_fqn: &str, property_name: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let Some(current) = self.class(&name) else {
+                return false;
+            };
+            if current.ambiguous || current.is_interface || current.hooked_properties.contains_key(property_name) {
+                return false;
+            }
+            if current.properties.contains_key(property_name) {
+                return true;
+            }
+            if current.uses_traits {
+                return false;
+            }
+            name = current.parent.clone();
+        }
+        false
     }
 
     /// Whether a non-static property of a class or its parents is set from the

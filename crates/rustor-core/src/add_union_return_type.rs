@@ -82,7 +82,7 @@ impl Rule for AddUnionReturnType {
         let public_protected_gate = methodreturn::public_protected_gate(root, class_registry);
         let class_methods = class_methods(root);
         let no_methods = ThisMethods::new();
-        // only a composite or a call needs what infer proves
+        // only a composite, a call, a local or a property needs what infer proves
         let mut needs_inference = false;
         inspect(root, &mut |node| {
             if let Node::StmtReturn(statement) = node
@@ -95,6 +95,7 @@ impl Rule for AddUnionReturnType {
                             | Node::ExprMethodCall(_)
                             | Node::ExprStaticCall(_)
                             | Node::ExprVariable(_)
+                            | Node::ExprPropertyFetch(_)
                             | Node::ExprBinaryPlus(_)
                             | Node::ExprBinaryMinus(_)
                             | Node::ExprBinaryMul(_)
@@ -1136,5 +1137,28 @@ function run($value): int|string
             "if ($value) {\n            return 1;\n        }\n        return 'one';",
         );
         check_on(Some(Version::new(7, 4)), &source, &source);
+    }
+
+    #[test]
+    fn types_a_property_as_the_path_leaves_it() {
+        let cases = [
+            ("return $this->id;", ": int|string|null"),
+            (
+                "if ($this->name === null) {\n            return 5;\n        }\n        return $this->name;",
+                ": int|string",
+            ),
+            (
+                "if ($value) {\n            return 5;\n        }\n        return $this->name;",
+                ": int|string|null",
+            ),
+        ];
+        for (body, return_type) in cases {
+            let source = |return_type: &str| {
+                format!(
+                    "<?php\nclass A\n{{\n    private int|string|null $id;\n    private ?string $name;\n    private function run($value){return_type}\n    {{\n        {body}\n    }}\n}}"
+                )
+            };
+            check_on(None, &source(""), &source(return_type));
+        }
     }
 }

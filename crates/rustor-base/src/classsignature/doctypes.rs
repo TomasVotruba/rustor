@@ -20,7 +20,10 @@ const DOC_KEYWORDS: &[&str] = &[
 pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>, imports: &Imports, class_doc: &str) {
     let carrier = first_carrier(node.attr_groups.as_deref(), node.modifiers.as_deref()).or(node.function_tkn);
     let doc = last_doc_comment(carrier);
-    let Some(type_text) = tag_type_text(doc, "@return") else {
+    let returned = tag_type_text(doc, "@return");
+    method.documents_side_effects =
+        returned.is_some_and(|returned| returned.eq_ignore_ascii_case("void")) || doc.contains("@phpstan-impure");
+    let Some(type_text) = returned else {
         return;
     };
     method.doc_return_type = resolve_doc_type(type_text, imports).unwrap_or_default();

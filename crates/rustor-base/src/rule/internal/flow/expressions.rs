@@ -5,7 +5,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use super::facts::Facts;
-use super::{Atom, Env, Flow, Type, join};
+use super::{Atom, Env, Flow, Place, Type, join};
 use crate::classsignature::ConstantScalar;
 use crate::rule::internal::funccall::single_name_part;
 use crate::rule::internal::inarraychain::node_id;
@@ -230,11 +230,13 @@ impl<'a> Flow<'a, '_> {
                 let left = coalesce.left.as_ref()?;
                 let (value, throws) = self.coalesce(left, coalesce.right.as_ref()?);
                 if throws
-                    && let Node::ExprVariable(variable) = left
-                    && let Some(name) = identifier_name(variable.name.as_ref())
-                    && let Some(known) = self.env.as_mut().and_then(|env| env.get_mut(name))
+                    && let Some(place) = Place::of(left)
+                    && let Some(mut env) = self.env.take()
                 {
-                    *known = known.without_null();
+                    if let Some(known) = self.known(&env, place) {
+                        env.narrow(place, Some(known.without_null()));
+                    }
+                    self.env = Some(env);
                 }
                 value
             }
@@ -325,19 +327,29 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprPropertyFetch(fetch) => {
                 let object = self.optional(fetch.var.as_ref());
-                let property = identifier_name(fetch.prop.as_ref())?;
+                let Some(property) = identifier_name(fetch.prop.as_ref()) else {
+                    self.optional(fetch.prop.as_ref());
+                    return None;
+                };
+                if let Some(place @ Place::Property(variable, _)) = Place::of(expr)
+                    && self.facts.tracks_property(variable, property)
+                {
+                    return self.known(self.env.as_ref()?, place).filter(|known| !known.is_never());
+                }
                 self.property(&object?, property)
             }
             Node::ExprFunctionCall(call) => self.function_call(expr, call),
             Node::ExprMethodCall(call) => {
                 let object = self.optional(call.var.as_ref());
-                self.method_call(object.as_ref(), call.method.as_ref(), call.args.as_deref())
+                let variable = variable_name(call.var.as_ref());
+                self.method_call(object.as_ref(), variable, call.method.as_ref(), call.args.as_deref())
             }
             Node::ExprNullsafeMethodCall(call) => {
                 let object = self.optional(call.var.as_ref());
                 let before = self.env.clone();
                 let called = object.as_ref().map(Type::without_null);
-                let value = self.method_call(called.as_ref(), call.method.as_ref(), call.args.as_deref());
+                let variable = variable_name(call.var.as_ref());
+                let value = self.method_call(called.as_ref(), variable, call.method.as_ref(), call.args.as_deref());
                 self.env = join(before, self.env.take());
                 let object = object?;
                 Some(if object.atoms().contains(&Atom::Null) {
@@ -478,7 +490,19 @@ impl<'a> Flow<'a, '_> {
                         self.write(name, kept);
                     }
                     Some(base) => {
-                        self.expression(base);
+                        let known = self.expression(base);
+                        if let Some(Place::Property(object, property)) = Place::of(base) {
+                            let is_array = |known: &Type| {
+                                known.atoms().contains(&Atom::Array) && known.without_null().atoms().len() == 1
+                            };
+                            match known {
+                                Some(known) if is_array(&known) => {
+                                    self.assign_property(object, property, Some(Atom::Array.into()));
+                                }
+                                Some(known) if known.atoms().iter().all(Atom::is_object) => {}
+                                _ => self.forget_property(object, property),
+                            }
+                        }
                     }
                     None => {}
                 }
@@ -487,6 +511,9 @@ impl<'a> Flow<'a, '_> {
             Node::ExprList(list) => self.assign_items(list.items.as_deref()),
             Node::ExprPropertyFetch(fetch) => {
                 self.optional(fetch.var.as_ref());
+                if let Some(Place::Property(object, property)) = Place::of(target) {
+                    self.assign_property(object, property, value);
+                }
             }
             _ => {}
         }
@@ -504,19 +531,31 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn closure(&mut self, closure: &ExprClosure<'a>) {
-        let mut env = Env::new();
+        let mut env = Env::default();
+        if let Some(outer) = &self.env {
+            // the closure may run once they changed
+            let own = outer.properties.keys().filter(|(object, _)| *object == "$this");
+            env.properties = own.map(|place| (*place, None)).collect();
+        }
         for used in closure.uses.iter().flatten() {
             if let Node::ExprClosureUse(used) = used
                 && let Some(Node::ExprVariable(variable)) = &used.var
                 && let Some(name) = identifier_name(variable.name.as_ref())
                 && let Some(known) = self.read(name)
             {
-                env.insert(name, known);
+                env.set(name, Some(known));
             }
         }
         let parameters = closure.params.as_deref().unwrap_or_default();
         let uses = closure.uses.as_deref().unwrap_or_default();
         self.callable(parameters, uses, closure.stmts.as_deref().unwrap_or_default(), env);
+    }
+}
+
+fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
+    match expr {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+        _ => None,
     }
 }
 

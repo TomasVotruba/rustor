@@ -5,12 +5,13 @@
 //! An expression the pass cannot type is left out of the map, never guessed. So is one PHPStan would narrow
 //! in a way the pass does not follow.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use php_parser::ast::Node;
 
 use super::inarraychain::node_id;
+use super::nodeutil::identifier_name;
 use crate::classsignature::Collector;
 use facts::Facts;
 pub use types::{Atom, Type};
@@ -36,7 +37,7 @@ impl TypeMap {
             class: ClassScope::default(),
             namespace: String::new(),
             facts: Rc::new(Facts::collect(std::iter::once(root))),
-            env: Some(Env::new()),
+            env: Some(Env::default()),
             jumps: Vec::new(),
             tries: Vec::new(),
         };
@@ -50,9 +51,40 @@ impl TypeMap {
     }
 }
 
-/// The variables of known type on the current path, `$` included. One that is missing may hold anything, one of
-/// the never type is undefined.
-type Env<'a> = HashMap<&'a str, Type>;
+/// What the current path knows.
+#[derive(Clone, Default, PartialEq)]
+struct Env<'a> {
+    /// The variables of known type, `$` included. One that is missing may hold anything, one of the never type is
+    /// undefined.
+    variables: HashMap<&'a str, Type>,
+    /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
+    /// one without a type may hold anything.
+    properties: HashMap<(&'a str, &'a str), Option<Type>>,
+}
+
+/// What a check or a write is about.
+#[derive(Clone, Copy)]
+enum Place<'a> {
+    Variable(&'a str),
+    /// The variable holding the object, `$` included, and the property name.
+    Property(&'a str, &'a str),
+}
+
+impl<'a> Place<'a> {
+    fn of(expr: &Node<'a>) -> Option<Place<'a>> {
+        match expr {
+            Node::ExprVariable(variable) => Some(Place::Variable(identifier_name(variable.name.as_ref())?)),
+            Node::ExprPropertyFetch(fetch) => {
+                let Some(Node::ExprVariable(object)) = &fetch.var else {
+                    return None;
+                };
+                let object = identifier_name(object.name.as_ref())?;
+                Some(Place::Property(object, identifier_name(fetch.prop.as_ref())?))
+            }
+            _ => None,
+        }
+    }
+}
 
 /// The class-like the walk is in.
 #[derive(Clone, Default)]
@@ -64,6 +96,10 @@ struct ClassScope {
     has_this: bool,
     /// The declared types of the instance properties, by name without `$`.
     properties: Rc<HashMap<String, Type>>,
+    /// The ones without hooks, typed or not.
+    plain_properties: Rc<HashSet<String>>,
+    /// The readonly ones, which no call changes.
+    readonly_properties: Rc<HashSet<String>>,
     /// The types of the constants declared here, by name.
     constants: HashMap<String, Type>,
 }
@@ -91,8 +127,8 @@ struct Flow<'a, 's> {
 
 impl<'a> Flow<'a, '_> {
     /// Walks a function body in a scope of its own.
-    fn function(&mut self, facts: Facts<'a>, env: Env<'a>, walk: impl FnOnce(&mut Self)) {
-        let env = env.into_iter().filter(|(name, _)| facts.tracks(name)).collect();
+    fn function(&mut self, facts: Facts<'a>, mut env: Env<'a>, walk: impl FnOnce(&mut Self)) {
+        env.variables.retain(|name, _| facts.tracks(name));
         let outer_facts = std::mem::replace(&mut self.facts, Rc::new(facts));
         let outer_env = self.env.replace(env);
         let outer_jumps = std::mem::take(&mut self.jumps);
@@ -105,23 +141,68 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn read(&self, name: &str) -> Option<Type> {
-        self.env.as_ref()?.get(name).filter(|known| !known.is_never()).cloned()
+        self.env.as_ref()?.variable(name)
     }
 
     /// Writes a variable; None stops knowing its type.
     fn write(&mut self, name: &'a str, value: Option<Type>) {
         let value = value.filter(|_| self.facts.tracks(name));
         for thrown in &mut self.tries {
-            match (&value, thrown.get_mut(name)) {
+            thrown.properties.retain(|(object, _), _| *object != name);
+            match (&value, thrown.variables.get_mut(name)) {
                 (Some(value), Some(known)) => *known = known.union(value),
                 (None, _) => {
-                    thrown.remove(name);
+                    thrown.variables.remove(name);
                 }
                 _ => {}
             }
         }
         if let Some(env) = &mut self.env {
-            set(env, name, value);
+            env.properties.retain(|(object, _), _| *object != name);
+            env.set(name, value);
+        }
+    }
+
+    /// Writes a property; None leaves it as declared.
+    fn write_property(&mut self, object: &'a str, property: &'a str, value: Option<Type>) {
+        let place = (object, property);
+        for thrown in &mut self.tries {
+            match (&value, thrown.properties.get_mut(&place)) {
+                (Some(value), Some(Some(known))) => *known = known.union(value),
+                (None, _) => {
+                    thrown.properties.remove(&place);
+                }
+                _ => {}
+            }
+        }
+        if let Some(env) = &mut self.env {
+            match value {
+                Some(value) => env.properties.insert(place, Some(value)),
+                None => env.properties.remove(&place),
+            };
+        }
+    }
+
+    /// Stops knowing a property.
+    fn forget_property(&mut self, object: &'a str, property: &'a str) {
+        for env in self.tries.iter_mut().chain(&mut self.env) {
+            env.properties.insert((object, property), None);
+        }
+    }
+
+    /// Takes the properties of an object back to what they declare, after a call that surely changes something.
+    fn reset_properties(&mut self, object: &str) {
+        let readonly = Rc::clone(&self.class.readonly_properties);
+        for env in self.tries.iter_mut().chain(&mut self.env) {
+            env.properties
+                .retain(|(known, property), _| *known != object || (object == "$this" && readonly.contains(*property)));
+        }
+    }
+
+    /// Stops knowing the written or checked properties of an object, after a call that may change something.
+    fn forget_properties(&mut self, object: &str) {
+        for env in self.tries.iter_mut().chain(&mut self.env) {
+            env.forget_properties(object);
         }
     }
 
@@ -130,24 +211,65 @@ impl<'a> Flow<'a, '_> {
     }
 }
 
-fn set<'a>(env: &mut Env<'a>, name: &'a str, value: Option<Type>) {
-    match value {
-        Some(value) => env.insert(name, value),
-        None => env.remove(name),
-    };
+impl<'a> Env<'a> {
+    /// The type of a defined variable.
+    fn variable(&self, name: &str) -> Option<Type> {
+        self.variables.get(name).filter(|known| !known.is_never()).cloned()
+    }
+
+    fn set(&mut self, name: &'a str, value: Option<Type>) {
+        match value {
+            Some(value) => self.variables.insert(name, value),
+            None => self.variables.remove(name),
+        };
+    }
+
+    /// Narrows a place; None stops knowing it.
+    fn narrow(&mut self, place: Place<'a>, value: Option<Type>) {
+        match place {
+            Place::Variable(name) => self.set(name, value),
+            Place::Property(object, property) => {
+                self.properties.insert((object, property), value);
+            }
+        }
+    }
+
+    fn forget_properties(&mut self, object: &str) {
+        for ((known, _), value) in &mut self.properties {
+            if *known == object {
+                *value = None;
+            }
+        }
+    }
 }
 
-/// What holds where two paths meet: a variable both know may hold either type. The types of the left path come first,
+/// What holds where two paths meet: a variable both know may hold either type, a property only one of them wrote or
+/// checked is as declared again. The types of the left path come first,
 /// as in PHPStan's `$left->mergeWith($right)`.
 fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
     let (Some(left), Some(right)) = (&left, &right) else {
         return left.or(right);
     };
-    Some(
-        left.iter()
-            .filter_map(|(name, known)| Some((*name, known.union(right.get(name)?))))
+    let variables = left.variables.iter();
+    let mut properties: HashMap<_, _> = left
+        .properties
+        .iter()
+        .filter_map(|(place, known)| {
+            let other = right.properties.get(place)?.as_ref();
+            Some((
+                *place,
+                known.as_ref().zip(other).map(|(known, other)| known.union(other)),
+            ))
+        })
+        .collect();
+    let unknown = |env: &Env<'a>| env.properties.clone().into_iter().filter(|(_, known)| known.is_none());
+    properties.extend(unknown(left).chain(unknown(right)));
+    Some(Env {
+        variables: variables
+            .filter_map(|(name, known)| Some((*name, known.union(right.variables.get(name)?))))
             .collect(),
-    )
+        properties,
+    })
 }
 
 #[cfg(test)]
