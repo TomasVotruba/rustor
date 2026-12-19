@@ -4586,4 +4586,30 @@ class Repository
 }"#;
         assert_rule(&ConstructorPropertyPromotion::default(), source, source);
     }
+
+    #[test]
+    fn braces_a_nullsafe_fetch_of_a_parameter_read_in_a_string() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Greeting
+{
+    private ?User $user;
+
+    public function __construct(?User $user)
+    {
+        $this->user = $user;
+        $this->run("Hello $user?->name");
+    }
+}"#,
+            r#"<?php
+class Greeting
+{
+    public function __construct(private ?User $user)
+    {
+        $this->run("Hello {$this->user?->name}");
+    }
+}"#,
+        );
+    }
 }
