@@ -562,6 +562,7 @@ one-use-per-line Rector\CodingStyle\Rector\Use_\SeparateMultiUseImportsRector
 optional-parameters-after-required Rector\CodeQuality\Rector\ClassMethod\OptionalParametersAfterRequiredRector
 ord-single-byte Rector\Php85\Rector\FuncCall\OrdSingleByteRector
 own-class-name-to-self Rector\CodingStyle\Rector\ClassLike\OwnClassNameToSelfRector
+own-class-type-to-self Rector\TypeDeclaration\Rector\ClassLike\OwnClassTypeToSelfRector
 param-and-env-attribute Rector\Symfony\Symfony63\Rector\Class_\ParamAndEnvAttributeRector
 param-converter-attribute-to-map-entity-attribute Rector\Symfony\Symfony62\Rector\ClassMethod\ParamConverterAttributeToMapEntityAttributeRector
 param-type-from-route-required-regex Rector\Symfony\CodeQuality\Rector\ClassMethod\ParamTypeFromRouteRequiredRegexRector
