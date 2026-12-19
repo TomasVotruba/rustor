@@ -190,8 +190,20 @@ mod tests {
 
     fn test_case(class_keyword: &str, visibility: &str, return_type: &str, body: &str) -> String {
         format!(
-            "<?php\n{class_keyword} SomeTest extends TestCase\n{{\n    {visibility} function createSomeMock(){return_type}\n    {{\n        {body}\n    }}\n}}"
+            "<?php\nabstract class TestCase {{}}\n{class_keyword} SomeTest extends TestCase\n{{\n    {visibility} function createSomeMock(){return_type}\n    {{\n        {body}\n    }}\n}}"
         )
+    }
+
+    #[test]
+    fn leaves_a_class_with_an_unknown_parent_untouched() {
+        let source = test_case(
+            "final class",
+            "public",
+            "",
+            "return $this->createMock(SomeType::class);",
+        )
+        .replace("abstract class TestCase {}\n", "");
+        assert_rule(&AddMethodMockObjectReturnType::new(None), &source, &source);
     }
 
     #[test]

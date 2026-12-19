@@ -85,9 +85,11 @@ impl ProjectCollector {
         self.reflection_writes.merge(other.reflection_writes);
     }
 
-    pub fn finish(self) -> ProjectData {
+    pub fn finish(mut self) -> ProjectData {
+        let signatures = Arc::new(self.signatures);
+        self.registry.set_signatures(Arc::clone(&signatures));
         ProjectData {
-            signatures: Arc::new(self.signatures),
+            signatures,
             parents: Arc::new(self.parents),
             constants: Arc::new(self.constants),
             providers: Arc::new(self.providers),

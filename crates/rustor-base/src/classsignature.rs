@@ -505,6 +505,30 @@ impl Collector {
         None
     }
 
+    /// Whether the class or a parent of it declares the method. None when one is unknown or uses a trait, which may
+    /// bring the method in.
+    pub fn declares_or_inherits_method(&self, class_fqn: &str, method_name: &str) -> Option<bool> {
+        let method_key = method_name.to_lowercase();
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let Some(declaration) = self.class(&name) else {
+                return nativeclass::exists(&name).then(|| nativeclass::lookup_method(&name, method_name).is_some());
+            };
+            if declaration.ambiguous {
+                return None;
+            }
+            if declaration.methods.contains_key(&method_key) {
+                return Some(true);
+            }
+            if declaration.uses_traits {
+                return None;
+            }
+            name.clone_from(&declaration.parent);
+        }
+        Some(false)
+    }
+
     /// The method a `$this->name()` call inside the class reaches: its own
     /// declaration, or else the one [`Collector::parent_method`] finds.
     pub fn method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
