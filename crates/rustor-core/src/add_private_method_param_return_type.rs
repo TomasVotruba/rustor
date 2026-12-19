@@ -763,7 +763,7 @@ class SomeClass
     }
 
     #[test]
-    fn public_protected_leaves_a_method_of_an_anonymous_class_with_a_parent_untouched() {
+    fn public_protected_types_a_method_of_an_anonymous_class_with_a_native_parent() {
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
             &public_resolve(
@@ -773,7 +773,7 @@ class SomeClass
             ),
             &public_resolve(
                 "$object = new class extends \\ArrayObject",
-                "public function resolve(int $item)",
+                "public function resolve(int $item): int",
                 "",
             ),
         );

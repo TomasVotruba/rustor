@@ -81,10 +81,10 @@ impl Rule for AddMethodStrictStringReturnType {
             return false;
         }
         let parameter_types = method_parameter_types(root);
-        let (mut native_strings, array_concats) =
-            native_strings(root, &context.types(root, self.signatures.as_deref()));
+        let types = context.types(root, self.signatures.as_deref());
+        let (mut native_strings, array_concats) = native_strings(root, &types);
         native_strings.extend(
-            returned_replacement_types(root)
+            returned_replacement_types(root, self.signatures.as_deref(), Some(&types))
                 .into_iter()
                 .filter_map(|(address, type_name)| (type_name == "string").then_some(address)),
         );
@@ -171,7 +171,8 @@ fn native_strings(root: &Node<'_>, types: &TypeMap) -> (HashSet<usize>, HashSet<
 
 /// Whether a concatenation joins a value that may be an array: an array
 /// itself, a call of a native function that may return one, or a local
-/// holding either.
+/// holding either. Only its own two operands count, PHPStan reads a nested
+/// concatenation of an array as mixed, which joins into a string.
 fn concats_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
     match expr {
         Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(|inner| concats_array(inner, resolver)),
@@ -192,7 +193,7 @@ fn may_be_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, depth: usize) -> b
             .expr
             .as_ref()
             .is_some_and(|inner| may_be_array(inner, resolver, depth + 1)),
-        Node::ExprBinaryConcat(_) => concats_array(expr, resolver),
+        Node::ExprBinaryConcat(_) => false,
         Node::ExprArray(_) | Node::ExprCastArray(_) => true,
         Node::ExprFunctionCall(call) => funccall::single_name_part(call.function.as_ref()).is_some_and(|part| {
             let name = text(part.value).to_ascii_lowercase();
@@ -237,7 +238,7 @@ mod tests {
 
     fn method(visibility: &str, params: &str, return_type: &str, body: &str) -> String {
         format!(
-            "<?php\nclass Repository extends Base\n{{\n    const NAME = 'Repository';\n\n    {visibility}function handle({params}){return_type}\n    {{\n        {body}\n    }}\n}}"
+            "<?php\nclass Base\n{{\n}}\n\nclass Repository extends Base\n{{\n    const NAME = 'Repository';\n\n    {visibility}function handle({params}){return_type}\n    {{\n        {body}\n    }}\n}}"
         )
     }
 
@@ -692,6 +693,37 @@ class SpecialRepository extends Repository
                 &method("private ", "$value", ": string", body),
             );
         }
+    }
+
+    #[test]
+    fn types_a_concatenation_whose_nested_concatenation_may_join_an_array() {
+        let bodies = [
+            "return self::NAME . ' - ' . str_replace('_', ' ', $value) . '.';",
+            "$scheme = parse_url($value, PHP_URL_SCHEME);\n        return 'x' . $scheme . '://';",
+            "$text = 'a' . str_replace('_', ' ', $value);\n        return $text . 'b';",
+            "return 'a' . ('b' . preg_replace('/a/', 'b', $value));",
+        ];
+        for body in bodies {
+            assert_rule(
+                &AddMethodStrictStringReturnType::new(None),
+                &method("public ", "$value", "", body),
+                &method("public ", "$value", ": string", body),
+            );
+        }
+    }
+
+    #[test]
+    fn types_only_a_method_a_known_parent_declares_below_an_unknown_one() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nclass Base extends \\Vendor\\Unknown\n{{\n    protected function handle($value)\n    {{\n        return $this->other($value);\n    }}\n}}\n\nclass Repository extends Base\n{{\n    protected function handle($value){return_type}\n    {{\n        return $value . '/';\n    }}\n\n    protected function suffix($value)\n    {{\n        return $value . '/';\n    }}\n}}"
+            )
+        };
+        assert_rule(
+            &AddMethodStrictStringReturnType::new(None),
+            &source(""),
+            &source(": string"),
+        );
     }
 
     #[test]

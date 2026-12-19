@@ -515,7 +515,7 @@ pub fn type_overridable_methods<'a>(
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) {
     let check = OverrideCheck::new(root, class_registry);
-    let gate = gate(root, class_registry, true, check.excused());
+    let gate = gate(root, class_registry, check.excused());
     type_methods_checked(
         arena,
         root,
@@ -537,7 +537,7 @@ pub fn type_public_protected_methods<'a>(
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) -> bool {
     let check = OverrideCheck::new(root, class_registry);
-    let gate = gate(root, class_registry, false, check.excused());
+    let gate = gate(root, class_registry, check.excused());
     type_methods_checked(
         arena,
         root,
@@ -787,7 +787,6 @@ fn assigns_untyped_this(body: &Node<'_>, name: &str, depth: usize) -> bool {
 struct MethodOwner {
     in_trait: bool,
     is_abstract: bool,
-    is_anonymous: bool,
     parent_fqn: Option<String>,
     has_extends: bool,
 }
@@ -795,7 +794,7 @@ struct MethodOwner {
 /// The method gate of a rule typing public and protected class methods.
 /// As Rector, beyond [`overridden_methods_in`] it holds back magic methods but
 /// `__invoke()`, methods of an abstract class, methods a native parent declares, methods of a class with a
-/// parent that is neither in the registry nor native, and methods outside a class.
+/// parent that cannot be read, and methods outside a class.
 pub fn public_protected_gate<'a, 'r>(
     root: &Node<'a>,
     class_registry: &'r crate::classresolver::Registry,
@@ -803,7 +802,7 @@ pub fn public_protected_gate<'a, 'r>(
 where
     'a: 'r,
 {
-    gate(root, class_registry, false, HashSet::new())
+    gate(root, class_registry, HashSet::new())
 }
 
 /// [`overridable_gate`] letting through the methods of [`OverrideCheck::excused`].
@@ -815,7 +814,7 @@ pub fn overridable_gate_excusing<'a, 'r>(
 where
     'a: 'r,
 {
-    let gate = gate(root, class_registry, true, check.excused());
+    let gate = gate(root, class_registry, check.excused());
     move |method| has_modifier(method, "private") || gate(method)
 }
 
@@ -828,10 +827,10 @@ pub fn public_protected_gate_excusing<'a, 'r>(
 where
     'a: 'r,
 {
-    gate(root, class_registry, false, check.excused())
+    gate(root, class_registry, check.excused())
 }
 
-/// [`public_protected_gate`] letting private methods and those of a class with an unknown parent through.
+/// [`public_protected_gate`] letting private methods through.
 pub fn overridable_gate<'a, 'r>(
     root: &Node<'a>,
     class_registry: &'r crate::classresolver::Registry,
@@ -839,14 +838,13 @@ pub fn overridable_gate<'a, 'r>(
 where
     'a: 'r,
 {
-    let gate = gate(root, class_registry, true, HashSet::new());
+    let gate = gate(root, class_registry, HashSet::new());
     move |method| has_modifier(method, "private") || gate(method)
 }
 
 fn gate<'a, 'r>(
     root: &Node<'a>,
     class_registry: &'r crate::classresolver::Registry,
-    unknown_parent_allowed: bool,
     excused: HashSet<*const StmtClassMethod<'a>>,
 ) -> impl Fn(&StmtClassMethod<'a>) -> bool + use<'a, 'r>
 where
@@ -875,7 +873,6 @@ where
                 let owner = MethodOwner {
                     in_trait: false,
                     is_abstract: has_abstract_modifier(class),
-                    is_anonymous: class.name.is_none(),
                     parent_fqn: class
                         .extends
                         .as_ref()
@@ -908,15 +905,11 @@ where
         if owner.is_abstract {
             return false;
         }
-        // an anonymous class has no name to look its ancestors up by; interfaces
-        // block it no more than a named class
-        if owner.is_anonymous && owner.has_extends {
-            return unknown_parent_allowed;
-        }
         match ancestry(owner, method_name, class_registry) {
             Ancestry::Free => true,
-            Ancestry::Native => false,
-            Ancestry::Unknown => unknown_parent_allowed,
+            Ancestry::Native | Ancestry::Vendor => false,
+            // Rector's override guard holds back a class with an unknown parent, unless a known one declares it
+            Ancestry::Unknown => false,
         }
     }
 }
@@ -927,7 +920,9 @@ enum Ancestry {
     Free,
     /// A native class declares it, so its return type comes from there.
     Native,
-    /// A parent is neither in the registry nor native.
+    /// A vendor class declares it, so a type here may not fit.
+    Vendor,
+    /// A parent is neither in the registry, native nor autoloaded.
     Unknown,
 }
 
@@ -944,7 +939,7 @@ fn ancestry(owner: &MethodOwner, method_name: &str, class_registry: &crate::clas
         return Ancestry::Free;
     }
     let (found, resolvable) = class_registry.inherits_visible_method(parent_fqn, method_name);
-    if found || resolvable {
+    if found || resolvable || class_registry.ancestor_draws_trait_method(parent_fqn, method_name) {
         return Ancestry::Free;
     }
     let outside = class_registry
@@ -957,7 +952,11 @@ fn ancestry(owner: &MethodOwner, method_name: &str, class_registry: &crate::clas
     } else if nativeclass::exists(outside) {
         Ancestry::Free
     } else {
-        Ancestry::Unknown
+        match class_registry.vendor_declares_method(outside, method_name) {
+            Some(false) => Ancestry::Free,
+            Some(true) => Ancestry::Vendor,
+            None => Ancestry::Unknown,
+        }
     }
 }
 
@@ -1442,6 +1441,49 @@ mod tests {
                 true
             });
             assert_eq!(names, ["overridden", "fromTrait", "b"]);
+        });
+    }
+
+    #[test]
+    fn gate_reads_every_parent_it_can() {
+        let source = "<?php
+            trait Draws { public function drawn() {} }
+            abstract class Half extends Missing { use Draws; public function declared() {} }
+            class OfHalf extends Half { public function drawn() {} public function declared() {} public function heldByMissing() {} }
+            class OfMissing extends Missing { public function alsoHeld() {} private function own() {} }
+            class OfNative extends \\ArrayObject { public function count() {} public function besideNative() {} }
+            class OfVendor extends Vendor { public function inVendor() {} public function besideVendor() {} }
+            $x = new class extends OfNative { public function anonymous() {} };
+            $y = new class extends Missing { public function heldAnonymous() {} };";
+        with_root(source, |_, root| {
+            let passing = |class_registry: &crate::classresolver::Registry| {
+                let gate = overridable_gate(root, class_registry);
+                let mut names = Vec::new();
+                inspect(root, &mut |node| {
+                    if let Node::StmtClassMethod(method) = node
+                        && gate(method)
+                    {
+                        names.push(identifier_name(method.name.as_ref()).unwrap_or_default());
+                    }
+                    true
+                });
+                names
+            };
+            let mut class_registry = file_registry(root);
+            assert_eq!(
+                passing(&class_registry),
+                ["drawn", "declared", "own", "besideNative", "anonymous"]
+            );
+
+            let mut signatures = crate::classsignature::Collector::new();
+            with_root("<?php class Vendor { public function inVendor() {} }", |_, vendor| {
+                signatures.collect(vendor);
+            });
+            class_registry.set_signatures(std::sync::Arc::new(signatures));
+            assert_eq!(
+                passing(&class_registry),
+                ["drawn", "declared", "own", "besideNative", "besideVendor", "anonymous"]
+            );
         });
     }
 

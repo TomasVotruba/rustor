@@ -14,6 +14,7 @@ use php_parser::version::Version;
 
 use crate::add_method_native_bool_call_return_type::is_bool_function_call;
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::methodreturn;
@@ -27,6 +28,7 @@ use rustor_base::rule::internal::replacecall::returned_replacement_types;
 pub struct AddMethodNativeCallReturnType {
     php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddMethodNativeCallReturnType {
@@ -34,6 +36,7 @@ impl AddMethodNativeCallReturnType {
         AddMethodNativeCallReturnType {
             php_version,
             class_registry: None,
+            signatures: None,
         }
     }
 
@@ -43,7 +46,14 @@ impl AddMethodNativeCallReturnType {
         AddMethodNativeCallReturnType {
             php_version,
             class_registry,
+            signatures: None,
         }
+    }
+
+    /// Also reads the subject of a replacing call by what the project's signatures declare.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -68,7 +78,8 @@ impl Rule for AddMethodNativeCallReturnType {
             }
         };
         let method_call_types = native_method_call_types(root);
-        let replacement_types = returned_replacement_types(root);
+        let signatures = self.signatures.as_deref();
+        let replacement_types = returned_replacement_types(root, signatures, Some(&context.types(root, signatures)));
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
             let type_name = resolve_native_call_return(returns, body, &method_call_types, &replacement_types);
@@ -189,7 +200,7 @@ mod tests {
     use php_parser::{Config, parse};
 
     use super::*;
-    use rustor_base::testing::{assert_rule, print};
+    use rustor_base::testing::{assert_rule, print, with_root};
 
     fn method(visibility: &str, return_type: &str, body: &str) -> String {
         format!(
@@ -238,6 +249,32 @@ mod tests {
             let source = method("public ", "", body);
             check(&source, &source);
         }
+    }
+
+    #[test]
+    fn types_a_replacing_call_by_the_docblock_of_the_method_giving_its_subject() {
+        let source = |build_type: &str, render_type: &str| {
+            format!(
+                "<?php\nclass Base\n{{\n    /**\n     * @return string\n     */\n    protected function buildClass($name)\n    {{\n        return $this->stub;\n    }}\n\n    protected function stub()\n    {{\n        return $this->stub;\n    }}\n}}\n\nfinal class Command extends Base\n{{\n    protected function buildClass($name){build_type}\n    {{\n        return str_replace('{{{{ name }}}}', $name, parent::buildClass($name));\n    }}\n\n    protected function render(){render_type}\n    {{\n        return str_replace('a', 'b', $this->stub());\n    }}\n}}"
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(&source("", ""), |_, root| signatures.collect(root));
+        assert_rule(
+            &AddMethodNativeCallReturnType::default().with_signatures(Arc::new(signatures)),
+            &source("", ""),
+            &source(": string", ": array|string"),
+        );
+    }
+
+    #[test]
+    fn types_only_a_method_a_known_parent_declares_below_an_unknown_one() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nclass Base extends \\Vendor\\Unknown\n{{\n    protected function handle($field)\n    {{\n        return $this->other($field);\n    }}\n}}\n\nclass Repository extends Base\n{{\n    protected function handle($field){return_type}\n    {{\n        return strlen($field);\n    }}\n\n    protected function size($field)\n    {{\n        return strlen($field);\n    }}\n}}"
+            )
+        };
+        check(&source(""), &source(": int"));
     }
 
     #[test]
