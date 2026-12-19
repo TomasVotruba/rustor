@@ -186,7 +186,16 @@ impl Privatizer<'_> {
                 continue;
             };
             let (forced_visible, resolvable) = self.class_registry.inherits_visible_property(parent_fqn, property_name);
-            if !resolvable || forced_visible {
+            if forced_visible {
+                return false;
+            }
+            // the registry holds project classes only
+            if !resolvable
+                && self
+                    .member_collector
+                    .ancestor_declares(class_fqn, Kind::Property, property_name)
+                    != (false, true)
+            {
                 return false;
             }
             let (touched, resolvable) =
@@ -596,5 +605,54 @@ final class Handler
     protected $value = 100;
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn narrows_a_property_no_vendor_ancestor_touches() {
+        let root = std::env::temp_dir().join(format!("rustor-privatize-vendor-{}", std::process::id()));
+        let files = [
+            (
+                "vendor/composer/autoload_classmap.php",
+                "<?php\n\nreturn array(\n    'Kit\\\\BaseTest' => $vendorDir . '/kit/BaseTest.php',\n    'Kit\\\\Boots' => $vendorDir . '/kit/Boots.php',\n);\n",
+            ),
+            ("vendor/composer/autoload_psr4.php", "<?php\n\nreturn array(\n);\n"),
+            (
+                "vendor/kit/BaseTest.php",
+                r"<?php namespace Kit; abstract class BaseTest { protected $declared; public function __construct(protected $promoted) {} public function run($method) { $this->$method(); $this->touched = 1; } }",
+            ),
+            (
+                "vendor/kit/Boots.php",
+                r"<?php namespace Kit; trait Boots { public function boot() { $this->booted = 1; } }",
+            ),
+        ];
+        for (path, content) in files {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("create dir");
+            std::fs::write(file, content).expect("write");
+        }
+        let source = r"<?php
+final class ItemTest extends \Kit\BaseTest
+{
+    use \Kit\Boots;
+
+    protected $declared;
+    protected $promoted;
+    protected $touched;
+    protected $booted;
+    protected $item;
+}";
+        let mut registry = Registry::new();
+        let mut member_collector = memberaccess::Collector::new();
+        member_collector.autoload_vendor(&root);
+        rustor_base::testing::with_root(source, |_, tree| {
+            registry.collect(tree);
+            member_collector.collect(tree);
+        });
+        assert_rule(
+            &PrivatizeFinalClassProtectedProperties::with_registry(Arc::new(registry), Arc::new(member_collector)),
+            source,
+            &source.replace("protected $item;", "private $item;"),
+        );
+        std::fs::remove_dir_all(&root).expect("remove dir");
     }
 }

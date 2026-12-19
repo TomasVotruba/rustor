@@ -18,7 +18,7 @@ use crate::rule::internal::nodewalk::inspect;
 mod doctypes;
 mod hierarchy;
 mod requireextends;
-mod vendor;
+pub(crate) mod vendor;
 
 use doctypes::{function_raw_doc_return_type, record_doc_return, record_property_doc_types};
 
@@ -466,11 +466,15 @@ impl Collector {
             let Some(declaration) = self.class(name) else {
                 return builtin_method(name, &method_key);
             };
-            if declaration.ambiguous || declaration.is_interface || declaration.uses_traits {
+            if declaration.ambiguous || declaration.is_interface {
                 return None;
             }
+            // its own method wins over one of its traits
             if let Some(method) = declaration.methods.get(&method_key) {
                 return Some(method);
+            }
+            if declaration.uses_traits {
+                return None;
             }
             name = &declaration.parent;
         }

@@ -3,8 +3,8 @@
 //! every caller: same visibility, static-ness, plain parameters and textually
 //! equal types, no argument-list reading, no reference return. A delegation
 //! without `return` goes only when the parent returns void. Constructors,
-//! final, abstract, private, attributed and commented methods, and classes
-//! using a trait or property hooks are left alone.
+//! final, abstract, private, attributed and commented methods, methods a used
+//! trait declares as well, and classes with property hooks are left alone.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -14,17 +14,22 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classsignature::{self, Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::memberaccess::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect_mut, remove_statements};
 
 /// Removes methods that only delegate to their parent.
 pub struct RemoveParentDelegatingClassMethod {
     collector: Arc<Collector>,
+    member_collector: Arc<memberaccess::Collector>,
 }
 
 impl RemoveParentDelegatingClassMethod {
-    pub fn with_collector(collector: Arc<Collector>) -> Self {
-        RemoveParentDelegatingClassMethod { collector }
+    pub fn with_collector(collector: Arc<Collector>, member_collector: Arc<memberaccess::Collector>) -> Self {
+        RemoveParentDelegatingClassMethod {
+            collector,
+            member_collector,
+        }
     }
 }
 
@@ -103,6 +108,14 @@ impl RemoveParentDelegatingClassMethod {
         let Some(parent_method) = self.collector.parent_method(class_fqn, method_name) else {
             return false;
         };
+        // the trait method would replace the parent one
+        if self
+            .member_collector
+            .trait_declares(class_fqn, Kind::Method, method_name)
+            != (false, true)
+        {
+            return false;
+        }
         // attributes are not inherited, removing the override would expose the parent ones
         if parent_method.has_attributes || !same_contract(method, params, parent_method) {
             return false;
@@ -221,11 +234,14 @@ fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
     identifier_name(variable.name.as_ref())
 }
 
-/// Whether the class uses a trait, whose method the removed one may be
-/// overriding, or declares property hooks.
+/// Whether the class renames trait methods, one of them maybe to the removed
+/// one, or declares property hooks.
 fn has_hidden_members(class: &StmtClass<'_>) -> bool {
     class.stmts.iter().flatten().any(|statement| match statement {
-        Node::StmtTraitUse(_) => true,
+        Node::StmtTraitUse(trait_use) => trait_use
+            .adaptations
+            .as_ref()
+            .is_some_and(|adaptations| !adaptations.is_empty()),
         Node::StmtPropertyList(list) => list.hooks.is_some(),
         Node::StmtClassMethod(method) => method
             .params
@@ -246,6 +262,7 @@ mod tests {
 
     use super::RemoveParentDelegatingClassMethod;
     use rustor_base::classsignature::Collector;
+    use rustor_base::rule::internal::memberaccess;
     use rustor_base::testing::{assert_rule, with_root};
 
     const PARENT_CLASS: &str = "<?php
@@ -267,10 +284,15 @@ class Command
 
     fn check(source: &str, expected: &str) {
         let mut collector = Collector::new();
-        with_root(PARENT_CLASS, |_, root| collector.collect(root));
-        with_root(source, |_, root| collector.collect(root));
+        let mut member_collector = memberaccess::Collector::new();
+        for collected in [PARENT_CLASS, source] {
+            with_root(collected, |_, root| {
+                collector.collect(root);
+                member_collector.collect(root);
+            });
+        }
         assert_rule(
-            &RemoveParentDelegatingClassMethod::with_collector(Arc::new(collector)),
+            &RemoveParentDelegatingClassMethod::with_collector(Arc::new(collector), Arc::new(member_collector)),
             source,
             expected,
         );
@@ -485,7 +507,7 @@ class SomeCommand extends Command
     }
 
     #[test]
-    fn keeps_a_method_in_a_class_using_a_trait() {
+    fn keeps_a_method_in_a_class_using_an_unknown_trait() {
         let source = "<?php
 namespace App;
 
@@ -499,6 +521,76 @@ class SomeCommand extends Command
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn removes_a_method_the_used_trait_does_not_declare() {
+        check(
+            "<?php
+namespace App;
+
+trait Helpers
+{
+    public function help() {}
+}
+
+final class SomeCommand extends Command
+{
+    use Helpers;
+
+    protected function configure(): void
+    {
+        parent::configure();
+    }
+}",
+            "<?php
+namespace App;
+
+trait Helpers
+{
+    public function help() {}
+}
+
+final class SomeCommand extends Command
+{
+    use Helpers;
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_method_the_used_trait_declares_or_renames() {
+        for (nested, adaptations) in [
+            ("protected function configure(): void {}", ";"),
+            ("protected function other(): void {}", "{ other as configure; }"),
+            ("use Inner { inner as configure; }", ";"),
+        ] {
+            let source = format!(
+                "<?php
+namespace App;
+
+trait Inner
+{{
+    protected function inner(): void {{}}
+}}
+
+trait Helpers
+{{
+    {nested}
+}}
+
+final class SomeCommand extends Command
+{{
+    use Helpers{adaptations}
+
+    protected function configure(): void
+    {{
+        parent::configure();
+    }}
+}}"
+            );
+            check(&source, &source);
+        }
     }
 
     #[test]
