@@ -18,6 +18,8 @@ pub struct Facts<'a> {
     untracked: HashSet<&'a str>,
     /// Every variable named, nested functions included.
     variables: HashSet<&'a str>,
+    /// Properties bound by reference, by name.
+    untracked_properties: HashSet<&'a str>,
     /// Properties written or narrowed in the body, which PHPStan types by the last write or check.
     narrowed_properties: HashSet<&'a str>,
     /// How often the body calls each function or method. PHPStan narrows a repeated call by the checks of the first.
@@ -47,6 +49,10 @@ impl<'a> Facts<'a> {
             .difference(&bound.variables)
             .copied()
             .filter(|name| !name.starts_with("$_") && !matches!(*name, "$this" | "$GLOBALS"))
+    }
+
+    pub fn tracks_property(&self, object: &str, property: &str) -> bool {
+        self.tracks(object) && !self.untracked_properties.contains(property)
     }
 
     pub fn narrows_property(&self, property: &str) -> bool {
@@ -109,6 +115,9 @@ impl<'a> Facts<'a> {
         match target {
             Some(Node::ExprVariable(variable)) => {
                 self.untracked.extend(identifier_name(variable.name.as_ref()));
+            }
+            Some(Node::ExprPropertyFetch(fetch)) => {
+                self.untracked_properties.extend(identifier_name(fetch.prop.as_ref()));
             }
             Some(Node::ExprArrayDimFetch(fetch)) => self.untrack(fetch.var.as_ref()),
             _ => {}

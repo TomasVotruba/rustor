@@ -3,7 +3,7 @@
 use php_parser::ast::{ExprFunctionCall, ExprStaticCall, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
-use super::{Atom, Flow, Type};
+use super::{Atom, Env, Flow, Place, Type};
 use crate::classsignature::Method;
 use crate::rule::internal::arrayvariable::ARRAY_KEEPING_FUNCTIONS;
 use crate::rule::internal::callarg::is_first_class_callable;
@@ -43,6 +43,9 @@ impl<'a> Flow<'a, '_> {
             self.arguments(arguments, |position, named| {
                 declared.is_none_or(|declared| method_by_reference(declared, position, named))
             });
+            if declared.is_none_or(has_side_effects) {
+                self.forget_passed(arguments);
+            }
         }
         if let Some(kept) = kept {
             self.write(kept, Some(Atom::Array.into()));
@@ -60,19 +63,25 @@ impl<'a> Flow<'a, '_> {
         self.called(name, Type::parse(known?)?)
     }
 
+    /// A method call on an object, held by the variable when one does.
     pub(super) fn method_call(
         &mut self,
         object: Option<&Type>,
+        variable: Option<&'a str>,
         method: Option<&Node<'a>>,
         arguments: Option<&[Node<'a>]>,
     ) -> Option<Type> {
         let Some(name) = identifier_name(method) else {
             self.optional(method);
             self.arguments(arguments, |_, _| true);
+            if let Some(variable) = variable {
+                self.reset_properties(variable);
+            }
+            self.forget_passed(arguments);
             return None;
         };
         let receiver = object.and_then(|object| self.receiver(object));
-        self.call(receiver, name, arguments)
+        self.call(receiver, variable, name, arguments)
     }
 
     pub(super) fn static_call(&mut self, call: &ExprStaticCall<'a>) -> Option<Type> {
@@ -84,6 +93,8 @@ impl<'a> Flow<'a, '_> {
         let Some(name) = identifier_name(call.call.as_ref()) else {
             self.optional(call.call.as_ref());
             self.arguments(call.args.as_deref(), |_, _| true);
+            self.forget_properties("$this");
+            self.forget_passed(call.args.as_deref());
             return None;
         };
         // `parent::create()` hands `static` through
@@ -97,10 +108,19 @@ impl<'a> Flow<'a, '_> {
                 is_static: forwards,
             })
         });
-        self.call(receiver, name, call.args.as_deref())
+        // PHPStan lets no `parent::` call change `$this`
+        let is_parent = resolved_name(class).is_some_and(|name| name.eq_ignore_ascii_case("parent"));
+        let variable = (forwards && !is_parent).then_some("$this");
+        self.call(receiver, variable, name, call.args.as_deref())
     }
 
-    fn call(&mut self, receiver: Option<Receiver>, name: &'a str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+    fn call(
+        &mut self,
+        receiver: Option<Receiver>,
+        variable: Option<&'a str>,
+        name: &'a str,
+        arguments: Option<&[Node<'a>]>,
+    ) -> Option<Type> {
         let declared = receiver
             .as_ref()
             .zip(self.signatures)
@@ -109,6 +129,7 @@ impl<'a> Flow<'a, '_> {
         if is_first_class_callable(arguments.unwrap_or_default()) {
             return Some(Atom::class("Closure").into());
         }
+        self.apply_side_effects(receiver.as_ref(), declared, variable, name, arguments);
         let receiver = receiver?;
         let declared_type = declared.map(|declared| &declared.return_type);
         if declared_type.is_some_and(|declared| declared.source.eq_ignore_ascii_case("never")) {
@@ -134,29 +155,128 @@ impl<'a> Flow<'a, '_> {
         self.called(name, returned)
     }
 
+    /// Takes back what is known of the properties a method call may change: those of its object and of the objects
+    /// passed. PHPStan trusts a method that returns something to change nothing.
+    fn apply_side_effects(
+        &mut self,
+        receiver: Option<&Receiver>,
+        declared: Option<&Method>,
+        variable: Option<&'a str>,
+        name: &str,
+        arguments: Option<&[Node<'a>]>,
+    ) {
+        if let Some(declared) = declared {
+            if has_side_effects(declared) {
+                for object in variable
+                    .filter(|_| !declared.is_static)
+                    .into_iter()
+                    .chain(passed(arguments))
+                {
+                    self.reset_properties(object);
+                }
+            }
+            return;
+        }
+        let returns = receiver.zip(self.signatures).and_then(|(receiver, signatures)| {
+            let owner = signatures.builtin_method_owner(&receiver.class_name, name)?;
+            nativefunction::method_return_type(&owner, name)
+        });
+        if returns.is_none_or(|returns| returns == "void") {
+            if let Some(variable) = variable {
+                self.forget_properties(variable);
+            }
+            self.forget_passed(arguments);
+        }
+    }
+
+    fn forget_passed(&mut self, arguments: Option<&[Node<'a>]>) {
+        for object in passed(arguments) {
+            self.forget_properties(object);
+        }
+    }
+
     /// The type of a call, unless a check of the same call elsewhere in the body may narrow it.
     fn called(&self, name: &str, returned: Type) -> Option<Type> {
         (returned.atoms().len() == 1 || !self.facts.repeats_call(name)).then_some(returned)
     }
 
+    /// What a place may hold on a path.
+    pub(super) fn known(&self, env: &Env<'a>, place: Place<'a>) -> Option<Type> {
+        match place {
+            Place::Variable(name) => env.variables.get(name).cloned(),
+            Place::Property(object, property) => match env.properties.get(&(object, property)) {
+                Some(known) => known.clone(),
+                None => self.declared_property(env, object, property),
+            },
+        }
+    }
+
+    fn declared_property(&self, env: &Env<'a>, object: &str, property: &str) -> Option<Type> {
+        let object = self.object(env, object)?;
+        let receiver = self.receiver(&object)?;
+        self.declared(&object, &receiver, property)
+    }
+
+    fn object(&self, env: &Env<'a>, name: &str) -> Option<Type> {
+        if name == "$this" {
+            return self.class.has_this.then(|| Atom::Static.into());
+        }
+        env.variable(name)
+    }
+
+    /// Writes a property through the variable holding its object, as PHP coerces the value to the declared type.
+    pub(super) fn assign_property(&mut self, object: &'a str, property: &'a str, value: Option<Type>) {
+        let holder = self.env.as_ref().and_then(|env| self.object(env, object));
+        let receiver = holder.as_ref().and_then(|holder| self.receiver(holder));
+        let (Some(holder), Some(receiver)) = (holder, receiver) else {
+            return self.forget_property(object, property);
+        };
+        let is_own = holder.is(&Atom::Static) && self.class.plain_properties.contains(property);
+        let is_plain = is_own
+            || self
+                .signatures
+                .is_some_and(|signatures| signatures.is_plain_property(&receiver.class_name, property));
+        let value = if is_plain { value } else { None };
+        let value = match self.declared(&holder, &receiver, property) {
+            Some(declared) => value.and_then(|value| self.coerce(&value, &declared)),
+            None => value,
+        };
+        self.write_property(object, property, value);
+    }
+
+    /// What a property of a declared type holds once written; None when any of that type.
+    fn coerce(&self, value: &Type, declared: &Type) -> Option<Type> {
+        let atoms = declared.atoms();
+        let fit = |atom: &Atom| {
+            if atoms.iter().any(|declared| self.is_instance(atom, declared)) {
+                return Some(atom.clone());
+            }
+            let is_scalar = matches!(atom, Atom::Int | Atom::Float | Atom::True | Atom::False);
+            if *atom == Atom::Int && atoms.contains(&Atom::Float) {
+                return Some(Atom::Float);
+            }
+            (is_scalar && atoms.contains(&Atom::String)).then_some(Atom::String)
+        };
+        value.atoms().iter().map(fit).collect()
+    }
+
+    fn declared(&self, object: &Type, receiver: &Receiver, property: &str) -> Option<Type> {
+        let own = self.class.properties.get(property).filter(|_| object.is(&Atom::Static));
+        if let Some(own) = own {
+            return Some(own.clone());
+        }
+        let declared = self.signatures?.read_property_type(&receiver.class_name, property)?;
+        Type::parse(&declared.source)
+    }
+
+    /// A property read through anything but a variable.
     pub(super) fn property(&mut self, object: &Type, property: &'a str) -> Option<Type> {
         if self.facts.narrows_property(property) {
             return None;
         }
         let receiver = self.receiver(object)?;
-        let declared = if object.is(&Atom::Static) {
-            self.class.properties.get(property).cloned()
-        } else {
-            None
-        };
-        let declared = match declared {
-            Some(declared) => declared,
-            None => {
-                let declared = self.signatures?.read_property_type(&receiver.class_name, property)?;
-                Type::parse(&declared.source)?
-            }
-        };
-        // a check may narrow a union, which the pass does not follow for properties
+        let declared = self.declared(object, &receiver, property)?;
+        // a check may narrow a union, which the pass does not follow here
         (declared.atoms().len() == 1).then_some(declared)
     }
 
@@ -244,12 +364,18 @@ impl<'a> Flow<'a, '_> {
             while let Some(Node::ExprArrayDimFetch(fetch)) = target {
                 target = fetch.var.as_ref();
             }
-            if let Some(Node::ExprVariable(variable)) = target
-                && let Some(name) = identifier_name(variable.name.as_ref())
-                && self.env.as_ref().is_some_and(|env| env.contains_key(name))
-                && takes_reference(position, identifier_name(argument.name.as_ref()))
-            {
-                self.write(name, None);
+            let Some(place) = target.and_then(Place::of) else {
+                continue;
+            };
+            let is_known = match place {
+                Place::Variable(name) => self.env.as_ref().is_some_and(|env| env.variables.contains_key(name)),
+                Place::Property(..) => true,
+            };
+            if is_known && takes_reference(position, identifier_name(argument.name.as_ref())) {
+                match place {
+                    Place::Variable(name) => self.write(name, None),
+                    Place::Property(object, property) => self.forget_property(object, property),
+                }
             }
         }
     }
@@ -260,6 +386,26 @@ struct Receiver {
     class_name: String,
     /// Whether a returned `static` is the static of the calling class.
     is_static: bool,
+}
+
+/// Whether PHPStan is sure a call changes something.
+fn has_side_effects(declared: &Method) -> bool {
+    let source = declared.return_type.source.as_str();
+    declared.documents_side_effects || source.eq_ignore_ascii_case("void") || source.eq_ignore_ascii_case("never")
+}
+
+/// The variables passed as they are.
+fn passed<'a>(arguments: Option<&[Node<'a>]>) -> impl Iterator<Item = &'a str> {
+    let variables = arguments.unwrap_or_default().iter().filter_map(|argument| {
+        let Node::Argument(argument) = argument else {
+            return None;
+        };
+        match &argument.expr {
+            Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+            _ => None,
+        }
+    });
+    variables.collect::<Vec<_>>().into_iter()
 }
 
 fn method_by_reference(declared: &Method, position: usize, named: Option<&str>) -> bool {

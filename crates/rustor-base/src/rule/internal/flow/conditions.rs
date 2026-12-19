@@ -5,10 +5,10 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::walk;
 
 use super::statements::{bool_literal, is_null};
-use super::{Atom, Env, Flow, Type, join};
+use super::{Atom, Env, Flow, Place, Type, join};
 use crate::classsignature::literal_of;
 use crate::rule::internal::funccall::single_name_part;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodeutil::text;
 
 /// The path where a condition holds and the path where it does not; None when it cannot be taken.
 type Split<'a> = (Option<Env<'a>>, Option<Env<'a>>);
@@ -48,7 +48,7 @@ impl<'a> Flow<'a, '_> {
                 let (mut holds, mut fails) = self.narrow(condition, env);
                 // a check of a variable bound by reference holds only until something else writes it
                 for env in [&mut holds, &mut fails].into_iter().flatten() {
-                    env.retain(|name, _| self.facts.tracks(name));
+                    env.variables.retain(|name, _| self.facts.tracks(name));
                 }
                 (holds, fails)
             }
@@ -73,10 +73,15 @@ impl<'a> Flow<'a, '_> {
         let Some(env) = env else {
             return (None, None);
         };
-        if let Some(name) = subject(condition) {
-            return split(env, name, |known| (known.map(Type::truthy), known.map(Type::falsy)));
+        if let Some(place) = subject(condition) {
+            return self.split(env, place, |known| (known.map(Type::truthy), known.map(Type::falsy)));
+        }
+        if let Some(place) = nullsafe_object(condition) {
+            return self.split(env, place, |known| (known.map(Type::without_null), known.cloned()));
         }
         match condition {
+            // says nothing about the object
+            Node::ExprPropertyFetch(_) => both(env),
             Node::ExprInstanceOf(check) => self.narrow_instance(check, env),
             Node::ExprBinaryIdentical(binary) => {
                 self.narrow_identical(binary.left.as_ref(), binary.right.as_ref(), env)
@@ -93,34 +98,33 @@ impl<'a> Flow<'a, '_> {
                 (other, null)
             }
             Node::ExprEmpty(empty) => match empty.expr.as_ref().and_then(subject) {
-                Some(name) => split(env, name, |known| (known.map(Type::falsy), known.map(Type::truthy))),
+                Some(place) => self.split(env, place, |known| (known.map(Type::falsy), known.map(Type::truthy))),
                 None => both(env),
             },
             Node::ExprIsset(isset) => {
                 let variables = isset.vars.as_deref().unwrap_or_default();
                 let mut holds = env.clone();
                 let mut fails = env;
-                for name in variables.iter().filter_map(subject) {
-                    if let Some(known) = holds.get_mut(name) {
-                        *known = known.without_null();
-                    }
-                    fails.remove(name);
+                for place in variables.iter().filter_map(subject) {
+                    let known = self.known(&holds, place);
+                    holds.narrow(place, known.map(|known| known.without_null()));
+                    fails.narrow(place, None);
                 }
                 (Some(holds), Some(fails))
             }
-            Node::ExprFunctionCall(call) => narrow_check(condition, call, env),
-            _ => unclear(condition, env),
+            Node::ExprFunctionCall(call) => self.narrow_check(condition, call, env),
+            _ => self.unclear(condition, env),
         }
     }
 
     fn narrow_instance(&mut self, check: &ExprInstanceOf<'a>, env: Env<'a>) -> Split<'a> {
-        let Some(name) = check.expr.as_ref().and_then(subject) else {
+        let Some(place) = check.expr.as_ref().and_then(subject) else {
             return both(env);
         };
         let Some(target) = check.class.as_ref().and_then(|class| self.class_atom(class)) else {
-            return split(env, name, |_| (None, None));
+            return self.split(env, place, |_| (None, None));
         };
-        split(env, name, |known| {
+        self.split(env, place, |known| {
             let Some(known) = known else {
                 return (Some(target.clone().into()), None);
             };
@@ -154,7 +158,7 @@ impl<'a> Flow<'a, '_> {
         Some(left.into_iter().collect())
     }
 
-    fn is_instance(&self, atom: &Atom, target: &Atom) -> bool {
+    pub(super) fn is_instance(&self, atom: &Atom, target: &Atom) -> bool {
         let class_name = |atom: &Atom| match atom {
             Atom::Class(name) => Some(name.to_string()),
             Atom::Static if !self.class.name.is_empty() => Some(self.class.name.clone()),
@@ -186,12 +190,12 @@ impl<'a> Flow<'a, '_> {
             (Some(checked), Some(other)) | (Some(other), Some(checked)) if equals_null(other) => subject(checked),
             _ => None,
         };
-        let Some(name) = checked else {
-            return unclear(condition, env);
+        let Some(place) = checked else {
+            return self.unclear(condition, env);
         };
-        let left_over = env.get(name).map(Type::truthy);
-        let (holds, _) = unclear(condition, env.clone());
-        let (_, fails) = split(env, name, |_| (None, left_over));
+        let left_over = self.known(&env, place).map(|known| known.truthy());
+        let (holds, _) = self.unclear(condition, env.clone());
+        let (_, fails) = self.split(env, place, |_| (None, left_over));
         (holds, fails)
     }
 
@@ -199,12 +203,20 @@ impl<'a> Flow<'a, '_> {
         let (Some(left), Some(right)) = (left, right) else {
             return both(env);
         };
+        // `$value?->name !== null` proves the value too
+        for (checked, literal) in [(left, right), (right, left)] {
+            if is_null(literal)
+                && let Some(place) = nullsafe_object(checked)
+            {
+                return self.split(env, place, |known| (known.cloned(), known.map(Type::without_null)));
+            }
+        }
         let (checked, literal) = if subject(left).is_some() {
             (left, right)
         } else {
             (right, left)
         };
-        let Some(name) = subject(checked) else {
+        let Some(place) = subject(checked) else {
             return both(env);
         };
         // any other value of the type is left on the other side
@@ -215,7 +227,7 @@ impl<'a> Flow<'a, '_> {
             _ => None,
         };
         if let Some(scalar) = scalar {
-            return split(env, name, |known| {
+            return self.split(env, place, |known| {
                 let holds = known.map_or_else(|| scalar.clone().into(), |known| known.keep(|member| *member == scalar));
                 (Some(holds), known.cloned())
             });
@@ -226,10 +238,10 @@ impl<'a> Flow<'a, '_> {
             match bool_literal(literal) {
                 Some(true) => Atom::True,
                 Some(false) => Atom::False,
-                None => return unclear(checked, env),
+                None => return self.unclear(checked, env),
             }
         };
-        split(env, name, |known| match known {
+        self.split(env, place, |known| match known {
             Some(known) => (
                 Some(known.keep(|member| *member == atom)),
                 Some(known.keep(|member| *member != atom)),
@@ -240,116 +252,125 @@ impl<'a> Flow<'a, '_> {
 
     /// Stops knowing a checked variable PHPStan narrows further than the pass: one that may hold several types.
     pub(super) fn forget_union(&mut self, expr: &Node<'a>) {
-        if let Some(name) = subject(expr)
-            && let Some(env) = &mut self.env
+        if let Some(place) = subject(expr)
+            && let Some(mut env) = self.env.take()
         {
-            forget(env, name);
+            self.forget(&mut env, place);
+            self.env = Some(env);
         }
     }
 
     pub(super) fn forget_unions_in(&mut self, expr: &Node<'a>) {
-        if let Some(env) = &mut self.env {
-            forget_mentioned(expr, env);
+        if let Some(mut env) = self.env.take() {
+            self.forget_mentioned(expr, &mut env);
+            self.env = Some(env);
+        }
+    }
+
+    /// `is_string($value)` and alike.
+    fn narrow_check(&self, condition: &Node<'a>, call: &ExprFunctionCall<'a>, env: Env<'a>) -> Split<'a> {
+        let checked = single_name_part(call.function.as_ref()).and_then(|part| {
+            Some(match text(part.value).to_ascii_lowercase().as_str() {
+                "is_string" => Type::from(Atom::String),
+                "is_int" | "is_integer" | "is_long" => Atom::Int.into(),
+                "is_float" | "is_double" => Atom::Float.into(),
+                "is_bool" => Type::bool(),
+                // a list on success, any value still on failure
+                "is_array" | "array_is_list" => Atom::Array.into(),
+                "is_null" => Atom::Null.into(),
+                _ => return None,
+            })
+        });
+        let (Some(checked), Some([Node::Argument(argument)])) = (checked, call.args.as_deref()) else {
+            return self.unclear(condition, env);
+        };
+        let Some(place) = argument.expr.as_ref().and_then(subject) else {
+            return both(env);
+        };
+        let is_list_check = single_name_part(call.function.as_ref())
+            .is_some_and(|part| text(part.value).eq_ignore_ascii_case("array_is_list"));
+        self.split(env, place, |known| {
+            if is_list_check {
+                return (Some(checked.clone()), known.cloned());
+            }
+            let Some(known) = known else {
+                return (Some(checked.clone()), None);
+            };
+            // an iterable or a callable may be an array or a string too
+            if known
+                .atoms()
+                .iter()
+                .any(|atom| matches!(atom, Atom::Iterable | Atom::Callable))
+            {
+                return (None, None);
+            }
+            (
+                Some(known.keep(|atom| checked.atoms().contains(atom))),
+                Some(known.keep(|atom| !checked.atoms().contains(atom))),
+            )
+        })
+    }
+
+    /// Narrows one place on either side. A side left without a type cannot be taken.
+    fn split(
+        &self,
+        env: Env<'a>,
+        place: Place<'a>,
+        narrow: impl FnOnce(Option<&Type>) -> (Option<Type>, Option<Type>),
+    ) -> Split<'a> {
+        let (holds, fails) = narrow(self.known(&env, place).as_ref());
+        let side = |value: Option<Type>| {
+            if value.as_ref().is_some_and(Type::is_never) {
+                return None;
+            }
+            let mut env = env.clone();
+            env.narrow(place, value);
+            Some(env)
+        };
+        (side(holds), side(fails))
+    }
+
+    /// Both sides of a check the pass does not follow.
+    fn unclear(&self, condition: &Node<'a>, mut env: Env<'a>) -> Split<'a> {
+        self.forget_mentioned(condition, &mut env);
+        both(env)
+    }
+
+    fn forget_mentioned(&self, expr: &Node<'a>, env: &mut Env<'a>) {
+        walk(expr, &mut |node| {
+            if let Some(place) = Place::of(node) {
+                self.forget(env, place);
+            }
+        });
+    }
+
+    fn forget(&self, env: &mut Env<'a>, place: Place<'a>) {
+        if self.known(env, place).is_some_and(|known| known.atoms().len() > 1) {
+            env.narrow(place, None);
         }
     }
 }
 
-/// `is_string($value)` and alike.
-fn narrow_check<'a>(condition: &Node<'a>, call: &ExprFunctionCall<'a>, env: Env<'a>) -> Split<'a> {
-    let checked = single_name_part(call.function.as_ref()).and_then(|part| {
-        Some(match text(part.value).to_ascii_lowercase().as_str() {
-            "is_string" => Type::from(Atom::String),
-            "is_int" | "is_integer" | "is_long" => Atom::Int.into(),
-            "is_float" | "is_double" => Atom::Float.into(),
-            "is_bool" => Type::bool(),
-            // a list on success, any value still on failure
-            "is_array" | "array_is_list" => Atom::Array.into(),
-            "is_null" => Atom::Null.into(),
-            _ => return None,
-        })
-    });
-    let (Some(checked), Some([Node::Argument(argument)])) = (checked, call.args.as_deref()) else {
-        return unclear(condition, env);
-    };
-    let Some(name) = argument.expr.as_ref().and_then(subject) else {
-        return both(env);
-    };
-    let is_list_check = single_name_part(call.function.as_ref())
-        .is_some_and(|part| text(part.value).eq_ignore_ascii_case("array_is_list"));
-    split(env, name, |known| {
-        if is_list_check {
-            return (Some(checked.clone()), known.cloned());
-        }
-        let Some(known) = known else {
-            return (Some(checked.clone()), None);
-        };
-        // an iterable or a callable may be an array or a string too
-        if known
-            .atoms()
-            .iter()
-            .any(|atom| matches!(atom, Atom::Iterable | Atom::Callable))
-        {
-            return (None, None);
-        }
-        (
-            Some(known.keep(|atom| checked.atoms().contains(atom))),
-            Some(known.keep(|atom| !checked.atoms().contains(atom))),
-        )
-    })
-}
-
-/// The variable a check is about, `$value` in `($value = find()) !== null`.
-fn subject<'a>(expr: &Node<'a>) -> Option<&'a str> {
+/// The variable or property a check is about, `$value` in `($value = find()) !== null`.
+fn subject<'a>(expr: &Node<'a>) -> Option<Place<'a>> {
     match expr {
-        Node::ExprVariable(variable) => identifier_name(variable.name.as_ref()),
         Node::ExprBrackets(brackets) => subject(brackets.expr.as_ref()?),
         Node::ExprAssign(assign) => subject(assign.var.as_ref()?),
+        _ => Place::of(expr),
+    }
+}
+
+/// The variable or property a nullsafe fetch or call reads from.
+fn nullsafe_object<'a>(expr: &Node<'a>) -> Option<Place<'a>> {
+    match expr {
+        Node::ExprNullsafePropertyFetch(fetch) => subject(fetch.var.as_ref()?),
+        Node::ExprNullsafeMethodCall(call) => subject(call.var.as_ref()?),
         _ => None,
     }
 }
 
 fn both(env: Env<'_>) -> Split<'_> {
     (Some(env.clone()), Some(env))
-}
-
-/// Narrows one variable on either side. A side left without a type cannot be taken.
-fn split<'a>(
-    env: Env<'a>,
-    name: &'a str,
-    narrow: impl FnOnce(Option<&Type>) -> (Option<Type>, Option<Type>),
-) -> Split<'a> {
-    let (holds, fails) = narrow(env.get(name));
-    let side = |value: Option<Type>| {
-        if value.as_ref().is_some_and(Type::is_never) {
-            return None;
-        }
-        let mut env = env.clone();
-        super::set(&mut env, name, value);
-        Some(env)
-    };
-    (side(holds), side(fails))
-}
-
-/// Both sides of a check the pass does not follow.
-fn unclear<'a>(condition: &Node<'a>, mut env: Env<'a>) -> Split<'a> {
-    forget_mentioned(condition, &mut env);
-    both(env)
-}
-
-fn forget_mentioned<'a>(expr: &Node<'a>, env: &mut Env<'a>) {
-    walk(expr, &mut |node| {
-        if let Node::ExprVariable(variable) = node
-            && let Some(name) = identifier_name(variable.name.as_ref())
-        {
-            forget(env, name);
-        }
-    });
-}
-
-fn forget(env: &mut Env<'_>, name: &str) {
-    if env.get(name).is_some_and(|known| known.atoms().len() > 1) {
-        env.remove(name);
-    }
 }
 
 impl Flow<'_, '_> {

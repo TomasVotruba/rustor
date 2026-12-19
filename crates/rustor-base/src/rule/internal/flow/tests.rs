@@ -251,7 +251,7 @@ fn leaves_out_a_repeated_nullable_call() {
         returned(
             "class A { public ?A $next = null; public function next(): ?A { if ($this->next()) { return $this->next(); } return $this->next; } }"
         ),
-        ["-", "-"]
+        ["-", "\\A|null"]
     );
 }
 
@@ -412,5 +412,121 @@ fn adds_an_untyped_read_to_a_number_as_mixed() {
             function words($name) { $text = 'a'; $text += $name; return $text; }"
         ),
         ["int|float", "float", "int|float", "-"]
+    );
+}
+
+/// The returned types of a method body in a class with properties and methods of every kind.
+fn returned_in_class(body: &str) -> String {
+    let source = format!(
+        "class Other {{ public ?string $name = null; public function act(): void {{}} }}
+        class A {{
+            private ?string $name = null; private int|string|null $id = null; private float $rate = 0.0;
+            private readonly ?string $fixed; private $any; private ?array $items = null;
+            private ?Other $other = null;
+            public ?string $hooked {{ get => null; }}
+            private function act(): void {{}}
+            /** @return void */ private function documented() {{}}
+            /** @phpstan-impure */ private function impure(): int {{ return $value; }}
+            private function asks($value): bool {{ return $value; }}
+            private function run($value, Other $other) {{ {body} }}
+        }}"
+    );
+    returned(&source)[2..].join(" ")
+}
+
+#[test]
+fn narrows_a_property() {
+    let cases = [
+        ("return $this->id;", "int|string|null"),
+        (
+            "if ($this->name === null) { return 1; } return $this->name;",
+            "int string",
+        ),
+        ("if (! $this->name) { return 1; } return $this->name;", "int string"),
+        (
+            "if (isset($this->name)) { return $this->name; } return 1;",
+            "string int",
+        ),
+        (
+            "if (is_string($this->any)) { return $this->any; } return $this->any;",
+            "string -",
+        ),
+        ("return $this->name ?: 1;", "string|int"),
+        (
+            "if ($other->name === null) { return 1; } return $other->name;",
+            "int string",
+        ),
+        ("if (is_numeric($this->id)) { return $this->id; } return 1;", "- int"),
+        (
+            "while ($this->name === null) { $this->act(); } return $this->name;",
+            "string",
+        ),
+    ];
+    for (body, expected) in cases {
+        assert_eq!(returned_in_class(body), expected, "{body}");
+    }
+}
+
+#[test]
+fn reads_the_last_write_of_a_property() {
+    let cases = [
+        ("$this->name = 'a'; return $this->name;", "string"),
+        ("$this->any = 'a'; return $this->any;", "string"),
+        ("if ($value) { $this->any = 'a'; } return $this->any;", "-"),
+        ("if ($value) { $this->name = 'a'; } return $this->name;", "string|null"),
+        ("$this->name ??= 'a'; return $this->name;", "string"),
+        (
+            "if (! isset($this->name)) { $this->name = 'a'; } return $this->name;",
+            "string",
+        ),
+        // the value is coerced to the declared type
+        ("$this->rate = 1; return $this->rate;", "float"),
+        ("$this->name = 1; return $this->name;", "string"),
+        ("$this->name = $value; return $this->name;", "string|null"),
+        ("$this->items[] = 1; return $this->items;", "array"),
+        ("$this->hooked = 'a'; return $this->hooked;", "string|null"),
+        ("$other->name = 'a'; $other = $value; return $other->name;", "-"),
+        ("$this->any = 'a'; unset($this->any); return $this->any;", "-"),
+        ("$this->any = 'a'; $link = &$this->any; return $this->any;", "-"),
+        (
+            "$this->any = 'a'; preg_match('/a/', 'a', $this->any); return $this->any;",
+            "-",
+        ),
+    ];
+    for (body, expected) in cases {
+        assert_eq!(returned_in_class(body), expected, "{body}");
+    }
+}
+
+#[test]
+fn resets_a_property_after_a_call_with_side_effects() {
+    let checked = |call: &str| {
+        returned_in_class(&format!(
+            "if ($this->name === null) {{ return 1; }} {call}; return $this->name;"
+        ))
+    };
+    for call in [
+        "$this->act()",
+        "$this->documented()",
+        "$this->impure()",
+        "self::act()",
+        "$this->$value()",
+    ] {
+        assert_eq!(checked(call), "int string|null", "{call}");
+    }
+    for call in ["$this->asks(1)", "$other->act()", "strlen('a')", "new Other()"] {
+        assert_eq!(checked(call), "int string", "{call}");
+    }
+    // what they do to the object is not known
+    for call in ["$value->act($this)", "$this->missing()", "other($this)"] {
+        assert_eq!(checked(call), "int -", "{call}");
+    }
+    assert_eq!(
+        returned_in_class("if ($this->fixed === null) { return 1; } $this->act(); return $this->fixed;"),
+        "int string"
+    );
+    assert_eq!(
+        returned_in_class("if ($other->name === null) { return 1; } $other->act(); return $other->name;"),
+        "int string|null"
     );
 }

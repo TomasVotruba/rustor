@@ -51,8 +51,8 @@ pub fn returned_members(
         };
         if let Some(expr) = expr
             && let Some(inferred) = match expr {
-                // a local is what its last write or check on the path left it
-                Node::ExprVariable(_) => types.get(expr).map(Type::members),
+                // a local or a property is what its last write or check on the path left it
+                Node::ExprVariable(_) | Node::ExprPropertyFetch(_) => types.get(expr).map(Type::members),
                 _ => inferrer
                     .infer(expr, scope)
                     // the subject types a replacing call returned on its own
