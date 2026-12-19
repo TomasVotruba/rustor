@@ -499,7 +499,8 @@ fn is_closer_line(line: &str) -> bool {
 /// Unlike Rector, a blank line left doubled or right below the `/**` goes as
 /// well, and text past a blank line stays while the removed tag goes. Where a
 /// kept tag above would take the text over, the text of a `@return` moves above
-/// the first tag, and any other tag stays. Returns an empty string when only
+/// the first tag, and any other tag stays. A blank line parts the text from a
+/// tag right below. Returns an empty string when only
 /// blank nodes stay, and None for a docblock not opened by a bare `/**` line
 /// and closed by a bare `*/` line. A removed tag continued on the next line
 /// stays.
@@ -514,6 +515,8 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
     // continue it, or a blank line of its own
     let mut nodes: std::vec::Vec<(usize, usize)> = std::vec::Vec::new();
     let mut moved_text: Option<(usize, usize)> = None;
+    // the blank line below a removed `@return`, to part the text under it from the next tag
+    let mut text_blank: Option<&str> = None;
     let mut index = 1;
     while index < closer {
         let start = index;
@@ -541,6 +544,9 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
             continue;
         }
         let text_is_apart = followed_by_blank && !follows_kept_tag(&lines, &nodes, removed);
+        if text_is_apart && is_return_tag(lines[start]) {
+            text_blank = Some(lines[index]);
+        }
         if !is_rector_blank(lines[start]) && !text_is_apart {
             loop {
                 let mut next = index;
@@ -599,6 +605,13 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
                 output.push(blank);
             }
             output.extend_from_slice(&lines[text_start..=text_end]);
+            output.push(blank);
+        }
+        if rector_content(lines[start]).starts_with('@')
+            && let Some(blank) = text_blank.take()
+            && output.len() > 1
+            && !output.last().is_some_and(|line| is_rector_blank(line))
+        {
             output.push(blank);
         }
         output.extend_from_slice(&lines[start..=end]);

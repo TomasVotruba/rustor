@@ -324,8 +324,11 @@ struct Writes<'t, 'a> {
 }
 
 impl<'t, 'a> Usage<'t, 'a> {
+    /// Whether a string is the property name, which code like `__sleep()` may read it by.
     fn mentioned_in_string(&self, name: &str) -> bool {
-        self.string_literals.iter().any(|literal| literal.contains(name))
+        self.string_literals
+            .iter()
+            .any(|literal| literal.trim_matches(['"', '\'']) == name)
     }
 
     /// The writes of the property when every fetch of it is such a write, none
@@ -656,6 +659,14 @@ class SomeClass
         check(
             "<?php\nclass SomeClass\n{\n    private $value;\n\n    public function __sleep()\n    {\n        return ['value'];\n    }\n}",
             "<?php\nclass SomeClass\n{\n    private $value;\n\n    public function __sleep()\n    {\n        return ['value'];\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn removes_a_property_whose_name_is_part_of_a_string() {
+        check(
+            "<?php\nclass SomeClass\n{\n    private $config;\n\n    public function load()\n    {\n        $this->config = include __DIR__ . '/config.php';\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function load()\n    {\n        include __DIR__ . '/config.php';\n    }\n}",
         );
     }
 
