@@ -1,19 +1,21 @@
 //! Folds a class's declared properties into the constructor parameters that
-//! assign them, using the promotion syntax PHP 8.0 added, only when the
-//! constructor body is nothing but `$this->x = $y;` assignments, after an
-//! optional `parent::__construct()` call not reading `$y`. A parameter
-//! named other than its property is renamed to it, along with its `@param`
-//! tag, or stays as it is when `rename_property: false` is configured. A property with
-//! attributes stays, as they would crowd the signature, and so does one whose
-//! `@var` type the constructor's `@param` tag does not state. The property's
-//! docblock and modifiers move onto the parameter; the changed signature is
-//! reprinted as Rector prints it: one parameter per line, with a trailing
-//! comma.
+//! assign them, using the promotion syntax PHP 8.0 added. Other constructor
+//! statements stay: those before the `$this->x = $y;` assignment must not use
+//! `$y` or `$this->x`, those after it must not write `$y`, and read it as
+//! `$this->x` from then on. A parameter named other than its property is
+//! renamed to it, along with its `@param` tag, or stays as it is when
+//! `rename_property: false` is configured. A property with attributes stays,
+//! as they would crowd the signature. The property's docblock and modifiers
+//! move onto the parameter; the changed signature is reprinted as Rector
+//! prints it: one parameter per line, with a trailing comma.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Identifier, IntoNode, Node, Nullable, StmtClass, StmtClassMethod, Union, Vec};
+use php_parser::ast::{
+    Arena, ExprFunctionCall, Identifier, IntoNode, Node, Nullable, ScalarEncapsedStringBrackets, StmtClass,
+    StmtClassMethod, Union, Vec,
+};
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
@@ -22,12 +24,15 @@ use serde_json::Value;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
-    clone, indentation, inspect_mut, leading_token, reindent, remove_statements, set_leading_trivia, token_comments,
-    token_text,
+    clone, indentation, inspect, inspect_mut, leading_token, reindent, remove_statements, set_leading_trivia,
+    token_comments, token_text,
 };
+use rustor_base::rule::internal::propertyinit::this_property_name;
 use rustor_base::rule::internal::propertywrite;
+use rustor_base::rule::internal::symfony::this_property_fetch;
 use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
@@ -131,7 +136,7 @@ enum PromotedType {
 struct Promotion {
     parameter: usize,
     property_list: usize,
-    /// The index of the assignment in the constructor body, after the kept statements
+    /// The index of the assignment in the constructor body
     assignment: usize,
     /// The property's name, without `$`
     name: String,
@@ -152,8 +157,6 @@ struct Plan {
     constructor: usize,
     promotions: std::vec::Vec<Promotion>,
     class_indent: String,
-    /// The leading statements of the constructor body that stay
-    kept_statements: usize,
 }
 
 impl ConstructorPropertyPromotion {
@@ -168,18 +171,8 @@ impl ConstructorPropertyPromotion {
         let Some(Node::StmtStmtList(body)) = &constructor.stmt else {
             return None;
         };
-        let all_statements = slice(&body.stmts);
-        let parent_call = all_statements.first().filter(|first| is_parent_constructor_call(first));
-        let statements = &all_statements[usize::from(parent_call.is_some())..];
-        if statements.is_empty() {
-            return None;
-        }
+        let statements = slice(&body.stmts);
         let promotions = self.planned_promotions(node, class, &slice(&class.stmts)[constructor_index], statements)?;
-        if let Some(parent_call) = parent_call
-            && !self.promotes_before_parent_call(class, parent_call, &promotions)
-        {
-            return None;
-        }
         if !keeps_property_order(slice(&class.stmts), constructor_index, &promotions) {
             return None;
         }
@@ -190,33 +183,154 @@ impl ConstructorPropertyPromotion {
             constructor: constructor_index,
             promotions,
             class_indent: close_brace_indentation(class),
-            kept_statements: usize::from(parent_call.is_some()),
         })
     }
 
-    /// Whether the properties can be set before the parent constructor runs: the call reads none of the
-    /// parameters, and no parent declares the properties, which its constructor could write.
-    fn promotes_before_parent_call(
+    /// The first `$this->name = $param;` that can move into the signature, with its index.
+    fn movable_assignment(
         &self,
         class: &StmtClass<'_>,
-        parent_call: &Node<'_>,
-        promotions: &[Promotion],
-    ) -> bool {
-        let Some(parent) = class.extends.as_ref().and_then(resolved_name) else {
-            return false;
-        };
-        !has_hidden_access(parent_call)
-            && promotions.iter().all(|promotion| {
-                count_variable(parent_call, &format!("${}", promotion.renamed_from)) == 0
-                    && self
-                        .collector
-                        .as_ref()
-                        .is_none_or(|collector| collector.property_type(parent, &promotion.name, false).is_none())
-            })
+        statements: &[Node<'_>],
+        name: &str,
+    ) -> Option<(usize, String)> {
+        statements.iter().enumerate().find_map(|(index, statement)| {
+            let (property, parameter) = property_assignment(statement)?;
+            (property == name && self.can_move(class, statements, index, name, &parameter))
+                .then_some((index, parameter))
+        })
     }
 
-    /// Pairs every constructor assignment with the parameter and property it
-    /// folds together, or none unless the whole body can be folded away.
+    /// Whether the assignment means the same once the property is set before the body runs and the later
+    /// statements read it in place of the parameter.
+    fn can_move(
+        &self,
+        class: &StmtClass<'_>,
+        statements: &[Node<'_>],
+        index: usize,
+        name: &str,
+        parameter: &str,
+    ) -> bool {
+        let variable = format!("${parameter}");
+        let (before, after) = (&statements[..index], &statements[index + 1..]);
+        before.iter().all(|statement| {
+            count_variable(statement, &variable) == 0
+                && !has_hidden_access(statement)
+                && !mentions_property(statement, name)
+                && !returns(statement)
+                && (!is_parent_constructor_call(statement) || self.parent_leaves_property(class, name))
+        }) && after.iter().all(|statement| {
+            !self.writes_variable(statement, &variable)
+                && !interpolates_unbraced(statement, &variable)
+                && (parameter == name
+                    || (!has_hidden_access(statement) && count_variable(statement, &format!("${name}")) == 0))
+        }) && !reads_after_property_write(after, name, &variable)
+    }
+
+    /// Whether no parent declares the property, which its constructor could write.
+    fn parent_leaves_property(&self, class: &StmtClass<'_>, name: &str) -> bool {
+        class.extends.as_ref().and_then(resolved_name).is_some_and(|parent| {
+            self.collector
+                .as_ref()
+                .is_none_or(|collector| collector.property_type(parent, name, false).is_none())
+        })
+    }
+
+    /// Whether a statement writes the variable, passing it by reference included.
+    fn writes_variable(&self, statement: &Node<'_>, variable: &str) -> bool {
+        let write_count = |node: &Node<'_>| {
+            propertywrite::collect(node)
+                .variables
+                .get(variable)
+                .copied()
+                .unwrap_or(0)
+        };
+        let mut own_writes = write_count(statement);
+        let mut written = false;
+        inspect(statement, &mut |node| {
+            let arguments = match node {
+                Node::StmtForeach(foreach) if foreach.ampersand_tkn.is_some() => {
+                    written |= variable_below_dimensions(foreach.expr.as_ref()) == Some(variable);
+                    return true;
+                }
+                Node::ExprFunctionCall(call) => &call.args,
+                Node::ExprMethodCall(call) => &call.args,
+                Node::ExprNullsafeMethodCall(call) => &call.args,
+                Node::ExprStaticCall(call) => &call.args,
+                Node::ExprNew(new) => &new.args,
+                // a closure writes its own variable, unless it binds this one by reference
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                    own_writes -= write_count(node);
+                    if let Node::ExprClosure(closure) = node {
+                        written |= slice(&closure.uses).iter().any(|bound| {
+                            matches!(bound, Node::ExprClosureUse(bound) if bound.ampersand_tkn.is_some()
+                                && variable_below_dimensions(bound.var.as_ref()) == Some(variable))
+                        });
+                    }
+                    return false;
+                }
+                _ => return true,
+            };
+            written |= slice(arguments).iter().enumerate().any(|(position, argument)| {
+                let Node::Argument(argument) = argument else {
+                    return false;
+                };
+                variable_below_dimensions(argument.expr.as_ref()) == Some(variable)
+                    && self.takes_by_reference(node, position, identifier_name(argument.name.as_ref()))
+            });
+            true
+        });
+        written || own_writes > 0
+    }
+
+    fn takes_by_reference(&self, call: &Node<'_>, position: usize, argument_name: Option<&str>) -> bool {
+        let method_name = match call {
+            Node::ExprFunctionCall(call) => return self.function_takes_by_reference(call, position, argument_name),
+            Node::ExprMethodCall(call) => identifier_name(call.method.as_ref()),
+            Node::ExprNullsafeMethodCall(call) => identifier_name(call.method.as_ref()),
+            Node::ExprStaticCall(call) => identifier_name(call.call.as_ref()),
+            _ => Some("__construct"),
+        };
+        let position = argument_name.is_none().then_some(position);
+        self.collector
+            .as_ref()
+            .zip(method_name)
+            .is_some_and(|(collector, name)| collector.any_method_takes_by_reference(name, position))
+    }
+
+    fn function_takes_by_reference(
+        &self,
+        call: &ExprFunctionCall<'_>,
+        position: usize,
+        argument_name: Option<&str>,
+    ) -> bool {
+        let Some(function) = call.function.as_ref() else {
+            return false;
+        };
+        let name = resolved_name(function).map_or_else(|| token_text(function), str::to_string);
+        let own = self.collector.as_ref().and_then(|collector| collector.function(&name));
+        if let Some(own) = own {
+            return own.params.iter().enumerate().any(|(index, parameter)| {
+                parameter.by_reference
+                    && match argument_name {
+                        Some(name) => parameter.name.trim_start_matches('$') == name,
+                        None => index == position || (parameter.variadic && index < position),
+                    }
+            });
+        }
+        let short_name = name.rsplit('\\').next().unwrap_or(&name).to_lowercase();
+        nativefunction::parameters(&short_name).is_some_and(|parameters| {
+            parameters.iter().enumerate().any(|(index, parameter)| {
+                parameter.by_reference
+                    && match argument_name {
+                        Some(name) => parameter.name.trim_start_matches('$') == name,
+                        None => index == position || (parameter.variadic && index < position),
+                    }
+            })
+        })
+    }
+
+    /// Pairs the constructor assignments with the parameter and property they
+    /// fold together, or none when no property can be folded.
     fn planned_promotions(
         &self,
         node: &Node<'_>,
@@ -227,7 +341,6 @@ impl ConstructorPropertyPromotion {
         let Node::StmtClassMethod(constructor) = constructor_node else {
             return None;
         };
-        let (assigned_names, parameter_names) = assigned_property_names(statements)?;
         let parameters = slice(&constructor.params);
         let parameters_by_name = parameters_by_name(parameters);
         let class_statements = slice(&class.stmts);
@@ -240,11 +353,11 @@ impl ConstructorPropertyPromotion {
         }
         let sole_writer = constructor_sole_writer(node, class);
 
-        let mut promotions = std::vec::Vec::new();
-        for (assignment, name) in assigned_names.iter().enumerate() {
-            let parameter_name = &parameter_names[name];
+        let plan = |name: &String| -> Option<Promotion> {
+            let (assignment, parameter_name) = self.movable_assignment(class, statements, name)?;
+            let parameter_name = &parameter_name;
             if self.keep_parameter_names && parameter_name != name {
-                continue;
+                return None;
             }
             let (&parameter_index, &property_index) = (parameters_by_name.get(parameter_name)?, properties.get(name)?);
             // like Rector, the parameter takes the property's name, unless
@@ -274,10 +387,13 @@ impl ConstructorPropertyPromotion {
                 parameter,
                 property_list,
                 leading_token(&class_statements[property_index]),
-                is_final,
                 narrowable,
                 legal,
             )?;
+            // a property cannot be typed as callable
+            if property_list.r#type.is_none() && var_types(&comments).iter().any(|var_type| names_callable(var_type)) {
+                return None;
+            }
             if has_serializer_type(&class_statements[property_index]) {
                 return None;
             }
@@ -294,15 +410,6 @@ impl ConstructorPropertyPromotion {
             }
 
             let mut has_parameter_tag = has_param_tag(&constructor_docblock, parameter_name);
-            // a @var the constructor's @param does not state would be lost
-            if has_parameter_tag
-                && var_types(&comments).iter().any(|var_type| {
-                    param_tag_type(&constructor_docblock, parameter_name)
-                        .is_none_or(|param_type| !same_type(var_type, &param_type))
-                })
-            {
-                return None;
-            }
             let mut parameter_tag = String::new();
             if parameter.r#type.is_none() && !has_parameter_tag {
                 parameter_tag = movable_var_type(&comments)?;
@@ -316,10 +423,7 @@ impl ConstructorPropertyPromotion {
                 has_parameter_tag = true;
             }
             let comment_texts = kept_comments(&comments, name, &promoted_text, has_parameter_tag)?;
-            if !comment_texts.is_empty() && !slice(&parameter.attr_groups).is_empty() {
-                return None;
-            }
-            promotions.push(Promotion {
+            Some(Promotion {
                 parameter: parameter_index,
                 property_list: property_index,
                 assignment,
@@ -328,8 +432,21 @@ impl ConstructorPropertyPromotion {
                 comment_texts,
                 parameter_tag,
                 renamed_from: parameter_name.clone(),
-            });
+            })
+        };
+        let mut names = std::vec::Vec::new();
+        for (name, _) in statements.iter().filter_map(property_assignment) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
         }
+        let mut promotions: std::vec::Vec<Promotion> = names
+            .iter()
+            .filter(|name| !assigns_null(node, name))
+            .filter_map(plan)
+            .collect();
+        // Rector adds the tags in the order of the properties
+        promotions.sort_by_key(|promotion| promotion.property_list);
         if promotions.iter().any(|promotion| !promotion.parameter_tag.is_empty())
             && !can_take_param_tags(constructor_node)
         {
@@ -476,22 +593,104 @@ fn promote_class<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: Plan) {
         }
     }
     if let Some(Node::StmtStmtList(body)) = &mut constructor.stmt {
-        let assignments: HashSet<usize> = plan
-            .promotions
-            .iter()
-            .map(|promotion| plan.kept_statements + promotion.assignment)
-            .collect();
+        let assignments: HashSet<usize> = plan.promotions.iter().map(|promotion| promotion.assignment).collect();
+        let drops_last = assignments.contains(&slice(&body.stmts).len().wrapping_sub(1));
         if let Some(statements) = body.stmts.as_mut() {
             let mut index = 0;
             remove_statements(arena, statements, &mut |_| {
                 index += 1;
                 assignments.contains(&(index - 1))
             });
+            for promotion in &plan.promotions {
+                for statement in statements.iter_mut() {
+                    read_property(arena, statement, &promotion.renamed_from, &promotion.name);
+                }
+            }
         }
-        if slice(&body.stmts).len() == plan.kept_statements
-            && let Some(close) = body.close_curly_bracket_tkn
-        {
+        if drops_last && let Some(close) = body.close_curly_bracket_tkn {
             body.close_curly_bracket_tkn = Some(collapse_blank_lines(arena, close));
+        }
+    }
+}
+
+/// Reads `$this->name` in place of the promoted parameter. A closure keeps the variable it binds, under its new name.
+fn read_property<'a>(arena: &'a Arena, node: &mut Node<'a>, parameter: &str, name: &str) {
+    let variable = format!("${parameter}");
+    inspect_mut(node, &mut |node| {
+        match node {
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) => {
+                rename_bound_variable(arena, node, &variable, name);
+                return false;
+            }
+            Node::StmtFunction(_) => return false,
+            // only the arguments of an anonymous class belong to the constructor
+            Node::StmtClass(class) => {
+                for argument in class.args.iter_mut().flatten() {
+                    read_property(arena, argument, parameter, name);
+                }
+                return false;
+            }
+            Node::ScalarEncapsed(string) => brace_parts(arena, &mut string.parts, &variable),
+            Node::ScalarHeredoc(string) => brace_parts(arena, &mut string.parts, &variable),
+            Node::ExprShellExec(command) => brace_parts(arena, &mut command.parts, &variable),
+            Node::ExprVariable(read) if identifier_name(read.name.as_ref()) == Some(variable.as_str()) => {
+                *node = this_property_fetch(arena, name, Some(node));
+                return false;
+            }
+            _ => {}
+        }
+        true
+    });
+}
+
+/// Renames the variable inside a closure, unless a parameter of the closure hides it.
+fn rename_bound_variable<'a>(arena: &'a Arena, closure: &mut Node<'a>, variable: &str, name: &str) {
+    let renamed = format!("${name}");
+    if renamed == variable {
+        return;
+    }
+    inspect_mut(closure, &mut |node| {
+        let params = match node {
+            Node::ExprClosure(closure) => slice(&closure.params),
+            Node::ExprArrowFunction(function) => slice(&function.params),
+            Node::StmtFunction(_) | Node::StmtClass(_) => return false,
+            Node::ExprVariable(bound) => {
+                if let Some(Node::Identifier(identifier)) = &mut bound.name
+                    && text(identifier.value) == variable
+                {
+                    rename_identifier(arena, identifier, &renamed);
+                }
+                return true;
+            }
+            _ => return true,
+        };
+        !params.iter().any(|parameter| {
+            matches!(parameter, Node::Parameter(parameter)
+                if variable_below_dimensions(parameter.var.as_ref()) == Some(variable))
+        })
+    });
+}
+
+fn rename_identifier<'a>(arena: &'a Arena, identifier: &mut Identifier<'a>, renamed: &str) {
+    let value: &'a str = arena.alloc_str(renamed);
+    identifier.value = Some(value.as_bytes());
+    if let Some(token) = identifier.identifier_tkn {
+        identifier.identifier_tkn = Some(tokens::with_value(arena, token, renamed));
+    }
+}
+
+/// Puts braces around the interpolations reading the variable, `"$name"` to `"{$name}"`.
+fn brace_parts<'a>(arena: &'a Arena, parts: &mut Option<Vec<'a, Node<'a>>>, variable: &str) {
+    for part in parts.iter_mut().flatten() {
+        if matches!(part, Node::ExprVariable(_) | Node::ExprPropertyFetch(_)) && count_variable(part, variable) > 0 {
+            let var = std::mem::replace(part, Identifier::default().node(arena));
+            *part = ScalarEncapsedStringBrackets {
+                open_curly_bracket_tkn: Some(tokens::token(arena, TokenId::T_CURLY_OPEN, "{")),
+                var: Some(var),
+                close_curly_bracket_tkn: Some(tokens::char_token(arena, b'}')),
+                ..Default::default()
+            }
+            .node(arena);
         }
     }
 }
@@ -656,12 +855,7 @@ fn rename_parameters<'a>(arena: &'a Arena, constructor_node: &mut Node<'a>, prom
             && let Some(Node::ExprVariable(variable)) = &mut parameter.var
             && let Some(Node::Identifier(identifier)) = &mut variable.name
         {
-            let renamed = format!("${}", promotion.name);
-            let value: &'a str = arena.alloc_str(&renamed);
-            identifier.value = Some(value.as_bytes());
-            if let Some(token) = identifier.identifier_tkn {
-                identifier.identifier_tkn = Some(tokens::with_value(arena, token, &renamed));
-            }
+            rename_identifier(arena, identifier, &format!("${}", promotion.name));
         } else {
             continue;
         }
@@ -744,20 +938,6 @@ fn has_param_tag(docblock: &str, name: &str) -> bool {
         .any(|(tag, _)| param_tag_variable(docblock, tag, name).is_some())
 }
 
-/// The one-line type of the `@param` tag for the named parameter, or none
-/// when there is no such tag or it states no type.
-fn param_tag_type(docblock: &str, name: &str) -> Option<String> {
-    let (tag, name_start) = docblock
-        .match_indices("@param")
-        .find_map(|(tag, _)| Some((tag, param_tag_variable(docblock, tag, name)?)))?;
-    let text = docblock[tag + "@param".len()..name_start - 1].trim_end_matches(['.', '&', ' ', '\t']);
-    let parts: std::vec::Vec<&str> = text
-        .split('\n')
-        .map(|line| line.trim().trim_start_matches('*'))
-        .collect();
-    Some(one_line_type(&parts)).filter(|type_text| !type_text.is_empty())
-}
-
 /// The types of the `@var` tags in the property's docblocks.
 fn var_types(comments: &[(TokenId, String)]) -> std::vec::Vec<String> {
     comments
@@ -827,35 +1007,89 @@ fn is_parent_constructor_call(statement: &Node<'_>) -> bool {
         && identifier_name(call.call.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct"))
 }
 
-/// The property names a constructor body assigns, in order, and the parameter
-/// assigned to each, unless some statement is not a plain `$this->name =
-/// $param;` or assigns a name or parameter twice.
-fn assigned_property_names(statements: &[Node<'_>]) -> Option<(std::vec::Vec<String>, HashMap<String, String>)> {
-    let mut names = std::vec::Vec::new();
-    let mut parameter_names = HashMap::new();
-    let mut seen_parameters = HashSet::new();
-    for statement in statements {
-        let Node::StmtExpression(expression) = statement else {
-            return None;
-        };
-        let Some(Node::ExprAssign(assign)) = &expression.expr else {
-            return None;
-        };
-        let Some(Node::ExprPropertyFetch(fetch)) = &assign.var else {
-            return None;
-        };
-        if variable_name(fetch.var.as_ref()).as_deref() != Some("this") {
-            return None;
-        }
-        let property_name = identifier_name(fetch.prop.as_ref())?.to_string();
-        let assigned_name = variable_name(assign.expr.as_ref())?;
-        if parameter_names.contains_key(&property_name) || !seen_parameters.insert(assigned_name.clone()) {
-            return None;
-        }
-        names.push(property_name.clone());
-        parameter_names.insert(property_name, assigned_name);
+/// The property and variable of a plain `$this->name = $param;` statement.
+fn property_assignment(statement: &Node<'_>) -> Option<(String, String)> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(assign)) = &expression.expr else {
+        return None;
+    };
+    Some((
+        this_property_name(assign.var.as_ref())?.to_string(),
+        variable_name(assign.expr.as_ref())?,
+    ))
+}
+
+/// The variable, `$` included, an expression is or takes a dimension of.
+fn variable_below_dimensions<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
+    match expr? {
+        Node::ExprVariable(variable) => identifier_name(variable.name.as_ref()),
+        Node::ExprArrayDimFetch(fetch) => variable_below_dimensions(fetch.var.as_ref()),
+        _ => None,
     }
-    Some((names, parameter_names))
+}
+
+fn mentions_property(node: &Node<'_>, name: &str) -> bool {
+    let mut found = false;
+    inspect(node, &mut |node| {
+        found |= this_property_name(Some(node)) == Some(name);
+        !found
+    });
+    found
+}
+
+/// Whether a statement may leave the constructor early.
+fn returns(statement: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(statement, &mut |node| {
+        found |= matches!(node, Node::StmtReturn(_));
+        !found && !matches!(node, Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_))
+    });
+    found
+}
+
+/// Whether the class assigns null to the property, which the type of the parameter may not allow.
+fn assigns_null(class: &Node<'_>, name: &str) -> bool {
+    let mut found = false;
+    inspect(class, &mut |node| {
+        found |= matches!(node, Node::ExprAssign(assign)
+            if this_property_name(assign.var.as_ref()) == Some(name) && is_null_constant(assign.expr.as_ref()));
+        !found
+    });
+    found
+}
+
+/// Whether the variable is read once the property of the same value was written again.
+fn reads_after_property_write(statements: &[Node<'_>], name: &str, variable: &str) -> bool {
+    let (mut written, mut read) = (false, false);
+    for statement in statements {
+        let writes = propertywrite::collect(statement);
+        if writes.computed || writes.counts.contains_key(name) {
+            written = true;
+        }
+        read |= written && count_variable(statement, variable) > 0;
+    }
+    read
+}
+
+/// Whether a string reads the variable in a form that has to change to hold a property: `"${name}"` or `"$name[key]"`.
+fn interpolates_unbraced(statement: &Node<'_>, variable: &str) -> bool {
+    let mut found = false;
+    inspect(statement, &mut |node| {
+        let parts = match node {
+            Node::ScalarEncapsed(string) => &string.parts,
+            Node::ScalarHeredoc(string) => &string.parts,
+            Node::ExprShellExec(command) => &command.parts,
+            _ => return !found,
+        };
+        found |= slice(parts).iter().any(|part| {
+            matches!(part, Node::ExprArrayDimFetch(_) | Node::ScalarEncapsedStringVar(_))
+                && count_variable(part, variable) > 0
+        });
+        !found
+    });
+    found
 }
 
 /// How a parameter and its property fold together: the promoted type and the
@@ -864,7 +1098,6 @@ fn planned_promotion(
     parameter: &php_parser::ast::Parameter<'_>,
     property_list: &php_parser::ast::StmtPropertyList<'_>,
     property_leading: Option<&Token<'_>>,
-    is_final: bool,
     narrowable: bool,
     legal: bool,
 ) -> Option<(PromotedType, std::vec::Vec<(TokenId, String)>)> {
@@ -890,12 +1123,6 @@ fn planned_promotion(
     }
     // attributes moved onto the parameter make the signature hard to read
     if !slice(&property_list.attr_groups).is_empty() {
-        return None;
-    }
-    let Node::StmtProperty(property) = &props[0] else {
-        return None;
-    };
-    if property.expr.is_some() && !is_final {
         return None;
     }
     if !has_promotable_modifiers(slice(&property_list.modifiers)) {
@@ -1544,6 +1771,8 @@ fn promote_parameter<'a>(
     } else {
         parameter.attr_groups = attr_groups;
         parameter.modifiers = modifiers;
+    }
+    if !has_own_attributes || !promotion.comment_texts.is_empty() {
         let comments = reindented_comments(arena, &promotion.comment_texts, property_indent, &parameter_indent);
         let mut trivia = parameter_whitespace.to_vec();
         trivia.extend(comments);
@@ -2594,7 +2823,7 @@ class Repository
     }
 
     #[test]
-    fn leaves_a_defaulted_property_untouched() {
+    fn drops_a_property_default_in_a_non_final_class() {
         let source = r#"<?php
 class Repository
 {
@@ -2605,7 +2834,15 @@ class Repository
         $this->name = $name;
     }
 }"#;
-        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+        let expected = r#"<?php
+class Repository
+{
+    public function __construct(
+        private string $name,
+    ) {
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, expected);
     }
 
     #[test]
@@ -3420,7 +3657,7 @@ class Repository
     }
 
     #[test]
-    fn leaves_a_partially_promotable_class_untouched() {
+    fn promotes_next_to_an_undeclared_property() {
         let source = r#"<?php
 class Repository
 {
@@ -3432,7 +3669,15 @@ class Repository
         $this->limit = $limit;
     }
 }"#;
-        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+        let expected = r#"<?php
+class Repository
+{
+    public function __construct(private string $name, int $limit)
+    {
+        $this->limit = $limit;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, expected);
     }
 
     #[test]
@@ -3895,7 +4140,7 @@ final class Article extends Model
     }
 
     #[test]
-    fn leaves_a_var_narrower_than_the_constructor_param_untouched() {
+    fn drops_a_var_narrower_than_the_constructor_param() {
         let source = r#"<?php
 class Response
 {
@@ -3916,11 +4161,27 @@ class Response
         $this->response = $response;
     }
 }"#;
-        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+        let expected = r#"<?php
+class Response
+{
+    /**
+     * Create a new response instance.
+     *
+     * @param  \Psr\Http\Message\MessageInterface  $response
+     */
+    public function __construct(
+        /**
+         * The underlying PSR response.
+         */
+        protected $response,
+    ) {
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, expected);
     }
 
     #[test]
-    fn leaves_a_var_other_than_the_constructor_param_untouched() {
+    fn drops_a_var_other_than_the_constructor_param() {
         let source = r#"<?php
 class ConcurrencyLimiterBuilder
 {
@@ -3950,7 +4211,28 @@ class ConcurrencyLimiterBuilder
         $this->connection = $connection;
     }
 }"#;
-        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+        let expected = r#"<?php
+class ConcurrencyLimiterBuilder
+{
+    /**
+     * Create a new builder instance.
+     *
+     * @param  mixed  $connection
+     * @param  string  $name
+     */
+    public function __construct(
+        /**
+         * The Redis connection.
+         */
+        public $connection,
+        /**
+         * The name of the lock.
+         */
+        public $name,
+    ) {
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, expected);
     }
 
     #[test]
@@ -4019,6 +4301,265 @@ final class ElementQueryTagDependency
 
     public function __unserialize(array $data): void
     {
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn promotes_between_other_statements() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->boot();
+
+        $this->name = $name;
+
+        $this->run($name);
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+        $this->boot();
+
+        $this->run($this->name);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn reads_the_property_in_a_string_but_not_in_a_closure() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+        $this->run("a $name b", function () use ($name) {
+            return $name;
+        });
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+        $this->run("a {$this->name} b", function () use ($name) {
+            return $name;
+        });
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn renames_the_parameter_a_closure_binds() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $title;
+
+    public function __construct(string $name)
+    {
+        $this->title = $name;
+        $this->run(fn () => $name);
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $title)
+    {
+        $this->run(fn () => $title);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn promotes_when_a_closure_writes_its_own_parameter() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+        $this->run(function ($name) {
+            $name = 1;
+        });
+    }
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private string $name)
+    {
+        $this->run(function ($name) {
+            $name = 1;
+        });
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_parameter_a_closure_binds_by_reference_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        $this->name = $name;
+        $this->run(function () use (&$name) {
+            $name = 'a';
+        });
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_read_before_the_assign_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name)
+    {
+        echo $this->name;
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_an_assign_after_an_early_return_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private string $name;
+
+    public function __construct(string $name, bool $skip)
+    {
+        if ($skip) {
+            return;
+        }
+
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_parameter_read_after_the_property_changes_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private array $items;
+
+    public function __construct(array $items)
+    {
+        $this->items = $items;
+        $this->items['a'] = 1;
+        $this->run($items);
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_parameter_iterated_by_reference_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private array $items;
+
+    public function __construct(array $items)
+    {
+        $this->items = $items;
+        foreach ($items as &$item) {
+            $item = 1;
+        }
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_parameter_a_string_takes_an_item_of_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private array $items;
+
+    public function __construct(array $items)
+    {
+        $this->items = $items;
+        $this->run("a $items[0]");
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_set_to_null_elsewhere_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    private ?string $name;
+
+    public function reset()
+    {
+        $this->name = null;
+    }
+
+    public function __construct(?string $name)
+    {
+        $this->name = $name;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_documented_as_callable_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    /**
+     * @var callable|int
+     */
+    private $count;
+
+    public function __construct($count)
+    {
+        $this->count = $count;
     }
 }"#;
         assert_rule(&ConstructorPropertyPromotion::default(), source, source);
