@@ -54,7 +54,7 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
     Members, Php, Scope, TypeResolver, array_map_items, arrow_function_scopes, declared_members, function_call_type,
-    object_parameter_types, parameter_types, render, untyped_parameters,
+    is_never_null, object_parameter_types, parameter_types, render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -113,6 +113,7 @@ impl Rule for AddClosureReturnType {
             php82: self.allows(8, 2),
         };
         let captured = captured_types(root, php, self.collector.as_deref());
+        let flow = context.types(root, self.collector.as_deref());
         let match_callbacks = match_callbacks(root);
         let mapped_items = array_map_items(root);
         let no_properties = PropertyTypes::new();
@@ -213,9 +214,13 @@ impl Rule for AddClosureReturnType {
                     .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
                     .or_else(|| resolved_type(&returns, &resolver, php)),
             };
-            let Some(type_name) = type_name else {
+            let Some(mut type_name) = type_name else {
                 return true;
             };
+            let never_null = |node: &&StmtReturn<'_>| node.expr.as_ref().is_some_and(|expr| is_never_null(expr, &flow));
+            if returns.iter().all(never_null) {
+                type_name = without_null(&type_name).to_string();
+            }
             if type_name == "object" && !object_allowed {
                 return true;
             }
@@ -225,6 +230,14 @@ impl Rule for AddClosureReturnType {
         });
         changed
     }
+}
+
+/// A rendered type without its null: `T` for `?T`, `A|B` for `A|B|null`.
+fn without_null(type_name: &str) -> &str {
+    type_name
+        .strip_prefix('?')
+        .or_else(|| type_name.strip_suffix("|null"))
+        .unwrap_or(type_name)
 }
 
 /// The types of the variables a closure captures by value from the method or
@@ -3021,6 +3034,35 @@ $f = function () {
     return $this;
 };"#;
         check(source, source);
+    }
+
+    #[test]
+    fn types_without_the_null_an_earlier_check_rules_out() {
+        let cases = [
+            (
+                "?Item $item",
+                "if (null === $item) { throw new \\Exception(); } return $item;",
+                "\\App\\Item",
+            ),
+            (
+                "?int $count",
+                "if (null === $count) { return 5; } return $count;",
+                "int",
+            ),
+            // checked on one path only
+            (
+                "?int $count, bool $set",
+                "if ($set && null === $count) { return 5; } return $count;",
+                "?int",
+            ),
+        ];
+        for (params, body, return_type) in cases {
+            assert_rule(
+                &AddClosureReturnType::with_collector(None, None),
+                &format!("<?php\nnamespace App;\n$run = function ({params}) {{ {body} }};"),
+                &format!("<?php\nnamespace App;\n$run = function ({params}): {return_type} {{ {body} }};"),
+            );
+        }
     }
 
     #[test]
