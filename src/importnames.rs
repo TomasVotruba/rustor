@@ -271,6 +271,8 @@ pub fn import_added_names<'a>(
     let file_scope = FileScope::read(root, source);
     let mut short_names = HashMap::new();
     let mut to_add = Vec::new();
+    // lowercased short names given out here, with the lowercased class each stands for
+    let mut given: HashMap<String, String> = HashMap::new();
     for name in added {
         let lowered = name.to_ascii_lowercase();
         let Some((namespace, short)) = name.rsplit_once('\\') else {
@@ -282,15 +284,20 @@ pub fn import_added_names<'a>(
             short_names.insert(name, alias);
         } else if current_namespace.as_deref() == Some(namespace.to_ascii_lowercase().as_str())
             && !file_scope.aliases.contains(&lowered_short)
+            && given.get(&lowered_short).is_none_or(|class| *class == lowered)
         {
+            given.insert(lowered_short, lowered);
+            short_names.insert(name, short);
+        } else if given.get(&lowered_short) == Some(&lowered) {
             short_names.insert(name, short);
         } else if !decision.imports(namespace) {
             continue;
-        } else if file_scope.taken.contains(&lowered_short) {
+        } else if file_scope.taken.contains(&lowered_short) || given.contains_key(&lowered_short) {
             result
                 .skipped
                 .push(format!("{short} is already taken, {name} stays fully qualified"));
         } else {
+            given.insert(lowered_short, lowered);
             short_names.insert(name.clone(), short);
             to_add.push(name);
         }
@@ -960,6 +967,31 @@ mod tests {
         let source = format!("<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n{CLOSURE_CLASS}");
         let output = add_types(&source, "array", Some("list<\\App\\Models\\Photo>"), &never());
         assert!(output.contains("/** @return list<Photo> */\n    public function run()"));
+    }
+
+    #[test]
+    fn imports_only_the_first_of_two_classes_with_one_short_name() {
+        let output = add_types(
+            "<?php\n\nnamespace App;\n\n$run = function () {\n};\n",
+            "\\Lib\\Item|\\Lib\\Deep\\Item",
+            None,
+            &always(),
+        );
+        assert!(output.contains("use Lib\\Item;"), "{output}");
+        assert!(!output.contains("use Lib\\Deep\\Item;"), "{output}");
+        assert!(output.contains("Item|\\Lib\\Deep\\Item"), "{output}");
+    }
+
+    #[test]
+    fn imports_no_class_named_as_an_added_one_of_the_same_namespace() {
+        let output = add_types(
+            "<?php\n\nnamespace App;\n\n$run = function () {\n};\n",
+            "\\App\\Item|\\Lib\\Item",
+            None,
+            &always(),
+        );
+        assert!(!output.contains("use "), "{output}");
+        assert!(output.contains("Item|\\Lib\\Item"), "{output}");
     }
 
     #[test]
