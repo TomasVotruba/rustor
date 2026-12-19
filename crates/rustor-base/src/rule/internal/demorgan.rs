@@ -1,6 +1,7 @@
 //! Pushes a `!` into a bracketed `||` or `&&` of two operands, flipping the
 //! operator and negating each side: `!($a || $b)` becomes `!$a && !$b`.
 //! An ordering comparison flips only when both operands are proven int.
+//! A condition that would only gain negations is left alone.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -14,6 +15,7 @@ use php_parser::token::{Token, TokenId};
 use super::boolexpr;
 use super::nativetype::{Kind, Resolver};
 use super::nodewalk;
+use super::precedence;
 use super::tokens;
 
 /// Rewrites every negated `||` (or `&&`, when from_and is set) of two operands
@@ -26,7 +28,7 @@ pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, from_and: bool) {
         root,
         &mut |child, parent| match slot_needs_brackets(child, parent, from_and) {
             Some(needs_brackets) => {
-                let candidate = is_candidate(child, from_and);
+                let candidate = is_candidate(child, from_and, &int_orderings);
                 if candidate && needs_brackets {
                     bracketed.borrow_mut().insert(address(child));
                 }
@@ -87,7 +89,7 @@ fn operands<'t, 'a>(node: &'t Node<'a>, from_and: bool) -> Option<(&'t Node<'a>,
     }
 }
 
-fn is_candidate(node: &Node<'_>, from_and: bool) -> bool {
+fn is_candidate(node: &Node<'_>, from_and: bool, int_orderings: &HashSet<usize>) -> bool {
     let Some((left, right)) = operands(node, from_and) else {
         return false;
     };
@@ -99,7 +101,49 @@ fn is_candidate(node: &Node<'_>, from_and: bool) -> bool {
         return false;
     }
     // a longer chain is left alone, as Rector does
-    !is_logical(left) && !is_logical(right) && invertible(left) && invertible(right)
+    !is_logical(left)
+        && !is_logical(right)
+        && invertible(left)
+        && invertible(right)
+        && is_readable_inverse(left, right, int_orderings)
+}
+
+/// Whether at least one operand inverts without a new `!`, and none ends up as `!(...)`.
+fn is_readable_inverse(left: &Node<'_>, right: &Node<'_>, int_orderings: &HashSet<usize>) -> bool {
+    match (
+        inverts_cleanly(left, int_orderings),
+        inverts_cleanly(right, int_orderings),
+    ) {
+        (true, true) => true,
+        (true, false) => !needs_brackets_on_negation(right),
+        (false, true) => !needs_brackets_on_negation(left),
+        (false, false) => false,
+    }
+}
+
+/// Whether an operand drops its `!` or flips its comparison operator.
+fn inverts_cleanly(node: &Node<'_>, int_orderings: &HashSet<usize>) -> bool {
+    match node {
+        Node::ExprBooleanNot(_) => true,
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(is_equality),
+        _ => is_equality(node) || int_orderings.contains(&address(node)),
+    }
+}
+
+fn is_equality(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::ExprBinaryIdentical(_)
+            | Node::ExprBinaryNotIdentical(_)
+            | Node::ExprBinaryEqual(_)
+            | Node::ExprBinaryNotEqual(_)
+    )
+}
+
+/// Whether an operand that does not invert cleanly is negated as `!(...)`.
+fn needs_brackets_on_negation(node: &Node<'_>) -> bool {
+    let level = precedence::level(node);
+    matches!(node, Node::ExprBrackets(_)) || level < precedence::BOOLEAN_NOT || level == precedence::POW
 }
 
 fn invert_negated<'a>(

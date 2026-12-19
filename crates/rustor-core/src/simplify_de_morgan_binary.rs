@@ -43,18 +43,18 @@ mod tests {
     }
 
     #[test]
-    fn negates_instanceof_operands() {
+    fn keeps_instanceof_operands() {
         assert(
             "<?php\nreturn !($node instanceof Name || $node instanceof StaticCall);",
-            "<?php\nreturn !$node instanceof Name && !$node instanceof StaticCall;",
+            "<?php\nreturn !($node instanceof Name || $node instanceof StaticCall);",
         );
     }
 
     #[test]
-    fn negates_call_operands_inside_an_and() {
+    fn negates_a_call_operand_inside_an_and() {
         assert(
-            "<?php\nif (!(isset($a) || $this->has($b)) && $c) {}",
-            "<?php\nif (!isset($a) && !$this->has($b) && $c) {}",
+            "<?php\nif (!(!isset($a) || $this->has($b)) && $c) {}",
+            "<?php\nif (isset($a) && !$this->has($b) && $c) {}",
         );
     }
 
@@ -67,10 +67,10 @@ mod tests {
     }
 
     #[test]
-    fn negates_each_untyped_ordering_comparison_which_differs_for_nan_when_flipped() {
+    fn keeps_untyped_ordering_comparisons_which_differ_for_nan_when_flipped() {
         assert(
             "<?php\n$result = !($a > 20 || $b <= 50);",
-            "<?php\n$result = !($a > 20) && !($b <= 50);",
+            "<?php\n$result = !($a > 20 || $b <= 50);",
         );
     }
 
@@ -83,11 +83,32 @@ mod tests {
     }
 
     #[test]
-    fn flips_only_the_ordering_comparison_of_proven_ints() {
+    fn keeps_an_ordering_comparison_of_ints_next_to_an_unproven_one() {
         assert(
             "<?php\nfunction run(int $a, float $b) {\n    return !($a > 20 || $b <= 50);\n}",
-            "<?php\nfunction run(int $a, float $b) {\n    return $a <= 20 && !($b <= 50);\n}",
+            "<?php\nfunction run(int $a, float $b) {\n    return !($a > 20 || $b <= 50);\n}",
         );
+    }
+
+    #[test]
+    fn keeps_operands_that_only_gain_a_negation() {
+        assert(
+            "<?php\n$d = !($a || $b);\n$e = !(is_array($a) || $a instanceof ArrayAccess);",
+            "<?php\n$d = !($a || $b);\n$e = !(is_array($a) || $a instanceof ArrayAccess);",
+        );
+    }
+
+    #[test]
+    fn keeps_an_operand_that_would_be_negated_in_brackets() {
+        assert(
+            "<?php\n$d = !(($a && $b) || $c === 5);\n$e = !(($v = $this->value()) || $c === 5);\n$f = !($a ** 2 || $c === 5);",
+            "<?php\n$d = !(($a && $b) || $c === 5);\n$e = !(($v = $this->value()) || $c === 5);\n$f = !($a ** 2 || $c === 5);",
+        );
+    }
+
+    #[test]
+    fn negates_one_operand_when_the_other_flips() {
+        assert("<?php\n$d = !($a || $b !== null);", "<?php\n$d = !$a && $b === null;");
     }
 
     #[test]
