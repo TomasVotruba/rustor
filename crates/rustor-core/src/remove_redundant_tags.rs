@@ -1666,7 +1666,9 @@ class Scope
         assert_rule(
             &RemoveRedundantTags::new().return_only(),
             source,
-            &source.replace("     * @return void\n     *\n     * Call", "     * Call"),
+            &source
+                .replace("     * @return void\n     *\n     * Call", "     * Call")
+                .replace("     * @internal", "     *\n     * @internal"),
         );
     }
 

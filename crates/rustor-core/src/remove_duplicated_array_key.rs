@@ -1,7 +1,8 @@
 //! Drops an array item whose key a later item of the same array overwrites.
 //! Only keys known from the source are compared: an integer or string literal
 //! (normalized the way PHP casts an array key), a plain variable or a constant
-//! fetch. The duplicates must sit next to each other, or with literal keys
+//! fetch. Like Rector, items of one key written differently, as `1` and `'1'`,
+//! are no duplicates. The duplicates must sit next to each other, or with literal keys
 //! only the last value takes the slot of the first key, like Rector. The
 //! dropped and moved values must be free of side effects, and a moved value
 //! reading a variable must not pass one. Keyless, spread, by-reference or
@@ -19,6 +20,9 @@ use rustor_base::rule::internal::nodewalk::{
 };
 use rustor_base::rule::internal::tokens::Trivia;
 use rustor_base::rule::internal::{nativefunction, sideeffect};
+
+/// Parts a normalized key from its spelling.
+const SPELLING_SEPARATOR: char = '\0';
 
 /// Removes array items a later item with the same key overwrites.
 #[derive(Default)]
@@ -93,7 +97,10 @@ fn refactor<'a>(arena: &'a Arena, array: &mut ExprArray<'a>) -> bool {
         if item.ellipsis_tkn.is_some() {
             return false;
         }
-        keys[index] = normalize_key(key).unwrap_or_default();
+        // the spelling tells apart the items of one key written differently
+        keys[index] = normalize_key(key).map_or_else(String::new, |normalized| {
+            format!("{normalized}{SPELLING_SEPARATOR}{}", token_text(key))
+        });
     }
 
     let plan = moved_overwritten_items(array, &keys)
@@ -229,6 +236,10 @@ fn moved_overwritten_items(array: &ExprArray<'_>, keys: &[String]) -> Option<Mov
         let Some(&first) = earlier.first() else {
             continue;
         };
+        // an item between sets the same key, written differently
+        if (first + 1..last).any(|index| keys[index] != keys[last] && same_key(&keys[index], &keys[last])) {
+            continue;
+        }
         if reads_variable(item_at(array, last)?.val.as_ref())
             && (first + 1..last).any(|index| item_at(array, index).is_some_and(|item| !is_passable(item)))
         {
@@ -252,6 +263,12 @@ fn moved_overwritten_items(array: &ExprArray<'_>, keys: &[String]) -> Option<Mov
         removed.insert(last);
     }
     Some((moves, removed))
+}
+
+/// Whether two keys are the same one to PHP, however written.
+fn same_key(left: &str, right: &str) -> bool {
+    let normalized = |key: &str| key.rsplit_once(SPELLING_SEPARATOR).map(|(value, _)| value.to_string());
+    normalized(left) == normalized(right)
 }
 
 /// Whether the value reads a variable, which an item evaluated before it may change.
@@ -495,8 +512,15 @@ $items = [
     }
 
     #[test]
-    fn a_numeric_string_key_collides_with_the_integer() {
-        check("<?php\n$items = ['1' => 'A', 1 => 'B'];", "<?php\n$items = [1 => 'B'];");
+    fn keeps_items_of_the_same_key_written_differently() {
+        for items in [
+            "'1' => 'A', 1 => 'B'",
+            "1 => 'A', '1' => 'B', 1 => 'C'",
+            "'type' => 'A', \"type\" => 'B', 'type' => 'C'",
+        ] {
+            let source = format!("<?php\n$items = [{items}];");
+            check(&source, &source);
+        }
     }
 
     #[test]

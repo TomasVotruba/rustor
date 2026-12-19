@@ -1699,17 +1699,34 @@ fn lay_out_parameters<'a>(
         let separators = constructor.separator_tkns.get_or_insert_with(|| Vec::new_in(arena));
         separators.truncate(count);
         for separator in separators.iter_mut() {
-            *separator = tokens::with_trivia(arena, separator, None);
+            if token_comments(Some(separator)).is_empty() {
+                *separator = tokens::with_trivia(arena, separator, None);
+            }
         }
-        while separators.len() < count {
+        // a comment after the last parameter would part it from an added comma
+        let commas = if token_comments(constructor.close_parenthesis_tkn).is_empty() {
+            count
+        } else {
+            count - 1
+        };
+        while separators.len() < commas {
             separators.push(tokens::char_token(arena, b','));
         }
     }
     if let Some(close) = constructor.close_parenthesis_tkn {
+        let trivia = close.free_floating.unwrap_or_default();
+        let kept = trivia
+            .iter()
+            .rposition(|each| each.id != TokenId::T_WHITESPACE)
+            .map_or(0, |last| last + 1);
+        let mut rewritten = trivia[..kept].to_vec();
+        let ends_line = rewritten.last().is_some_and(|comment| comment.bytes().ends_with(b"\n"));
+        let line = format!("{}{constructor_indent}", if ends_line { "" } else { "\n" });
+        rewritten.extend_from_slice(tokens::whitespace(arena, &line).unwrap_or_default());
         constructor.close_parenthesis_tkn = Some(tokens::with_trivia(
             arena,
             close,
-            tokens::whitespace(arena, &format!("\n{constructor_indent}")),
+            Some(arena.alloc_slice_copy(&rewritten)),
         ));
     }
     if let Some(Node::StmtStmtList(body)) = &mut constructor.stmt
@@ -1748,6 +1765,11 @@ fn promote_parameter<'a>(
 
     let mut attr_groups = property_list.attr_groups.take();
     let mut modifiers = property_list.modifiers.take();
+    // the hooks, all that is left to move
+    reindent(arena, &mut property_list_node, property_indent, &parameter_indent);
+    let Node::StmtPropertyList(property_list) = &mut property_list_node else {
+        return;
+    };
     // the property's leading trivia is rebuilt below, so the reindent skips it
     let first = match attr_groups.as_mut().and_then(|groups| groups.first_mut()) {
         Some(first) => Some(first),
@@ -3906,6 +3928,24 @@ final class Article
     }
 
     #[test]
+    fn keeps_a_comment_after_the_last_parameter() {
+        let source = |separator: &str| {
+            format!(
+                "<?php\nfinal class Setting\n{{\n    private string $value;\n\n    public function __construct(\n        string $value{separator} // some note\n    ) {{\n        $this->value = $value;\n    }}\n}}"
+            )
+        };
+        for separator in ["", ","] {
+            assert_rule(
+                &ConstructorPropertyPromotion::default(),
+                &source(separator),
+                &format!(
+                    "<?php\nfinal class Setting\n{{\n    public function __construct(\n        private string $value{separator} // some note\n    ) {{\n    }}\n}}"
+                ),
+            );
+        }
+    }
+
+    #[test]
     fn moves_the_hooks_of_a_hooked_property_onto_the_parameter() {
         assert_rule(
             &ConstructorPropertyPromotion::default(),
@@ -3928,10 +3968,10 @@ final class Setting
 {
     public function __construct(
         public mixed $value {
-        set {
-            $this->value = $value;
-        }
-    },
+            set {
+                $this->value = $value;
+            }
+        },
     ) {
     }
 }"#,
