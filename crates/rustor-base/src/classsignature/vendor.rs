@@ -299,6 +299,53 @@ mod tests {
     }
 
     #[test]
+    fn tells_whether_an_autoloaded_class_declares_or_inherits_a_method() {
+        let project = Project::new(
+            "declares",
+            &[
+                ("vendor/composer/autoload_classmap.php", CLASSMAP),
+                ("vendor/composer/autoload_psr4.php", PSR4),
+                (
+                    "vendor/yiisoft/yii2/Yii.php",
+                    "<?php class Yii extends \\yii\\BaseYii { public function own() {} }",
+                ),
+                (
+                    "vendor/yiisoft/yii2/BaseYii.php",
+                    "<?php namespace yii; class BaseYii extends \\ArrayObject { public function inherited() {} }",
+                ),
+                (
+                    "vendor/yiisoft/yii2/UsesTrait.php",
+                    "<?php namespace yii; class UsesTrait { use Configures; public function own() {} }",
+                ),
+                (
+                    "vendor/yiisoft/yii2/Orphan.php",
+                    "<?php namespace yii; class Orphan extends \\NotInstalled { public function own() {} }",
+                ),
+            ],
+        );
+        let mut collector = Collector::new();
+        assert_eq!(collector.declares_or_inherits_method("Yii", "own"), None);
+
+        collector.autoload_vendor(&project.0);
+        for method in ["own", "INHERITED", "count"] {
+            assert_eq!(
+                collector.declares_or_inherits_method("Yii", method),
+                Some(true),
+                "{method}"
+            );
+        }
+        assert_eq!(collector.declares_or_inherits_method("Yii", "missing"), Some(false));
+        for class in ["yii\\Orphan", "yii\\UsesTrait"] {
+            assert_eq!(
+                collector.declares_or_inherits_method(class, "own"),
+                Some(true),
+                "{class}"
+            );
+            assert_eq!(collector.declares_or_inherits_method(class, "missing"), None, "{class}");
+        }
+    }
+
+    #[test]
     fn reads_a_class_map_holding_a_class_name_that_is_no_utf8() {
         let project = Project::new(
             "no-utf8",

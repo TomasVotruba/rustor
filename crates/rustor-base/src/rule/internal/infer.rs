@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use php_parser::ast::{ExprTernary, Node};
 
-use super::flow::Type;
+use super::flow::{Type, TypeMap};
 use super::nativefunction;
 use super::nativetype::{self, Kind};
 use super::nodeutil::{identifier_name, text};
@@ -36,12 +36,13 @@ pub fn returned_members(
     if let Some(signatures) = signatures {
         objects = objects.with_signatures(signatures);
     }
+    let types = context.types(root, signatures);
     let inferrer = Inferrer {
         natives,
         objects,
         signatures,
+        types: &types,
     };
-    let types = context.types(root, signatures);
     let mut members = HashMap::new();
     objecttype::walk(root, &mut |node, scope| {
         let expr = match node {
@@ -72,6 +73,7 @@ struct Inferrer<'t, 'a, 'r> {
     natives: nativetype::Resolver<'t, 'a>,
     objects: objecttype::Resolver<'t, 'a, 'r>,
     signatures: Option<&'r Collector>,
+    types: &'r TypeMap,
 }
 
 impl<'t, 'a> Inferrer<'t, 'a, '_> {
@@ -250,11 +252,20 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
             Kind::Array => "array",
             Kind::String => "string",
             Kind::Object | Kind::Unknown => {
-                return self
+                let known = self.types.get(expr).map(Type::members);
+                let Some([name]) = self
                     .objects
                     .object_types(expr, scope)
-                    .filter(|names| names.len() == 1)
-                    .map(|names| names.iter().map(|name| class_member(name)).collect());
+                    .and_then(|names| <[String; 1]>::try_from(names).ok())
+                else {
+                    return known.filter(|_| nativefunction::replacing_return_type(expr).is_none());
+                };
+                let mut members = vec![class_member(&name)];
+                // the object types leave null out
+                if known.is_some_and(|known| known.iter().any(|member| member == "null")) {
+                    members.push("null".to_string());
+                }
+                return Some(members);
             }
         };
         Some(vec![scalar.to_string()])
@@ -504,6 +515,21 @@ mod tests {
             true
         });
         found
+    }
+
+    #[test]
+    fn keeps_the_null_of_a_nullable_parameter() {
+        assert_eq!(
+            returned(
+                r#"<?php
+namespace App;
+class Fluent {}
+function run($value, ?Fluent $fluent) {
+    return $value ? $fluent : new Fluent($value);
+}"#
+            ),
+            vec![Some("\\App\\Fluent|null|\\App\\Fluent".to_string())]
+        );
     }
 
     #[test]

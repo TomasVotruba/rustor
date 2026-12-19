@@ -20,7 +20,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn::{
-    contains_yield, file_registry, is_written, method_parameter_types, type_overridable_methods_of_known_parents,
+    contains_yield, file_registry, is_written, method_parameter_types, type_overridable_methods,
 };
 use rustor_base::rule::internal::nativetype::{self, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
@@ -98,7 +98,7 @@ impl Rule for AddMethodStrictStringReturnType {
             }
         };
         let mut changed = false;
-        type_overridable_methods_of_known_parents(context.arena, root, class_registry, &mut |returns, method_body| {
+        type_overridable_methods(context.arena, root, class_registry, &mut |returns, method_body| {
             if contains_yield(method_body) {
                 return None;
             }

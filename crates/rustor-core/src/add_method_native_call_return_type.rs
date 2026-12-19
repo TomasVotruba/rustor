@@ -81,16 +81,11 @@ impl Rule for AddMethodNativeCallReturnType {
         let signatures = self.signatures.as_deref();
         let replacement_types = returned_replacement_types(root, signatures, Some(&context.types(root, signatures)));
         let mut changed = false;
-        methodreturn::type_overridable_methods_of_known_parents(
-            context.arena,
-            root,
-            class_registry,
-            &mut |returns, body| {
-                let type_name = resolve_native_call_return(returns, body, &method_call_types, &replacement_types);
-                changed |= type_name.is_some();
-                type_name
-            },
-        );
+        methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
+            let type_name = resolve_native_call_return(returns, body, &method_call_types, &replacement_types);
+            changed |= type_name.is_some();
+            type_name
+        });
         changed
     }
 }

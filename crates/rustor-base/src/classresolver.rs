@@ -7,12 +7,12 @@
 //! as in PHP, while names returned keep their declared spelling.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtInterface, StmtTrait};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
-use crate::classsignature::{self, Method};
+use crate::classsignature::{self, Collector, Method};
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use crate::rule::internal::methodreturn::{always_returns, collect_returns};
 use crate::rule::internal::methodvoid::takes_void;
@@ -85,11 +85,25 @@ pub struct Registry {
     extended_names: OnceLock<HashSet<String>>,
     children_by_parent: OnceLock<HashMap<String, Vec<String>>>,
     users_by_trait: OnceLock<HashMap<String, Vec<String>>>,
+    /// Reads the vendor classes the registry does not collect.
+    signatures: Option<Arc<Collector>>,
 }
 
 impl Registry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets where [`Registry::vendor_declares_method`] looks classes up.
+    pub fn set_signatures(&mut self, signatures: Arc<Collector>) {
+        self.signatures = Some(signatures);
+    }
+
+    /// Whether a class outside the registry declares or inherits the method. None when it cannot be read whole.
+    pub fn vendor_declares_method(&self, class_fqn: &str, method_name: &str) -> Option<bool> {
+        self.signatures
+            .as_ref()?
+            .declares_or_inherits_method(class_fqn, method_name)
     }
 
     /// Records every class, interface and trait declared under root, and every
@@ -407,6 +421,23 @@ impl Registry {
             start_fqn = &data.parent;
         }
         (false, true)
+    }
+
+    /// Whether the class or a collected ancestor draws the method in from a trait.
+    pub fn ancestor_draws_trait_method(&self, start_fqn: &str, method_name: &str) -> bool {
+        let method_key = method_name.to_lowercase();
+        let mut seen = HashSet::new();
+        let mut current = start_fqn;
+        while !current.is_empty() && seen.insert(key(current)) {
+            let Some(data) = self.unambiguous(current) else {
+                return false;
+            };
+            if self.draws_trait_method(data, &method_key, None) {
+                return true;
+            }
+            current = &data.parent;
+        }
+        false
     }
 
     /// Whether at least one collected class extends the class, an anonymous one
