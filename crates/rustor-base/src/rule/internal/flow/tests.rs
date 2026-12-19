@@ -64,6 +64,47 @@ fn skips_a_path_leaving_a_variable_undefined() {
 }
 
 #[test]
+fn tells_a_variable_some_path_leaves_undefined() {
+    let cases = [
+        ("if ($flag) { $value = 1; } return $value;", false),
+        ("foreach ($flag as $item) { $value = 1; } return $value;", false),
+        ("try { run(); $value = 1; } catch (Error $e) {} return $value;", false),
+        ("$value = 1; if ($flag) { unset($value); } return $value;", false),
+        (
+            "$value = 1; try { unset($value); run(); $value = 2; } catch (Error $e) {} return $value;",
+            false,
+        ),
+        (
+            "if ($flag) { $value = 1; } return function () use ($value) { return $value; };",
+            false,
+        ),
+        ("if ($flag) { $value = 1; } return fn () => $value;", true),
+        ("if ($flag) { $value = 1; } else { $value = 2; } return $value;", true),
+        ("if ($flag) { $value = 1; } $value = 2; return $value;", true),
+        ("if ($flag) { $value = 1; } if (isset($value)) { return $value; }", true),
+        ("foreach ($flag as $item) { $value = 1; return $value; }", true),
+        ("return $flag;", true),
+    ];
+    for (body, expected) in cases {
+        let source = format!("<?php function run(array $flag) {{ {body} }}");
+        let defined = with_root(&source, |_, root| {
+            let types = TypeMap::of(root, None);
+            let mut defined = true;
+            inspect(root, &mut |node| {
+                if let Node::StmtReturn(statement) = node
+                    && let Some(expr) = &statement.expr
+                {
+                    defined &= types.get(expr).is_some() && types.get_defined(expr).is_some();
+                }
+                true
+            });
+            defined
+        });
+        assert_eq!(defined, expected, "{body}");
+    }
+}
+
+#[test]
 fn leaves_out_a_variable_one_branch_leaves_unknown() {
     let cases = [
         "function run($value, $flag) { if ($flag) { $value = 1; } return $value; }",

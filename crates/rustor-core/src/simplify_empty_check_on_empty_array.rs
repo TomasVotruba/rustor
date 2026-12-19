@@ -4,8 +4,9 @@
 //! empty() also quietly accepts an undefined variable or an uninitialized property where the comparison warns or
 //! throws, so the operand must be one of: a typed `array` parameter nothing retypes, a local first assigned an
 //! array literal and only written array literals since, a property fetch of a property that always holds an array
-//! (see [`collect_array_properties`]), anything an `is_array()` check on the left of `&&` guards, or a variable
-//! returned or tested right after an `if (!is_array($values))` that returns or throws.
+//! (see [`collect_array_properties`]), anything an `is_array()` check on the left of `&&` guards, a variable
+//! returned or tested right after an `if (!is_array($values))` that returns or throws, or a local the flow pass
+//! proves to hold an array on every path.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
@@ -71,6 +73,7 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
         }
 
         let guarded_checks = collect_guarded_checks(root);
+        let types = context.types(root, self.signatures.as_deref());
         let rewrites = {
             let root: &Node<'a> = root;
             let collected = Collected {
@@ -78,6 +81,7 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
                 defined_reads: arrayvariable::defined_reads(root),
                 array_properties: self.collect_array_properties(root),
                 guarded_checks,
+                types: &types,
             };
             let mut rewrites = HashMap::new();
             collect_rewrites(root, &collected, &mut rewrites);
@@ -150,6 +154,7 @@ struct Collected<'t, 'a> {
     defined_reads: HashSet<usize>,
     array_properties: HashSet<usize>,
     guarded_checks: HashSet<usize>,
+    types: &'t TypeMap,
 }
 
 /// The key a node is identified by across the passes.
@@ -188,6 +193,10 @@ fn decide<'a>(node: &Node<'a>, parent: &Node<'a>, collected: &Collected<'_, '_>)
                 || collected
                     .guarded_checks
                     .contains(&(std::ptr::from_ref(&empty_check.attributes) as usize))
+                || collected
+                    .types
+                    .get_defined(checked)
+                    .is_some_and(|known| known.is(&Atom::Array))
         }
         Node::ExprPropertyFetch(_) => collected.array_properties.contains(&address(checked)),
         _ => false,
@@ -756,5 +765,19 @@ mod tests {
             "<?php\nfunction run(array $values) {\n    return empty(/* list */ $values);\n}",
             "<?php\nfunction run(array $values) {\n    return empty(/* list */ $values);\n}",
         );
+    }
+
+    #[test]
+    fn compares_a_local_written_by_a_call() {
+        check(
+            "<?php\nfunction run($data) {\n    $values = array_filter((array) $data);\n    return empty($values);\n}",
+            "<?php\nfunction run($data) {\n    $values = array_filter((array) $data);\n    return $values === [];\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_local_a_call_writes_on_one_path() {
+        let source = "<?php\nfunction run($flag) {\n    if ($flag) {\n        $values = explode(',', 'a,b');\n    }\n    return empty($values);\n}";
+        check(source, source);
     }
 }
