@@ -1349,8 +1349,13 @@ pub fn rules(
         }
     }
     move_never_after_void(&mut rules);
-    // stable, so the other rules keep their order
-    rules.sort_by_key(|rule| USELESS_TAG_RULES.contains(&rule.name()));
+    // a property is privatized only once its class is final; stable, so the other rules keep their order
+    rules.sort_by_key(|rule| {
+        (
+            rule.name() != "finalize-test-case-class",
+            USELESS_TAG_RULES.contains(&rule.name()),
+        )
+    });
     Ok(rules)
 }
 
@@ -1417,6 +1422,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn privatizes_properties_after_finalizing_the_test() {
+        let source = "<?php\n\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    protected $item;\n}\n";
+        let vendor = "<?php\nnamespace PHPUnit\\Framework;\nabstract class TestCase {}";
+        let mut collector = ProjectCollector::default();
+        for collected in [vendor, source] {
+            crate::testing::with_root(collected, |_, root| {
+                collector.collect(std::path::Path::new("test.php"), root)
+            });
+        }
+        let data = collector.finish();
+        let sets = ["privatization".to_string()];
+        let rule_names = ["finalize-test-case-class".to_string()];
+        let picked = rules(&sets, &rule_names, Vec::new(), &data).expect("known set and rule");
+        let printed = crate::testing::with_root(source, |arena, root| {
+            crate::rector::Rector::new(picked).process(arena, root);
+            crate::testing::print(root)
+        });
+        assert_eq!(
+            printed,
+            "<?php\n\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    private $item;\n}\n"
+        );
     }
 
     #[test]
