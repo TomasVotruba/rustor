@@ -1363,7 +1363,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 Some(signatures()),
             ),
         ),
-        Box::new(explicit_nullable_object_instance::ExplicitNullableObjectInstance::with_registry(registry())),
+        Box::new(
+            explicit_nullable_object_instance::ExplicitNullableObjectInstance::with_registry(registry(), signatures()),
+        ),
         Box::new(data.php_version.map_or_else(
             explicit_nullable_param_type::ExplicitNullableParamType::new,
             explicit_nullable_param_type::ExplicitNullableParamType::with_version,
