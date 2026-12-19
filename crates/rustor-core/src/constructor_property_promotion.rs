@@ -220,7 +220,7 @@ impl ConstructorPropertyPromotion {
                 && (!is_parent_constructor_call(statement) || self.parent_leaves_property(class, name))
         }) && after.iter().all(|statement| {
             !self.writes_variable(statement, &variable)
-                && !interpolates_unbraced(statement, &variable)
+                && !interpolates_by_name(statement, &variable)
                 && (parameter == name
                     || (!has_hidden_access(statement) && count_variable(statement, &format!("${name}")) == 0))
         }) && !reads_after_property_write(after, name, &variable)
@@ -679,19 +679,32 @@ fn rename_identifier<'a>(arena: &'a Arena, identifier: &mut Identifier<'a>, rena
     }
 }
 
-/// Puts braces around the interpolations reading the variable, `"$name"` to `"{$name}"`.
+/// Puts braces around the interpolations reading the variable: `"$name"` to `"{$name}"` and `"$name[key]"` to
+/// `"{$name['key']}"`, as braces would read a bare key as a constant.
 fn brace_parts<'a>(arena: &'a Arena, parts: &mut Option<Vec<'a, Node<'a>>>, variable: &str) {
     for part in parts.iter_mut().flatten() {
-        if matches!(part, Node::ExprVariable(_) | Node::ExprPropertyFetch(_)) && count_variable(part, variable) > 0 {
-            let var = std::mem::replace(part, Identifier::default().node(arena));
-            *part = ScalarEncapsedStringBrackets {
-                open_curly_bracket_tkn: Some(tokens::token(arena, TokenId::T_CURLY_OPEN, "{")),
-                var: Some(var),
-                close_curly_bracket_tkn: Some(tokens::char_token(arena, b'}')),
-                ..Default::default()
-            }
-            .node(arena);
+        if count_variable(part, variable) == 0 {
+            continue;
         }
+        match part {
+            Node::ExprVariable(_) | Node::ExprPropertyFetch(_) | Node::ExprNullsafePropertyFetch(_) => {}
+            Node::ExprArrayDimFetch(fetch) => {
+                if let Some(Node::ScalarString(key)) = fetch.dim.as_mut() {
+                    let quoted = format!("'{}'", text(key.value));
+                    key.value = Some(arena.alloc_str(&quoted).as_bytes());
+                    key.string_tkn = key.string_tkn.map(|token| tokens::with_value(arena, token, &quoted));
+                }
+            }
+            _ => continue,
+        }
+        let var = std::mem::replace(part, Identifier::default().node(arena));
+        *part = ScalarEncapsedStringBrackets {
+            open_curly_bracket_tkn: Some(tokens::token(arena, TokenId::T_CURLY_OPEN, "{")),
+            var: Some(var),
+            close_curly_bracket_tkn: Some(tokens::char_token(arena, b'}')),
+            ..Default::default()
+        }
+        .node(arena);
     }
 }
 
@@ -1073,8 +1086,8 @@ fn reads_after_property_write(statements: &[Node<'_>], name: &str, variable: &st
     read
 }
 
-/// Whether a string reads the variable in a form that has to change to hold a property: `"${name}"` or `"$name[key]"`.
-fn interpolates_unbraced(statement: &Node<'_>, variable: &str) -> bool {
+/// Whether a string reads the variable as `"${name}"`, a form no property has.
+fn interpolates_by_name(statement: &Node<'_>, variable: &str) -> bool {
     let mut found = false;
     inspect(statement, &mut |node| {
         let parts = match node {
@@ -1083,10 +1096,9 @@ fn interpolates_unbraced(statement: &Node<'_>, variable: &str) -> bool {
             Node::ExprShellExec(command) => &command.parts,
             _ => return !found,
         };
-        found |= slice(parts).iter().any(|part| {
-            matches!(part, Node::ExprArrayDimFetch(_) | Node::ScalarEncapsedStringVar(_))
-                && count_variable(part, variable) > 0
-        });
+        found |= slice(parts)
+            .iter()
+            .any(|part| matches!(part, Node::ScalarEncapsedStringVar(_)) && count_variable(part, variable) > 0);
         !found
     });
     found
@@ -4512,8 +4524,10 @@ class Repository
     }
 
     #[test]
-    fn leaves_a_parameter_a_string_takes_an_item_of_untouched() {
-        let source = r#"<?php
+    fn braces_the_items_of_a_parameter_read_in_a_string() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
 class Repository
 {
     private array $items;
@@ -4521,10 +4535,18 @@ class Repository
     public function __construct(array $items)
     {
         $this->items = $items;
-        $this->run("a $items[0]");
+        $this->run("a $items[0] $items[key] {$items['key']} $items[-1]");
     }
-}"#;
-        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(private array $items)
+    {
+        $this->run("a {$this->items[0]} {$this->items['key']} {$this->items['key']} {$this->items[-1]}");
+    }
+}"#,
+        );
     }
 
     #[test]
