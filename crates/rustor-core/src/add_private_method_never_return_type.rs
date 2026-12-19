@@ -3,7 +3,8 @@
 //!
 //! The public-protected mode types public and protected methods instead, held
 //! back when a scanned override does not declare `never`, when subclasses
-//! cannot be proven, in an abstract class or a trait, and, as Rector's
+//! cannot be proven, in an abstract class or a trait, when a lone `throw` in an extensible class may be a placeholder
+//! a child replaces, and, as Rector's
 //! ClassMethodReturnTypeOverrideGuard, when a parent or interface may declare
 //! the method, unless a collected parent declares it without a native return type. The function mode
 //! types functions, which cannot be overridden.
@@ -20,9 +21,10 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodnever::{body_statements, never_returns, type_functions, type_methods};
 use rustor_base::rule::internal::methodreturn::{file_registry, is_trait_locked};
 use rustor_base::rule::internal::methodvoid::is_private;
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::parentmethod::has_parent_class_method;
+use rustor_base::rule::internal::propertyinit::has_modifier;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -139,6 +141,8 @@ fn has_never_returning_body(root: &Node<'_>, functions: bool) -> bool {
 struct Owner {
     is_abstract: bool,
     is_anonymous: bool,
+    /// Whether a class outside the scanned files may override the method.
+    is_extensible: bool,
     class_fqn: Option<String>,
     /// Whether a parent or interface contract guards the method's return type.
     parent_guarded: bool,
@@ -155,6 +159,7 @@ fn method_owners<'a>(root: &Node<'a>, class_registry: &Registry) -> HashMap<*con
                         is_abstract: false,
                         // nothing extends a trait either
                         is_anonymous: true,
+                        is_extensible: true,
                         class_fqn: None,
                         parent_guarded: is_trait_locked(method, trait_fqn, class_registry),
                     };
@@ -166,8 +171,9 @@ fn method_owners<'a>(root: &Node<'a>, class_registry: &Registry) -> HashMap<*con
             for statement in class.stmts.iter().flatten() {
                 if let Node::StmtClassMethod(method) = statement {
                     let owner = Owner {
-                        is_abstract: is_abstract(class),
+                        is_abstract: has_modifier(class.modifiers.as_deref(), "abstract"),
                         is_anonymous: class.name.is_none(),
+                        is_extensible: class.name.is_some() && !has_modifier(class.modifiers.as_deref(), "final"),
                         class_fqn: attributes_resolved_name(&class.attributes).map(str::to_string),
                         parent_guarded: is_parent_guarded(method, node, class, class_registry),
                     };
@@ -202,6 +208,9 @@ fn public_protected_gate<'a>(
         return false;
     };
     if owner.parent_guarded {
+        return false;
+    }
+    if owner.is_extensible && !has_modifier(method.modifiers.as_deref(), "final") && is_lone_throw(method) {
         return false;
     }
     // an anonymous class cannot be extended
@@ -252,10 +261,16 @@ fn is_parent_guarded(
         .is_none_or(|parent_method| !parent_method.method.return_type.text.is_empty())
 }
 
-fn is_abstract(class: &StmtClass<'_>) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-    })
+/// Whether the body is a single `throw`, often a placeholder a child replaces with a real return.
+fn is_lone_throw(method: &StmtClassMethod<'_>) -> bool {
+    let [statement] = method.stmt.as_ref().map(body_statements).unwrap_or_default() else {
+        return false;
+    };
+    match statement {
+        Node::StmtThrow(_) => true,
+        Node::StmtExpression(statement) => matches!(statement.expr, Some(Node::ExprThrow(_))),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -700,6 +715,7 @@ class Importer
 {
     public function run()
     {
+        $this->stop();
         throw new Exception();
     }
 }"#,
@@ -707,6 +723,45 @@ class Importer
 class Importer
 {
     public function run(): never
+    {
+        $this->stop();
+        throw new Exception();
+    }
+}"#,
+            ),
+            // keeps a lone throw a child class may replace
+            (
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception('implement in child');
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    public function run()
+    {
+        throw new Exception('implement in child');
+    }
+}"#,
+            ),
+            // types a lone throw of a final method
+            (
+                r#"<?php
+class Importer
+{
+    final public function run()
+    {
+        throw new Exception();
+    }
+}"#,
+                r#"<?php
+class Importer
+{
+    final public function run(): never
     {
         throw new Exception();
     }
@@ -719,6 +774,7 @@ class Importer
 {
     public function run()
     {
+        $this->stop();
         throw new Exception();
     }
 }
@@ -727,6 +783,7 @@ class CsvImporter extends Importer
 {
     public function run(): never
     {
+        $this->stop();
         throw new Exception();
     }
 }"#,
@@ -735,6 +792,7 @@ class Importer
 {
     public function run(): never
     {
+        $this->stop();
         throw new Exception();
     }
 }
@@ -743,6 +801,7 @@ class CsvImporter extends Importer
 {
     public function run(): never
     {
+        $this->stop();
         throw new Exception();
     }
 }"#,
@@ -808,6 +867,7 @@ class Importer
 {
     public function run()
     {
+        $this->stop();
         throw new Exception();
     }
 }
@@ -816,6 +876,7 @@ class CsvImporter extends Importer
 {
     public function run()
     {
+        $this->stop();
         throw new Exception();
     }
 }"#,
@@ -824,6 +885,7 @@ class Importer
 {
     public function run()
     {
+        $this->stop();
         throw new Exception();
     }
 }
@@ -832,6 +894,7 @@ class CsvImporter extends Importer
 {
     public function run(): never
     {
+        $this->stop();
         throw new Exception();
     }
 }"#,
@@ -958,6 +1021,7 @@ trait Importer
 {
     public function run()
     {
+        $this->stop();
         throw new Exception();
     }
 }"#,
@@ -966,6 +1030,7 @@ trait Importer
 {
     public function run(): never
     {
+        $this->stop();
         throw new Exception();
     }
 }"#,
