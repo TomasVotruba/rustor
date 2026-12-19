@@ -34,6 +34,7 @@ impl TypeMap {
             signatures,
             types: HashMap::new(),
             class: ClassScope::default(),
+            namespace: String::new(),
             facts: Rc::new(Facts::collect(std::iter::once(root))),
             env: Some(Env::new()),
             jumps: Vec::new(),
@@ -78,6 +79,8 @@ struct Flow<'a, 's> {
     signatures: Option<&'s Collector>,
     types: HashMap<usize, Type>,
     class: ClassScope,
+    /// The namespace the walk is in, empty for the global one
+    namespace: String,
     facts: Rc<Facts<'a>>,
     /// None on a path that cannot be reached
     env: Option<Env<'a>>,

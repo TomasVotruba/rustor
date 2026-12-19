@@ -6,6 +6,7 @@ use php_parser::visitor::walk::walk;
 
 use super::statements::{bool_literal, is_null};
 use super::{Atom, Env, Flow, Type, join};
+use crate::classsignature::literal_of;
 use crate::rule::internal::funccall::single_name_part;
 use crate::rule::internal::nodeutil::{identifier_name, text};
 
@@ -44,7 +45,12 @@ impl<'a> Flow<'a, '_> {
                 if value.is_some_and(|value| value.is_never()) {
                     return (None, None);
                 }
-                self.narrow(condition, env)
+                let (mut holds, mut fails) = self.narrow(condition, env);
+                // a check of a variable bound by reference holds only until something else writes it
+                for env in [&mut holds, &mut fails].into_iter().flatten() {
+                    env.retain(|name, _| self.facts.tracks(name));
+                }
+                (holds, fails)
             }
         }
     }
@@ -78,6 +84,13 @@ impl<'a> Flow<'a, '_> {
             Node::ExprBinaryNotIdentical(binary) => {
                 let (same, other) = self.narrow_identical(binary.left.as_ref(), binary.right.as_ref(), env);
                 (other, same)
+            }
+            Node::ExprBinaryEqual(binary) => {
+                self.narrow_loose(condition, binary.left.as_ref(), binary.right.as_ref(), env)
+            }
+            Node::ExprBinaryNotEqual(binary) => {
+                let (null, other) = self.narrow_loose(condition, binary.left.as_ref(), binary.right.as_ref(), env);
+                (other, null)
             }
             Node::ExprEmpty(empty) => match empty.expr.as_ref().and_then(subject) {
                 Some(name) => split(env, name, |known| (known.map(Type::falsy), known.map(Type::truthy))),
@@ -154,6 +167,32 @@ impl<'a> Flow<'a, '_> {
                         .signatures
                         .is_some_and(|signatures| signatures.is_subtype_of(&name, &target))
             })
+    }
+
+    /// `$value == null` and `$value == 0`: what fails them is neither null nor false.
+    fn narrow_loose(
+        &mut self,
+        condition: &Node<'a>,
+        left: Option<&Node<'a>>,
+        right: Option<&Node<'a>>,
+        env: Env<'a>,
+    ) -> Split<'a> {
+        let equals_null = |node: &Node<'a>| match node {
+            Node::ScalarLnumber(_) => literal_of(node).value == "0",
+            Node::ExprConstFetch(fetch) => is_null(node) || self.constant(fetch).is_some_and(|known| known.is_zero),
+            _ => false,
+        };
+        let checked = match (left, right) {
+            (Some(checked), Some(other)) | (Some(other), Some(checked)) if equals_null(other) => subject(checked),
+            _ => None,
+        };
+        let Some(name) = checked else {
+            return unclear(condition, env);
+        };
+        let left_over = env.get(name).map(Type::truthy);
+        let (holds, _) = unclear(condition, env.clone());
+        let (_, fails) = split(env, name, |_| (None, left_over));
+        (holds, fails)
     }
 
     fn narrow_identical(&mut self, left: Option<&Node<'a>>, right: Option<&Node<'a>>, env: Env<'a>) -> Split<'a> {

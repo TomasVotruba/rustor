@@ -10,7 +10,7 @@ use super::facts::Facts;
 use super::{Atom, ClassScope, Env, Flow, Jump, Type, join};
 use crate::classsignature::type_of;
 use crate::rule::internal::boolexpr;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
 
 /// Rounds after which a loop variable still changing its type is given up.
 const MAX_LOOP_ROUNDS: usize = 6;
@@ -37,7 +37,10 @@ impl<'a> Flow<'a, '_> {
             Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtEnum(_) => self.class_like(node),
             _ if self.env.is_none() => {}
             Node::Root(root) => self.statements(root.stmts.iter().flatten()),
-            Node::StmtNamespace(namespace) => self.statements(namespace.stmts.iter().flatten()),
+            Node::StmtNamespace(namespace) => {
+                self.namespace = namespace.name.as_ref().map(name_text).unwrap_or_default();
+                self.statements(namespace.stmts.iter().flatten());
+            }
             Node::StmtStmtList(list) => self.statements(list.stmts.iter().flatten()),
             Node::StmtDeclare(declare) => self.optional_statement(declare.stmt.as_ref()),
             Node::StmtExpression(statement) => {
@@ -208,12 +211,18 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn foreach(&mut self, foreach: &StmtForeach<'a>) {
-        self.optional(foreach.expr.as_ref());
+        let item = self
+            .optional(foreach.expr.as_ref())
+            .filter(|known| known.is(&Atom::class("DirectoryIterator")));
         self.repeat(
             |flow| {
                 let leave = flow.env.clone();
-                for target in [&foreach.key, &foreach.var].into_iter().flatten() {
-                    flow.assign(target, None);
+                if let Some(key) = &foreach.key {
+                    flow.assign(key, None);
+                }
+                if let Some(target) = &foreach.var {
+                    // a directory iterator hands out itself
+                    flow.assign(target, item.clone());
                 }
                 (flow.env.take(), leave)
             },

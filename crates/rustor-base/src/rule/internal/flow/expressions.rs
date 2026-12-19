@@ -1,11 +1,12 @@
 //! Types the expressions and applies what they write.
 
-use php_parser::ast::{ExprClosure, Node};
+use php_parser::ast::{ExprClosure, ExprConstFetch, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use super::facts::Facts;
 use super::{Atom, Env, Flow, Type, join};
+use crate::classsignature::ConstantScalar;
 use crate::rule::internal::funccall::single_name_part;
 use crate::rule::internal::inarraychain::node_id;
 use crate::rule::internal::nodeutil::{identifier_name, text};
@@ -91,7 +92,7 @@ impl<'a> Flow<'a, '_> {
                     "true" => Atom::True,
                     "false" => Atom::False,
                     "null" => Atom::Null,
-                    _ => return None,
+                    _ => return Type::parse(self.constant(fetch)?.type_name),
                 };
                 Some(atom.into())
             }
@@ -182,7 +183,15 @@ impl<'a> Flow<'a, '_> {
             Node::ExprBinaryMul(binary) => self.math(Math::Keep, binary.left.as_ref(), binary.right.as_ref()),
             Node::ExprBinaryDiv(binary) => self.math(Math::Widen, binary.left.as_ref(), binary.right.as_ref()),
             Node::ExprBinaryPow(binary) => self.math(Math::Widen, binary.left.as_ref(), binary.right.as_ref()),
-            Node::ExprBinaryMod(binary) => self.math(Math::Int, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryMod(binary) => {
+                let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
+                match right {
+                    None if binary.right.as_ref().is_some_and(is_untyped_read) => {
+                        left.filter(is_number).map(|_| Atom::Int.into())
+                    }
+                    _ => math(Math::Int, &left?, &right?),
+                }
+            }
             Node::ExprBinaryShiftLeft(binary) => self.math(Math::Int, binary.left.as_ref(), binary.right.as_ref()),
             Node::ExprBinaryShiftRight(binary) => self.math(Math::Int, binary.left.as_ref(), binary.right.as_ref()),
             Node::ExprBinaryBitwiseAnd(binary) => {
@@ -346,6 +355,21 @@ impl<'a> Flow<'a, '_> {
                 self.children(expr, Type::never());
                 None
             }
+        }
+    }
+
+    /// The scalar a constant the project declares holds. An unqualified name falls back to the global constant.
+    pub(super) fn constant(&self, fetch: &ExprConstFetch<'a>) -> Option<ConstantScalar> {
+        let signatures = self.signatures?;
+        let node = fetch.r#const.as_ref()?;
+        let resolved = resolved_name(node)?;
+        let own = matches!(node, Node::Name(_))
+            .then(|| resolved.rsplit_once('\\'))
+            .flatten()
+            .filter(|(namespace, _)| namespace.eq_ignore_ascii_case(&self.namespace));
+        match own {
+            Some((_, name)) if !signatures.declares_constant(resolved) => signatures.constant_scalar(name),
+            _ => signatures.constant_scalar(resolved),
         }
     }
 
