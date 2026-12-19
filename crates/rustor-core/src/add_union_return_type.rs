@@ -658,8 +658,10 @@ fn type_members(type_node: &Node<'_>) -> Option<Vec<Member>> {
                 intersection: true,
             }])
         }
-        // a type an earlier rule of this run added is one identifier, `string|false` whole
-        Node::Identifier(node) if text(node.value).contains(['|', '?', '&']) => added_type_members(text(node.value)),
+        // a type an earlier rule of this run added is one identifier, `string|false` or `\Foo` whole
+        Node::Identifier(node) if text(node.value).contains(['|', '?', '&', '\\']) => {
+            added_type_members(text(node.value))
+        }
         Node::Identifier(node) => Some(vec![builtin(&text(node.value).to_lowercase())]),
         Node::Name(_) | Node::NameFullyQualified(_) => {
             let type_text = methodreturn::type_text(type_node)?;
@@ -1108,6 +1110,17 @@ function run($value): int|string
         assert_eq!(members("?\\Foo"), Some(vec!["\\Foo".to_string(), "null".to_string()]));
         assert_eq!(members("(\\Foo&\\Bar)|null"), None);
         assert_eq!(members("Foo|null"), None);
+    }
+
+    #[test]
+    fn reads_a_class_an_earlier_rule_added() {
+        let type_node = |type_text: &str| {
+            let arena = php_parser::ast::Arena::new();
+            type_members(&methodreturn::type_identifier(&arena, type_text))
+                .map(|members| members.into_iter().map(|member| member.text).collect::<Vec<_>>())
+        };
+        assert_eq!(type_node("\\App\\Info"), Some(vec!["\\App\\Info".to_string()]));
+        assert_eq!(type_node("String"), Some(vec!["string".to_string()]));
     }
 
     #[test]
