@@ -1236,7 +1236,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(add_var_param_tag_variable_name::AddVarParamTagVariableName),
         Box::new(alternative_if_to_bracket::AlternativeIfToBracket),
         Box::new(and_assigns_to_separate_lines::AndAssignsToSeparateLines),
-        Box::new(array_explicit_bool_compare::ArrayExplicitBoolCompare),
+        Box::new(array_explicit_bool_compare::ArrayExplicitBoolCompare::new(signatures())),
         Box::new(array_first_last::ArrayFirstLast::new(data.php_version)),
         Box::new(array_key_exists_null_to_empty_string::ArrayKeyExistsNullToEmptyString::new(data.php_version)),
         Box::new(
@@ -1363,7 +1363,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 Some(signatures()),
             ),
         ),
-        Box::new(explicit_nullable_object_instance::ExplicitNullableObjectInstance::with_registry(registry())),
+        Box::new(
+            explicit_nullable_object_instance::ExplicitNullableObjectInstance::with_registry(registry(), signatures()),
+        ),
         Box::new(data.php_version.map_or_else(
             explicit_nullable_param_type::ExplicitNullableParamType::new,
             explicit_nullable_param_type::ExplicitNullableParamType::with_version,
@@ -1709,7 +1711,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             data.php_version,
         )),
         Box::new(strict_array_search::StrictArraySearch),
-        Box::new(strict_in_array::StrictInArray),
+        Box::new(strict_in_array::StrictInArray::new(signatures())),
         Box::new(
             string_callable_to_first_class_callable::StringCallableToFirstClassCallable::with_version(data.php_version),
         ),

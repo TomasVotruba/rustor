@@ -108,6 +108,9 @@ impl<'a> Flow<'a, '_> {
                 for place in variables.iter().filter_map(subject) {
                     let known = self.known(&holds, place);
                     holds.narrow(place, known.map(|known| known.without_null()));
+                    if let Place::Variable(name) = place {
+                        holds.maybe_undefined.remove(name);
+                    }
                     fails.narrow(place, None);
                 }
                 (Some(holds), Some(fails))

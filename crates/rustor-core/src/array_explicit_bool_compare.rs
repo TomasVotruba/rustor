@@ -1,20 +1,34 @@
 //! Makes the truthiness check of an array explicit: an `if`, `elseif` or
 //! ternary condition of `$items` becomes `$items !== []` and `!$items` becomes
-//! `$items === []`. The variable must provably hold an array - a parameter
-//! typed `array` or a local only ever assigned one.
+//! `$items === []`. The variable must provably hold an array on every path: one
+//! left undefined is no empty array.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprArray, ExprBinaryIdentical, ExprBinaryNotIdentical, ExprVariable, IntoNode, Node};
 use php_parser::token::TokenId;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::tokens;
 
 /// Compares an array condition against `[]`.
-pub struct ArrayExplicitBoolCompare;
+#[derive(Default)]
+pub struct ArrayExplicitBoolCompare {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl ArrayExplicitBoolCompare {
+    pub fn new(signatures: Arc<Collector>) -> Self {
+        ArrayExplicitBoolCompare {
+            signatures: Some(signatures),
+        }
+    }
+}
 
 impl Rule for ArrayExplicitBoolCompare {
     fn name(&self) -> &'static str {
@@ -22,7 +36,7 @@ impl Rule for ArrayExplicitBoolCompare {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let arrays = array_conditions(root);
+        let arrays = array_conditions(root, &context.types(root, self.signatures.as_deref()));
         if arrays.is_empty() {
             return false;
         }
@@ -42,7 +56,7 @@ impl Rule for ArrayExplicitBoolCompare {
 }
 
 /// The variables, bare or negated in a condition, that hold an array.
-fn array_conditions(root: &Node<'_>) -> HashSet<*const ()> {
+fn array_conditions(root: &Node<'_>, types: &TypeMap) -> HashSet<*const ()> {
     let resolver = Resolver::new(root);
     let mut arrays = HashSet::new();
     inspect(root, &mut |node| {
@@ -57,7 +71,8 @@ fn array_conditions(root: &Node<'_>) -> HashSet<*const ()> {
             other => other,
         };
         if let Some(variable @ Node::ExprVariable(own)) = variable
-            && resolver.kind(variable) == Kind::Array
+            && (resolver.kind(variable) == Kind::Array
+                || types.get_defined(variable).is_some_and(|known| known.is(&Atom::Array)))
         {
             arrays.insert(address(own));
         }
@@ -141,7 +156,7 @@ mod tests {
     #[test]
     fn compares_a_negated_array_param_to_an_empty_array() {
         assert_rule(
-            &ArrayExplicitBoolCompare,
+            &ArrayExplicitBoolCompare::default(),
             "<?php\nfunction run(array $items) {\n    if (!$items) {\n        return 'none';\n    }\n    if ($items) {\n        return 'many';\n    }\n}",
             "<?php\nfunction run(array $items) {\n    if ($items === []) {\n        return 'none';\n    }\n    if ($items !== []) {\n        return 'many';\n    }\n}",
         );
@@ -150,7 +165,7 @@ mod tests {
     #[test]
     fn rewrites_an_elseif_and_a_ternary_on_an_array_local() {
         assert_rule(
-            &ArrayExplicitBoolCompare,
+            &ArrayExplicitBoolCompare::default(),
             "<?php\nfunction run($flag) {\n    $items = [];\n    if ($flag) {\n    } elseif (! $items) {\n    }\n    return $items ? 1 : 2;\n}",
             "<?php\nfunction run($flag) {\n    $items = [];\n    if ($flag) {\n    } elseif ($items === []) {\n    }\n    return $items !== [] ? 1 : 2;\n}",
         );
@@ -159,18 +174,33 @@ mod tests {
     #[test]
     fn keeps_a_short_ternary() {
         let source = "<?php\nfunction run(array $items) {\n    return $items ?: null;\n}";
-        assert_rule(&ArrayExplicitBoolCompare, source, source);
+        assert_rule(&ArrayExplicitBoolCompare::default(), source, source);
     }
 
     #[test]
     fn keeps_an_untyped_variable() {
         let source = "<?php\nfunction run($items) {\n    if (!$items) {\n    }\n}";
-        assert_rule(&ArrayExplicitBoolCompare, source, source);
+        assert_rule(&ArrayExplicitBoolCompare::default(), source, source);
     }
 
     #[test]
     fn keeps_a_property_fetch() {
         let source = "<?php\nfunction run(\\stdClass $data) {\n    if ($data->items) {\n    }\n}";
-        assert_rule(&ArrayExplicitBoolCompare, source, source);
+        assert_rule(&ArrayExplicitBoolCompare::default(), source, source);
+    }
+
+    #[test]
+    fn rewrites_a_local_written_by_a_call() {
+        assert_rule(
+            &ArrayExplicitBoolCompare::default(),
+            "<?php\nfunction run($data) {\n    $items = array_filter((array) $data);\n    if (! $items) {\n    }\n}",
+            "<?php\nfunction run($data) {\n    $items = array_filter((array) $data);\n    if ($items === []) {\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_local_some_path_leaves_undefined() {
+        let source = "<?php\nfunction run($flag) {\n    if ($flag) {\n        $items = explode(',', 'a,b');\n    }\n    if (! $items) {\n    }\n}";
+        assert_rule(&ArrayExplicitBoolCompare::default(), source, source);
     }
 }

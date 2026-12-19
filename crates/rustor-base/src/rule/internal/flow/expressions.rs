@@ -36,6 +36,12 @@ impl<'a> Flow<'a, '_> {
             // an earlier round of a loop may have known more
             None => self.types.remove(&node_id(expr)),
         };
+        if let Node::ExprVariable(variable) = expr
+            && let Some(name) = identifier_name(variable.name.as_ref())
+            && self.env.as_ref().is_some_and(|env| env.maybe_undefined.contains(name))
+        {
+            self.maybe_undefined.insert(node_id(expr));
+        }
         found
     }
 
@@ -544,6 +550,9 @@ impl<'a> Flow<'a, '_> {
                 && let Some(known) = self.read(name)
             {
                 env.set(name, Some(known));
+                if self.env.as_ref().is_some_and(|env| env.maybe_undefined.contains(name)) {
+                    env.maybe_undefined.insert(name);
+                }
             }
         }
         let parameters = closure.params.as_deref().unwrap_or_default();
