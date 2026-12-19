@@ -13,10 +13,18 @@ use std::collections::{HashMap, HashSet};
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::{doctrine, nodeutil, nodewalk};
+use rustor_base::rule::internal::{doctrine, funccall, nodeutil, nodewalk};
 
 /// Functions that read every property of an object handed to them.
-const OBJECT_DUMPING_FUNCTIONS: &[&str] = &["get_object_vars", "serialize", "var_export", "var_dump", "print_r"];
+const OBJECT_DUMPING_FUNCTIONS: &[&str] = &[
+    "get_object_vars",
+    "get_mangled_object_vars",
+    "array_walk",
+    "serialize",
+    "var_export",
+    "var_dump",
+    "print_r",
+];
 
 /// Removes a private property its class never reads.
 pub struct RemoveUnusedPrivateProperty;
@@ -161,7 +169,7 @@ fn plan(class_node: &Node<'_>) -> Option<Plan> {
                 },
                 _ => None,
             };
-            if value.is_some_and(|value| is_pure(without_inert_casts(value))) {
+            if value.is_some_and(|value| is_droppable(without_inert_casts(value))) {
                 plan.removed_assignments.insert(address(statement));
             } else {
                 plan.kept_values.insert(address(statement));
@@ -376,6 +384,9 @@ fn collect_usage<'t, 'a>(statements: &'t [Node<'a>], foreign: &HashSet<usize>) -
                 // a variable value is left out: in a by-reference argument
                 // slot it would become writable
                 Node::ExprAssign(assign) => {
+                    // `$self = $this` lets the properties be read through the alias
+                    usage.dynamic |= matches!(assign.var, Some(Node::ExprVariable(_)))
+                        && assign.expr.as_ref().is_some_and(is_this);
                     if !statement_expressions.contains(&address(node))
                         && let Some(var) = assign.var.as_ref()
                         && is_this_property_fetch(var)
@@ -387,15 +398,14 @@ fn collect_usage<'t, 'a>(statements: &'t [Node<'a>], foreign: &HashSet<usize>) -
                 Node::ScalarString(literal) => usage.string_literals.push(nodeutil::text(literal.value)),
                 Node::ScalarEncapsedStringPart(part) => usage.string_literals.push(nodeutil::text(part.value)),
                 // `(array) $this` exposes every property
-                Node::ExprCastArray(cast) => usage.dynamic |= cast.expr.as_ref().is_some_and(is_this),
+                Node::ExprCastArray(cast) => usage.dynamic |= cast.expr.as_ref().is_some_and(is_this_or_its_clone),
                 // `foreach ($this as ...)` iterates the properties
-                Node::StmtForeach(foreach) => usage.dynamic |= foreach.expr.as_ref().is_some_and(is_this),
+                Node::StmtForeach(foreach) => usage.dynamic |= foreach.expr.as_ref().is_some_and(is_this_or_its_clone),
                 Node::ExprFunctionCall(call) => {
-                    if let Some(Node::Name(name)) = call.function.as_ref()
-                        && let Some([Node::NamePart(part)]) = name.parts.as_deref()
+                    if let Some(part) = funccall::single_name_part(call.function.as_ref())
                         && OBJECT_DUMPING_FUNCTIONS.contains(&nodeutil::text(part.value).to_lowercase().as_str())
                         && call.args.iter().flatten().any(|argument| {
-                            matches!(argument, Node::Argument(argument) if argument.expr.as_ref().is_some_and(is_this))
+                            matches!(argument, Node::Argument(argument) if argument.expr.as_ref().is_some_and(is_this_or_its_clone))
                         })
                     {
                         usage.dynamic = true;
@@ -455,7 +465,7 @@ fn record_writes<'t, 'a>(usage: &mut Usage<'t, 'a>, statements: Option<&'t [Node
         if !nodewalk::comment_text(statement).is_empty() {
             continue;
         }
-        if is_pure(value) {
+        if is_droppable(value) {
             usage.removable_writes.insert(address(var), statement);
             continue;
         }
@@ -471,13 +481,26 @@ fn is_this(node: &Node<'_>) -> bool {
     matches!(node, Node::ExprVariable(variable) if nodeutil::identifier_name(variable.name.as_ref()) == Some("$this"))
 }
 
+/// Whether the node is `$this` or `clone $this`, which holds the same private properties.
+fn is_this_or_its_clone(node: &Node<'_>) -> bool {
+    match node {
+        Node::ExprClone(clone) => clone.expr.as_ref().is_some_and(is_this),
+        _ => is_this(node),
+    }
+}
+
 fn is_this_property_fetch(node: &Node<'_>) -> bool {
     matches!(node, Node::ExprPropertyFetch(fetch)
         if fetch.var.as_ref().is_some_and(is_this) && matches!(fetch.prop, Some(Node::Identifier(_))))
 }
 
-/// Whether an assigned value can be dropped without dropping behaviour: a
-/// plain variable, a literal, a constant or an array of those.
+/// Whether an assigned value can be dropped without dropping behaviour: a pure
+/// one, or a closure, whose body does not run on assign.
+fn is_droppable(node: &Node<'_>) -> bool {
+    matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_)) || is_pure(node)
+}
+
+/// Whether evaluating the value has no effect: a plain variable, a literal, a constant or an array of those.
 fn is_pure(node: &Node<'_>) -> bool {
     match node {
         Node::ExprVariable(variable) => matches!(variable.name, Some(Node::Identifier(_))),
@@ -503,6 +526,31 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedPrivateProperty, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_property_read_through_the_whole_object() {
+        for statement in [
+            "foreach (clone $this as $key => $value) {}",
+            "$self = $this;",
+            "array_walk($this, $callback);",
+            "return get_mangled_object_vars($this);",
+            "return \\serialize(clone $this);",
+            "return (array) clone $this;",
+        ] {
+            let source = format!(
+                "<?php\nclass SomeClass\n{{\n    private $name;\n\n    public function run($value)\n    {{\n        $this->name = $value;\n        {statement}\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn removes_an_assigned_closure() {
+        check(
+            "<?php\nclass SomeClass\n{\n    private $value;\n\n    public function run()\n    {\n        $this->value = function () { yield 1; };\n        $this->value = fn () => include 'config.php';\n        $this->value = function () { some_call(); };\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function run()\n    {\n    }\n}",
+        );
     }
 
     #[test]
