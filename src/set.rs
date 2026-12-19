@@ -1160,6 +1160,7 @@ const TYPE_DECLARATION: &[&str] = &[
     "add-closure-iterable-method-call-param-type",
     "add-behat-context-static-property-type",
     "narrow-array-callback-nullable-param-type",
+    "own-class-type-to-self",
     "add-method-get-repository-return-type",
     "own-class-name-to-self",
 ];

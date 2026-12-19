@@ -1549,6 +1549,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ord_single_byte::OrdSingleByte::with_version,
         )),
         Box::new(own_class_name_to_self::OwnClassNameToSelf),
+        Box::new(own_class_type_to_self::OwnClassTypeToSelf),
         Box::new(parenthesize_nested_ternary::ParenthesizeNestedTernary {
             php_version: data.php_version,
         }),
