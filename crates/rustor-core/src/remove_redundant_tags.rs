@@ -366,7 +366,7 @@ impl Pruner<'_> {
     /// Whether a documented type names what the native one does once names are
     /// resolved, as Rector compares them: `self`, `static` and the class name
     /// are the declaring class, a lone `$this` only matches the class name, and
-    /// `static` over a native `self` only in a final class.
+    /// `static` matches `self` and the class name only in a final class.
     fn same_type(&self, native_spelling: &str, docblock_spelling: &str, signature: &Signature) -> bool {
         if !self.rector {
             return false;
@@ -381,7 +381,7 @@ impl Pruner<'_> {
             return is_plain_class_name(native_spelling)
                 && self.imports.resolve(native_spelling).eq_ignore_ascii_case(self_class);
         }
-        if !signature.in_final_class && has_member(docblock_spelling, "static") && has_member(native_spelling, "self") {
+        if !signature.in_final_class && has_member(docblock_spelling, "static") {
             return false;
         }
         self.imports.resolves_same(
@@ -569,7 +569,7 @@ fn is_useless_return_type(
         return true;
     }
     if lower_native == "void" {
-        return lower_docblock != "never";
+        return !NEVER_TYPE_NAMES.contains(&lower_docblock.as_str());
     }
     if in_final_class && lower_docblock == "static" && lower_native == "self" {
         return true;
@@ -705,6 +705,9 @@ struct FileImports {
     /// Fully qualified name by lowercased alias.
     aliases: HashMap<String, String>,
 }
+
+/// The spellings of `never` PHPStan reads in a docblock.
+const NEVER_TYPE_NAMES: &[&str] = &["never", "never-return", "never-returns", "no-return", "noreturn"];
 
 /// The built-in type keywords that name no class.
 const RESERVED_TYPE_NAMES: &[&str] = &[
@@ -2990,6 +2993,62 @@ class Thrower
     }
 }"##;
         check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_never_alias_return_tag_over_a_native_void() {
+        for alias in ["no-return", "noreturn", "never-return", "never-returns"] {
+            let source = format!("<?php\n/**\n * @return {alias}\n */\nfunction fail(): void\n{{\n}}");
+            assert_rule(&RemoveRedundantTags::new().return_only(), &source, &source);
+        }
+    }
+
+    #[test]
+    fn keeps_a_static_return_tag_over_the_class_name_in_a_non_final_class() {
+        let source = r#"<?php
+class Parameter
+{
+    /**
+     * @return static
+     */
+    public static function create(): Parameter
+    {
+    }
+
+    /**
+     * @return static|null
+     */
+    public static function find(): ?Parameter
+    {
+    }
+
+    /**
+     * @return static
+     */
+    public static function either(): Parameter|static
+    {
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            &source.replace("class Parameter", "final class Parameter"),
+            r#"<?php
+final class Parameter
+{
+    public static function create(): Parameter
+    {
+    }
+
+    public static function find(): ?Parameter
+    {
+    }
+
+    public static function either(): Parameter|static
+    {
+    }
+}"#,
+        );
     }
 
     #[test]
