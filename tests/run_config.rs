@@ -167,3 +167,37 @@ fn fails_without_config() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("no rector.php in "));
     fs::remove_dir_all(&root).expect("remove directory");
 }
+
+#[test]
+fn sets_and_rules_need_the_package_version() {
+    let source = "<?php\n\nuse Symfony\\Component\\Uid\\Ulid;\n\n$valid = Ulid::isValid($value);\n";
+    let changed = source.replace("$value)", "$value, Ulid::FORMAT_BASE_32)");
+    let installed = r#"{"packages": [{"name": "symfony/uid", "version_normalized": "8.2.0.0"}]}"#;
+    let library = r#"{"type": "symfony-bundle", "require": {"symfony/uid": "^6.4|^7.0|^8.0"}}"#;
+    let new_library = r#"{"type": "symfony-bundle", "require": {"symfony/uid": "^8.1"}}"#;
+    let application = r#"{"type": "project", "require": {"symfony/uid": "^8.0"}}"#;
+    for (name, composer, installed, expected) in [
+        ("low-library", library, Some(installed), source),
+        ("new-library", new_library, Some(installed), changed.as_str()),
+        ("application", application, Some(installed), changed.as_str()),
+        ("no-vendor", library, None, changed.as_str()),
+    ] {
+        for (option, value) in [
+            ("--set", "symfony-composer-based"),
+            ("--rule", "AddFormatArgumentToIsValidRector"),
+        ] {
+            let mut files = vec![("composer.json", composer), ("src/A.php", source)];
+            files.extend(installed.map(|installed| ("vendor/composer/installed.json", installed)));
+            let root = project(&format!("{name}{option}"), &files);
+            let run = rustor(&root, &[option, value, "src"]);
+            let summary = String::from_utf8_lossy(&run.stderr).into_owned();
+            assert!(run.status.success(), "{name} {option}: {summary}");
+            assert_eq!(
+                fs::read_to_string(root.join("src/A.php")).expect("read file"),
+                expected,
+                "{name} {option}: {summary}"
+            );
+            fs::remove_dir_all(&root).expect("remove directory");
+        }
+    }
+}
