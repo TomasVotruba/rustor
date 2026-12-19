@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
-    Argument, ExprAssign, ExprFunctionCall, ExprMethodCall, ExprNew, ExprStaticCall, Node, Root, StmtFunction,
+    Argument, Attribute, ExprFunctionCall, ExprMethodCall, ExprNew, ExprStaticCall, Node, Root, StmtFunction,
 };
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
@@ -16,11 +16,12 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classsignature::{self, Collector};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{is_false, is_true};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
 use rustor_base::rule::internal::methodreturn::{collect_returns, is_written};
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
-use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::nodewalk::{inspect, token_text};
 use rustor_base::rule::internal::strictdeclare;
 
 /// Built-in types a declaration may name.
@@ -30,6 +31,44 @@ const BUILTIN_TYPES: [&str; 12] = [
 
 /// Type keywords that name no class and are not proved here.
 const RESERVED_TYPES: [&str; 5] = ["callable", "object", "self", "static", "parent"];
+
+/// Native functions with a first parameter no scalar is coerced for: `mixed`, an array or an object.
+const NOT_COERCING_FUNCTIONS: [&str; 34] = [
+    "array_filter",
+    "array_flip",
+    "array_key_first",
+    "array_key_last",
+    "array_keys",
+    "array_pop",
+    "array_reverse",
+    "array_shift",
+    "array_sum",
+    "array_unique",
+    "array_values",
+    "boolval",
+    "count",
+    "end",
+    "get_debug_type",
+    "get_object_vars",
+    "gettype",
+    "intval",
+    "is_array",
+    "is_bool",
+    "is_callable",
+    "is_countable",
+    "is_float",
+    "is_int",
+    "is_iterable",
+    "is_null",
+    "is_numeric",
+    "is_object",
+    "is_resource",
+    "is_scalar",
+    "is_string",
+    "reset",
+    "spl_object_id",
+    "strval",
+];
 
 /// Adds the strict types declaration to provably type-safe files.
 #[derive(Default)]
@@ -77,15 +116,19 @@ impl Rule for SafeDeclareStrictTypes {
                 return false;
             }
             let (namespace, one_namespace) = file_namespace(file);
+            let types = context.types(tree, self.collector.as_deref());
             let mut checker = Checker {
+                types: &types,
                 resolver: nativetype::Resolver::new(tree),
                 functions: local_functions(file),
                 collector: self.collector.as_deref(),
                 namespace,
                 one_namespace,
                 typed_variables: HashMap::new(),
+                own_calls: HashMap::new(),
             };
             checker.typed_variables = checker.collect_typed_variables(tree);
+            checker.collect_own_class_reads(tree);
             checker.is_strict_type_safe(tree)
         };
         if safe && let Node::Root(file) = root {
@@ -97,6 +140,7 @@ impl Rule for SafeDeclareStrictTypes {
 
 /// Proves a file's calls and returns against the declarations it knows.
 struct Checker<'t, 'a, 'c> {
+    types: &'t TypeMap,
     resolver: nativetype::Resolver<'t, 'a>,
     functions: HashMap<String, &'t StmtFunction<'a>>,
     collector: Option<&'c Collector>,
@@ -104,8 +148,10 @@ struct Checker<'t, 'a, 'c> {
     namespace: String,
     one_namespace: bool,
     /// Each read of a parameter declared with one class, and never written, by
-    /// address, with that class's lowercased fully qualified name.
+    /// address, with that class's lowercased fully qualified name. `$this` is one too.
     typed_variables: HashMap<usize, String>,
+    /// Each `self::`, `static::` and `parent::` call, by address, with the class it starts from.
+    own_calls: HashMap<usize, String>,
 }
 
 /// What a call argument binds to: its name, whether it collects the rest, and
@@ -158,7 +204,10 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
                 Node::ExprNew(new) => {
                     passes_no_argument(new.args.as_deref()) || self.are_constructor_arguments_safe(new)
                 }
-                Node::Attribute(attribute) => attribute.args.as_ref().is_none_or(|args| args.is_empty()),
+                Node::Attribute(attribute) => {
+                    attribute.args.as_ref().is_none_or(|args| args.is_empty())
+                        || self.are_attribute_arguments_safe(attribute)
+                }
                 Node::ExprExit(exit) => exit.expr.as_ref().is_none_or(is_scalar_literal),
                 Node::StmtFunction(function) => {
                     self.are_returns_safe(function.return_type.as_ref(), function.stmts.as_deref().or(Some(&[])))
@@ -183,11 +232,10 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
                 Node::ExprAssignReference(assign) => {
                     !touches_property(assign.var.as_ref()) && !touches_property(assign.expr.as_ref())
                 }
-                Node::ExprAssign(assign) => {
-                    !touches_property(assign.var.as_ref()) || self.is_property_write_safe(assign)
-                }
+                Node::ExprAssign(assign) => self.is_write_safe(assign.var.as_ref(), assign.expr.as_ref()),
+                Node::ExprAssignCoalesce(assign) => self.is_write_safe(assign.var.as_ref(), assign.expr.as_ref()),
                 _ => match assign_target(node) {
-                    Some(target) => !touches_property(target),
+                    Some(target) => self.is_write_safe(target, None),
                     None => true,
                 },
             };
@@ -213,6 +261,13 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
         let Some(function_name) = call.function.as_ref() else {
             return false;
         };
+        if let Some(part) = single_name_part(Some(function_name))
+            && NOT_COERCING_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str())
+            && let [Node::Argument(argument)] = call.args.as_deref().unwrap_or_default()
+        {
+            return argument.variadic_tkn.is_none()
+                && resolved_name(function_name).is_none_or(|name| collector.function(name).is_none());
+        }
         if !self.is_definitive_function_name(function_name) {
             return false;
         }
@@ -257,8 +312,19 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
     }
 
     /// Whether a static call on a named class reaches a scanned static method
-    /// taking its arguments without coercion.
+    /// taking its arguments without coercion. A `parent::` call and alike may
+    /// reach an instance method.
     fn are_static_call_arguments_safe(&self, call: &ExprStaticCall<'_>) -> bool {
+        if let Some(class_name) = self.own_calls.get(&address(call))
+            && let Some(Node::Identifier(method_name)) = call.call.as_ref()
+        {
+            return self
+                .collector
+                .and_then(|collector| collector.declared_method(class_name, text(method_name.value)))
+                .is_some_and(|method| {
+                    self.are_arguments_safe(call.args.as_deref(), &collected_parameters(&method.params))
+                });
+        }
         let Some((collector, class_name)) = self.named_class(call.class.as_ref()) else {
             return false;
         };
@@ -355,53 +421,100 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
         typed_variables
     }
 
-    /// Whether an assignment writes a scanned property - of a parameter typed
-    /// with one class, or a static one of a named class - a value its declared
-    /// type takes as it is. A subclass cannot change a property's type, so the
-    /// declared one holds.
-    fn is_property_write_safe(&self, assign: &ExprAssign<'_>) -> bool {
-        let Some(collector) = self.collector else {
+    /// Adds each `$this`, `self::`, `static::` and `parent::` call inside a named class.
+    fn collect_own_class_reads(&mut self, file: &'t Node<'a>) {
+        inspect(file, &mut |node| {
+            let Node::StmtClass(class) = node else {
+                return true;
+            };
+            let lowercased = |name: &str| name.strip_prefix('\\').unwrap_or(name).to_lowercase();
+            let Some(class_name) = resolved_name(node).map(lowercased) else {
+                return true;
+            };
+            let parent_name = class.extends.as_ref().and_then(resolved_name).map(lowercased);
+            for statement in class.stmts.iter().flatten() {
+                inspect(statement, &mut |inner| {
+                    match inner {
+                        Node::StmtClass(_) => return false,
+                        Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some("$this") => {
+                            self.typed_variables.insert(address(&**variable), class_name.clone());
+                        }
+                        Node::ExprStaticCall(call) => {
+                            let called = call.class.as_ref().map(token_text).unwrap_or_default().to_lowercase();
+                            let target = match called.trim() {
+                                "self" | "static" => Some(&class_name),
+                                "parent" => parent_name.as_ref(),
+                                _ => None,
+                            };
+                            if let Some(target) = target {
+                                self.own_calls.insert(address(&**call), target.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                    true
+                });
+            }
+            true
+        });
+    }
+
+    /// Whether an attribute reaches a scanned constructor taking its arguments without coercion, or is
+    /// `#[Attribute]` with its flags.
+    fn are_attribute_arguments_safe(&self, attribute: &Attribute<'_>) -> bool {
+        let Some(class_name) = self.named_class_name(attribute.name.as_ref()) else {
             return false;
         };
-        let (class_name, property_name, is_static) = match assign.var.as_ref() {
-            Some(Node::ExprPropertyFetch(fetch)) => {
-                let Some(Node::ExprVariable(variable)) = fetch.var.as_ref() else {
-                    return false;
-                };
-                let Some(class_name) = self.typed_variables.get(&address(&**variable)) else {
-                    return false;
-                };
-                let Some(Node::Identifier(identifier)) = fetch.prop.as_ref() else {
-                    return false;
-                };
-                (class_name.clone(), text(identifier.value).to_string(), false)
-            }
-            Some(Node::ExprStaticPropertyFetch(fetch)) => {
-                let Some(class_name) = self.named_class_name(fetch.class.as_ref()) else {
-                    return false;
-                };
-                let Some(Node::ExprVariable(variable)) = fetch.prop.as_ref() else {
-                    return false;
-                };
-                let Some(Node::Identifier(identifier)) = variable.name.as_ref() else {
-                    return false;
-                };
-                let name = text(identifier.value);
-                (class_name, name.strip_prefix('$').unwrap_or(name).to_string(), true)
-            }
-            _ => return false,
-        };
-        if touches_property(assign.expr.as_ref()) {
-            return false;
+        if class_name == "attribute" {
+            return attribute.args.iter().flatten().all(
+                |argument| matches!(argument, Node::Argument(argument) if argument.expr.as_ref().is_some_and(is_flag)),
+            );
         }
-        let Some(expr) = assign.expr.as_ref() else {
-            return false;
-        };
-        collector
-            .property_type(&class_name, &property_name, is_static)
-            .is_some_and(|declared| {
-                !declared.text.is_empty() && self.is_value_accepted(&types_from_text(declared), expr)
+        self.collector
+            .and_then(|collector| collector.method(&class_name, "__construct"))
+            .is_some_and(|constructor| {
+                self.are_arguments_safe(attribute.args.as_deref(), &collected_parameters(&constructor.params))
             })
+    }
+
+    /// Whether a write goes to no property, to an item of one, to one without a type, or stores a value its
+    /// declared type takes as it is. Without a value, what is stored is not known. A subclass cannot change a
+    /// property's type, so the declared one holds.
+    fn is_write_safe(&self, target: Option<&Node<'_>>, value: Option<&Node<'_>>) -> bool {
+        if matches!(target, Some(Node::ExprArrayDimFetch(_))) || !touches_property(target) {
+            return true;
+        }
+        self.written_property_type(target).is_some_and(|declared| {
+            declared.text.is_empty()
+                || value.is_some_and(|value| self.is_value_accepted(&types_from_text(declared), value))
+        })
+    }
+
+    /// The type of a scanned property - of `$this` or a parameter typed with one class, or a static one of a
+    /// named class - empty for none declared.
+    fn written_property_type(&self, target: Option<&Node<'_>>) -> Option<&'c classsignature::Type> {
+        let collector = self.collector?;
+        match target? {
+            Node::ExprPropertyFetch(fetch) => {
+                let Some(Node::ExprVariable(variable)) = fetch.var.as_ref() else {
+                    return None;
+                };
+                let class_name = self.typed_variables.get(&address(&**variable))?;
+                let Some(Node::Identifier(name)) = fetch.prop.as_ref() else {
+                    return None;
+                };
+                collector.property_type(class_name, text(name.value), false)
+            }
+            Node::ExprStaticPropertyFetch(fetch) => {
+                let class_name = self.named_class_name(fetch.class.as_ref())?;
+                let Some(Node::ExprVariable(variable)) = fetch.prop.as_ref() else {
+                    return None;
+                };
+                let name = identifier_name(variable.name.as_ref())?;
+                collector.property_type(&class_name, name.strip_prefix('$').unwrap_or(name), true)
+            }
+            _ => None,
+        }
     }
 
     /// Whether a `new` of a named class reaches a scanned constructor taking its
@@ -502,12 +615,13 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
         if let Node::ExprNew(new) = expr {
             return self
                 .named_class_name(new.class.as_ref())
-                .is_some_and(|class_name| accepted.classes.contains(&class_name));
+                .is_some_and(|class_name| self.is_class_accepted(accepted, &class_name));
         }
         if let Node::ExprVariable(variable) = expr
             && let Some(class_name) = self.typed_variables.get(&address(&**variable))
         {
-            return accepted.classes.contains(class_name);
+            let is_this = identifier_name(variable.name.as_ref()) == Some("$this");
+            return (is_this && accepted.builtin("static")) || self.is_class_accepted(accepted, class_name);
         }
         match self.resolver.kind(expr) {
             // strict mode still widens an int to float
@@ -516,8 +630,37 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
             Kind::String => accepted.builtin("string"),
             Kind::Bool => accepted.builtin("bool"),
             Kind::Array => accepted.builtin("array") || accepted.builtin("iterable"),
-            _ => false,
+            _ => self.types.get_defined(expr).is_some_and(|known| {
+                !known.is_never() && known.atoms().iter().all(|atom| self.is_atom_accepted(accepted, atom))
+            }),
         }
+    }
+
+    fn is_atom_accepted(&self, accepted: &AcceptedTypes, atom: &Atom) -> bool {
+        match atom {
+            Atom::Null => accepted.builtin("null"),
+            Atom::True => accepted.builtin("bool") || accepted.builtin("true"),
+            Atom::False => accepted.builtin("bool") || accepted.builtin("false"),
+            Atom::Int => accepted.builtin("int") || accepted.builtin("float"),
+            Atom::Float => accepted.builtin("float"),
+            Atom::String => accepted.builtin("string"),
+            Atom::Array => accepted.builtin("array") || accepted.builtin("iterable"),
+            Atom::Iterable => accepted.builtin("iterable"),
+            Atom::Class(name) => self.is_class_accepted(accepted, &name.to_lowercase()),
+            Atom::Static => accepted.builtin("static"),
+            Atom::Callable | Atom::Object => false,
+        }
+    }
+
+    /// Whether the declared type names the class or one above it.
+    fn is_class_accepted(&self, accepted: &AcceptedTypes, class_name: &str) -> bool {
+        accepted.classes.contains(class_name)
+            || self.collector.is_some_and(|collector| {
+                accepted
+                    .classes
+                    .iter()
+                    .any(|above| collector.is_subtype_of(class_name, above))
+            })
     }
 
     /// The lowercased fully qualified name of a class written by name, not
@@ -529,7 +672,8 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
         }
         let class_name = resolved_name(class)?;
         let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();
-        (!RESERVED_TYPES.contains(&class_name.as_str())).then_some(class_name)
+        let is_keyword = |names: &[&str]| names.contains(&class_name.as_str());
+        (!is_keyword(&RESERVED_TYPES) && !is_keyword(&BUILTIN_TYPES)).then_some(class_name)
     }
 
     /// Reads a type declaration - single, nullable or a union - of built-in
@@ -548,7 +692,7 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
             match member {
                 Node::Identifier(identifier) => {
                     let type_name = text(identifier.value).to_lowercase();
-                    if !BUILTIN_TYPES.contains(&type_name.as_str()) {
+                    if type_name != "static" && !BUILTIN_TYPES.contains(&type_name.as_str()) {
                         return AcceptedTypes::default();
                     }
                     accepted.builtins.insert(type_name);
@@ -556,7 +700,7 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
                 Node::Name(_) => {
                     if let Some(part) = single_name_part(Some(member)) {
                         let type_name = text(part.value).to_lowercase();
-                        if BUILTIN_TYPES.contains(&type_name.as_str()) {
+                        if type_name == "static" || BUILTIN_TYPES.contains(&type_name.as_str()) {
                             accepted.builtins.insert(type_name);
                             continue;
                         }
@@ -661,6 +805,21 @@ fn passes_no_argument(args: Option<&[Node<'_>]>) -> bool {
         [Node::Argument(argument)] => {
             argument.variadic_tkn.is_some() && argument.expr.is_none() && argument.name.is_none()
         }
+        _ => false,
+    }
+}
+
+/// Whether an expression joins constants of the `Attribute` class, all ints.
+fn is_flag(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ExprBinaryBitwiseOr(binary) => [&binary.left, &binary.right]
+            .into_iter()
+            .all(|side| side.as_ref().is_some_and(is_flag)),
+        Node::ExprClassConstFetch(fetch) => fetch
+            .class
+            .as_ref()
+            .and_then(resolved_name)
+            .is_some_and(|name| name.trim_start_matches('\\').eq_ignore_ascii_case("attribute")),
         _ => false,
     }
 }
@@ -770,7 +929,7 @@ mod tests {
 
     use super::SafeDeclareStrictTypes;
     use rustor_base::classsignature::Collector;
-    use rustor_base::testing::{assert_rule, with_root};
+    use rustor_base::testing::{apply_and_print, assert_rule, with_root};
 
     #[test]
     fn applies() {
@@ -1207,6 +1366,88 @@ function run(\Lib\Item $item) {
             with_root(declarations, |_, root| collector.collect(root));
             let rule = SafeDeclareStrictTypes::with_collector(Some(Version::new(8, 0)), Arc::new(collector));
             assert_rule(&rule, source, expected);
+        }
+    }
+
+    /// Whether the rule declares strict types in a file also collected, next to a parent class.
+    fn declares(body: &str) -> bool {
+        let parent =
+            "<?php class Base { public $any; public int $count = 0; public function __construct(string $name) {} }";
+        let source = format!("<?php\n\n{body}\n");
+        let mut collector = Collector::new();
+        for code in [parent, &source] {
+            with_root(code, |_, root| collector.collect(root));
+        }
+        let rule = SafeDeclareStrictTypes::with_collector(Some(Version::new(8, 0)), Arc::new(collector));
+        apply_and_print(&rule, &source).contains("strict_types")
+    }
+
+    #[test]
+    fn declares_next_to_own_class_writes_and_calls() {
+        let cases = [
+            (
+                "class Item { public $name; function set($name) { $this->name = $name; } }",
+                true,
+            ),
+            (
+                "class Item { public string $name; function set($name) { $this->name = $name; } }",
+                false,
+            ),
+            (
+                "class Item { public string $name; function set(string $name) { $this->name = $name; } }",
+                true,
+            ),
+            ("class Item { function set($name) { $this->name = $name; } }", false),
+            (
+                "class Item { public array $names = []; function add($name) { $this->names[] = $name; } }",
+                true,
+            ),
+            (
+                "class Item { public int $count = 0; function add() { $this->count .= 1; } }",
+                false,
+            ),
+            (
+                "class Item { public $count = 0; function add() { $this->count++; } }",
+                true,
+            ),
+            (
+                "class Item extends Base { function set($any) { $this->any = $any; } }",
+                true,
+            ),
+            (
+                "class Item extends Base { function set($count) { $this->count = $count; } }",
+                false,
+            ),
+            (
+                "class Item extends Base { function __construct(string $name) { parent::__construct($name); } }",
+                true,
+            ),
+            (
+                "class Item extends Base { function __construct($name) { parent::__construct($name); } }",
+                false,
+            ),
+            (
+                "class Item { function run() { $this->take('1'); } function take(int $value) {} }",
+                false,
+            ),
+            (
+                "class Item extends Base { function same(): static { return $this; } function base(): Base { return $this; } }",
+                true,
+            ),
+            (
+                "function names($value) { return is_array($value) ? array_values($value) : []; }",
+                true,
+            ),
+            ("function length($value) { return strlen($value); }", false),
+            (
+                "#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)] class Mark {}",
+                true,
+            ),
+            ("#[Base('one')] class Mark {}", true),
+            ("#[Base(1)] class Mark {}", false),
+        ];
+        for (body, expected) in cases {
+            assert_eq!(declares(body), expected, "{body}");
         }
     }
 }
