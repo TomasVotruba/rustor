@@ -1,26 +1,40 @@
 //! Spells out the null an untyped function returns when it also returns a
 //! value: a bare `return;` becomes `return null;`, and a body whose end is
-//! reachable gains a closing `return null;`.
+//! reachable gains a closing `return null;`. As in Rector, one returning a
+//! value of an unknown type is left alone.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprConstFetch, IntoNode, Name, Node, StmtReturn, Vec};
 use php_parser::token::{Token, TokenId};
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{self, doc_comment, parse_return_line};
+use rustor_base::rule::internal::flow::TypeMap;
 use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_part, text};
 use rustor_base::rule::internal::nodewalk::{self, token_comments, token_text};
 use rustor_base::rule::internal::tokens;
 
 /// Makes the implicit null return of an untyped function explicit.
 #[derive(Default)]
-pub struct ExplicitReturnNull;
+pub struct ExplicitReturnNull {
+    signatures: Option<Arc<Collector>>,
+}
 
 impl ExplicitReturnNull {
     pub fn new() -> Self {
-        ExplicitReturnNull
+        Self::default()
+    }
+
+    /// Also types the calls of functions and methods of other scanned files.
+    pub fn with_collector(signatures: Arc<Collector>) -> Self {
+        ExplicitReturnNull {
+            signatures: Some(signatures),
+        }
     }
 }
 
@@ -30,6 +44,7 @@ impl Rule for ExplicitReturnNull {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let types = context.types(root, self.signatures.as_deref());
         let mut never_functions = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
             if let Node::StmtFunction(function) = node
@@ -50,6 +65,7 @@ impl Rule for ExplicitReturnNull {
             match node {
                 Node::StmtFunction(_) => {
                     let analyser = Completion {
+                        types: &types,
                         never_functions: &never_functions,
                         never_methods: HashSet::new(),
                     };
@@ -70,9 +86,9 @@ impl Rule for ExplicitReturnNull {
                     replace_void_in_return_tag(arena, docblock::function_leading_token_mut(function));
                     changed = true;
                 }
-                Node::StmtClass(class) => changed |= rewrite_methods(arena, &mut class.stmts, &never_functions),
-                Node::StmtTrait(class) => changed |= rewrite_methods(arena, &mut class.stmts, &never_functions),
-                Node::StmtEnum(class) => changed |= rewrite_methods(arena, &mut class.stmts, &never_functions),
+                Node::StmtClass(class) => changed |= rewrite_methods(arena, &mut class.stmts, &types, &never_functions),
+                Node::StmtTrait(class) => changed |= rewrite_methods(arena, &mut class.stmts, &types, &never_functions),
+                Node::StmtEnum(class) => changed |= rewrite_methods(arena, &mut class.stmts, &types, &never_functions),
                 _ => {}
             }
             true
@@ -84,10 +100,12 @@ impl Rule for ExplicitReturnNull {
 fn rewrite_methods<'a>(
     arena: &'a Arena,
     class_statements: &mut Option<Vec<'a, Node<'a>>>,
+    types: &TypeMap,
     never_functions: &HashSet<String>,
 ) -> bool {
     let mut changed = false;
     let mut analyser = Completion {
+        types,
         never_functions,
         never_methods: HashSet::new(),
     };
@@ -147,7 +165,7 @@ fn plan(
     if return_type.is_some() || ampersand.is_some() || close_brace.is_none() {
         return None;
     }
-    let (bare_returns, has_value_return) = scan_body(statements)?;
+    let (bare_returns, has_value_return) = scan_body(statements, analyser.types)?;
     if !has_value_return {
         return None;
     }
@@ -200,8 +218,8 @@ fn address(statement: &StmtReturn<'_>) -> usize {
 
 /// The bare returns of a body and whether it returns a value other than
 /// null, skipping nested functions, closures and classes. None when a goto, a
-/// label or a yield shows up.
-fn scan_body(statements: &[Node<'_>]) -> Option<(HashSet<usize>, bool)> {
+/// label, a yield or a value of an unknown type shows up.
+fn scan_body(statements: &[Node<'_>], types: &TypeMap) -> Option<(HashSet<usize>, bool)> {
     let mut bare_returns = HashSet::new();
     let mut has_value_return = false;
     let mut supported = true;
@@ -222,7 +240,10 @@ fn scan_body(statements: &[Node<'_>]) -> Option<(HashSet<usize>, bool)> {
                     None => {
                         bare_returns.insert(address(statement));
                     }
-                    Some(expr) if !funccall::is_constant(expr, "null") => has_value_return = true,
+                    Some(expr) if !funccall::is_constant(expr, "null") => {
+                        has_value_return = true;
+                        supported &= is_typed(expr, types);
+                    }
                     Some(_) => {}
                 },
                 _ => {}
@@ -233,9 +254,21 @@ fn scan_body(statements: &[Node<'_>]) -> Option<(HashSet<usize>, bool)> {
     supported.then_some((bare_returns, has_value_return))
 }
 
+/// Whether the type of a returned value is known.
+fn is_typed(expr: &Node<'_>, types: &TypeMap) -> bool {
+    // a repeated native call is left out of the flow types, as a check of the first may narrow it
+    matches!(expr, Node::ExprCastObject(_))
+        || types.get(expr).is_some()
+        || nativefunction::return_type(expr)
+            .or_else(|| nativefunction::union_return_type(expr))
+            .or_else(|| nativefunction::call_return_type(expr))
+            .is_some_and(|known| known != "mixed")
+}
+
 /// Answers whether control can run past the end of a statement, treating a
 /// call to a function or method declared never-returning as an exit.
 struct Completion<'s> {
+    types: &'s TypeMap,
     never_functions: &'s HashSet<String>,
     never_methods: HashSet<String>,
 }
@@ -567,5 +600,28 @@ mod tests {
     fn keeps_a_body_whose_closing_brace_carries_a_comment() {
         let source = "<?php\nfunction run($number)\n{\n    if ($number) {\n        return 1;\n    }\n    // done\n}";
         check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_function_returning_a_value_of_an_unknown_type() {
+        for value in [
+            "$this->load($name)",
+            "$name",
+            "call_user_func($name)",
+            "$name ? 'yes' : $name",
+        ] {
+            let source = format!(
+                "<?php\nclass Demo\n{{\n    public function run($name)\n    {{\n        if ($name === 'one') {{\n            return 'one';\n        }}\n        if ($name) {{\n            return {value};\n        }}\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn spells_a_bare_return_next_to_a_typed_call_and_an_object_cast() {
+        check(
+            "<?php\nfunction run($name)\n{\n    if ($name === 1) {\n        return;\n    }\n    if ($name === 2) {\n        return (object) $name;\n    }\n    return strtolower($name);\n}",
+            "<?php\nfunction run($name)\n{\n    if ($name === 1) {\n        return null;\n    }\n    if ($name === 2) {\n        return (object) $name;\n    }\n    return strtolower($name);\n}",
+        );
     }
 }

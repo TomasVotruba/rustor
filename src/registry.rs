@@ -1370,7 +1370,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             explicit_nullable_param_type::ExplicitNullableParamType::new,
             explicit_nullable_param_type::ExplicitNullableParamType::with_version,
         )),
-        Box::new(explicit_return_null::ExplicitReturnNull::new()),
+        Box::new(explicit_return_null::ExplicitReturnNull::with_collector(signatures())),
         Box::new(filesystem_iterator_skip_dots::FilesystemIteratorSkipDots::new(
             data.php_version,
         )),
