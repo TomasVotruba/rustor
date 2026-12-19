@@ -4,12 +4,16 @@
 //! error under strict types.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprCastString, IntoNode, Node, Parameter};
 use php_parser::token::TokenId;
 use php_parser::typescope::{self, Scopes};
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_text};
 use rustor_base::rule::internal::phpunit::{call_arguments, call_of, extends_test_case, is_test_case_call};
 use rustor_base::rule::internal::tokens;
@@ -18,8 +22,20 @@ const ASSERTS: [&str; 2] = ["assertStringContainsString", "assertStringNotContai
 
 /// Replaces `$this->assertStringContainsString('foo', $value)` with
 /// `$this->assertStringContainsString('foo', (string) $value)` when `$value` is
-/// proven a nullable string or a number. A value of unknown type is left alone.
-pub struct StringCastAssertStringContainsString;
+/// proven a nullable string, a number or a string a native function may fail to
+/// return. A value of unknown type is left alone.
+#[derive(Default)]
+pub struct StringCastAssertStringContainsString {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl StringCastAssertStringContainsString {
+    pub fn with_signatures(signatures: Arc<Collector>) -> Self {
+        StringCastAssertStringContainsString {
+            signatures: Some(signatures),
+        }
+    }
+}
 
 impl Rule for StringCastAssertStringContainsString {
     fn name(&self) -> &'static str {
@@ -28,10 +44,11 @@ impl Rule for StringCastAssertStringContainsString {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let types = context.types(root, self.signatures.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(class) if extends_test_case(class)) {
-                changed |= refactor_class(arena, node);
+                changed |= refactor_class(arena, node, &types);
             }
             !matches!(node, Node::StmtClass(_))
         });
@@ -40,8 +57,8 @@ impl Rule for StringCastAssertStringContainsString {
 }
 
 /// Casts the haystacks of the class's asserts, telling whether any was cast.
-fn refactor_class<'a>(arena: &'a Arena, class: &mut Node<'a>) -> bool {
-    let targets = targets(class);
+fn refactor_class<'a>(arena: &'a Arena, class: &mut Node<'a>, types: &TypeMap) -> bool {
+    let targets = targets(class, types);
     if targets.is_empty() {
         return false;
     }
@@ -66,7 +83,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut Node<'a>) -> bool {
 }
 
 /// The assert calls whose haystack needs the cast, known by their address.
-fn targets(class: &Node<'_>) -> HashSet<usize> {
+fn targets(class: &Node<'_>, types: &TypeMap) -> HashSet<usize> {
     let scopes = typescope::collect(class);
     let mut functions: Vec<&Node<'_>> = Vec::new();
     let mut targets = HashSet::new();
@@ -90,7 +107,7 @@ fn targets(class: &Node<'_>) -> HashSet<usize> {
             return true;
         }
         if let Some(expr) = &argument.expr
-            && is_non_string(expr, &scopes, innermost_function(&functions, expr))
+            && (is_typed_non_string(expr, types) || is_non_string(expr, &scopes, innermost_function(&functions, expr)))
         {
             targets.insert(call_key(node));
         }
@@ -104,6 +121,38 @@ fn call_key(node: &Node<'_>) -> usize {
         Node::ExprMethodCall(call) => &**call as *const _ as usize,
         Node::ExprStaticCall(call) => &**call as *const _ as usize,
         _ => 0,
+    }
+}
+
+/// Whether a call or a read may give a scalar that is no string, or null, by its native type.
+fn is_typed_non_string(expr: &Node<'_>, types: &TypeMap) -> bool {
+    if !matches!(
+        expr,
+        Node::ExprVariable(_)
+            | Node::ExprPropertyFetch(_)
+            | Node::ExprStaticPropertyFetch(_)
+            | Node::ExprMethodCall(_)
+            | Node::ExprStaticCall(_)
+            | Node::ExprFunctionCall(_)
+    ) {
+        return false;
+    }
+    let may_miss = |known: &Type| {
+        !known.is_never()
+            && !known.is(&Atom::String)
+            && known.atoms().iter().all(|atom| {
+                matches!(
+                    atom,
+                    Atom::Null | Atom::True | Atom::False | Atom::Int | Atom::Float | Atom::String
+                )
+            })
+    };
+    match types.get(expr) {
+        Some(known) => may_miss(known),
+        // the pass leaves out a call repeated in the body, as a check may narrow it
+        None => nativefunction::union_return_type(expr)
+            .and_then(Type::parse)
+            .is_some_and(|known| may_miss(&known)),
     }
 }
 
@@ -241,13 +290,16 @@ fn string_cast<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::StringCastAssertStringContainsString;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     #[test]
     fn casts_a_nullable_string_parameter() {
         assert_rule(
-            &StringCastAssertStringContainsString,
+            &StringCastAssertStringContainsString::default(),
             "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething(?string $value)\n    {\n        $this->assertStringContainsString('foo', $value);\n    }\n}",
             "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething(?string $value)\n    {\n        $this->assertStringContainsString('foo', (string) $value);\n    }\n}",
         );
@@ -256,7 +308,7 @@ mod tests {
     #[test]
     fn casts_an_int_parameter_in_the_not_contains_assert() {
         assert_rule(
-            &StringCastAssertStringContainsString,
+            &StringCastAssertStringContainsString::default(),
             "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething(int $value)\n    {\n        self::assertStringNotContainsString('foo', $value);\n    }\n}",
             "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething(int $value)\n    {\n        self::assertStringNotContainsString('foo', (string) $value);\n    }\n}",
         );
@@ -265,24 +317,51 @@ mod tests {
     #[test]
     fn skips_a_known_string() {
         let source = "<?php\nclass SkipKnownString extends TestCase\n{\n    public function testSomething(string $value)\n    {\n        $this->assertStringContainsString('foo', $value);\n    }\n}";
-        assert_rule(&StringCastAssertStringContainsString, source, source);
+        assert_rule(&StringCastAssertStringContainsString::default(), source, source);
     }
 
     #[test]
     fn skips_a_value_of_unknown_type() {
         let source = "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething($value)\n    {\n        $this->assertStringContainsString('foo', $value->name());\n        $this->assertStringContainsString('foo', $value);\n    }\n}";
-        assert_rule(&StringCastAssertStringContainsString, source, source);
+        assert_rule(&StringCastAssertStringContainsString::default(), source, source);
     }
 
     #[test]
     fn skips_a_reassigned_nullable_parameter() {
         let source = "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething(?string $value)\n    {\n        $value = $this->load();\n        $this->assertStringContainsString('foo', $value);\n    }\n}";
-        assert_rule(&StringCastAssertStringContainsString, source, source);
+        assert_rule(&StringCastAssertStringContainsString::default(), source, source);
     }
 
     #[test]
     fn skips_a_class_that_is_not_a_test_case() {
         let source = "<?php\nclass SomeService\n{\n    public function run(?string $value)\n    {\n        $this->assertStringContainsString('foo', $value);\n    }\n}";
-        assert_rule(&StringCastAssertStringContainsString, source, source);
+        assert_rule(&StringCastAssertStringContainsString::default(), source, source);
+    }
+
+    #[test]
+    fn casts_a_string_a_native_function_may_fail_to_return() {
+        assert_rule(
+            &StringCastAssertStringContainsString::default(),
+            "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething()\n    {\n        $html = ob_get_clean();\n        $this->assertStringContainsString('foo', $html);\n        $this->assertStringContainsString('foo', file_get_contents('a.txt'));\n        $this->assertStringNotContainsString('bar', file_get_contents('a.txt'), 'message');\n    }\n}",
+            "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething()\n    {\n        $html = ob_get_clean();\n        $this->assertStringContainsString('foo', (string) $html);\n        $this->assertStringContainsString('foo', (string) file_get_contents('a.txt'));\n        $this->assertStringNotContainsString('bar', (string) file_get_contents('a.txt'), 'message');\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn casts_a_call_to_a_nullable_string_method() {
+        let source = "<?php\nclass Response\n{\n    public function url(): ?string {}\n    public function body(): string {}\n}\nclass SomeTest extends TestCase\n{\n    public function testSomething(Response $response)\n    {\n        $this->assertStringContainsString('foo', $response->url());\n        $this->assertStringContainsString('foo', $response->body());\n    }\n}";
+        let mut signatures = Collector::new();
+        with_root(source, |_, root| signatures.collect(root));
+        assert_rule(
+            &StringCastAssertStringContainsString::with_signatures(Arc::new(signatures)),
+            source,
+            &source.replace("$response->url()", "(string) $response->url()"),
+        );
+    }
+
+    #[test]
+    fn skips_a_string_checked_for_failure_and_a_possible_array() {
+        let source = "<?php\nclass SomeTest extends TestCase\n{\n    public function testSomething($value)\n    {\n        $html = ob_get_clean();\n        if ($html === false) {\n            return;\n        }\n        $this->assertStringContainsString('foo', $html);\n        $this->assertStringContainsString('foo', str_replace('a', 'b', $value));\n    }\n}";
+        assert_rule(&StringCastAssertStringContainsString::default(), source, source);
     }
 }
