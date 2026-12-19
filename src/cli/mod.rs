@@ -20,7 +20,7 @@ use crate::composer;
 use crate::coverage::{self, Counts, Position, Tally};
 use crate::importnames::{self, Convention, FileImports, ImportNames};
 use crate::rector::Rector;
-use crate::rectorconfig::{self, RectorConfig};
+use crate::rectorconfig::{self, PackageConstraints, RectorConfig};
 use crate::rectorconfigured;
 use crate::rectorskip::{self, RuleSkips};
 use crate::registry::ProjectCollector;
@@ -217,6 +217,19 @@ fn run_sets(
         None => rectorconfigured::named_rules(project_root.as_deref(), &rule_names, &data)?,
     };
     let mut rules = set::rules(set_names, &rule_names, configured, &data)?;
+    if config.is_none()
+        && let Some(constraints) =
+            php_version_root(paths).and_then(|root| PackageConstraints::with_installed_packages(&root))
+    {
+        let selected = rules.len();
+        rules.retain(|rule| constraints.allow(rule.name()));
+        if rules.len() < selected {
+            eprintln!(
+                "rules not run: {} - they need other package versions than the project supports",
+                selected - rules.len()
+            );
+        }
+    }
     if config.is_some() {
         if rules.is_empty() {
             return Err("rector.php selects no rule rustor runs".to_string());

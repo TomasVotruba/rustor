@@ -892,7 +892,7 @@ impl Selection {
 }
 
 /// Rules that run only with some package versions installed.
-struct PackageConstraints {
+pub struct PackageConstraints {
     /// Package and constraint per normalized rustor rule, all must hold.
     constraints: HashMap<String, Vec<(&'static str, &'static str)>>,
     installed: Option<HashMap<String, composer::Release>>,
@@ -916,7 +916,12 @@ impl PackageConstraints {
         }
     }
 
-    fn allow(&self, rule: &str) -> bool {
+    /// None without vendor/composer/installed.json, so nothing is known about the versions.
+    pub fn with_installed_packages(root: &Path) -> Option<Self> {
+        Some(Self::read(root)).filter(|constraints| constraints.installed.is_some())
+    }
+
+    pub fn allow(&self, rule: &str) -> bool {
         self.constraints.get(&normalize(rule)).is_none_or(|constraints| {
             constraints.iter().all(|(package, constraint)| {
                 self.installed
