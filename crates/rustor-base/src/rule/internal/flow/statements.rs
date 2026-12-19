@@ -458,6 +458,7 @@ impl<'a> Flow<'a, '_> {
             if parameter.variadic_tkn.is_some() {
                 declared = Some(Atom::Array.into());
             }
+            env.maybe_undefined.remove(name);
             env.set(name, declared);
         }
     }

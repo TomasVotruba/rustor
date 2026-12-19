@@ -27,6 +27,8 @@ mod types;
 #[derive(Debug, Default)]
 pub struct TypeMap {
     types: HashMap<usize, Type>,
+    /// The variable reads a path reaches without a write.
+    maybe_undefined: HashSet<usize>,
 }
 
 impl TypeMap {
@@ -34,6 +36,7 @@ impl TypeMap {
         let mut flow = Flow {
             signatures,
             types: HashMap::new(),
+            maybe_undefined: HashSet::new(),
             class: ClassScope::default(),
             namespace: String::new(),
             facts: Rc::new(Facts::collect(std::iter::once(root))),
@@ -42,12 +45,21 @@ impl TypeMap {
             tries: Vec::new(),
         };
         flow.statement(root);
-        TypeMap { types: flow.types }
+        TypeMap {
+            types: flow.types,
+            maybe_undefined: flow.maybe_undefined,
+        }
     }
 
     /// The type of an expression of the walked tree; None when the pass did not prove it.
     pub fn get(&self, expr: &Node<'_>) -> Option<&Type> {
         self.types.get(&node_id(expr))
+    }
+
+    /// Like [`Self::get`], also None for a variable some path leaves undefined, which reads as null.
+    pub fn get_defined(&self, expr: &Node<'_>) -> Option<&Type> {
+        self.get(expr)
+            .filter(|_| !self.maybe_undefined.contains(&node_id(expr)))
     }
 }
 
@@ -57,6 +69,8 @@ struct Env<'a> {
     /// The variables of known type, `$` included. One that is missing may hold anything, one of the never type is
     /// undefined.
     variables: HashMap<&'a str, Type>,
+    /// The variables of known type some path here leaves undefined.
+    maybe_undefined: HashSet<&'a str>,
     /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
     /// one without a type may hold anything.
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
@@ -114,6 +128,7 @@ struct Jump<'a> {
 struct Flow<'a, 's> {
     signatures: Option<&'s Collector>,
     types: HashMap<usize, Type>,
+    maybe_undefined: HashSet<usize>,
     class: ClassScope,
     /// The namespace the walk is in, empty for the global one
     namespace: String,
@@ -150,7 +165,12 @@ impl<'a> Flow<'a, '_> {
         for thrown in &mut self.tries {
             thrown.properties.retain(|(object, _), _| *object != name);
             match (&value, thrown.variables.get_mut(name)) {
-                (Some(value), Some(known)) => *known = known.union(value),
+                (Some(value), Some(known)) => {
+                    if known.is_never() || value.is_never() {
+                        thrown.maybe_undefined.insert(name);
+                    }
+                    *known = known.union(value);
+                }
                 (None, _) => {
                     thrown.variables.remove(name);
                 }
@@ -159,6 +179,7 @@ impl<'a> Flow<'a, '_> {
         }
         if let Some(env) = &mut self.env {
             env.properties.retain(|(object, _), _| *object != name);
+            env.maybe_undefined.remove(name);
             env.set(name, value);
         }
     }
@@ -251,6 +272,11 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
         return left.or(right);
     };
     let variables = left.variables.iter();
+    let mut maybe_undefined: HashSet<_> = left.maybe_undefined.union(&right.maybe_undefined).copied().collect();
+    maybe_undefined.extend(variables.clone().filter_map(|(name, known)| {
+        let other = right.variables.get(name)?;
+        (known.is_never() != other.is_never()).then_some(*name)
+    }));
     let mut properties: HashMap<_, _> = left
         .properties
         .iter()
@@ -268,6 +294,7 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
         variables: variables
             .filter_map(|(name, known)| Some((*name, known.union(right.variables.get(name)?))))
             .collect(),
+        maybe_undefined,
         properties,
     })
 }
