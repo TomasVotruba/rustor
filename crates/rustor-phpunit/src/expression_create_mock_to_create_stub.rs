@@ -172,6 +172,29 @@ final class SkipMocking extends TestCase
     }
 
     #[test]
+    fn skips_a_mock_configured_in_a_helper_method() {
+        assert_unchanged(
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SkipExpectsInHelperMethod extends TestCase
+{
+    public function test()
+    {
+        $client = $this->createMock(Client::class);
+        $connection = new Connection($client);
+        $this->expectPipeline($client, ['key']);
+    }
+
+    private function expectPipeline(Client $client, array $keys): void
+    {
+        $client->expects($this->once())->method('pipeline');
+    }
+}"#,
+        );
+    }
+
+    #[test]
     fn skips_a_mock_configured_through_a_foreach_alias() {
         assert_unchanged(
             r#"<?php
