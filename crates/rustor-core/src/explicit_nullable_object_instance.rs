@@ -1,7 +1,7 @@
 //! Makes an implicit check of a nullable object explicit with instanceof: `if ($item)`, `!$item`, `$item
 //! === null`, `empty($item)`, a loop condition or a `&&`/`||` operand. The object's class must be proven
 //! from a typed parameter, a single assignment, a typed `$this->property`, declared in a parent class too, or
-//! `self::$property`, or the return type of a method on `$this` or on an object of a known project class; the
+//! `self::$property`, the return type of a method on `$this` or on an object of a known project class, or the flow pass; the
 //! checks the rule rewrites mean the same once the value is that object or null.
 
 use std::collections::HashMap;
@@ -12,7 +12,9 @@ use php_parser::token::TokenId;
 use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil;
 use rustor_base::rule::internal::nodewalk;
@@ -28,13 +30,15 @@ const FALSY_OBJECT_CLASS: &str = "SimpleXMLElement";
 #[derive(Default)]
 pub struct ExplicitNullableObjectInstance {
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl ExplicitNullableObjectInstance {
     /// Resolves class hierarchies declared in other files.
-    pub fn with_registry(class_registry: Arc<Registry>) -> Self {
+    pub fn with_registry(class_registry: Arc<Registry>, signatures: Arc<Collector>) -> Self {
         ExplicitNullableObjectInstance {
             class_registry: Some(class_registry),
+            signatures: Some(signatures),
         }
     }
 }
@@ -74,7 +78,9 @@ impl Rule for ExplicitNullableObjectInstance {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let plans = {
             let tree: &Node<'a> = root;
+            let types = context.types(tree, self.signatures.as_deref());
             let checker = Checker {
+                types: &types,
                 resolver: objecttype::Resolver::with_class_registry(tree, self.class_registry.as_deref()),
             };
             let mut parents = HashMap::new();
@@ -131,10 +137,21 @@ fn collect_parents<'t, 'a>(node: &'t Node<'a>, parents: &mut HashMap<usize, &'t 
 }
 
 struct Checker<'t, 'a, 'r> {
+    types: &'r TypeMap,
     resolver: objecttype::Resolver<'t, 'a, 'r>,
 }
 
 impl<'t, 'a> Checker<'t, 'a, '_> {
+    /// The class of an expression that is an object or null, and whether it may be null.
+    fn nullable_object_type(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<(String, bool)> {
+        self.resolver
+            .nullable_object_type(expr, scope)
+            .or_else(|| match self.types.get(expr)?.atoms() {
+                [Atom::Class(name), Atom::Null] | [Atom::Null, Atom::Class(name)] => Some((name.to_string(), true)),
+                _ => None,
+            })
+    }
+
     fn plan(&self, node: &Node<'_>, parent: Option<&Node<'_>>, scope: &Scope<'t, 'a>) -> Option<Plan> {
         match node {
             Node::StmtIf(typed) => self.explicit_bool(typed.cond.as_ref()?, scope),
@@ -191,7 +208,7 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
             Node::ExprBooleanNot(not) => (not.expr.as_ref()?, true),
             _ => (cond, false),
         };
-        let (name, nullable) = self.resolver.nullable_object_type(expr, scope)?;
+        let (name, nullable) = self.nullable_object_type(expr, scope)?;
         if !nullable || self.is_falsy_object(&name) {
             return None;
         }
@@ -208,7 +225,7 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
 
     /// The class of a `&&`/`||` operand or loop condition that is an object.
     fn operand(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
-        let (name, _) = self.resolver.nullable_object_type(expr, scope)?;
+        let (name, _) = self.nullable_object_type(expr, scope)?;
         (!self.is_falsy_object(&name)).then_some(name)
     }
 
@@ -250,7 +267,7 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
         {
             return None;
         }
-        let (name, _) = self.resolver.nullable_object_type(expr, scope)?;
+        let (name, _) = self.nullable_object_type(expr, scope)?;
         Some(Plan::NullCompare {
             name,
             negated,
@@ -269,12 +286,16 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
         if !matches!(expr, Node::ExprVariable(_) | Node::ExprMethodCall(_)) {
             return None;
         }
+        // so it does a variable some path leaves undefined
+        if self.types.get(expr).is_some() && self.types.get_defined(expr).is_none() {
+            return None;
+        }
         if !nodewalk::token_comments(empty.open_parenthesis_tkn).is_empty()
             || !nodewalk::token_comments(empty.close_parenthesis_tkn).is_empty()
         {
             return None;
         }
-        let (name, nullable) = self.resolver.nullable_object_type(expr, scope)?;
+        let (name, nullable) = self.nullable_object_type(expr, scope)?;
         if !nullable || self.is_falsy_object(&name) {
             return None;
         }
@@ -548,7 +569,7 @@ mod tests {
             with_root(collected, |_, root| registry.collect(root));
         }
         assert_rule(
-            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry)),
+            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry), Arc::new(Collector::new())),
             source,
             expected,
         );
@@ -561,7 +582,7 @@ mod tests {
             with_root(collected, |_, root| registry.collect(root));
         }
         assert_rule(
-            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry)),
+            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry), Arc::new(Collector::new())),
             source,
             expected,
         );
@@ -652,9 +673,11 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_parameter_reassigned_to_another_value() {
-        let source = "<?php\nfunction run(?\\stdClass $item) {\n    if ($item) {}\n    $item = 5;\n}";
-        check(source, source);
+    fn rewrites_a_parameter_before_another_value_only() {
+        check(
+            "<?php\nfunction run(?\\stdClass $item) {\n    if ($item) {}\n    $item = 5;\n    if ($item) {}\n}",
+            "<?php\nfunction run(?\\stdClass $item) {\n    if ($item instanceof \\stdClass) {}\n    $item = 5;\n    if ($item) {}\n}",
+        );
     }
 
     #[test]
@@ -704,6 +727,20 @@ mod tests {
     #[test]
     fn skips_a_simple_xml_element_whose_empty_instance_is_falsy() {
         let source = "<?php\nfunction run(?\\SimpleXMLElement $xml) {\n    if (!$xml) {}\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn rewrites_a_local_a_later_path_writes() {
+        check(
+            "<?php\nfunction run($name) {\n    $thrown = null;\n    try {\n        load($name);\n    } catch (\\Exception $e) {\n        $thrown = $e;\n    }\n    if ($thrown) {\n        throw $thrown;\n    }\n}",
+            "<?php\nfunction run($name) {\n    $thrown = null;\n    try {\n        load($name);\n    } catch (\\Exception $e) {\n        $thrown = $e;\n    }\n    if ($thrown instanceof \\Exception) {\n        throw $thrown;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_empty_check_of_a_local_some_path_leaves_undefined() {
+        let source = "<?php\nfunction run(?\\stdClass $item, $flag) {\n    if ($flag) {\n        $found = $item;\n    }\n    return empty($found);\n}";
         check(source, source);
     }
 }
