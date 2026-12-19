@@ -7,10 +7,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
+use php_parser::ast::{ExprFunctionCall, Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::rule::internal::docclass::Imports;
+use crate::rule::internal::funccall::single_name_part;
 use crate::rule::internal::nativeclass;
 use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
 use crate::rule::internal::nodewalk::inspect;
@@ -204,6 +205,15 @@ pub struct ClassConstant {
     pub is_int: bool,
 }
 
+/// What a global or namespaced constant holds.
+#[derive(Debug, Clone, Copy)]
+pub struct ConstantScalar {
+    /// `int`, `float` or `string`
+    pub type_name: &'static str,
+    /// Whether it is the int 0
+    pub is_zero: bool,
+}
+
 /// The declarations of every collected file.
 #[derive(Debug, Default)]
 pub struct Collector {
@@ -221,6 +231,9 @@ pub struct Collector {
     trait_property_types: HashMap<String, Option<HashMap<String, Type>>>,
     /// The namespaced constants declared with `const`, normalized
     namespaced_constants: HashSet<String>,
+    /// constant name as declared -> the scalar `const` gives it, None when declared twice with
+    /// different types, by `define()` or with another value
+    constant_scalars: HashMap<String, Option<ConstantScalar>>,
     /// The classes Composer autoloads, read on demand when a class is not collected
     vendor: Option<vendor::Vendor>,
 }
@@ -302,6 +315,9 @@ impl Collector {
             }
         }
         self.namespaced_constants.extend(other.namespaced_constants);
+        for (name, scalar) in other.constant_scalars {
+            self.record_constant(&name, scalar);
+        }
     }
 
     fn collect_from(&mut self, path: Option<&Path>, root: &Node<'_>) {
@@ -317,7 +333,13 @@ impl Collector {
                             && let Some(name) = attributes_resolved_name(&constant.attributes)
                         {
                             self.namespaced_constants.insert(normalize(name));
+                            self.record_constant(name, constant_scalar(constant.expr.as_ref()));
                         }
+                    }
+                }
+                Node::ExprFunctionCall(call) => {
+                    if let Some(name) = defined_constant(call) {
+                        self.record_constant(&name, None);
                     }
                 }
                 Node::StmtTrait(declaration) => {
@@ -1483,6 +1505,43 @@ fn is_single_part(node: &Node<'_>) -> bool {
     parts.is_some_and(|parts| parts.len() == 1)
 }
 
+/// Reads an int, float or string literal, a negative number included.
+fn constant_scalar(expr: Option<&Node<'_>>) -> Option<ConstantScalar> {
+    let expr = expr?;
+    let scalar = |type_name| ConstantScalar {
+        type_name,
+        is_zero: false,
+    };
+    match expr {
+        Node::ScalarLnumber(_) => {
+            let literal = literal_of(expr);
+            (literal.kind == LiteralKind::Int).then(|| ConstantScalar {
+                type_name: "int",
+                is_zero: literal.value == "0",
+            })
+        }
+        Node::ScalarDnumber(_) => Some(scalar("float")),
+        Node::ScalarString(_) => Some(scalar("string")),
+        Node::ExprUnaryMinus(minus) => constant_scalar(minus.expr.as_ref()).filter(|known| known.type_name != "string"),
+        _ => None,
+    }
+}
+
+/// The name a `define('NAME', ...)` call gives a constant.
+fn defined_constant(call: &ExprFunctionCall<'_>) -> Option<String> {
+    let part = single_name_part(call.function.as_ref())?;
+    if !text(part.value).eq_ignore_ascii_case("define") {
+        return None;
+    }
+    let Some(Node::Argument(argument)) = call.args.as_deref()?.first() else {
+        return None;
+    };
+    let Some(Node::ScalarString(name)) = &argument.expr else {
+        return None;
+    };
+    string_value(text(name.value))
+}
+
 /// Normalises a constant expression: an int, a string without escapes or
 /// interpolation, true, false, null or an empty array. Anything else, floats
 /// included, is NotLiteral.
@@ -2438,6 +2497,26 @@ impl Collector {
             name.clone_from(&declaration.parent);
         }
         None
+    }
+
+    /// The scalar a constant the collected files declare with `const` holds, by fully qualified name.
+    pub fn constant_scalar(&self, constant_fqn: &str) -> Option<ConstantScalar> {
+        *self.constant_scalars.get(constant_fqn.trim_start_matches('\\'))?
+    }
+
+    fn record_constant(&mut self, name: &str, scalar: Option<ConstantScalar>) {
+        self.constant_scalars
+            .entry(name.trim_start_matches('\\').to_string())
+            .and_modify(|known| {
+                *known = known
+                    .zip(scalar)
+                    .filter(|(known, other)| known.type_name == other.type_name)
+                    .map(|(known, other)| ConstantScalar {
+                        is_zero: known.is_zero && other.is_zero,
+                        ..known
+                    });
+            })
+            .or_insert(scalar);
     }
 
     /// Whether a collected file declares the namespaced constant with `const`.

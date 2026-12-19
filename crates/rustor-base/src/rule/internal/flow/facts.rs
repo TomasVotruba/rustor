@@ -70,7 +70,6 @@ impl<'a> Facts<'a> {
             }
             Node::ExprClosureUse(used) if used.ampersand_tkn.is_some() => self.untrack(used.var.as_ref()),
             Node::ExprArrayItem(item) if item.ampersand_tkn.is_some() => self.untrack(item.val.as_ref()),
-            Node::Parameter(parameter) if parameter.ampersand_tkn.is_some() => self.untrack(parameter.var.as_ref()),
             Node::StmtForeach(foreach) if foreach.ampersand_tkn.is_some() => {
                 self.untrack(foreach.var.as_ref());
                 self.untrack(foreach.expr.as_ref());

@@ -6,7 +6,7 @@
 //! `is_string()` check that nothing in between may undo is a string. A class
 //! constant another file declares is typed by its literal value. A method
 //! call on a parameter typed with a class or interface takes the native return
-//! type the project declares for it.
+//! type the project declares for it. Any other operand is typed by the flow pass.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,6 +23,7 @@ use rustor_base::rector::{FileContext, Rule};
 
 use crate::add_type_to_const::ConstantLookup;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
+use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -74,12 +75,18 @@ impl Rule for UseIdenticalOverEqualWithSameType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        if !has_loose_comparison(root) {
+            return false;
+        }
         let native_functions = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)));
+        // the flow pass reads the PHP 8 signatures
+        let flow = native_functions.then(|| context.types(root, self.collector.as_deref()));
         let same_typed = same_typed_comparisons(
             root,
             native_functions,
+            flow.as_deref(),
             self.project_constants.as_ref(),
             self.collector.as_deref(),
         );
@@ -127,16 +134,27 @@ impl Rule for UseIdenticalOverEqualWithSameType {
     }
 }
 
+fn has_loose_comparison(root: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(root, &mut |node| {
+        found |= matches!(node, Node::ExprBinaryEqual(_) | Node::ExprBinaryNotEqual(_));
+        !found
+    });
+    found
+}
+
 /// The loose comparisons, by address, whose operands share one scalar type.
 fn same_typed_comparisons(
     root: &Node<'_>,
     native_functions: bool,
+    flow: Option<&TypeMap>,
     project_constants: Option<&ConstantLookup>,
     collector: Option<&Collector>,
 ) -> HashSet<usize> {
     let types = Types {
         resolver: Resolver::new(root),
         native_functions,
+        flow,
         narrowed_strings: narrowed_strings(root),
         project_constants,
         method_calls: collector
@@ -181,6 +199,7 @@ struct Types<'t, 'a, 'l> {
     resolver: Resolver<'t, 'a>,
     /// Whether native functions are typed by their PHP 8.0+ signatures
     native_functions: bool,
+    flow: Option<&'l TypeMap>,
     /// The variable reads an `is_string()` check proves to be strings
     narrowed_strings: HashSet<usize>,
     project_constants: Option<&'l ConstantLookup>,
@@ -189,9 +208,18 @@ struct Types<'t, 'a, 'l> {
 }
 
 impl Types<'_, '_, '_> {
+    fn kind(&self, expr: Option<&Node<'_>>) -> Kind {
+        match self.proven_kind(expr) {
+            Kind::Unknown => expr
+                .and_then(|expr| self.flow?.get(expr))
+                .map_or(Kind::Unknown, flow_kind),
+            known => known,
+        }
+    }
+
     /// Extends the native type resolver with a ternary whose branches agree, a
     /// `::class` fetch, a native function call and a local only its seed writes.
-    fn kind(&self, expr: Option<&Node<'_>>) -> Kind {
+    fn proven_kind(&self, expr: Option<&Node<'_>>) -> Kind {
         let Some(expr) = expr else {
             return Kind::Unknown;
         };
@@ -648,6 +676,17 @@ fn declared_scalar_kind(type_name: &str) -> Option<Kind> {
     }
 }
 
+/// The scalar every member of a flow type is.
+fn flow_kind(known: &Type) -> Kind {
+    match known.atoms() {
+        [Atom::Int] => Kind::Int,
+        [Atom::Float] => Kind::Float,
+        [Atom::String] => Kind::String,
+        [Atom::True | Atom::False] | [Atom::True, Atom::False] | [Atom::False, Atom::True] => Kind::Bool,
+        _ => Kind::Unknown,
+    }
+}
+
 fn scalar_kind(type_name: &str) -> Option<Kind> {
     match type_name {
         "int" => Some(Kind::Int),
@@ -941,6 +980,110 @@ mod tests {
     fn keeps_a_nullable_return_type_and_a_default() {
         let source = "<?php\nnamespace App;\nfunction run(MetaSearchProviderInterface $a, MetaSearchProviderInterface $b = null) {\n    return $a->getLabel() == 1 || $b->getSortOrder() == 1;\n}";
         assert_rule(&with_provider(), source, source);
+    }
+
+    /// Runs the rule with the signatures of the project files and the source itself.
+    fn assert_in_project(files: &[&str], source: &str, expected: &str) {
+        let mut collector = Collector::new();
+        for file in files.iter().chain(&[source]) {
+            with_root(file, |_, root| collector.collect(root));
+        }
+        let rule = UseIdenticalOverEqualWithSameType::default().with_collector(Arc::new(collector));
+        assert_rule(&rule, source, expected);
+    }
+
+    const CONSTANTS: &str =
+        "<?php\nconst NEW_ENTRY = -1;\nconst NAME = 'name';\nconst LIST_IDS = [1];\ndefine('DEFINED', 1);";
+
+    #[test]
+    fn rewrites_a_global_constant_of_another_file() {
+        assert_in_project(
+            &[CONSTANTS],
+            "<?php\nnamespace App;\nfunction run(int $id, string $name) {\n    return $id == NEW_ENTRY || $id != \\NEW_ENTRY;\n}",
+            "<?php\nnamespace App;\nfunction run(int $id, string $name) {\n    return $id === NEW_ENTRY || $id !== \\NEW_ENTRY;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_constant_of_unclear_type() {
+        let source = "<?php\nnamespace App;\nuse const Other\\NEW_ENTRY;\nfunction run(int $id, string $name, $any) {\n    return $id == NEW_ENTRY || $id == DEFINED || $id == UNKNOWN || $id == NAME || $name == NAME || $any == \\NEW_ENTRY;\n}";
+        assert_in_project(&[CONSTANTS], source, source);
+        let source = "<?php\nfunction run(int $id) {\n    return $id == NEW_ENTRY;\n}";
+        assert_in_project(&[CONSTANTS, "<?php\nconst NEW_ENTRY = 'new';"], source, source);
+        assert_in_project(&[CONSTANTS, "<?php\ndefine('NEW_ENTRY', 'new');"], source, source);
+        let source = "<?php\nnamespace App;\nfunction run(int $id) {\n    return $id == NEW_ENTRY;\n}";
+        assert_in_project(
+            &[CONSTANTS, "<?php\nnamespace App;\nconst NEW_ENTRY = 'new';"],
+            source,
+            source,
+        );
+    }
+
+    const SALE_LIB: &str = "<?php\nclass Sale_lib {\n    public function get_mode(): string {}\n    public function get_customer(): int {}\n    public function get_table(): ?int {}\n    public function info(int $id) {}\n}";
+
+    #[test]
+    fn rewrites_a_method_call_on_a_typed_property() {
+        assert_in_project(
+            &[SALE_LIB],
+            "<?php\nclass Sales {\n    private Sale_lib $lib;\n    public function run() {\n        $customer = $this->lib->get_customer();\n        $info = $this->lib->info($customer);\n        return $this->lib->get_mode() == 'return' || $customer != -1 || $this->lib->get_table() == 1;\n    }\n}",
+            "<?php\nclass Sales {\n    private Sale_lib $lib;\n    public function run() {\n        $customer = $this->lib->get_customer();\n        $info = $this->lib->info($customer);\n        return $this->lib->get_mode() === 'return' || $customer !== -1 || $this->lib->get_table() == 1;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_native_methods_of_a_directory_iterator_item() {
+        assert_in_project(
+            &[],
+            "<?php\n$dir = new DirectoryIterator('themes');\nforeach ($dir as $file) {\n    if ($file->getExtension() == 'version' || $file->getFileName() != 'fonts') {\n    }\n}",
+            "<?php\n$dir = new DirectoryIterator('themes');\nforeach ($dir as $file) {\n    if ($file->getExtension() === 'version' || $file->getFileName() !== 'fonts') {\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_bccomp_result() {
+        assert_in_project(
+            &[],
+            "<?php\nfunction run(string $price, int $scale) {\n    $result = bccomp($price, '0', $scale);\n    return $result == 0 || bccomp($price, '1') != 0;\n}",
+            "<?php\nfunction run(string $price, int $scale) {\n    $result = bccomp($price, '0', $scale);\n    return $result === 0 || bccomp($price, '1') !== 0;\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_by_reference_param() {
+        assert_in_project(
+            &[],
+            "<?php\nfunction run(string &$label) {\n    if ($label == '') {\n        $label .= 'name';\n    }\n}",
+            "<?php\nfunction run(string &$label) {\n    if ($label === '') {\n        $label .= 'name';\n    }\n}",
+        );
+        let source = "<?php\nfunction run(string &$label) {\n    $label = find();\n    return $label == '';\n}";
+        assert_in_project(&[], source, source);
+    }
+
+    #[test]
+    fn rewrites_a_nullable_int_after_a_loose_null_check() {
+        assert_in_project(
+            &[],
+            "<?php\nfunction run(?int $id, ?int $other) {\n    if ($id == null || $id == 0) {\n        return $id == 0;\n    }\n    return $other != null && $other == 5;\n}",
+            "<?php\nfunction run(?int $id, ?int $other) {\n    if ($id == null || $id === 0) {\n        return $id == 0;\n    }\n    return $other != null && $other === 5;\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_nullable_int_after_a_loose_zero_check() {
+        assert_in_project(
+            &["<?php\nconst ALL = 0;\nconst KIT = 1;"],
+            "<?php\nfunction run(?int $option, ?int $other) {\n    return $option == ALL || $option == KIT || $other == KIT || $other == ALL;\n}",
+            "<?php\nfunction run(?int $option, ?int $other) {\n    return $option == ALL || $option === KIT || $other == KIT || $other == ALL;\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_the_rest_of_an_int_by_an_untyped_value() {
+        assert_in_project(
+            &[],
+            "<?php\nfunction run($config) {\n    $count = 0;\n    foreach ([1, 2] as $item) {\n        if ($count % $config['columns'] == 0 && $count != 0) {\n            echo 1;\n        }\n        $count++;\n    }\n    return $config % 2 == 0;\n}",
+            "<?php\nfunction run($config) {\n    $count = 0;\n    foreach ([1, 2] as $item) {\n        if ($count % $config['columns'] === 0 && $count !== 0) {\n            echo 1;\n        }\n        $count++;\n    }\n    return $config % 2 == 0;\n}",
+        );
     }
 
     #[test]
