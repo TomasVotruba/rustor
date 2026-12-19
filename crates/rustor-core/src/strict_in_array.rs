@@ -1,22 +1,38 @@
 //! Passes `true` as the third argument of `in_array()` when the needle and every haystack value share a
 //! scalar type, so the strict search finds exactly what the loose one did.
 //!
-//! Without type inference, the needle must be a parameter of the enclosing function declared with scalar
-//! types only and never rebound or passed on, and the haystack an array literal of scalar literals - written
+//! The needle must be a parameter of the enclosing function declared with scalar types only and never rebound
+//! or passed on, or any expression the flow pass proves an int, a float or a string - the string only against
+//! non-numeric ones, as `'1' == '01'`. The haystack must be an array literal of scalar literals - written
 //! inline or held by a variable assigned it once.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{ExprFunctionCall, Node};
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::{funccall, literalvariable, methodreturn, variablescope};
 
+use crate::use_identical_over_equal_with_same_type::is_non_numeric_string;
+
 /// Replaces `in_array($value, ['a', 'b'])` with `in_array($value, ['a', 'b'], true)` for a `string $value`.
 #[derive(Default)]
-pub struct StrictInArray;
+pub struct StrictInArray {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl StrictInArray {
+    pub fn new(signatures: Arc<Collector>) -> Self {
+        StrictInArray {
+            signatures: Some(signatures),
+        }
+    }
+}
 
 impl Rule for StrictInArray {
     fn name(&self) -> &'static str {
@@ -29,7 +45,13 @@ impl Rule for StrictInArray {
             let tree = &*root;
             let held_arrays =
                 literalvariable::arguments(tree, "in_array", 2, 1, &|literal| value_types(literal).is_some());
+            let types = context.types(tree, self.signatures.as_deref());
             inspect(tree, &mut |node| {
+                if let Some(call) = funccall::named(node, "in_array", 2)
+                    && has_proven_needle(call, &held_arrays, &types)
+                {
+                    strict.insert(address(call));
+                }
                 match node {
                     Node::StmtFunction(function) => {
                         let body: Vec<_> = function.stmts.iter().flatten().collect();
@@ -72,6 +94,52 @@ impl Rule for StrictInArray {
 
 fn address(call: &ExprFunctionCall<'_>) -> usize {
     std::ptr::from_ref(call) as usize
+}
+
+/// Whether the flow pass types the needle as the haystack values, with no numeric string among them.
+fn has_proven_needle<'t, 'a>(
+    call: &'t ExprFunctionCall<'a>,
+    held_arrays: &HashMap<usize, &'t Node<'a>>,
+    types: &TypeMap,
+) -> bool {
+    let arguments = call.args.as_deref().unwrap_or_default();
+    let (Some(needle), Some(haystack)) = (argument(arguments, 0), argument(arguments, 1)) else {
+        return false;
+    };
+    // Rector keeps a needle of one known value
+    if literal_type(needle).is_some() {
+        return false;
+    }
+    let expected = match types.get_defined(needle).map(|known| known.atoms()) {
+        Some([Atom::Int]) => "int",
+        Some([Atom::Float]) => "float",
+        Some([Atom::String]) => "string",
+        _ => return false,
+    };
+    let Node::ExprArray(array) = held(haystack, held_arrays) else {
+        return false;
+    };
+    array.items.iter().flatten().all(|item| {
+        let Node::ExprArrayItem(item) = item else {
+            return false;
+        };
+        item.ellipsis_tkn.is_none()
+            && item.ampersand_tkn.is_none()
+            && item.val.as_ref().is_some_and(|value| {
+                literal_type(value) == Some(expected) && (expected != "string" || is_non_numeric_string(value))
+            })
+    })
+}
+
+/// The array literal a variable holds, or the haystack itself.
+fn held<'t, 'a>(haystack: &'t Node<'a>, held_arrays: &HashMap<usize, &'t Node<'a>>) -> &'t Node<'a> {
+    match haystack {
+        Node::ExprVariable(variable) => held_arrays
+            .get(&literalvariable::address(variable))
+            .copied()
+            .unwrap_or(haystack),
+        _ => haystack,
+    }
 }
 
 /// Picks the in_array() calls of one function body to make strict, leaving nested functions to their own
@@ -127,15 +195,10 @@ fn stricten_calls<'t, 'a>(
         if body.iter().any(|statement| methodreturn::is_written(statement, name)) {
             continue;
         }
-        let Some(mut haystack) = argument(arguments, 1) else {
+        let Some(haystack) = argument(arguments, 1) else {
             continue;
         };
-        if let Node::ExprVariable(variable) = haystack
-            && let Some(held) = held_arrays.get(&literalvariable::address(variable))
-        {
-            haystack = held;
-        }
-        let Some(values) = value_types(haystack) else {
+        let Some(values) = value_types(held(haystack, held_arrays)) else {
             continue;
         };
         if values.iter().all(|value| accepted.contains(*value)) {
@@ -304,7 +367,7 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&StrictInArray, source, expected);
+        assert_rule(&StrictInArray::default(), source, expected);
     }
 
     #[test]
@@ -420,10 +483,31 @@ mod tests {
     }
 
     #[test]
-    fn keeps_an_outer_parameter_read_in_a_closure() {
+    fn adds_true_for_an_outer_parameter_read_in_a_closure() {
         check(
             "<?php\nfunction run(string $value) { return function () use ($value) { return in_array($value, ['a']); }; }",
-            "<?php\nfunction run(string $value) { return function () use ($value) { return in_array($value, ['a']); }; }",
+            "<?php\nfunction run(string $value) { return function () use ($value) { return in_array($value, ['a'], true); }; }",
         );
+    }
+
+    #[test]
+    fn adds_true_for_a_call_returning_a_string() {
+        check(
+            "<?php\nfunction run($value) { return in_array(strtolower($value), ['min', 'max']); }",
+            "<?php\nfunction run($value) { return in_array(strtolower($value), ['min', 'max'], true); }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_returning_a_string_against_a_numeric_string() {
+        let source = "<?php\nfunction run($value) { return in_array(trim($value), ['1', 'yes']); }";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_local_some_path_leaves_undefined() {
+        let source =
+            "<?php\nfunction run($flag) { if ($flag) { $value = trim($flag); } return in_array($value, ['']); }";
+        check(source, source);
     }
 }

@@ -702,7 +702,7 @@ fn is_class_name_fetch(fetch: &ExprClassConstFetch<'_>) -> bool {
 
 /// Whether an expression is a string PHP never reads as a number: a literal
 /// that does not parse as one, or a class name.
-fn is_non_numeric_string(expr: &Node<'_>) -> bool {
+pub(crate) fn is_non_numeric_string(expr: &Node<'_>) -> bool {
     match expr {
         Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(is_non_numeric_string),
         Node::ExprClassConstFetch(fetch) => is_class_name_fetch(fetch),
