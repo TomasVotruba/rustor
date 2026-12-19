@@ -32,6 +32,7 @@ use rustor_base::rule::internal::arraydoc::class_name;
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::docblock;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn::{
     expression_type, is_written, type_identifier, type_text, write_count_in,
@@ -112,6 +113,7 @@ impl Rule for AddArrowFunctionReturnType {
         let items = array_map_items(root);
         let replacement_callbacks = replacement_callbacks(root);
         let no_scope = Scope::default();
+        let flow = context.types(root, self.collector.as_deref());
 
         let mut types = HashMap::new();
         inspect(root, &mut |node| {
@@ -126,6 +128,10 @@ impl Rule for AddArrowFunctionReturnType {
                         shape: shapes.get(&address),
                         captured: captured.get(&address),
                         items: items.get(&address),
+                        never_null: arrow_function
+                            .expr
+                            .as_ref()
+                            .is_some_and(|expr| is_never_null(expr, &flow)),
                     },
                     self.collector.as_deref(),
                 ) && (type_name == "string" || !replacement_callbacks.contains(&address))
@@ -158,6 +164,14 @@ struct KnownVariables<'k> {
     shape: Option<&'k HashMap<String, String>>,
     captured: Option<&'k Captured>,
     items: Option<&'k MappedItems>,
+    /// Set when a check on the path, `if ($value === null) { return; }`, rules null out.
+    never_null: bool,
+}
+
+/// Whether the flow pass proves the value is not null.
+pub(crate) fn is_never_null(expr: &Node<'_>, flow: &TypeMap) -> bool {
+    flow.get_defined(expr)
+        .is_some_and(|known| !known.is_never() && !known.atoms().contains(&Atom::Null))
 }
 
 fn arrow_function_type(
@@ -215,7 +229,10 @@ fn arrow_function_type(
     if let Some(items) = known.items {
         items.type_parameter(&mut resolver.untyped_parameters, &mut resolver.parameter_types);
     }
-    let members = resolver.resolve(expr)?;
+    let mut members = resolver.resolve(expr)?;
+    if known.never_null && members.len() > 1 {
+        members.remove("null");
+    }
     render(&members, php)
 }
 
@@ -835,6 +852,10 @@ impl Members {
             });
         }
         joined
+    }
+
+    fn remove(&mut self, member: &str) {
+        self.0.retain(|known| known != member);
     }
 
     pub(crate) fn contains(&self, member: &str) -> bool {
@@ -1849,6 +1870,24 @@ class NodeBuilder implements NodeParentInterface
             // a parameter of the method
             ("$f = fn() => $set;", "$f = fn(): bool => $set;"),
             ("$f = fn() => $item;", "$f = fn(): ?\\App\\Item => $item;"),
+            // null ruled out by an earlier check
+            (
+                "if (null === $item) { return; }\n$f = fn() => $item;",
+                "if (null === $item) { return; }\n$f = fn(): \\App\\Item => $item;",
+            ),
+            (
+                "if ($set || null === $item) { throw new \\Exception(); }\n$f = [fn() => $item];",
+                "if ($set || null === $item) { throw new \\Exception(); }\n$f = [fn(): \\App\\Item => $item];",
+            ),
+            (
+                "$f = null === $item ? null : fn() => $item;",
+                "$f = null === $item ? null : fn(): \\App\\Item => $item;",
+            ),
+            // checked on one path only
+            (
+                "if (null === $item) { $data = []; }\n$f = fn() => $item;",
+                "if (null === $item) { $data = []; }\n$f = fn(): ?\\App\\Item => $item;",
+            ),
             // a local assigned a new object in an earlier statement
             (
                 "$cte = new Item();\n$f = fn($query) => $cte;",
