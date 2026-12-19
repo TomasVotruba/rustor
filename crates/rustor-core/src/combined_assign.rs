@@ -226,6 +226,25 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     #[test]
+    fn keeps_a_target_with_a_side_effect() {
+        for key in [
+            "$i++",
+            "--$i",
+            "$i = 5",
+            "$this->next()",
+            "yield",
+            "yield from [1]",
+            "include 'key.php'",
+            "eval('return 1;')",
+            "print 'key'",
+            "`date`",
+        ] {
+            let source = format!("<?php\nfunction run() {{ $items[{key}] = $items[{key}] + 10; }}");
+            assert_rule(&CombinedAssign, &source, &source);
+        }
+    }
+
+    #[test]
     fn folds_a_plus_into_plus_equal() {
         assert_rule(&CombinedAssign, "<?php\n$value = $value + 5;", "<?php\n$value += 5;");
     }

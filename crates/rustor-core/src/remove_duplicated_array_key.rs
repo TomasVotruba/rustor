@@ -3,8 +3,9 @@
 //! (normalized the way PHP casts an array key), a plain variable or a constant
 //! fetch. The duplicates must sit next to each other, or with literal keys
 //! only the last value takes the slot of the first key, like Rector. The
-//! dropped and moved values must be free of side effects. Keyless, spread, by-reference or commented items and
-//! destructuring targets are left alone.
+//! dropped and moved values must be free of side effects, and a moved value
+//! reading a variable must not pass one. Keyless, spread, by-reference or
+//! commented items and destructuring targets are left alone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,8 +17,8 @@ use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
 };
-use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens::Trivia;
+use rustor_base::rule::internal::{nativefunction, sideeffect};
 
 /// Removes array items a later item with the same key overwrites.
 #[derive(Default)]
@@ -228,6 +229,11 @@ fn moved_overwritten_items(array: &ExprArray<'_>, keys: &[String]) -> Option<Mov
         let Some(&first) = earlier.first() else {
             continue;
         };
+        if reads_variable(item_at(array, last)?.val.as_ref())
+            && (first + 1..last).any(|index| item_at(array, index).is_some_and(|item| !is_passable(item)))
+        {
+            continue;
+        }
         for &index in earlier {
             if !is_removable(item_at(array, index)?, array, index) {
                 return None;
@@ -246,6 +252,23 @@ fn moved_overwritten_items(array: &ExprArray<'_>, keys: &[String]) -> Option<Mov
         removed.insert(last);
     }
     Some((moves, removed))
+}
+
+/// Whether the value reads a variable, which an item evaluated before it may change.
+fn reads_variable(value: Option<&Node<'_>>) -> bool {
+    let mut found = false;
+    if let Some(value) = value {
+        inspect(value, &mut |node| {
+            found |= matches!(node, Node::ExprVariable(_));
+            !found
+        });
+    }
+    found
+}
+
+/// Whether a value reading a variable gives the same when evaluated before the item.
+fn is_passable(item: &ExprArrayItem<'_>) -> bool {
+    item.ampersand_tkn.is_none() && sideeffect::pure_with(item.val.as_ref(), &nativefunction::has_no_side_effects)
 }
 
 /// Whether dropping the item, together with the comma after it, changes
@@ -410,6 +433,26 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveDuplicatedArrayKey::new(), source, expected);
+    }
+
+    #[test]
+    fn keeps_a_value_reading_a_variable_behind_a_side_effect() {
+        for value in ["$value = 5", "$value++", "array_shift($value)", "&$value"] {
+            let source = format!("<?php\n$items = ['a' => 1, 'b' => {value}, 'a' => $value];");
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn moves_a_value_a_side_effect_cannot_change() {
+        check(
+            "<?php\n$items = ['a' => 1, 'b' => array_shift($lines), 'a' => 2];",
+            "<?php\n$items = ['a' => 2, 'b' => array_shift($lines)];",
+        );
+        check(
+            "<?php\n$items = ['a' => 1, 'b' => strtoupper($name), 'a' => $name];",
+            "<?php\n$items = ['a' => $name, 'b' => strtoupper($name)];",
+        );
     }
 
     #[test]

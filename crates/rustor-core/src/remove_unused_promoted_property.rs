@@ -259,16 +259,20 @@ fn collect_property_usage(class: &StmtClass<'_>) -> (HashSet<String>, bool) {
                 // a function handed `$this` itself may read every property
                 Node::ExprFunctionCall(call) => {
                     if call.args.iter().flatten().any(|argument| {
-                        matches!(argument, Node::Argument(argument) if argument.expr.as_ref().is_some_and(is_this))
+                        matches!(argument, Node::Argument(argument) if argument.expr.as_ref().is_some_and(is_this_or_its_clone))
                     }) {
                         opaque = true;
                     }
                     None
                 }
                 Node::StmtForeach(foreach) => {
-                    if foreach.expr.as_ref().is_some_and(is_this) {
-                        opaque = true;
-                    }
+                    opaque |= foreach.expr.as_ref().is_some_and(is_this_or_its_clone);
+                    None
+                }
+                // `$self = $this` lets the properties be read through the alias
+                Node::ExprAssign(assign) => {
+                    opaque |=
+                        matches!(assign.var, Some(Node::ExprVariable(_))) && assign.expr.as_ref().is_some_and(is_this);
                     None
                 }
                 _ => None,
@@ -289,6 +293,14 @@ fn collect_property_usage(class: &StmtClass<'_>) -> (HashSet<String>, bool) {
 
 fn is_this(node: &Node<'_>) -> bool {
     matches!(node, Node::ExprVariable(variable) if nodeutil::identifier_name(variable.name.as_ref()) == Some("$this"))
+}
+
+/// Whether the node is `$this` or `clone $this`, which holds the same private properties.
+fn is_this_or_its_clone(node: &Node<'_>) -> bool {
+    match node {
+        Node::ExprClone(clone) => clone.expr.as_ref().is_some_and(is_this),
+        _ => is_this(node),
+    }
 }
 
 /// The variable names the constructor body reads, none when it may read a
@@ -333,6 +345,20 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedPromotedProperty, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_property_read_through_an_alias_or_a_clone() {
+        for statement in [
+            "$self = $this;",
+            "foreach (clone $this as $value) {}",
+            "array_walk(clone $this, $callback);",
+        ] {
+            let source = format!(
+                "<?php\nclass SomeClass\n{{\n    public function __construct(private string $name)\n    {{\n    }}\n\n    public function run($callback)\n    {{\n        {statement}\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
     }
 
     #[test]

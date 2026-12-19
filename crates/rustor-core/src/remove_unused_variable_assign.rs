@@ -169,7 +169,7 @@ impl Remover {
             }
             let value = assign.expr.as_ref();
             let only_mention = variablescope::count_variable(function, name) == 1;
-            if sideeffect::pure(value) || value.is_some_and(is_inert_closure) {
+            if sideeffect::pure(value) || value.is_some_and(is_closure) {
                 let droppable = if only_mention {
                     nodewalk::comment_text(statement).is_empty()
                 } else {
@@ -500,10 +500,9 @@ fn has_side_effect(node: &Node<'_>) -> bool {
     found
 }
 
-/// Whether the value is a closure or arrow function calling nothing in its
-/// body, whose creation has no effect.
-fn is_inert_closure(node: &Node<'_>) -> bool {
-    matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_)) && !has_call(node)
+/// Whether the value is a closure or arrow function, whose body does not run on assign.
+fn is_closure(node: &Node<'_>) -> bool {
+    matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_))
 }
 
 /// Whether the subtree calls a function or method or creates an object.
@@ -672,6 +671,14 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedVariableAssign, source, expected);
+    }
+
+    #[test]
+    fn drops_an_assigned_closure_calling_a_function() {
+        check(
+            "<?php\nfunction run()\n{\n    $generator = function () { yield 1; };\n    $caller = function () { some_call(); };\n}",
+            "<?php\nfunction run()\n{\n}",
+        );
     }
 
     #[test]
