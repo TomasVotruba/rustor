@@ -1622,6 +1622,76 @@ final class UrlValidation
     }
 
     #[test]
+    fn removes_a_tag_parted_by_a_blank_line_from_the_text_below_it() {
+        let source = r#"<?php
+class Scope
+{
+    /**
+     * @param string $name
+     *
+     * Returns the scope without the variable.
+     */
+    public function withoutVariable(string $name): self
+    {
+    }
+
+    /**
+     * Clears the list.
+     *
+     * @return void
+     *
+     * Call this before adding parameters.
+     * @internal
+     */
+    public function clear(): void
+    {
+    }
+
+    /**
+     * @param string $name
+     * the name of the variable
+     *
+     * @return void
+     * nothing at all
+     */
+    public function keep(string $name): void
+    {
+    }
+}"#;
+        let without_params = source.replace("     * @param string $name\n     *\n     * Returns", "     * Returns");
+        assert_rule(&RemoveRedundantTags::new().param_only(), source, &without_params);
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            source,
+            &source.replace("     * @return void\n     *\n     * Call", "     * Call"),
+        );
+    }
+
+    #[test]
+    fn keeps_a_tag_parting_the_text_below_it_from_another_tag() {
+        let source = r#"<?php
+class Method
+{
+    /**
+     * @param string $name the name of the alias
+     * @param int $flags
+     * @return Method
+     *
+     * An alias from a trait use.
+     */
+    public function createUseAlias(string $name, int $flags): Method
+    {
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+        assert_rule(
+            &RemoveRedundantTags::new().param_only(),
+            source,
+            &source.replace("     * @param int $flags\n", ""),
+        );
+    }
+
+    #[test]
     fn rector_removes_return_tags_naming_the_declaring_class() {
         assert_rule(
             &RemoveRedundantTags::new().return_only(),

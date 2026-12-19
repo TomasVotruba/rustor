@@ -497,9 +497,11 @@ fn is_closer_line(line: &str) -> bool {
 /// format-preserving printer does: each removed tag goes with its line, and
 /// blank lines left trailing go too, unless the docblock ended with one.
 /// Unlike Rector, a blank line left doubled or right below the `/**` goes as
-/// well. Returns an empty string when only blank nodes stay, and None for a
-/// docblock not opened by a bare `/**` line and closed by a bare `*/` line. A
-/// removed tag continued on the next lines stays.
+/// well, and text past a blank line stays while the removed tag goes, unless a
+/// kept tag above would take the text over. Returns an empty string when only
+/// blank nodes stay, and None for a docblock not opened by a bare `/**` line
+/// and closed by a bare `*/` line. A removed tag continued on the next line
+/// stays.
 pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<usize>) -> Option<String> {
     let lines: std::vec::Vec<&str> = comment.split('\n').collect();
     let closer = lines.len().checked_sub(1)?;
@@ -514,7 +516,9 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
     while index < closer {
         let start = index;
         index += 1;
-        if !is_rector_blank(lines[start]) {
+        let text_is_apart =
+            removed.contains(&start) && is_rector_blank(lines[index]) && !follows_kept_tag(&lines, &nodes, removed);
+        if !is_rector_blank(lines[start]) && !text_is_apart {
             loop {
                 let mut next = index;
                 while next < closer && is_rector_blank(lines[next]) {
@@ -567,6 +571,16 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
     }
     output.push(lines[closer]);
     Some(output.join("\n").replace(" \n", "\n"))
+}
+
+/// Whether the closest text or tag that stays is a tag, which would take over
+/// the text below a removed tag as its own description.
+fn follows_kept_tag(lines: &[&str], nodes: &[(usize, usize)], removed: &std::collections::HashSet<usize>) -> bool {
+    nodes
+        .iter()
+        .rev()
+        .find(|&&(start, end)| !is_rector_blank(lines[start]) && !(removed.contains(&start) && start == end))
+        .is_some_and(|&(start, _)| rector_content(lines[start]).starts_with('@'))
 }
 
 /// A docblock line holding nothing past its leading `*` and one space, as
