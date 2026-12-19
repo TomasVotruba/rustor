@@ -1,6 +1,7 @@
 //! Rewrites the `${name}` string interpolation form into the equivalent
 //! `{$name}` form, deprecated in PHP 8.2. The variable-variable form `${expr}`
-//! becomes the equivalent `{${expr}}`.
+//! becomes the equivalent `{${expr}}`. A literal `$` right before is escaped,
+//! as `${$name}` would read a variable variable.
 
 use php_parser::ast::{
     Arena, ExprArrayDimFetch, ExprVariable, Identifier, IntoNode, Node, ScalarEncapsedStringBrackets,
@@ -10,7 +11,7 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::tokens::{Trivia, char_token, token, with_trivia};
+use rustor_base::rule::internal::tokens::{Trivia, char_token, token, with_trivia, with_value};
 
 /// Converts every `${name}` interpolation to `{$name}`.
 #[derive(Default)]
@@ -36,11 +37,15 @@ impl Rule for DollarCurlyToCurlyDollar {
                 Node::ScalarHeredoc(heredoc) => &mut heredoc.parts,
                 _ => return true,
             };
-            for part in parts.iter_mut().flatten() {
-                if let Node::ScalarEncapsedStringVar(string_var) = part
+            let parts = parts.as_deref_mut().unwrap_or_default();
+            for index in 0..parts.len() {
+                if let Node::ScalarEncapsedStringVar(string_var) = &mut parts[index]
                     && let Some(braces) = as_braces(arena, string_var)
                 {
-                    *part = braces;
+                    parts[index] = braces;
+                    if let Some(previous) = index.checked_sub(1) {
+                        escape_trailing_dollar(arena, &mut parts[previous]);
+                    }
                     changed = true;
                 }
             }
@@ -122,6 +127,27 @@ fn variable_variable_braces<'a>(arena: &'a Arena, string_var: &mut ScalarEncapse
         }
         .node(arena),
     )
+}
+
+/// Escapes an unescaped `$` ending a text part, one after an even number of backslashes.
+fn escape_trailing_dollar<'a>(arena: &'a Arena, part: &mut Node<'a>) {
+    let Node::ScalarEncapsedStringPart(part) = part else {
+        return;
+    };
+    let (Some(text_token), Some(text)) = (part.encapsed_str_tkn, part.value) else {
+        return;
+    };
+    let Some(before) = text.strip_suffix(b"$") else {
+        return;
+    };
+    let backslashes = before.iter().rev().take_while(|&&byte| byte == b'\\').count();
+    if backslashes % 2 != 0 {
+        return;
+    }
+    let escaped = format!("{}\\$", String::from_utf8_lossy(before));
+    let text_token = with_value(arena, text_token, &escaped);
+    part.encapsed_str_tkn = Some(text_token);
+    part.value = text_token.value;
 }
 
 fn curly_open<'a>(arena: &'a Arena, trivia: Trivia<'a>) -> &'a Token<'a> {
@@ -214,6 +240,30 @@ mod tests {
         check(
             "<?php $greeting = 'Hello ${name}';",
             "<?php $greeting = 'Hello ${name}';",
+        );
+    }
+
+    #[test]
+    fn escapes_a_literal_dollar_before() {
+        check(
+            r#"<?php echo "Total: $${item['price']}", "Sum: $${total}", "$${name()}";"#,
+            r#"<?php echo "Total: \${$item['price']}", "Sum: \${$total}", "\${${name()}}";"#,
+        );
+        check(
+            "<?php $text = <<<TXT\nSum: $${total}\nTXT;\n",
+            "<?php $text = <<<TXT\nSum: \\${$total}\nTXT;\n",
+        );
+    }
+
+    #[test]
+    fn escapes_no_escaped_dollar_nor_one_before_a_newline() {
+        check(
+            r#"<?php echo "Escaped: \$${total}", "Backslash: \\$${total}";"#,
+            r#"<?php echo "Escaped: \${$total}", "Backslash: \\\${$total}";"#,
+        );
+        check(
+            "<?php echo \"Newline: $\n${total}\";",
+            "<?php echo \"Newline: $\n{$total}\";",
         );
     }
 
