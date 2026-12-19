@@ -4,12 +4,15 @@
 //! a used trait touches a member by name. Collection is project-wide.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
 
+use elsa::sync::FrozenMap;
 use php_parser::ast::Node;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
+use crate::classsignature::vendor::{Autoload, with_file};
 
 /// Tells a property name from a method or a constant name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,8 +33,9 @@ struct ClassMembers {
     traits: std::vec::Vec<String>,
     declared: HashSet<Member>,
     accessed: HashSet<Member>,
-    /// Reaches `$this->{$expr}` or `$this->$name()`, so any member.
-    has_computed_name: bool,
+    /// The kinds reached by a computed name, so any member of them: a property by `$this->{$expr}`, a method by
+    /// `$this->$name()`.
+    computed: HashSet<Kind>,
     ambiguous: bool,
     /// Lowercased method names called as `parent::name()` or `ClassName::name()`.
     static_called: HashSet<String>,
@@ -43,7 +47,7 @@ impl ClassMembers {
     }
 
     fn reaches(&self, kind: Kind, member_name: &str) -> bool {
-        self.has_computed_name || self.accessed.contains(&new_member(kind, member_name))
+        self.computed.contains(&kind) || self.accessed.contains(&new_member(kind, member_name))
     }
 }
 
@@ -51,11 +55,48 @@ impl ClassMembers {
 #[derive(Debug, Default)]
 pub struct Collector {
     classes: HashMap<String, ClassMembers>,
+    vendor: Option<Vendor>,
+}
+
+/// The classes and traits Composer autoloads, read when a lookup first asks for one.
+#[derive(Debug)]
+struct Vendor {
+    autoload: Autoload,
+    /// Lowercased name -> its members, none when no autoloaded file declares it
+    classes: FrozenMap<String, Box<Option<ClassMembers>>>,
+}
+
+impl Vendor {
+    fn class(&self, class_fqn: &str) -> Option<&ClassMembers> {
+        let key = class_fqn.to_lowercase();
+        if let Some(known) = self.classes.get(&key) {
+            return known.as_ref();
+        }
+        let members = self.autoload.file(&key).and_then(|file| {
+            let mut collector = Collector::new();
+            with_file(&file, |root| collector.collect(root))?;
+            let (_, members) = collector
+                .classes
+                .into_iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(class_fqn))?;
+            (!members.ambiguous).then_some(members)
+        });
+        self.classes.insert(key, Box::new(members)).as_ref()
+    }
 }
 
 impl Collector {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Reads the classes and traits the project does not declare from the files Composer autoloads under
+    /// project_root/vendor, on demand.
+    pub fn autoload_vendor(&mut self, project_root: &Path) {
+        self.vendor = Autoload::read(project_root).map(|autoload| Vendor {
+            autoload,
+            classes: FrozenMap::new(),
+        });
     }
 
     /// Records every named class and trait under root; names must be resolved.
@@ -137,6 +178,12 @@ impl Collector {
         })
     }
 
+    /// Whether a trait class_fqn uses - directly or nested - declares the member, and whether every such trait
+    /// was resolvable.
+    pub fn trait_declares(&self, class_fqn: &str, kind: Kind, member_name: &str) -> (bool, bool) {
+        self.walk_traits(class_fqn, &|trait_members| trait_members.declares(kind, member_name))
+    }
+
     fn walk_traits(&self, class_fqn: &str, matches: &dyn Fn(&ClassMembers) -> bool) -> (bool, bool) {
         let Some(members) = self.lookup(class_fqn) else {
             return (false, false);
@@ -205,7 +252,10 @@ impl Collector {
     }
 
     fn lookup(&self, class_fqn: &str) -> Option<&ClassMembers> {
-        self.classes.get(class_fqn).filter(|members| !members.ambiguous)
+        match self.classes.get(class_fqn) {
+            Some(members) => (!members.ambiguous).then_some(members),
+            None => self.vendor.as_ref()?.class(class_fqn),
+        }
     }
 
     fn record(&mut self, class_fqn: &str, parent_fqn: &str, stmts: &[Node<'_>]) {
@@ -225,10 +275,21 @@ impl Collector {
                             members.traits.push(trait_fqn.to_string());
                         }
                     }
+                    // `use SomeTrait { run as start; }` declares start
+                    for adaptation in trait_use.adaptations.iter().flatten() {
+                        if let Node::StmtTraitUseAlias(alias) = adaptation
+                            && let Some(alias_name) = identifier_name(alias.alias.as_ref())
+                        {
+                            members.declared.insert(new_member(Kind::Method, alias_name));
+                        }
+                    }
                 }
                 Node::StmtClassMethod(method) => {
                     if let Some(method_name) = identifier_name(method.name.as_ref()) {
                         members.declared.insert(new_member(Kind::Method, method_name));
+                        if method_name.eq_ignore_ascii_case("__construct") {
+                            record_promoted(&mut members, method.params.as_deref().unwrap_or_default());
+                        }
                     }
                 }
                 Node::StmtClassConstList(constants) => {
@@ -275,7 +336,9 @@ fn record_access(members: &mut ClassMembers, node: &Node<'_>) {
             Some(property_name) => {
                 members.accessed.insert(new_member(Kind::Property, property_name));
             }
-            None => members.has_computed_name = true,
+            None => {
+                members.computed.insert(Kind::Property);
+            }
         },
         Node::ExprMethodCall(call) if is_this_variable(call.var.as_ref()) => {
             record_name(members, Kind::Method, call.method.as_ref())
@@ -304,7 +367,24 @@ fn record_name(members: &mut ClassMembers, kind: Kind, name_node: Option<&Node<'
         Some(member_name) => {
             members.accessed.insert(new_member(kind, member_name));
         }
-        None => members.has_computed_name = true,
+        None => {
+            members.computed.insert(kind);
+        }
+    }
+}
+
+/// Records the properties a constructor promotes as declared.
+fn record_promoted(members: &mut ClassMembers, params: &[Node<'_>]) {
+    for param in params {
+        if let Node::Parameter(parameter) = param
+            && parameter
+                .modifiers
+                .as_ref()
+                .is_some_and(|modifiers| !modifiers.is_empty())
+            && let Some(property_name) = parameter.var.as_ref().and_then(variable_name)
+        {
+            members.declared.insert(new_member(Kind::Property, property_name));
+        }
     }
 }
 

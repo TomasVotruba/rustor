@@ -50,6 +50,7 @@ impl ProjectCollector {
     /// Reads the classes the project does not declare from the files Composer autoloads, on demand.
     pub fn autoload_vendor(&mut self, project_root: &Path) {
         self.signatures.autoload_vendor(project_root);
+        self.member_accesses.autoload_vendor(project_root);
     }
 
     /// Records the file at path, names resolved.
@@ -322,6 +323,7 @@ pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 /// The rules of the dead-code set, gated by the PHP version of the project.
 pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     let registry = || Arc::clone(&data.registry);
+    let member_accesses = || Arc::clone(&data.member_accesses);
     let signatures = || Arc::clone(&data.signatures);
     vec![
         Box::new(remove_unused_method_call_args::RemoveUnusedMethodCallArgs::with_registry(registry(), signatures())),
@@ -403,7 +405,10 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             remove_argument_from_default_parent_call::RemoveArgumentFromDefaultParentCall::with_collector(signatures()),
         ),
         Box::new(
-            remove_parent_delegating_class_method::RemoveParentDelegatingClassMethod::with_collector(signatures()),
+            remove_parent_delegating_class_method::RemoveParentDelegatingClassMethod::with_collector(
+                signatures(),
+                member_accesses(),
+            ),
         ),
         Box::new(remove_dead_catch::RemoveDeadCatch::with_collector(signatures())),
         Box::new(remove_redundant_type_check::RemoveRedundantTypeCheck::new()),

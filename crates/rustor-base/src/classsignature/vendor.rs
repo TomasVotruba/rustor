@@ -6,27 +6,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use elsa::sync::FrozenMap;
-use php_parser::ast::Arena;
+use php_parser::ast::{Arena, Node};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolve_names;
 use php_parser::{Config, parse};
 
 use super::{Class, Collector};
 
-/// Composer's class map and PSR-4 prefixes, with the classes read so far.
+/// Composer's class map and PSR-4 prefixes.
 #[derive(Debug)]
-pub(super) struct Vendor {
+pub(crate) struct Autoload {
     /// Lowercased class name -> file
     classmap: HashMap<String, PathBuf>,
     /// Lowercased namespace prefix -> directories, longest prefix first
     psr4: Vec<(String, Vec<PathBuf>)>,
-    /// Lowercased class name -> its declaration, none when no autoloaded file declares it
-    classes: FrozenMap<String, Box<Option<Class>>>,
 }
 
-impl Vendor {
+impl Autoload {
     /// The autoload maps of root/vendor/composer, none when Composer did not write them.
-    pub(super) fn read(root: &Path) -> Option<Vendor> {
+    pub(crate) fn read(root: &Path) -> Option<Autoload> {
         let composer = root.join("vendor").join("composer");
         // a class name may hold bytes that are no UTF-8, as Symfony's `\xA9` value wrapper
         let read = |file: &str| Some(String::from_utf8_lossy(&fs::read(composer.join(file)).ok()?).into_owned());
@@ -42,30 +40,11 @@ impl Vendor {
             .map(|(prefix, directories)| (prefix.to_lowercase(), directories))
             .collect();
         psr4.sort_by(|(left, _), (right, _)| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
-        Some(Vendor {
-            classmap,
-            psr4,
-            classes: FrozenMap::new(),
-        })
-    }
-
-    /// The class by lowercased name, reading the file that autoloads it on the first lookup.
-    pub(super) fn class(&self, key: &str) -> Option<&Class> {
-        if let Some(known) = self.classes.get(key) {
-            return known.as_ref();
-        }
-        if let Some(collector) = self.file(key).and_then(|file| collect(&file)) {
-            for (name, declared) in collector.classes {
-                if !declared.ambiguous {
-                    self.classes.insert(name, Box::new(Some(declared)));
-                }
-            }
-        }
-        self.classes.insert(key.to_string(), Box::new(None)).as_ref()
+        Some(Autoload { classmap, psr4 })
     }
 
     /// The file that autoloads the class: from the class map, else under the longest matching PSR-4 prefix.
-    fn file(&self, key: &str) -> Option<PathBuf> {
+    pub(crate) fn file(&self, key: &str) -> Option<PathBuf> {
         if let Some(file) = self.classmap.get(key) {
             return Some(file.clone());
         }
@@ -82,8 +61,48 @@ impl Vendor {
     }
 }
 
+/// The autoload maps, with the classes read so far.
+#[derive(Debug)]
+pub(super) struct Vendor {
+    autoload: Autoload,
+    /// Lowercased class name -> its declaration, none when no autoloaded file declares it
+    classes: FrozenMap<String, Box<Option<Class>>>,
+}
+
+impl Vendor {
+    /// The autoload maps of root/vendor/composer, none when Composer did not write them.
+    pub(super) fn read(root: &Path) -> Option<Vendor> {
+        Some(Vendor {
+            autoload: Autoload::read(root)?,
+            classes: FrozenMap::new(),
+        })
+    }
+
+    /// The class by lowercased name, reading the file that autoloads it on the first lookup.
+    pub(super) fn class(&self, key: &str) -> Option<&Class> {
+        if let Some(known) = self.classes.get(key) {
+            return known.as_ref();
+        }
+        if let Some(collector) = self.autoload.file(key).and_then(|file| collect(&file)) {
+            for (name, declared) in collector.classes {
+                if !declared.ambiguous {
+                    self.classes.insert(name, Box::new(Some(declared)));
+                }
+            }
+        }
+        self.classes.insert(key.to_string(), Box::new(None)).as_ref()
+    }
+}
+
 /// The classes, interfaces and functions the file declares, none when it does not parse.
 fn collect(file: &Path) -> Option<Collector> {
+    let mut collector = Collector::new();
+    with_file(file, |root| collector.collect(root))?;
+    Some(collector)
+}
+
+/// Hands the parsed file, names resolved, to visit; none when it does not parse.
+pub(crate) fn with_file(file: &Path, visit: impl FnOnce(&Node<'_>)) -> Option<()> {
     let source = fs::read(file).ok()?;
     let arena = Arena::new();
     let config = Config {
@@ -95,9 +114,8 @@ fn collect(file: &Path) -> Option<Collector> {
     }
     let mut root = result.root?;
     resolve_names(&arena, &mut root);
-    let mut collector = Collector::new();
-    collector.collect(&root);
-    Some(collector)
+    visit(&root);
+    Some(())
 }
 
 /// The file `segments.php` under directory, each segment matched ignoring case, as class names are lowercased.
