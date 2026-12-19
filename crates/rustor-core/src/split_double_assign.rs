@@ -5,14 +5,14 @@ use php_parser::ast::{Arena, ExprAssign, IntoNode, Node, StmtExpression, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::{
-    clone, comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia, token_comments,
+    clone, comment_text, indentation, inspect, leading_token, rewrite_statements, set_leading_trivia, token_comments,
 };
 use rustor_base::rule::internal::{blankline, tokens};
 
 /// Splits chained assignments to variables and properties. A literal value is
-/// repeated on each line; a call or `new` runs once into the first target and
-/// the rest copy that target. Any other value, or an array offset target, is
-/// left alone.
+/// repeated on each line; a value holding a call or another side effect runs
+/// once into the first target and the rest copy that target. Any other value,
+/// or an array offset target, is left alone.
 pub struct SplitDoubleAssign;
 
 impl Rule for SplitDoubleAssign {
@@ -39,7 +39,9 @@ impl Rule for SplitDoubleAssign {
                 }
                 opening &= split.is_some();
                 match split {
-                    Some(call_like) => statements.extend(split_statement(arena, &mut statement, call_like)),
+                    Some(has_side_effect) => {
+                        statements.extend(split_statement(arena, &mut statement, has_side_effect));
+                    }
                     None => statements.push(statement),
                 }
             }
@@ -49,7 +51,7 @@ impl Rule for SplitDoubleAssign {
 }
 
 /// Whether a statement is a chained assignment this rule can split safely,
-/// and if so whether its value is call-like.
+/// and if so whether its value has a side effect.
 fn splittable(statement: &Node<'_>) -> Option<bool> {
     let Node::StmtExpression(expression) = statement else {
         return None;
@@ -71,19 +73,19 @@ fn splittable(statement: &Node<'_>) -> Option<bool> {
         value = &inner.expr;
     }
     let value = value.as_ref()?;
-    let call_like = is_call_like(value);
-    if !call_like && !is_literal(value) {
+    let has_side_effect = has_side_effect(value);
+    if !has_side_effect && !is_literal(value) {
         return None;
     }
     // only the leading comments are kept, on the first statement
     if comment_text(statement) != token_comments(leading_token(statement)) {
         return None;
     }
-    Some(call_like)
+    Some(has_side_effect)
 }
 
 /// The statements replacing one chained assignment statement.
-fn split_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>, call_like: bool) -> std::vec::Vec<Node<'a>> {
+fn split_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>, has_side_effect: bool) -> std::vec::Vec<Node<'a>> {
     let line_start = format!("\n{}", indentation(statement));
     let Node::StmtExpression(expression) = statement else {
         return std::vec::Vec::new();
@@ -105,7 +107,7 @@ fn split_statement<'a>(arena: &'a Arena, statement: &mut Node<'a>, call_like: bo
 
     let mut copies = std::vec::Vec::with_capacity(assigns.len());
     for _ in &assigns {
-        let copy = if call_like {
+        let copy = if has_side_effect {
             first.var.as_ref().map(|variable| {
                 let mut copied = clone(arena, variable);
                 set_leading_trivia(arena, &mut copied, tokens::whitespace(arena, " "));
@@ -165,15 +167,50 @@ fn is_target(node: Option<&Node<'_>>) -> bool {
     }
 }
 
-fn is_call_like(node: &Node<'_>) -> bool {
-    matches!(
-        node,
-        Node::ExprFunctionCall(_)
-            | Node::ExprMethodCall(_)
-            | Node::ExprNullsafeMethodCall(_)
-            | Node::ExprStaticCall(_)
-            | Node::ExprNew(_)
-    )
+/// Whether the value holds, at any depth, a call, a write or a construct that must not run twice.
+fn has_side_effect(node: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(node, &mut |child| {
+        found |= matches!(
+            child,
+            Node::ExprFunctionCall(_)
+                | Node::ExprMethodCall(_)
+                | Node::ExprNullsafeMethodCall(_)
+                | Node::ExprStaticCall(_)
+                | Node::ExprNew(_)
+                | Node::ExprClone(_)
+                | Node::ExprAssign(_)
+                | Node::ExprAssignBitwiseAnd(_)
+                | Node::ExprAssignBitwiseOr(_)
+                | Node::ExprAssignBitwiseXor(_)
+                | Node::ExprAssignCoalesce(_)
+                | Node::ExprAssignConcat(_)
+                | Node::ExprAssignDiv(_)
+                | Node::ExprAssignMinus(_)
+                | Node::ExprAssignMod(_)
+                | Node::ExprAssignMul(_)
+                | Node::ExprAssignPlus(_)
+                | Node::ExprAssignPow(_)
+                | Node::ExprAssignReference(_)
+                | Node::ExprAssignShiftLeft(_)
+                | Node::ExprAssignShiftRight(_)
+                | Node::ExprPreInc(_)
+                | Node::ExprPreDec(_)
+                | Node::ExprPostInc(_)
+                | Node::ExprPostDec(_)
+                | Node::ExprYield(_)
+                | Node::ExprYieldFrom(_)
+                | Node::ExprInclude(_)
+                | Node::ExprIncludeOnce(_)
+                | Node::ExprRequire(_)
+                | Node::ExprRequireOnce(_)
+                | Node::ExprEval(_)
+                | Node::ExprPrint(_)
+                | Node::ExprShellExec(_)
+        );
+        !found
+    });
+    found
 }
 
 /// Accepts values that read no variable and evaluate the same each time.
@@ -300,6 +337,21 @@ mod tests {
     #[test]
     fn skips_a_value_that_is_not_a_literal_or_a_call() {
         let source = "<?php\n$one = $two = $one + 1;\n$one = $two = $three;\n$one = $two = __LINE__;\n";
+        assert_rule(&SplitDoubleAssign, source, source);
+    }
+
+    #[test]
+    fn runs_a_value_holding_a_side_effect_once() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\nfunction run()\n{\n    $src = $file = $dir . uniqid() . '.png';\n    $declared = $mapped = $isObject ? $target : $class->newInstance();\n    $first = $second = $i++;\n    $cloned = $same = clone $target;\n}\n",
+            "<?php\nfunction run()\n{\n    $src = $dir . uniqid() . '.png';\n    $file = $src;\n    $declared = $isObject ? $target : $class->newInstance();\n    $mapped = $declared;\n    $first = $i++;\n    $second = $first;\n    $cloned = clone $target;\n    $same = $cloned;\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_destructuring() {
+        let source = "<?php\n[$a, $b] = $direct = explode(',', $value);\nlist($c, $d) = $listed = $condition ? explode(',', $value) : [];\n$first = [$e, $f] = explode(',', $value);\n";
         assert_rule(&SplitDoubleAssign, source, source);
     }
 
