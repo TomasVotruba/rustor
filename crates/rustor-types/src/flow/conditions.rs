@@ -7,8 +7,8 @@ use php_parser::visitor::walk::walk;
 use super::statements::{bool_literal, is_null};
 use super::{Atom, Env, Flow, Place, Type, join};
 use crate::classsignature::literal_of;
-use crate::rule::internal::funccall::single_name_part;
-use crate::rule::internal::nodeutil::text;
+use crate::funccall::single_name_part;
+use crate::nodeutil::text;
 
 /// The path where a condition holds and the path where it does not; None when it cannot be taken.
 type Split<'a> = (Option<Env<'a>>, Option<Env<'a>>);

@@ -17,6 +17,7 @@ rustor-downgrade = { path = "crates/rustor-downgrade" }
 rustor-pest = { path = "crates/rustor-pest" }
 rustor-phpunit = { path = "crates/rustor-phpunit" }
 rustor-symfony = { path = "crates/rustor-symfony" }
+rustor-types = { path = "crates/rustor-types" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [workspace.lints.clippy]

@@ -10,16 +10,16 @@ use std::sync::LazyLock;
 use php_parser::ast::{ExprFunctionCall, Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
-use crate::rule::internal::docclass::Imports;
-use crate::rule::internal::funccall::single_name_part;
-use crate::rule::internal::nativeclass;
-use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
-use crate::rule::internal::nodewalk::inspect;
+use crate::docclass::Imports;
+use crate::funccall::single_name_part;
+use crate::nativeclass;
+use crate::nodeutil::{identifier_name, name_text, text};
+use crate::nodewalk::inspect;
 
 mod doctypes;
 mod hierarchy;
 mod requireextends;
-pub(crate) mod vendor;
+pub mod vendor;
 
 use doctypes::{function_raw_doc_return_type, record_doc_return, record_property_doc_types};
 
@@ -323,7 +323,7 @@ impl Collector {
     }
 
     fn collect_from(&mut self, path: Option<&Path>, root: &Node<'_>) {
-        let imports = crate::rule::internal::docclass::collect(root);
+        let imports = crate::docclass::collect(root);
         inspect(root, &mut |node| {
             match node {
                 Node::StmtClass(class) => self.collect_class(class, &imports, path),
@@ -391,12 +391,10 @@ impl Collector {
                 {
                     continue;
                 }
-                let Some((_, doc)) = crate::rule::internal::docblock::doc_comment(
-                    crate::rule::internal::docblock::method_leading_token(method),
-                ) else {
+                let Some((_, doc)) = crate::docblock::doc_comment(crate::docblock::method_leading_token(method)) else {
                     continue;
                 };
-                let imports = imports.get_or_insert_with(|| crate::rule::internal::docclass::collect(root));
+                let imports = imports.get_or_insert_with(|| crate::docclass::collect(root));
                 let doc_types = param_doc_types(doc, imports);
                 for parameter in signature.params.iter_mut() {
                     if parameter.r#type.text.is_empty() {
@@ -832,8 +830,7 @@ impl Collector {
             matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
         });
         let class_doc =
-            crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::class_leading_token(node))
-                .map(|(_, comment)| comment);
+            crate::docblock::doc_comment(crate::docblock::class_leading_token(node)).map(|(_, comment)| comment);
         declared.entity_document = class_doc.is_some_and(is_entity_document);
         let class_no_named_arguments = class_doc.is_some_and(|comment| comment.contains("@no-named-arguments"));
         for statement in node.stmts.iter().flatten() {
@@ -878,10 +875,8 @@ impl Collector {
             interfaces: resolved_list(node.extends.as_deref()),
             ..Class::default()
         };
-        let doc = crate::rule::internal::docblock::doc_comment(
-            crate::rule::internal::docblock::interface_leading_token(node),
-        )
-        .map(|(_, comment)| comment);
+        let doc =
+            crate::docblock::doc_comment(crate::docblock::interface_leading_token(node)).map(|(_, comment)| comment);
         declared.require_extends = requireextends::required_classes(doc.unwrap_or_default(), imports);
         for statement in node.stmts.iter().flatten() {
             match statement {
@@ -1018,8 +1013,8 @@ fn builtin_throwable_parent(name: &str) -> Option<&'static str> {
 /// The doc comment ahead of the method when it mentions a `callable(` or
 /// `Closure(` signature, else empty.
 fn callable_doc(node: &StmtClassMethod<'_>) -> String {
-    let doc = crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
-        .map_or("", |(_, comment)| comment);
+    let doc =
+        crate::docblock::doc_comment(crate::docblock::method_leading_token(node)).map_or("", |(_, comment)| comment);
     if doc.contains("callable(") || doc.contains("Closure(") {
         return doc.to_string();
     }
@@ -1029,7 +1024,7 @@ fn callable_doc(node: &StmtClassMethod<'_>) -> String {
 /// The position of the parameter a `@template T` method documents as
 /// `class-string<T>`, alone or in a union, when it documents `@return T`.
 fn class_string_param(node: &StmtClassMethod<'_>) -> Option<usize> {
-    use crate::rule::internal::docblock;
+    use crate::docblock;
     let (_, doc) = docblock::doc_comment(docblock::method_leading_token(node))?;
     let parsed = docblock::parse(doc);
     let template = parsed.return_tag?.r#type;
@@ -1082,7 +1077,7 @@ const DOC_KEYWORDS: [&str; 20] = [
 
 /// Reads the `@param` types of a doc comment by parameter name, each union member with generics dropped and class
 /// names fully qualified, as in `Doctrine\Common\Collections\Collection|null`. A type it cannot read is left out.
-fn param_doc_types(doc: &str, imports: &crate::rule::internal::docclass::Imports) -> HashMap<String, String> {
+fn param_doc_types(doc: &str, imports: &crate::docclass::Imports) -> HashMap<String, String> {
     let mut types = HashMap::new();
     let mut text = doc;
     while let Some(index) = text.find("@param") {
@@ -1119,7 +1114,7 @@ fn cut_doc_type(text: &str) -> (&str, &str) {
     (text, "")
 }
 
-fn resolve_doc_type(type_text: &str, imports: &crate::rule::internal::docclass::Imports) -> Option<String> {
+fn resolve_doc_type(type_text: &str, imports: &crate::docclass::Imports) -> Option<String> {
     let mut members = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
@@ -1276,9 +1271,8 @@ pub fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
     method.default_constants = default_constants(node.params.as_deref().unwrap_or_default());
     method.callable_doc = callable_doc(node);
     method.class_string_param = class_string_param(node);
-    method.no_named_arguments =
-        crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::method_leading_token(node))
-            .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
+    method.no_named_arguments = crate::docblock::doc_comment(crate::docblock::method_leading_token(node))
+        .is_some_and(|(_, comment)| comment.contains("@no-named-arguments"));
     if let Some(return_type @ Node::Name(_)) = &node.return_type {
         method.returns_self = resolved_name(return_type).is_some_and(|name| normalize(name) == "self");
     }

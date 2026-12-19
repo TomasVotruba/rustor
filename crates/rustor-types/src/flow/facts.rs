@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use php_parser::ast::Node;
 use php_parser::visitor::walk::walk;
 
-use crate::rule::internal::funccall::single_name_part;
-use crate::rule::internal::nodeutil::{identifier_name, text};
-use crate::rule::internal::variablescope::has_hidden_access;
+use crate::funccall::single_name_part;
+use crate::nodeutil::{identifier_name, text};
+use crate::variablescope::has_hidden_access;
 
 #[derive(Default)]
 pub struct Facts<'a> {

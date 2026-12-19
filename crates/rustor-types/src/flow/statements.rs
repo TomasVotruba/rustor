@@ -8,9 +8,9 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use super::facts::Facts;
 use super::{Atom, ClassScope, Env, Flow, Jump, Place, Type, join};
+use crate::boolexpr;
 use crate::classsignature::type_of;
-use crate::rule::internal::boolexpr;
-use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
+use crate::nodeutil::{identifier_name, name_text, text};
 
 /// Rounds after which a loop variable still changing its type is given up.
 const MAX_LOOP_ROUNDS: usize = 6;
@@ -544,7 +544,7 @@ fn declared_type(node: Option<&Node<'_>>, class: &ClassScope) -> Option<Type> {
 }
 
 pub(super) fn is_null(expr: &Node<'_>) -> bool {
-    crate::rule::internal::funccall::is_constant(expr, "null")
+    crate::funccall::is_constant(expr, "null")
 }
 
 pub(super) fn bool_literal(expr: &Node<'_>) -> Option<bool> {

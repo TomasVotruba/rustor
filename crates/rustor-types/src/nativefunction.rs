@@ -14,6 +14,30 @@ mod pure;
 mod returns;
 mod signatures;
 
+/// Built-ins taking an array by reference at the first argument and leaving it an array.
+pub const ARRAY_KEEPING_FUNCTIONS: [&str; 20] = [
+    "array_multisort",
+    "array_pop",
+    "array_push",
+    "array_shift",
+    "array_splice",
+    "array_unshift",
+    "array_walk",
+    "array_walk_recursive",
+    "arsort",
+    "asort",
+    "krsort",
+    "ksort",
+    "natcasesort",
+    "natsort",
+    "rsort",
+    "shuffle",
+    "sort",
+    "uasort",
+    "uksort",
+    "usort",
+];
+
 /// The single non-bool return type a known native function's PHP 8.0+
 /// signature declares, by lowercased name.
 fn return_type_of(name: &str) -> Option<&'static str> {

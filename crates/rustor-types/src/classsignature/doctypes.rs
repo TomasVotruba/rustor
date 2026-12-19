@@ -6,8 +6,8 @@ use php_parser::ast::{Node, StmtClassMethod, StmtFunction, StmtPropertyList, Stm
 use php_parser::token::{Token, TokenId};
 
 use super::{Collector, Method, method, normalize};
-use crate::rule::internal::docclass::Imports;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::docclass::Imports;
+use crate::nodeutil::{identifier_name, text};
 
 /// Lowercased docblock type keywords, kept as they are.
 const DOC_KEYWORDS: &[&str] = &[
@@ -36,15 +36,13 @@ pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>,
 
 /// Whether a docblock declares a `@template` of the name, in any variant.
 fn declares_template(doc: &str, name: &str) -> bool {
-    doc.split('\n')
-        .filter_map(crate::rule::internal::docblock::parse_tag_line)
-        .any(|tag| {
-            let tag_name = tag.name.trim_start_matches("@phpstan-").trim_start_matches("@psalm-");
-            matches!(
-                tag_name.trim_start_matches('@'),
-                "template" | "template-covariant" | "template-contravariant"
-            ) && tag.description.split_whitespace().next() == Some(name)
-        })
+    doc.split('\n').filter_map(crate::docblock::parse_tag_line).any(|tag| {
+        let tag_name = tag.name.trim_start_matches("@phpstan-").trim_start_matches("@psalm-");
+        matches!(
+            tag_name.trim_start_matches('@'),
+            "template" | "template-covariant" | "template-contravariant"
+        ) && tag.description.split_whitespace().next() == Some(name)
+    })
 }
 
 /// The class of the items of `Item[]`, alone or with null.
@@ -235,8 +233,7 @@ impl Collector {
             return;
         }
         let trait_doc =
-            crate::rule::internal::docblock::doc_comment(crate::rule::internal::docblock::trait_leading_token(node))
-                .map_or("", |(_, comment)| comment);
+            crate::docblock::doc_comment(crate::docblock::trait_leading_token(node)).map_or("", |(_, comment)| comment);
         let mut methods = HashMap::new();
         for statement in node.stmts.iter().flatten() {
             if let Node::StmtClassMethod(member) = statement

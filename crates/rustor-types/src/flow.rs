@@ -10,8 +10,7 @@ use std::rc::Rc;
 
 use php_parser::ast::Node;
 
-use super::inarraychain::node_id;
-use super::nodeutil::identifier_name;
+use super::nodeutil::{identifier_name, node_id};
 use crate::classsignature::Collector;
 use facts::Facts;
 pub use types::{Atom, Type};

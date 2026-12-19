@@ -344,6 +344,7 @@ version = "0.1.0"
 dependencies = [
  "elsa",
  "php_parser",
+ "rustor-types",
  "serde_json",
 ]
 
@@ -396,6 +397,14 @@ version = "0.1.0"
 dependencies = [
  "php_parser",
  "rustor-base",
+]
+
+[[package]]
+name = "rustor-types"
+version = "0.1.0"
+dependencies = [
+ "elsa",
+ "php_parser",
 ]
 
 [[package]]

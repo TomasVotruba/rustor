@@ -20,6 +20,12 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 - Shared Go helpers from `rector/rule/internal/<pkg>/` live in `crates/rustor-base/src/rule/internal/<pkg>.rs`. Port only what is used,
   and reuse existing helpers before adding new ones.
 
+## Types
+
+- `crates/rustor-types` holds the type system: the flow pass (`flow.rs`), the project's signatures
+  (`classsignature.rs`), PHP's own (`nativeclass.rs`, `nativefunction.rs`) and the node helpers they need. It knows no
+  rules. `rustor-base` re-exports its modules, so rules import them from there.
+
 ## Rust specifics
 
 - Resolved names are stored on the nodes, no resolved-names map is passed around.

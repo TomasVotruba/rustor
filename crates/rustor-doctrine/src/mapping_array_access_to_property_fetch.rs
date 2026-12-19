@@ -14,7 +14,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::{is_first_class_callable, string_value};
 use rustor_base::rule::internal::doctrine::{all_subtypes, is_instance, is_method};
-use rustor_base::rule::internal::inarraychain::node_id;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};

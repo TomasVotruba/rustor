@@ -10,9 +10,13 @@ workspace = true
 
 [features]
 # helpers for rule tests in other crates
-testing = []
+testing = ["rustor-types/testing"]
 
 [dependencies]
 elsa = "1.11"
 php_parser.workspace = true
+rustor-types.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+rustor-types = { workspace = true, features = ["testing"] }

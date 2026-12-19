@@ -173,30 +173,6 @@ const BY_VALUE_FUNCTIONS: [&str; 7] = [
     "key_exists",
 ];
 
-/// Built-ins taking an array by reference at the first argument and leaving it an array.
-pub(crate) const ARRAY_KEEPING_FUNCTIONS: [&str; 20] = [
-    "array_multisort",
-    "array_pop",
-    "array_push",
-    "array_shift",
-    "array_splice",
-    "array_unshift",
-    "array_walk",
-    "array_walk_recursive",
-    "arsort",
-    "asort",
-    "krsort",
-    "ksort",
-    "natcasesort",
-    "natsort",
-    "rsort",
-    "shuffle",
-    "sort",
-    "uasort",
-    "uksort",
-    "usort",
-];
-
 /// Whether expr is a call to a native function that returns an array on every input, since PHP 7.0.
 fn is_native_array_call(expr: &Node<'_>) -> bool {
     super::nativefunction::return_type(expr) == Some("array")
@@ -213,7 +189,7 @@ fn native_array_safe_arguments(call: &php_parser::ast::ExprFunctionCall<'_>) -> 
     let Some(parameters) = super::nativefunction::parameters(&name) else {
         return Vec::new();
     };
-    let keeps_array = ARRAY_KEEPING_FUNCTIONS.contains(&name.as_str());
+    let keeps_array = super::nativefunction::ARRAY_KEEPING_FUNCTIONS.contains(&name.as_str());
     let mut safe = Vec::new();
     for (index, argument) in call.args.iter().flatten().enumerate() {
         let Node::Argument(node) = argument else {
@@ -793,7 +769,7 @@ fn collect_array_writes<'t, 'a>(body: &'t Node<'a>, name: &str) -> ArrayWriteCol
         }
         Node::ExprFunctionCall(call) => {
             if let Some(part) = super::funccall::single_name_part(call.function.as_ref())
-                && ARRAY_KEEPING_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str())
+                && super::nativefunction::ARRAY_KEEPING_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str())
                 && let Some(Node::Argument(argument)) = call.args.as_deref().and_then(<[_]>::first)
                 && let Some(Node::ExprVariable(variable)) = &argument.expr
                 && identifier_name(variable.name.as_ref()) == Some(name)
