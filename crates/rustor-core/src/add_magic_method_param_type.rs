@@ -2,12 +2,13 @@
 //! `string` name of `__call()`, `__callStatic()`, `__get()`, `__set()`,
 //! `__isset()` and `__unset()`, the `array` arguments of `__call()` and
 //! `__callStatic()`, and on PHP 8.0+ the `mixed` value of `__set()` and the
-//! `mixed` return of `__get()`. Requires PHP 7.0+.
+//! `mixed` return of `__get()`, unless it may end without a value. Requires
+//! PHP 7.0+.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtClass};
+use php_parser::ast::{Node, StmtClass, StmtClassMethod};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
@@ -154,7 +155,8 @@ impl AddMagicMethodParamType {
                     parameters.push((index, *type_name));
                 }
             }
-            let mixed_return = lowered == "__get" && mixed_allowed && method.return_type.is_none();
+            let mixed_return =
+                lowered == "__get" && mixed_allowed && method.return_type.is_none() && returns_value(method);
             if !parameters.is_empty() || mixed_return {
                 decisions.insert(
                     method_address(method),
@@ -166,6 +168,18 @@ impl AddMagicMethodParamType {
             }
         }
     }
+}
+
+/// Whether every path of the method returns a value, as `mixed` requires: a bare `return;` is a compile error
+/// and an end without a return a type error. An abstract method has no body to check.
+fn returns_value(method: &StmtClassMethod<'_>) -> bool {
+    let Some(body @ Node::StmtStmtList(list)) = method.stmt.as_ref() else {
+        return true;
+    };
+    methodreturn::collect_returns(body)
+        .iter()
+        .all(|statement| statement.expr.is_some())
+        && list.stmts.iter().flatten().any(methodreturn::always_terminates)
 }
 
 #[cfg(test)]
@@ -217,11 +231,11 @@ mod tests {
         check(
             &class(
                 "",
-                "public function __get($name)\n    {\n    }\n\n    public function __isset($name): bool\n    {\n        return true;\n    }\n\n    public function __unset($name): void\n    {\n    }",
+                "public function __get($name)\n    {\n        return $this->data;\n    }\n\n    public function __isset($name): bool\n    {\n        return true;\n    }\n\n    public function __unset($name): void\n    {\n    }",
             ),
             &class(
                 "",
-                "public function __get(string $name): mixed\n    {\n    }\n\n    public function __isset(string $name): bool\n    {\n        return true;\n    }\n\n    public function __unset(string $name): void\n    {\n    }",
+                "public function __get(string $name): mixed\n    {\n        return $this->data;\n    }\n\n    public function __isset(string $name): bool\n    {\n        return true;\n    }\n\n    public function __unset(string $name): void\n    {\n    }",
             ),
         );
     }
@@ -237,24 +251,30 @@ mod tests {
     #[test]
     fn keeps_an_existing_get_return_type() {
         check(
-            &class("", "public function __get($name): ?string\n    {\n    }"),
-            &class("", "public function __get(string $name): ?string\n    {\n    }"),
+            &class(
+                "",
+                "public function __get($name): ?string\n    {\n        return $this->data;\n    }",
+            ),
+            &class(
+                "",
+                "public function __get(string $name): ?string\n    {\n        return $this->data;\n    }",
+            ),
         );
     }
 
     #[test]
     fn types_the_get_return_of_a_class_that_can_be_extended() {
         check(
-            "<?php\nclass SomeClass\n{\n    public function __get($name)\n    {\n    }\n}",
-            "<?php\nclass SomeClass\n{\n    public function __get(string $name): mixed\n    {\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function __get($name)\n    {\n        return $this->data;\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function __get(string $name): mixed\n    {\n        return $this->data;\n    }\n}",
         );
     }
 
     #[test]
     fn types_the_get_return_of_a_final_method() {
         check(
-            "<?php\nclass SomeClass\n{\n    final public function __get($name)\n    {\n    }\n}",
-            "<?php\nclass SomeClass\n{\n    final public function __get(string $name): mixed\n    {\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    final public function __get($name)\n    {\n        return $this->data;\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    final public function __get(string $name): mixed\n    {\n        return $this->data;\n    }\n}",
         );
     }
 
@@ -280,16 +300,28 @@ mod tests {
     #[test]
     fn leaves_a_class_with_an_interface_untouched() {
         check(
-            &class(" implements Contract", "public function __get($name)\n    {\n    }"),
-            &class(" implements Contract", "public function __get($name)\n    {\n    }"),
+            &class(
+                " implements Contract",
+                "public function __get($name)\n    {\n        return $this->data;\n    }",
+            ),
+            &class(
+                " implements Contract",
+                "public function __get($name)\n    {\n        return $this->data;\n    }",
+            ),
         );
     }
 
     #[test]
     fn leaves_a_class_using_a_trait_untouched() {
         check(
-            &class("", "use SomeTrait;\n\n    public function __get($name)\n    {\n    }"),
-            &class("", "use SomeTrait;\n\n    public function __get($name)\n    {\n    }"),
+            &class(
+                "",
+                "use SomeTrait;\n\n    public function __get($name)\n    {\n        return $this->data;\n    }",
+            ),
+            &class(
+                "",
+                "use SomeTrait;\n\n    public function __get($name)\n    {\n        return $this->data;\n    }",
+            ),
         );
     }
 
@@ -299,7 +331,7 @@ mod tests {
             class(
                 "",
                 &format!(
-                    "public function __get({parameter}){return_type}\n    {{\n    }}\n\n    public function run($id)\n    {{\n        return $this->__get($id);\n    }}"
+                    "public function __get({parameter}){return_type}\n    {{\n        return $this->data;\n    }}\n\n    public function run($id)\n    {{\n        return $this->__get($id);\n    }}"
                 ),
             )
         };
@@ -310,7 +342,7 @@ mod tests {
     fn types_a_method_called_by_name_with_an_int_under_strict_types() {
         let source = |parameter: &str, return_type: &str| {
             format!(
-                "<?php\ndeclare(strict_types=1);\n\nfinal class SomeClass\n{{\n    public function __get({parameter}){return_type}\n    {{\n    }}\n\n    public function run()\n    {{\n        return $this->__get(1);\n    }}\n}}"
+                "<?php\ndeclare(strict_types=1);\n\nfinal class SomeClass\n{{\n    public function __get({parameter}){return_type}\n    {{\n        return $this->data;\n    }}\n\n    public function run()\n    {{\n        return $this->__get(1);\n    }}\n}}"
             )
         };
         check(&source("$name", ""), &source("string $name", ": mixed"));
@@ -335,8 +367,14 @@ mod tests {
         for interface in ["\\ArrayAccess", "Unknown"] {
             let declaration = format!(" implements {interface}");
             check_scanned(
-                &class(&declaration, "public function __get($name)\n    {\n    }"),
-                &class(&declaration, "public function __get(string $name): mixed\n    {\n    }"),
+                &class(
+                    &declaration,
+                    "public function __get($name)\n    {\n        return $this->data;\n    }",
+                ),
+                &class(
+                    &declaration,
+                    "public function __get(string $name): mixed\n    {\n        return $this->data;\n    }",
+                ),
             );
         }
     }
@@ -344,7 +382,7 @@ mod tests {
     #[test]
     fn leaves_a_method_an_interface_or_a_native_parent_declares() {
         for source in [
-            "<?php\ninterface Contract\n{\n    public function __get($name);\n}\nclass SomeClass implements Contract\n{\n    public function __get($name)\n    {\n    }\n}",
+            "<?php\ninterface Contract\n{\n    public function __get($name);\n}\nclass SomeClass implements Contract\n{\n    public function __get($name)\n    {\n        return $this->data;\n    }\n}",
             "<?php\nclass SomeClass extends \\SoapClient\n{\n    public function __call($name, $args)\n    {\n    }\n}",
         ] {
             check_scanned(source, source);
@@ -355,7 +393,7 @@ mod tests {
     fn types_a_class_using_a_trait_unless_its_method_is_abstract() {
         let source = |modifier: &str, body: &str, parameter: &str, return_type: &str| {
             format!(
-                "<?php\ntrait SomeTrait\n{{\n    {modifier}public function __get($name){body}\n}}\nclass SomeClass\n{{\n    use SomeTrait;\n\n    public function __get({parameter}){return_type}\n    {{\n    }}\n}}"
+                "<?php\ntrait SomeTrait\n{{\n    {modifier}public function __get($name){body}\n}}\nclass SomeClass\n{{\n    use SomeTrait;\n\n    public function __get({parameter}){return_type}\n    {{\n        return $this->data;\n    }}\n}}"
             )
         };
         check_scanned(
@@ -414,6 +452,32 @@ mod tests {
     }
 
     #[test]
+    fn skips_the_mixed_return_of_a_get_that_may_end_without_a_value() {
+        for body in [
+            "",
+            "        return;\n",
+            "        if ($name) {\n            return;\n        }\n\n        return $this->data;\n",
+            "        if ($name) {\n            return $this->data;\n        }\n\n        trigger_error('Undefined');\n",
+        ] {
+            let source = |name: &str| class("", &format!("public function __get({name})\n    {{\n{body}    }}"));
+            check(&source("$name"), &source("string $name"));
+        }
+    }
+
+    #[test]
+    fn types_the_return_of_a_get_that_returns_a_value_or_throws() {
+        let source = |name: &str, return_type: &str| {
+            class(
+                "",
+                &format!(
+                    "public function __get({name}){return_type}\n    {{\n        if ($name) {{\n            throw new \\Exception();\n        }}\n\n        return $this->data;\n    }}"
+                ),
+            )
+        };
+        check(&source("$name", ""), &source("string $name", ": mixed"));
+    }
+
+    #[test]
     fn skips_mixed_below_php80() {
         assert_rule(
             &AddMagicMethodParamType::new(Some(Version::new(7, 4))),
@@ -426,8 +490,14 @@ mod tests {
     fn skips_mixed_return_below_php80() {
         assert_rule(
             &AddMagicMethodParamType::new(Some(Version::new(7, 4))),
-            &class("", "public function __get($name)\n    {\n    }"),
-            &class("", "public function __get(string $name)\n    {\n    }"),
+            &class(
+                "",
+                "public function __get($name)\n    {\n        return $this->data;\n    }",
+            ),
+            &class(
+                "",
+                "public function __get(string $name)\n    {\n        return $this->data;\n    }",
+            ),
         );
     }
 }
