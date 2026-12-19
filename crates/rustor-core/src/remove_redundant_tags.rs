@@ -1,5 +1,5 @@
-//! Drops a method's or function's `@param` and `@return` docblock lines that
-//! document nothing the native signature does not already say: a tag only
+//! Drops a method's, function's or closure's `@param` and `@return` docblock
+//! lines that document nothing the native signature does not already say: a tag only
 //! restating the declared type, a bare `@param $name`, a nameless `@param
 //! <type>` restating a declared type, and a `@return` the native return type
 //! makes pointless. A tag with a description stays. When pruning empties the
@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node};
 use php_parser::token::Token;
+use php_parser::visitor::leading::leading_token_mut as node_leading_token_mut;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
@@ -131,11 +132,41 @@ impl Rule for RemoveRedundantTags {
                         changed |= pruner.prune(arena, carrier, &signature, false);
                     }
                 }
+                // reco and Rector leave closures alone
+                _ if pruner.rector => {
+                    if let Some(signature) = documented_closure(node)
+                        && let Some(carrier) = node_leading_token_mut(node)
+                    {
+                        changed |= pruner.prune(arena, carrier, &signature, false);
+                    }
+                }
                 _ => {}
             }
             true
         });
         changed
+    }
+}
+
+/// The signature of the closure or arrow function a docblock ahead of the node
+/// documents: the node itself, or the one it assigns, returns or holds under a key.
+fn documented_closure(node: &Node<'_>) -> Option<Signature> {
+    let closure = match node {
+        Node::StmtExpression(statement) => match statement.expr.as_ref()? {
+            Node::ExprAssign(assign) => assign.expr.as_ref()?,
+            _ => return None,
+        },
+        Node::StmtReturn(statement) => statement.expr.as_ref()?,
+        Node::ExprArrayItem(item) if item.key.is_some() => item.val.as_ref()?,
+        _ => node,
+    };
+    match closure {
+        Node::ExprClosure(closure) => Some(Signature::read(closure.params.as_deref(), closure.return_type.as_ref())),
+        Node::ExprArrowFunction(function) => Some(Signature::read(
+            function.params.as_deref(),
+            function.return_type.as_ref(),
+        )),
+        _ => None,
     }
 }
 
@@ -1671,6 +1702,158 @@ class Numeric
     }
 }"##,
         );
+    }
+
+    const CLOSURES: &str = r#"<?php
+use ast\Node;
+
+class SomeClass
+{
+    public function run(): array
+    {
+        /**
+         * @param Node $node
+         * @return void
+         */
+        $handler = static function (Node $node): void {
+        };
+
+        /**
+         * Marks the node.
+         *
+         * @param Node $node
+         * @return void
+         */
+        self::$marker = function (Node $node): void {
+        };
+
+        array_map(/** @param int $id */ fn (int $id) => $id, []);
+
+        $handlers = [
+            /** @return ?ast\Node */
+            'file' => static function (Node $node): ?\ast\Node {
+                return $node;
+            },
+            /**
+             * @param int $id
+             */
+            fn (int $id): int => $id,
+        ];
+
+        /**
+         * @param Node $node
+         */
+        return function (Node $node) {
+        };
+    }
+}"#;
+
+    #[test]
+    fn removes_tags_of_closures_and_arrow_functions() {
+        let without_params = r#"<?php
+use ast\Node;
+
+class SomeClass
+{
+    public function run(): array
+    {
+        /**
+         * @return void
+         */
+        $handler = static function (Node $node): void {
+        };
+
+        /**
+         * Marks the node.
+         *
+         * @return void
+         */
+        self::$marker = function (Node $node): void {
+        };
+
+        array_map(fn (int $id) => $id, []);
+
+        $handlers = [
+            /** @return ?ast\Node */
+            'file' => static function (Node $node): ?\ast\Node {
+                return $node;
+            },
+            fn (int $id): int => $id,
+        ];
+
+        return function (Node $node) {
+        };
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().param_only(), CLOSURES, without_params);
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            without_params,
+            r#"<?php
+use ast\Node;
+
+class SomeClass
+{
+    public function run(): array
+    {
+        $handler = static function (Node $node): void {
+        };
+
+        /**
+         * Marks the node.
+         */
+        self::$marker = function (Node $node): void {
+        };
+
+        array_map(fn (int $id) => $id, []);
+
+        $handlers = [
+            'file' => static function (Node $node): ?\ast\Node {
+                return $node;
+            },
+            fn (int $id): int => $id,
+        ];
+
+        return function (Node $node) {
+        };
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn reco_rule_leaves_closures_alone() {
+        check(CLOSURES, CLOSURES);
+    }
+
+    #[test]
+    fn keeps_closure_tags_that_say_more_than_the_native_types() {
+        let source = r#"<?php
+class SomeClass
+{
+    public function run(): void
+    {
+        /**
+         * @param string[] $names
+         * @param int $id the id to look for
+         * @param Node $untyped
+         * @return static
+         */
+        $handler = function (array $names, int $id, $untyped): self {
+        };
+
+        /**
+         * @param int $id
+         */
+        $result = array_map(function (int $id) {
+        }, []);
+
+        /** @return list<int> */
+        $ids = fn (): array => [];
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().param_only(), source, source);
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
     }
 
     fn check(source: &str, expected: &str) {
