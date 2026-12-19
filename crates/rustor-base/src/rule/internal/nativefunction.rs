@@ -6,6 +6,7 @@ use super::callarg::{is_first_class_callable, string_value};
 use super::funccall::{is_constant, single_name_part};
 use super::nodeutil::text;
 
+mod constants;
 mod methods;
 mod parameters;
 mod php80;
@@ -416,9 +417,22 @@ pub fn parameters(name: &str) -> Option<std::vec::Vec<Parameter>> {
     Some(found.collect())
 }
 
+/// The type of a constant of PHP or a bundled extension, as Rector reads it. An unqualified name in a namespace falls
+/// back to the global constant.
+pub fn constant_type(name: &str) -> Option<&'static str> {
+    let name = name.trim_start_matches('\\');
+    let lookup = |name: &str| {
+        constants::CONSTANT_TYPES
+            .binary_search_by(|(known, _)| known.as_bytes().cmp(name.as_bytes()))
+            .ok()
+            .map(|index| constants::CONSTANT_TYPES[index].1)
+    };
+    lookup(name).or_else(|| lookup(name.rsplit('\\').next()?))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Function, Parameter, lookup, parameters, return_type};
+    use super::{Function, Parameter, constant_type, lookup, parameters, return_type};
     use crate::testing::with_expression;
 
     #[test]
@@ -503,6 +517,16 @@ mod tests {
             })
         );
         assert_eq!(lookup("unknown_function"), None);
+    }
+
+    #[test]
+    fn reads_a_constant_type_from_the_generated_table() {
+        assert_eq!(constant_type("PHP_EOL"), Some("string"));
+        assert_eq!(constant_type("\\PHP_INT_MAX"), Some("int"));
+        assert_eq!(constant_type(r"App\M_PI"), Some("float"));
+        assert_eq!(constant_type(r"Dom\HIERARCHY_REQUEST_ERR"), Some("int"));
+        assert_eq!(constant_type("php_eol"), None);
+        assert_eq!(constant_type("SOME_UNKNOWN_CONSTANT"), None);
     }
 
     #[test]
