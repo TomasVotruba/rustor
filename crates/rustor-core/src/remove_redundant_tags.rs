@@ -1671,14 +1671,119 @@ class Scope
     }
 
     #[test]
-    fn keeps_a_tag_parting_the_text_below_it_from_another_tag() {
+    fn moves_the_text_below_a_return_tag_above_the_first_tag() {
+        let source = r#"<?php
+class Method
+{
+    /**
+     * @param string $name the name of the alias
+     * @return Method
+     *
+     * An alias from a trait use.
+     *
+     * It has no body.
+     */
+    public function createUseAlias(string $name): Method
+    {
+    }
+
+    /**
+     * Analyzes the method.
+     *
+     * @param string $name
+     * The name of the method
+     *
+     * @return void
+     *
+     * TODO: deduplicate code.
+     *
+     * @internal
+     */
+    public function analyze(string $name): void
+    {
+    }
+
+    /**
+     * Clears the list.
+     * @param string $name the name
+     * @return void
+     *
+     * @internal
+     */
+    public function clear(string $name): void
+    {
+    }
+
+    /**
+     * @param string $name the name
+     * @return void
+     * nothing at all
+     */
+    public function keep(string $name): void
+    {
+    }
+}"#;
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            source,
+            r#"<?php
+class Method
+{
+    /**
+     * An alias from a trait use.
+     *
+     * It has no body.
+     *
+     * @param string $name the name of the alias
+     */
+    public function createUseAlias(string $name): Method
+    {
+    }
+
+    /**
+     * Analyzes the method.
+     *
+     * TODO: deduplicate code.
+     *
+     * @param string $name
+     * The name of the method
+     *
+     * @internal
+     */
+    public function analyze(string $name): void
+    {
+    }
+
+    /**
+     * Clears the list.
+     * @param string $name the name
+     *
+     * @internal
+     */
+    public function clear(string $name): void
+    {
+    }
+
+    /**
+     * @param string $name the name
+     * @return void
+     * nothing at all
+     */
+    public function keep(string $name): void
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_param_tag_parting_the_text_below_it_from_another_tag() {
         let source = r#"<?php
 class Method
 {
     /**
      * @param string $name the name of the alias
      * @param int $flags
-     * @return Method
      *
      * An alias from a trait use.
      */
@@ -1686,12 +1791,7 @@ class Method
     {
     }
 }"#;
-        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
-        assert_rule(
-            &RemoveRedundantTags::new().param_only(),
-            source,
-            &source.replace("     * @param int $flags\n", ""),
-        );
+        assert_rule(&RemoveRedundantTags::new().param_only(), source, source);
     }
 
     #[test]
