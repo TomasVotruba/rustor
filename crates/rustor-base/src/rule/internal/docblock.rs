@@ -497,8 +497,9 @@ fn is_closer_line(line: &str) -> bool {
 /// format-preserving printer does: each removed tag goes with its line, and
 /// blank lines left trailing go too, unless the docblock ended with one.
 /// Unlike Rector, a blank line left doubled or right below the `/**` goes as
-/// well, and text past a blank line stays while the removed tag goes, unless a
-/// kept tag above would take the text over. Returns an empty string when only
+/// well, and text past a blank line stays while the removed tag goes. Where a
+/// kept tag above would take the text over, the text of a `@return` moves above
+/// the first tag, and any other tag stays. Returns an empty string when only
 /// blank nodes stay, and None for a docblock not opened by a bare `/**` line
 /// and closed by a bare `*/` line. A removed tag continued on the next line
 /// stays.
@@ -512,12 +513,34 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
     // the nodes phpdoc-parser reads: a text or tag line with the lines that
     // continue it, or a blank line of its own
     let mut nodes: std::vec::Vec<(usize, usize)> = std::vec::Vec::new();
+    let mut moved_text: Option<(usize, usize)> = None;
     let mut index = 1;
     while index < closer {
         let start = index;
         index += 1;
-        let text_is_apart =
-            removed.contains(&start) && is_rector_blank(lines[index]) && !follows_kept_tag(&lines, &nodes, removed);
+        let followed_by_blank = removed.contains(&start) && is_rector_blank(lines[index]);
+        let moves_text = followed_by_blank && is_return_tag(lines[start]) && follows_kept_tag(&lines, &nodes, removed);
+        if moves_text {
+            nodes.push((start, start));
+            let mut text = index;
+            while text < closer && is_rector_blank(lines[text]) {
+                text += 1;
+            }
+            if text < closer && !rector_content(lines[text]).starts_with('@') {
+                let mut end = text;
+                index = text + 1;
+                while index < closer && !rector_content(lines[index]).starts_with('@') {
+                    if !is_rector_blank(lines[index]) {
+                        end = index;
+                    }
+                    index += 1;
+                }
+                moved_text = Some((text, end));
+                index = end + 1;
+            }
+            continue;
+        }
+        let text_is_apart = followed_by_blank && !follows_kept_tag(&lines, &nodes, removed);
         if !is_rector_blank(lines[start]) && !text_is_apart {
             loop {
                 let mut next = index;
@@ -567,6 +590,17 @@ pub fn rector_remove_lines(comment: &str, removed: &std::collections::HashSet<us
 
     let mut output: std::vec::Vec<&str> = vec![lines[0]];
     for &(start, end) in &kept {
+        if rector_content(lines[start]).starts_with('@')
+            && let Some((text_start, text_end)) = moved_text.take()
+        {
+            // the line above the text is the blank one that parted it from the tag
+            let blank = lines[text_start - 1];
+            if output.len() > 1 && !output.last().is_some_and(|line| is_rector_blank(line)) {
+                output.push(blank);
+            }
+            output.extend_from_slice(&lines[text_start..=text_end]);
+            output.push(blank);
+        }
         output.extend_from_slice(&lines[start..=end]);
     }
     output.push(lines[closer]);
@@ -581,6 +615,10 @@ fn follows_kept_tag(lines: &[&str], nodes: &[(usize, usize)], removed: &std::col
         .rev()
         .find(|&&(start, end)| !is_rector_blank(lines[start]) && !(removed.contains(&start) && start == end))
         .is_some_and(|&(start, _)| rector_content(lines[start]).starts_with('@'))
+}
+
+fn is_return_tag(line: &str) -> bool {
+    rector_content(line).split_whitespace().next() == Some("@return")
 }
 
 /// A docblock line holding nothing past its leading `*` and one space, as
