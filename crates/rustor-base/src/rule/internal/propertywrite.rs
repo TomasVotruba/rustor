@@ -16,6 +16,8 @@ use super::nodeutil::identifier_name;
 pub struct Writes {
     pub counts: HashMap<String, usize>,
     pub computed: bool,
+    /// Per variable name, `$` included, its writes of the same kinds
+    pub variables: HashMap<String, usize>,
 }
 
 /// Counts every property write made inside the node, typically a class.
@@ -69,6 +71,11 @@ impl Writes {
             Some(Node::ExprPropertyFetch(fetch)) => self.record_name(fetch.prop.as_ref()),
             Some(Node::ExprNullsafePropertyFetch(fetch)) => self.record_name(fetch.prop.as_ref()),
             Some(Node::ExprArrayDimFetch(fetch)) => self.record(fetch.var.as_ref()),
+            Some(Node::ExprVariable(variable)) => {
+                if let Some(name) = identifier_name(variable.name.as_ref()) {
+                    *self.variables.entry(name.to_string()).or_default() += 1;
+                }
+            }
             Some(Node::ExprList(list)) => self.record_items(list.items.as_deref()),
             Some(Node::ExprArray(array)) => self.record_items(array.items.as_deref()),
             _ => {}
