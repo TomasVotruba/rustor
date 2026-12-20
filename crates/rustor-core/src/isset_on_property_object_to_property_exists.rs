@@ -3,9 +3,9 @@
 //! be declared in the same file without `__isset()` - with a parent or traits only for a declared property
 //! read inside it - or in another scanned file with a known chain of parents, none using a trait or
 //! declaring `__isset()`, so nothing unseen can declare the property or answer isset. A negated `!isset($a->x, $a->y)` becomes `$a->x === null || $a->y ===
-//! null`.
+//! null`. A property the file unsets is skipped, as reading it after the unset throws or warns.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
@@ -61,7 +61,11 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
             let tree: &Node<'a> = root;
             let resolver = context.file_object_types(tree);
             let mut classes = HashMap::new();
+            let mut unset_properties = HashSet::new();
             nodewalk::inspect(tree, &mut |node| {
+                if let Node::StmtUnset(unset) = node {
+                    unset_properties.extend(unset.vars.iter().flatten().filter_map(property_name));
+                }
                 if let Node::StmtClass(class) = node
                     && let Some(name) = resolved_name(node)
                 {
@@ -76,6 +80,9 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
                 };
                 let mut isset_checks = Vec::new();
                 for variable in isset.vars.iter().flatten() {
+                    if property_name(variable).is_some_and(|name| unset_properties.contains(name)) {
+                        return;
+                    }
                     match self.resolve_check(variable, scope, &resolver, &classes) {
                         Some(check) => isset_checks.push(check),
                         None => return,
@@ -218,6 +225,14 @@ impl IssetOnPropertyObjectToPropertyExists {
             property,
             declared,
         })
+    }
+}
+
+/// The name of a fetched property, `None` for a dynamic one or another node.
+fn property_name<'a>(node: &Node<'a>) -> Option<&'a str> {
+    match node {
+        Node::ExprPropertyFetch(fetch) => identifier_name(fetch.prop.as_ref()),
+        _ => None,
     }
 }
 
@@ -649,6 +664,20 @@ mod tests {
     fn skips_a_typed_property_without_null() {
         let source = "<?php final class SkipTypedProperty { private ?int $age; private string $name; public function run() { return isset($this->age) || isset($this->name); } }";
         check(source, source);
+    }
+
+    #[test]
+    fn skips_a_property_unset_in_the_file() {
+        let source = "<?php final class SignedData { private ?Signer $signer = null; private $name; public function setSignature() { unset($this->signer, $this->name); } public function run() { return ! isset($this->signer) || isset($this->name); } }";
+        check(source, source);
+    }
+
+    #[test]
+    fn checks_a_property_whose_item_only_is_unset() {
+        check(
+            "<?php final class Some { private ?array $items = null; public function drop() { unset($this->items['a']); } public function run() { return isset($this->items); } }",
+            "<?php final class Some { private ?array $items = null; public function drop() { unset($this->items['a']); } public function run() { return $this->items !== null; } }",
+        );
     }
 
     #[test]
