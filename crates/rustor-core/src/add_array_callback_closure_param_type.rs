@@ -536,33 +536,31 @@ impl ClosureTyper {
         if !methodparam::is_typeable(carry) {
             return;
         }
-        let Some(initial) = initial else {
-            let nullable = self
-                .php_version
-                .is_none_or(|version| !version.less(&Version::new(7, 1)));
-            if nullable
-                && closure.return_type.is_none()
-                && parameter_name(carry).is_some_and(|name| only_appends_and_returns(callback_body(callback), name))
-            {
-                decisions.insert(address(carry), Change::Type("?array".to_string()));
-            }
+        let nullable = self
+            .php_version
+            .is_none_or(|version| !version.less(&Version::new(7, 1)));
+        if initial.is_none()
+            && nullable
+            && closure.return_type.is_none()
+            && parameter_name(carry).is_some_and(|name| only_appends_and_returns(callback_body(callback), name))
+        {
+            decisions.insert(address(carry), Change::Type("?array".to_string()));
             return;
-        };
+        }
+        // without an initial value, the carry of the first call is null
         let initial_type = match initial {
-            Node::ScalarLnumber(_) => "int",
-            Node::ScalarDnumber(_) => "float",
-            Node::ScalarString(_) => "string",
-            Node::ExprArray(_) => "array",
-            Node::ExprConstFetch(fetch) if is_boolean_constant(fetch) => "bool",
+            None if nullable => "null",
+            None => return,
+            Some(Node::ScalarLnumber(_)) => "int",
+            Some(Node::ScalarDnumber(_)) => "float",
+            Some(Node::ScalarString(_)) => "string",
+            Some(Node::ExprArray(_)) => "array",
+            Some(Node::ExprConstFetch(fetch)) if is_boolean_constant(fetch) => "bool",
             _ => return,
         };
-        let return_type = match callback {
-            Node::ExprClosure(closure) => closure.return_type.as_ref(),
-            Node::ExprArrowFunction(arrow) => arrow.return_type.as_ref(),
-            _ => None,
-        };
-        let return_name = match return_type {
-            None => inferred_return_type(callback).or_else(|| carry_passing_return_type(closure, item_type)),
+        let return_name = match closure.return_type.as_ref() {
+            None => inferred_return_type(callback)
+                .or_else(|| carry_passing_return_type(closure, item_type, initial.is_some(), &self.types)),
             Some(return_type) => type_text(return_type),
         };
         let Some(return_name) = return_name else {
@@ -581,7 +579,12 @@ impl ClosureTyper {
         if !builtin {
             return;
         }
-        if let Some(type_name) = merge_types(&[initial_type.to_string(), return_name], self.php_version.as_ref()) {
+        let type_name = if initial.is_none() {
+            nullable_type(&return_name, self.php_version.as_ref())
+        } else {
+            merge_types(&[initial_type.to_string(), return_name], self.php_version.as_ref())
+        };
+        if let Some(type_name) = type_name {
             decisions.insert(address(carry), Change::Type(type_name));
         }
     }
@@ -1354,8 +1357,14 @@ fn ends_with_return(body: &[Node<'_>]) -> bool {
 
 /// The type a closure returns when each return hands back its carry, its
 /// value parameter holding items of item_type, or a literal, with neither
-/// parameter written. Handing back the carry adds no type of its own.
-fn carry_passing_return_type(closure: &ExprClosure<'_>, item_type: Option<&str>) -> Option<String> {
+/// parameter written. Handing back the carry adds no type of its own, and is
+/// allowed only with an initial value.
+fn carry_passing_return_type(
+    closure: &ExprClosure<'_>,
+    item_type: Option<&str>,
+    has_initial: bool,
+    types: &TypeMap,
+) -> Option<String> {
     let parameters = closure.params.as_deref().unwrap_or_default();
     let names: Vec<&str> = parameters
         .iter()
@@ -1376,19 +1385,58 @@ fn carry_passing_return_type(closure: &ExprClosure<'_>, item_type: Option<&str>)
     {
         return None;
     }
-    let mut type_name: Option<String> = None;
+    let mut members: Vec<String> = Vec::new();
     for statement in body.iter().flat_map(|statement| collect_returns(statement)) {
-        let returned = match statement.expr.as_ref()? {
-            Node::ExprVariable(variable) if is_named(variable, carry) => continue,
-            Node::ExprVariable(variable) if is_named(variable, value) => item_type?.to_string(),
-            expr => expression_type(expr)?.to_string(),
-        };
-        if type_name.as_ref().is_some_and(|type_name| *type_name != returned) {
-            return None;
-        }
-        type_name = Some(returned);
+        let names = (carry, value, has_initial);
+        returned_types(statement.expr.as_ref()?, names, item_type, types, &mut members)?;
     }
-    type_name
+    (!members.is_empty()).then(|| members.join("|"))
+}
+
+/// Collects the types an expression returned by a carry passing closure adds,
+/// each branch of a ternary on its own; none for the carry itself, given as
+/// (carry, value, has_initial).
+fn returned_types(
+    expr: &Node<'_>,
+    names @ (carry, value, has_initial): (&str, &str, bool),
+    item_type: Option<&str>,
+    types: &TypeMap,
+    members: &mut Vec<String>,
+) -> Option<()> {
+    let returned = match expr {
+        Node::ExprVariable(variable) if is_named(variable, carry) => return has_initial.then_some(()),
+        Node::ExprVariable(variable) if is_named(variable, value) => item_type?.to_string(),
+        Node::ExprTernary(ternary) => {
+            returned_types(ternary.if_true.as_ref()?, names, item_type, types, members)?;
+            return returned_types(ternary.if_false.as_ref()?, names, item_type, types, members);
+        }
+        Node::ExprFunctionCall(_) => {
+            let [member] = &types.get(expr)?.members()[..] else {
+                return None;
+            };
+            member.clone()
+        }
+        expr => expression_type(expr)?.to_string(),
+    };
+    if !members.contains(&returned) {
+        members.push(returned);
+    }
+    Some(())
+}
+
+/// The type with null added: `?T` for a single type, a union with null last from PHP 8.0.
+fn nullable_type(type_name: &str, php_version: Option<&Version>) -> Option<String> {
+    let members: Vec<&str> = type_name
+        .strip_prefix('?')
+        .unwrap_or(type_name)
+        .split('|')
+        .filter(|member| !member.eq_ignore_ascii_case("null"))
+        .collect();
+    match members[..] {
+        [] => None,
+        [member] => Some(format!("?{member}")),
+        _ => merge_types(&[members.join("|"), "null".to_string()], php_version),
+    }
 }
 
 /// The type of the tag naming the variable in the doc comment on carrier - a
@@ -2049,6 +2097,36 @@ class Command
         for (name, source) in unchanged {
             assert_eq!(rustor_base::testing::apply_and_print(&rule, &source), source, "{name}");
         }
+    }
+
+    #[test]
+    fn types_a_carry_without_initial_value_as_nullable() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let doc = |body: &str| {
+            format!(
+                "<?php\n/**\n * @param list<string> $names\n */\nfunction run(array $names, bool $flag)\n{{\n    {body}\n}}"
+            )
+        };
+        let union = "return array_reduce($names, function ($carry, $name) use ($flag) {\n        return $flag ? strlen($name) : $name;\n    });";
+        let single = "return array_reduce($names, function ($carry, $name) {\n        return $carry . $name;\n    });";
+        check_all(
+            &rule,
+            &[
+                (
+                    "types the carry as the returned union with null",
+                    doc(union),
+                    doc(&union.replace(
+                        "function ($carry, $name)",
+                        "function (int|string|null $carry, string $name)",
+                    )),
+                ),
+                (
+                    "types the carry as the nullable returned type",
+                    doc(single),
+                    doc(&single.replace("function ($carry, $name)", "function (?string $carry, string $name)")),
+                ),
+            ],
+        );
     }
 
     #[test]
