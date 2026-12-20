@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Run the fixtures of the Rector test suites through rustor, with the config of their test.
+
+Usage: scripts/compare_fixtures.py [--update] [--diff TEXT] <rustor-binary> <rector-repository>...
+
+Fails on a fixture that differs and is not in scripts/fixture-differences.txt, and on a listed one that matches now.
+--update rewrites the list, --diff prints the diffs of the fixtures whose path contains TEXT.
+"""
+
+import argparse
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+DIFFERENCES = Path(__file__).with_name("fixture-differences.txt")
+PACKAGE_CONSTRAINTS = Path(__file__).with_name("rector-package-constraints.txt")
+# the version Rector tests run with, unless their config sets one
+COMPOSER_JSON = '{"require": {"php": "^8.5"}}'
+FIXTURE_DIRECTORY = re.compile(r"yieldFilesFromDirectory\(\s*__DIR__\s*\.\s*'/([^']+)'")
+CONFIG_FILE = re.compile(r"function provideConfigFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
+
+
+def find_fixtures(repository):
+    """Yields each fixture with the config and the directory of its test."""
+    for tests in ("rules-tests", "tests"):
+        for test in sorted((repository / tests).rglob("*Test.php")):
+            code = test.read_text(errors="replace")
+            config = CONFIG_FILE.search(code)
+            if config is None or not (test.parent / config[1]).is_file():
+                continue
+            for directory in FIXTURE_DIRECTORY.findall(code):
+                for fixture in sorted((test.parent / directory).rglob("*.php.inc")):
+                    yield fixture, test.parent / config[1], test.parent
+
+
+def read_package_versions():
+    """The lowest version of the package each rule bound to one needs."""
+    versions = {}
+    for line in PACKAGE_CONSTRAINTS.read_text().splitlines():
+        if not line.startswith("#"):
+            rule, package, constraint = line.split(maxsplit=2)
+            versions[rule] = (package, re.search(r">=(\S+)", constraint)[1])
+    return versions
+
+
+PACKAGE_VERSIONS = read_package_versions()
+
+
+def installed_json(config):
+    """The vendor/composer/installed.json letting every rule of the config run."""
+    packages = {}
+    for rule in re.findall(r"(\w+Rector)::class", config.read_text()):
+        if rule in PACKAGE_VERSIONS:
+            package, version = PACKAGE_VERSIONS[rule]
+            packages[package] = max(packages.get(package, "0"), version, key=version_key)
+    normalized = {name: ".".join((version.split(".") + ["0"] * 3)[:4]) for name, version in packages.items()}
+    return json.dumps(
+        {"packages": [{"name": name, "version_normalized": version} for name, version in normalized.items()]}
+    )
+
+
+def version_key(version):
+    return [int(part) for part in version.split(".")]
+
+
+def normalize(code):
+    return code.replace("\r\n", "\n").strip().removesuffix("?>").strip()
+
+
+def compare(binary, fixture, config, test_directory):
+    """Returns None when rustor prints what Rector does, else the diff or the error."""
+    parts = re.split(r"\n-----\r?\n", fixture.read_bytes().decode("utf-8", "surrogateescape"))
+    source = parts[0]
+    expected = parts[1] if len(parts) > 1 and parts[1].strip() else source
+
+    with tempfile.TemporaryDirectory(prefix="rustor-fixture-") as name:
+        project = Path(name)
+        (project / "composer.json").write_text(COMPOSER_JSON)
+        shutil.copy(config, project / "rector.php")
+        installed = project / "vendor/composer/installed.json"
+        installed.parent.mkdir(parents=True)
+        installed.write_text(installed_json(config))
+        if (test_directory / "Source").is_dir():
+            shutil.copytree(test_directory / "Source", project / "src/Source")
+        file = project / "src" / fixture.name.removesuffix(".inc")
+        file.parent.mkdir(exist_ok=True)
+        file.write_bytes(source.encode("utf-8", "surrogateescape"))
+
+        try:
+            result = subprocess.run(
+                [binary, "run", "src"], cwd=project, capture_output=True, text=True, errors="replace", timeout=60
+            )
+        except subprocess.TimeoutExpired:
+            return "timeout"
+        if result.returncode != 0:
+            return (result.stderr or result.stdout).strip()[-300:]
+        printed = file.read_bytes().decode("utf-8", "surrogateescape")
+
+    if normalize(printed) == normalize(expected):
+        return None
+    diff = difflib.unified_diff(
+        normalize(expected).splitlines(), normalize(printed).splitlines(), "rector", "rustor", lineterm=""
+    )
+    return "\n".join(diff).encode("utf-8", "replace").decode()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--update", action="store_true")
+    parser.add_argument("--diff")
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("repositories", type=Path, nargs="+")
+    arguments = parser.parse_args()
+    binary = arguments.binary.resolve()
+
+    jobs = {}
+    for repository in arguments.repositories:
+        repository = repository.resolve()
+        for fixture, config, directory in find_fixtures(repository):
+            jobs[f"{repository.name}/{fixture.relative_to(repository)}"] = (fixture, config, directory)
+    if not jobs:
+        sys.exit("no fixtures found")
+
+    with ThreadPoolExecutor(os.cpu_count()) as executor:
+        results = dict(zip(jobs, executor.map(lambda job: compare(binary, *job), jobs.values())))
+    differences = {path: diff for path, diff in results.items() if diff is not None}
+    print(f"{len(jobs)} fixtures, {len(jobs) - len(differences)} match, {len(differences)} differ")
+
+    if arguments.diff is not None:
+        for path, diff in differences.items():
+            if arguments.diff in path:
+                print(f"\n{path}\n{diff}")
+        return
+    if arguments.update:
+        DIFFERENCES.write_text("".join(f"{path}\n" for path in sorted(differences)))
+        return
+
+    known = set(DIFFERENCES.read_text().split())
+    new = sorted(differences.keys() - known)
+    matching = sorted(known - differences.keys())
+    for path in new:
+        print(f"\nnew difference: {path}\n{differences[path]}")
+    for path in matching:
+        print(f"\nmatches now or is gone, drop it from {DIFFERENCES.name}: {path}")
+    if new or matching:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
