@@ -55,10 +55,9 @@ impl<'t, 'a> MockUsage<'t, 'a> {
         let Some(params) = self.callee_params(call) else {
             return self.signature_needs_mock(call, argument, argument_index);
         };
-        Some(
-            match_param(params, argument, argument_index)
-                .is_some_and(|param| type_requires_mock(param.r#type.as_ref())),
-        )
+        Some(match_param(params, argument, argument_index).is_some_and(|param| {
+            type_requires_mock(param.r#type.as_ref()) || self.is_param_expected_in_own_method(call, param)
+        }))
     }
 
     /// Whether the variable (no `$`), in the method, is called on
@@ -205,6 +204,32 @@ impl<'t, 'a> MockUsage<'t, 'a> {
             }
             _ => None,
         }
+    }
+
+    /// Whether a helper method of the test class configures its parameter with
+    /// expects(), even when the parameter has the mocked type.
+    fn is_param_expected_in_own_method(&self, call: &Node<'_>, param: &Parameter<'_>) -> bool {
+        if matches!(call, Node::ExprNew(_)) {
+            return false;
+        }
+        let Some(name) = param.var.as_ref().and_then(variable_name) else {
+            return false;
+        };
+        let Some(body) = call_name(call)
+            .and_then(|method_name| localcallee::method(self.class, method_name))
+            .and_then(|method| method.stmt.as_ref())
+        else {
+            return false;
+        };
+        let mut expected = false;
+        inspect(body, &mut |node| {
+            expected = expected
+                || matches!(node, Node::ExprMethodCall(typed)
+                    if is_variable(typed.var.as_ref(), name)
+                        && call_name(node).is_some_and(|called| called.eq_ignore_ascii_case("expects")));
+            !expected
+        });
+        expected
     }
 
     /// A method of the test class itself; an inherited `assert*()` is PHPUnit's
