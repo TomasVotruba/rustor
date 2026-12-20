@@ -1302,7 +1302,8 @@ fn is_null(node: &ExprConstFetch<'_>) -> bool {
 /// The variables an arrow function captures from the function, method or
 /// closure it is declared in, by name with its `$`: parameters of a plain or
 /// nullable scalar, array or class type the body never writes, and locals
-/// assigned `new` of a named class once, in an earlier statement of the body.
+/// written only by `new` of a named class, the last such statement before the
+/// arrow function's one deciding the class.
 #[derive(Default)]
 struct Captured {
     scalars: HashMap<String, String>,
@@ -1329,7 +1330,7 @@ fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
             return true;
         }
         let mut variables = Captured::default();
-        let mut assigned_at = HashMap::new();
+        let mut assigned_at: HashMap<String, Vec<(usize, String)>> = HashMap::new();
         for (index, statement) in statements.iter().enumerate() {
             let scalars = parameter_types(params, &|name| is_written(statement, name));
             let objects = object_parameter_types(params, &|name| is_written(statement, name));
@@ -1346,15 +1347,18 @@ fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
                     if matches!(&parameter.var, Some(Node::ExprVariable(variable))
                         if identifier_name(variable.name.as_ref()) == Some(name)))
                 })
-                && statements
-                    .iter()
-                    .map(|statement| write_count_in(statement, name))
-                    .sum::<usize>()
-                    == 1
             {
-                assigned_at.insert(name.to_string(), (index, class));
+                assigned_at.entry(name.to_string()).or_default().push((index, class));
             }
         }
+        // every write must be one of the `new` statements, so the last one before an arrow function holds
+        assigned_at.retain(|name, assignments| {
+            statements
+                .iter()
+                .map(|statement| write_count_in(statement, name))
+                .sum::<usize>()
+                == assignments.len()
+        });
         for (index, statement) in statements.iter().enumerate() {
             inspect(statement, &mut |child| match child {
                 Node::StmtFunction(_) | Node::ExprClosure(_) | Node::StmtClass(_) => false,
@@ -1363,8 +1367,8 @@ fn captured_variables(root: &Node<'_>) -> HashMap<usize, Captured> {
                         scalars: variables.scalars.clone(),
                         objects: variables.objects.clone(),
                     };
-                    for (name, (assigned, class)) in &assigned_at {
-                        if *assigned < index {
+                    for (name, assignments) in &assigned_at {
+                        if let Some((_, class)) = assignments.iter().rev().find(|(assigned, _)| *assigned < index) {
                             own.objects.insert(name.clone(), class.clone());
                         }
                     }
@@ -1860,6 +1864,17 @@ class NodeBuilder implements NodeParentInterface
     }
 
     #[test]
+    fn types_calls_on_a_local_reassigned_new_in_a_loop() {
+        check_on(
+            Some(Version::new(8, 2)),
+            "$aes = new Item(); for ($i = 0; $i < 2; ++$i) { $f = fn () => $aes->name(); } \
+             $aes = new Item(); for ($i = 0; $i < 2; ++$i) { $f = fn () => $aes->name(); } unset($i)",
+            "$aes = new Item(); for ($i = 0; $i < 2; ++$i) { $f = fn (): string => $aes->name(); } \
+             $aes = new Item(); for ($i = 0; $i < 2; ++$i) { $f = fn (): string => $aes->name(); } unset($i)",
+        );
+    }
+
+    #[test]
     fn types_captured_variables() {
         let source = |body: &str| {
             format!(
@@ -1903,10 +1918,15 @@ class NodeBuilder implements NodeParentInterface
                 "$f = fn() => $cte;\n$cte = new Item();",
                 "$f = fn() => $cte;\n$cte = new Item();",
             ),
-            // assigned twice
+            // assigned twice, the last earlier assignment holds
             (
                 "$cte = new Item();\n$f = fn() => $cte;\n$cte = new Item();",
-                "$cte = new Item();\n$f = fn() => $cte;\n$cte = new Item();",
+                "$cte = new Item();\n$f = fn(): \\App\\Item => $cte;\n$cte = new Item();",
+            ),
+            // also written by something else than `new`
+            (
+                "$cte = new Item();\n$cte = $cte->with();\n$f = fn() => $cte;",
+                "$cte = new Item();\n$cte = $cte->with();\n$f = fn() => $cte;",
             ),
             // a written parameter
             ("$count++;\n$f = fn() => $count;", "$count++;\n$f = fn() => $count;"),
