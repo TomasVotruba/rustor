@@ -1,5 +1,5 @@
 //! Rewrites a fully qualified class name in a typeable position, or a qualified
-//! name resolved through the imports, into a short name backed by a `use`
+//! name relative to the namespace, into a short name backed by a `use`
 //! import, in a single semicolon-form namespace or a file without one, when the
 //! short name is unambiguous. Docblock tag types are shortened for known
 //! classes. Configured with remove_unused_imports, it then drops unused imports
@@ -220,6 +220,8 @@ struct Collector {
     import_short_classes: bool,
     references: std::vec::Vec<Reference>,
     declared_short_names: HashSet<String>,
+    /// Lowercased names the imports bind, aliases included.
+    imported_names: HashSet<String>,
     /// Lowercased short name to the fully qualified name it already imports.
     existing_use_names: HashMap<String, String>,
 }
@@ -258,12 +260,17 @@ impl Collector {
     }
 
     fn record_existing_use(&mut self, single: &StmtUse<'_>) {
+        if let Some(Node::Identifier(alias)) = &single.alias {
+            self.imported_names.insert(text(alias.value).to_lowercase());
+        }
         if single.alias.is_some() {
             return;
         }
         let Some(fully_qualified) = single.r#use.as_ref().and_then(join_name) else {
             return;
         };
+        self.imported_names
+            .insert(last_segment(&fully_qualified).to_lowercase());
         self.existing_use_names
             .insert(last_segment(&fully_qualified).to_lowercase(), fully_qualified);
     }
@@ -298,7 +305,14 @@ impl Collector {
                 let Some(resolved) = resolved_name(type_node) else {
                     return;
                 };
-                if name.parts.as_deref().unwrap_or_default().len() < 2 || !resolved.contains('\\') {
+                let parts = name.parts.as_deref().unwrap_or_default();
+                if parts.len() < 2 || !resolved.contains('\\') {
+                    return;
+                }
+                // written under an imported namespace, as `Node\Expr\Assign` with `use PhpParser\Node;`
+                if let Some(Node::NamePart(first)) = parts.first()
+                    && self.imported_names.contains(&text(first.value).to_lowercase())
+                {
                     return;
                 }
                 resolved.strip_prefix('\\').unwrap_or(resolved).to_string()
@@ -1124,7 +1138,18 @@ function run(Collection $items, Item $item)
     }
 
     #[test]
-    fn imports_a_qualified_name_resolved_through_an_import() {
+    fn keeps_a_name_written_under_an_imported_namespace() {
+        for (import, name) in [
+            ("PhpParser\\Node", "Node\\Stmt\\Expression"),
+            ("Doctrine\\ORM\\Mapping as ORM", "ORM\\Column"),
+        ] {
+            let source = format!("<?php\n\nnamespace App;\n\nuse {import};\n\nreturn {name}::class;");
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn imports_a_fully_qualified_name_next_to_one_under_an_imported_namespace() {
         check(
             r#"<?php
 
@@ -1132,25 +1157,25 @@ namespace App;
 
 use PhpParser\Node;
 
-class Visitor
+final class Visitor
 {
-    public function getNodeTypes(): array
+    public function run(Node\Expr\Assign $assign): array
     {
-        return [Node\Stmt\Expression::class];
+        return [new \PhpParser\Node\Expr\Variable('value')];
     }
 }"#,
             r#"<?php
 
 namespace App;
 
-use PhpParser\Node\Stmt\Expression;
+use PhpParser\Node\Expr\Variable;
 use PhpParser\Node;
 
-class Visitor
+final class Visitor
 {
-    public function getNodeTypes(): array
+    public function run(Node\Expr\Assign $assign): array
     {
-        return [Expression::class];
+        return [new Variable('value')];
     }
 }"#,
         );

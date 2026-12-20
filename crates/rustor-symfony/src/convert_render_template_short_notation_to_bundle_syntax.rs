@@ -58,6 +58,14 @@ impl Rule for ConvertRenderTemplateShortNotationToBundleSyntax {
                 if scope.kind != Kind::Class || !resolver.is_subtype(&scope.class_name, CONTROLLER) {
                     return;
                 }
+                // a partial function application renders nothing yet
+                let is_partial =
+                    call.args.iter().flatten().any(
+                        |argument| matches!(argument, Node::Argument(argument) if argument.placeholder_tkn.is_some()),
+                    );
+                if is_partial {
+                    return;
+                }
                 let Node::Argument(argument) = first else {
                     return;
                 };
@@ -170,6 +178,24 @@ class BaseController extends Controller
         $this->render($template);
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_partial_function_application_untouched() {
+        let source = r#"<?php
+use Symfony\Bundle\FrameworkBundle\Controller\Controller;
+class BaseController extends Controller
+{
+    function indexAction()
+    {
+        $renderView = $this->renderView('AppBundle:Homepage:index.html.twig', ?);
+    }
+}"#;
+        assert_rule(
+            &ConvertRenderTemplateShortNotationToBundleSyntax::default(),
+            source,
+            source,
         );
     }
 

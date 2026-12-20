@@ -11,6 +11,7 @@ use php_parser::ast::{
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_text};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -31,9 +32,10 @@ impl Rule for CombinedAssign {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let types = context.types(root, None);
         let mut changed = false;
         replace(root, &mut |node| {
-            let combined = combine(context.arena, node);
+            let combined = combine(context.arena, node, &types);
             changed |= combined.is_some();
             combined
         });
@@ -109,7 +111,7 @@ fn right_operand_mut<'t, 'a>(expr: &'t mut Node<'a>) -> Option<&'t mut Node<'a>>
     }
 }
 
-fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
+fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>, types: &TypeMap) -> Option<Node<'a>> {
     let Node::ExprAssign(assign) = node else {
         return None;
     };
@@ -125,13 +127,16 @@ fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
         return None;
     }
     // PHP throws on a combined assign to a string offset, like `$bytes[0] &= "\x7F"`
-    if matches!(left, Node::ExprArrayDimFetch(_))
-        && matches!(
+    if let Node::ExprArrayDimFetch(fetch) = left {
+        // bytes of a string are changed by bitwise operators, the type is often not known there
+        let is_bitwise = matches!(
             expr,
             Node::ExprBinaryBitwiseAnd(_) | Node::ExprBinaryBitwiseOr(_) | Node::ExprBinaryBitwiseXor(_)
-        )
-    {
-        return None;
+        );
+        let is_string = |value: &Node<'a>| types.get(value).is_some_and(|known| known.is(&Atom::String));
+        if is_bitwise || fetch.var.as_ref().is_some_and(is_string) {
+            return None;
+        }
     }
 
     let value = format!("{}=", String::from_utf8_lossy(operator.bytes()));
@@ -352,6 +357,21 @@ mod tests {
     fn keeps_a_bitwise_operator_on_a_possible_string_offset() {
         let source = "<?php\n$d[0] = $d[0] & \"\\xFC\";\n$h[1] = $h[1] | chr(0x80);\n$items[0] = $items[0] ^ 1;";
         assert_rule(&CombinedAssign, source, source);
+    }
+
+    #[test]
+    fn keeps_any_operator_on_a_string_offset() {
+        let source = "<?php\nfunction run(string $digits) {\n    $digits[0] = $digits[0] + 1;\n    $digits[1] = $digits[1] . 'a';\n    return $digits;\n}";
+        assert_rule(&CombinedAssign, source, source);
+    }
+
+    #[test]
+    fn folds_an_operator_on_an_array_item() {
+        assert_rule(
+            &CombinedAssign,
+            "<?php\nfunction run(array $counts) {\n    $counts[0] = $counts[0] + 1;\n}",
+            "<?php\nfunction run(array $counts) {\n    $counts[0] += 1;\n}",
+        );
     }
 
     #[test]
