@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /*
- * Generates crates/rustor-base/src/rule/internal/nativefunction/returns.rs from the return types Rector adds.
+ * Generates crates/rustor-types/src/nativefunction/returns.rs from the return types Rector adds.
  *
  * Usage: php scripts/generate_native_returns.php <rector-binary> <new-empty-dir>
  *
@@ -26,7 +26,7 @@ const ARGUMENT_DEPENDENT = [
 const SKIPPED_TYPES = ['', 'bool', 'null', 'true', 'false', '?false', 'never'];
 
 [, $rector, $directory] = $argv;
-$tables = __DIR__ . '/../crates/rustor-base/src/rule/internal/nativefunction';
+$tables = __DIR__ . '/../crates/rustor-types/src/nativefunction';
 
 preg_match_all('~\(\s*"(\w+)",\s*&\[~', (string) file_get_contents($tables . '/parameters.rs'), $matches);
 $functions = array_filter(

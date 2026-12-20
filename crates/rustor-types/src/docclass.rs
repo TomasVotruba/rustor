@@ -9,6 +9,12 @@ use php_parser::visitor::classresolver::Registry;
 
 use super::nodeutil::text;
 
+/// What the project-wide class hierarchy answers.
+pub trait ClassHierarchy {
+    /// Whether the name was declared exactly once.
+    fn is_unique(&self, class_fqn: &str) -> bool;
+}
+
 /// PHP core classes and interfaces a property is typed with often enough to
 /// matter, lowercased.
 const BUILTIN_CLASSES: &[&str] = &[
@@ -286,7 +292,7 @@ impl Imports {
 
 impl Imports {
     /// Like [`Imports::known`], against the project-wide class hierarchy.
-    pub fn known_in(&self, fully_qualified: &str, class_registry: Option<&crate::classresolver::Registry>) -> bool {
+    pub fn known_in(&self, fully_qualified: &str, class_registry: Option<&impl ClassHierarchy>) -> bool {
         self.known(fully_qualified, None) || class_registry.is_some_and(|registry| registry.is_unique(fully_qualified))
     }
 

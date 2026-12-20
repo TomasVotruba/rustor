@@ -7,9 +7,8 @@ use php_parser::visitor::walk::for_each_child;
 use super::facts::Facts;
 use super::{Atom, Env, Flow, Place, Type, join};
 use crate::classsignature::ConstantScalar;
-use crate::rule::internal::funccall::single_name_part;
-use crate::rule::internal::inarraychain::node_id;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::funccall::single_name_part;
+use crate::nodeutil::{identifier_name, node_id, text};
 
 /// A binary operator on numbers.
 #[derive(Clone, Copy, PartialEq)]

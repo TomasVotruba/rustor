@@ -2,7 +2,7 @@ use php_parser::ast::Node;
 
 use super::TypeMap;
 use crate::classsignature::Collector;
-use crate::rule::internal::nodewalk::inspect;
+use crate::nodewalk::inspect;
 use crate::testing::with_root;
 
 /// The type of each returned expression in source order, `-` for one the pass does not prove.

@@ -15,7 +15,7 @@ use super::{Class, Collector};
 
 /// Composer's class map and PSR-4 prefixes.
 #[derive(Debug)]
-pub(crate) struct Autoload {
+pub struct Autoload {
     /// Lowercased class name -> file
     classmap: HashMap<String, PathBuf>,
     /// Lowercased namespace prefix -> directories, longest prefix first
@@ -24,7 +24,7 @@ pub(crate) struct Autoload {
 
 impl Autoload {
     /// The autoload maps of root/vendor/composer, none when Composer did not write them.
-    pub(crate) fn read(root: &Path) -> Option<Autoload> {
+    pub fn read(root: &Path) -> Option<Autoload> {
         let composer = root.join("vendor").join("composer");
         // a class name may hold bytes that are no UTF-8, as Symfony's `\xA9` value wrapper
         let read = |file: &str| Some(String::from_utf8_lossy(&fs::read(composer.join(file)).ok()?).into_owned());
@@ -44,7 +44,7 @@ impl Autoload {
     }
 
     /// The file that autoloads the class: from the class map, else under the longest matching PSR-4 prefix.
-    pub(crate) fn file(&self, key: &str) -> Option<PathBuf> {
+    pub fn file(&self, key: &str) -> Option<PathBuf> {
         if let Some(file) = self.classmap.get(key) {
             return Some(file.clone());
         }
@@ -102,7 +102,7 @@ fn collect(file: &Path) -> Option<Collector> {
 }
 
 /// Hands the parsed file, names resolved, to visit; none when it does not parse.
-pub(crate) fn with_file(file: &Path, visit: impl FnOnce(&Node<'_>)) -> Option<()> {
+pub fn with_file(file: &Path, visit: impl FnOnce(&Node<'_>)) -> Option<()> {
     let source = fs::read(file).ok()?;
     let arena = Arena::new();
     let config = Config {

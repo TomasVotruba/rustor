@@ -198,3 +198,8 @@ fn contains_return_tag(comment: &[u8]) -> bool {
         })
     })
 }
+
+/// A stable identity of a node, the address of the struct it points to.
+pub fn node_id(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}

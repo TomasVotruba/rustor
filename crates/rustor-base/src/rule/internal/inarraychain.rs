@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use php_parser::ast::{Arena, ExprArray, ExprArrayItem, ExprConstFetch, IntoNode, Name, Node, Vec as ArenaVec};
 
 use super::funccall;
-use super::nodeutil::name_part;
+use super::nodeutil::{name_part, node_id};
 use super::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments, token_text};
 use super::sideeffect;
 use super::tokens::{self, Trivia};
@@ -186,11 +186,6 @@ pub fn constant_expressions(root: &Node<'_>) -> HashSet<usize> {
         true
     });
     inside
-}
-
-/// A stable identity of a node, the address of the struct it points to.
-pub fn node_id(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Whether a value can be evaluated up front in the array literal, where the

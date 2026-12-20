@@ -68,4 +68,4 @@ pub use vardoc::document_var;
 pub use writtenorderdoctype::written_order_doc_type;
 
 /// A stable identity of a node, the address of the struct it points to.
-pub use super::inarraychain::node_id;
+pub use super::nodeutil::node_id;

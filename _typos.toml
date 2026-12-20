@@ -14,4 +14,4 @@ intrface = "intrface"
 
 [files]
 # generated tables of PHP native function and class names, and diffs of laravel code
-extend-exclude = ["crates/rustor-base/src/rule/internal/nativefunction/*.rs", "crates/rustor-base/src/rule/internal/nativeclass/*.rs", "parity/**/*.diff"]
+extend-exclude = ["crates/rustor-types/src/nativefunction/*.rs", "crates/rustor-types/src/nativeclass/*.rs", "parity/**/*.diff"]

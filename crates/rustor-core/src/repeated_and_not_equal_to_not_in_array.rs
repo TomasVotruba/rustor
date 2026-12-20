@@ -7,7 +7,8 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::inarraychain::{self, node_id};
+use rustor_base::rule::internal::inarraychain;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{self, set_leading_trivia};
 
 /// Replaces a repeated `&&` of not-equal comparisons with !in_array().

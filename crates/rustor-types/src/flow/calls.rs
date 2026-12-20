@@ -4,13 +4,12 @@ use php_parser::ast::{ExprFunctionCall, ExprStaticCall, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::{Atom, Env, Flow, Place, Type};
+use crate::callarg::is_first_class_callable;
 use crate::classsignature::Method;
-use crate::rule::internal::arrayvariable::ARRAY_KEEPING_FUNCTIONS;
-use crate::rule::internal::callarg::is_first_class_callable;
-use crate::rule::internal::funccall::single_name_part;
-use crate::rule::internal::nativeclass;
-use crate::rule::internal::nativefunction;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::funccall::single_name_part;
+use crate::nativeclass;
+use crate::nativefunction;
+use crate::nodeutil::{identifier_name, text};
 
 impl<'a> Flow<'a, '_> {
     pub(super) fn function_call(&mut self, expr: &Node<'a>, call: &ExprFunctionCall<'a>) -> Option<Type> {
@@ -324,7 +323,7 @@ impl<'a> Flow<'a, '_> {
     /// The array variable a native function sorts, fills or steps through by reference, which stays an array.
     fn kept_array(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<&'a str> {
         let name = name.trim_start_matches('\\').to_ascii_lowercase();
-        if !ARRAY_KEEPING_FUNCTIONS.contains(&name.as_str())
+        if !nativefunction::ARRAY_KEEPING_FUNCTIONS.contains(&name.as_str())
             && !["end", "reset", "next", "prev"].contains(&name.as_str())
         {
             return None;

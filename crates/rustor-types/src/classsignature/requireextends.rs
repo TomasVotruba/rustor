@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use php_parser::ast::{Node, StmtTrait};
 
 use super::{Class, Collector, Type, normalize, record_properties};
-use crate::rule::internal::docclass::Imports;
-use crate::rule::internal::nativeclass;
+use crate::docclass::Imports;
+use crate::nativeclass;
 
 const TAGS: [&str; 2] = ["@phpstan-require-extends", "@psalm-require-extends"];
 

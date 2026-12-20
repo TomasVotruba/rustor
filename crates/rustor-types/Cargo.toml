@@ -1,0 +1,17 @@
+[package]
+name = "rustor-types"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# helpers for tests in other crates
+testing = []
+
+[dependencies]
+elsa = "1.11"
+php_parser.workspace = true

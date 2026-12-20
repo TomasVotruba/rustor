@@ -14,6 +14,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::classsignature::{self, Collector, Method};
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
+use crate::rule::internal::docclass::ClassHierarchy;
 use crate::rule::internal::methodreturn::{always_returns, collect_returns};
 use crate::rule::internal::methodvoid::takes_void;
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
@@ -1138,6 +1139,12 @@ fn is_variadic(parameters: Option<&[Node<'_>]>) -> bool {
         .unwrap_or_default()
         .iter()
         .any(|parameter| matches!(parameter, Node::Parameter(parameter) if parameter.variadic_tkn.is_some()))
+}
+
+impl ClassHierarchy for Registry {
+    fn is_unique(&self, class_fqn: &str) -> bool {
+        Registry::is_unique(self, class_fqn)
+    }
 }
 
 #[cfg(test)]
