@@ -272,6 +272,8 @@ pub struct RectorConfig {
     /// The config call the PHP version comes from, none for composer.json.
     pub php_version_source: Option<&'static str>,
     pub import_names: Option<bool>,
+    /// The namespaces to import instead of their classes.
+    pub partial_imports: Vec<String>,
     pub skips: Skips,
     /// What the config asks for and rustor does not do.
     pub warnings: Vec<String>,
@@ -545,7 +547,22 @@ struct Selection {
     /// Whether `withPhpSets()` is used, and the version it names.
     php_sets: Option<Option<Version>>,
     import_names: Option<bool>,
+    partial_imports: Vec<String>,
     warnings: Vec<String>,
+}
+
+/// The namespaces of an array of strings, without the outer `\\`.
+fn namespaces(value: &Value) -> Option<Vec<String>> {
+    let Value::Array(items) = value else {
+        return None;
+    };
+    items
+        .iter()
+        .map(|(_, item)| match item {
+            Value::String(namespace) => Some(namespace.trim_matches('\\').to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Selection {
@@ -646,11 +663,11 @@ impl Selection {
             "withPhpLevel" => self.add_level(call, "php-version-based"),
             "withImportNames" | "importNames" => {
                 let position = if call.name == "importNames" { 2 } else { 4 };
-                if call.argument(position, "partialImports").is_some() {
-                    self.warn(format!(
-                        "partialImports of {}() is not supported, names are imported in full",
-                        call.name
-                    ));
+                if let Some(value) = call.argument(position, "partialImports") {
+                    match namespaces(value) {
+                        Some(namespaces) => self.partial_imports = namespaces,
+                        None => self.unreadable(call),
+                    }
                 }
                 match call.argument(0, "importNames") {
                     None | Some(Value::Scalar(Json::Bool(true))) => {
@@ -885,6 +902,7 @@ impl Selection {
             php_version,
             php_version_source,
             import_names: self.import_names,
+            partial_imports: self.partial_imports,
             skips: Skips::default(),
             warnings: self.warnings,
         })
@@ -1185,17 +1203,18 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
     }
 
     #[test]
-    fn warns_about_partial_imports() {
+    fn reads_partial_imports() {
         let config = configure(
             "partial-imports",
-            "->withImportNames(partialImports: ['PhpParser\\Node'])",
+            "->withImportNames(partialImports: ['PhpParser\\Node', '\\\\Doctrine\\\\ORM'])",
         )
         .expect("reads");
         assert_eq!(config.import_names, Some(true));
-        assert_eq!(
-            config.warnings.first().map(String::as_str),
-            Some("partialImports of withImportNames() is not supported, names are imported in full")
-        );
+        assert_eq!(config.partial_imports, ["PhpParser\\Node", "Doctrine\\ORM"]);
+
+        let config = configure("partial-unread", "->withImportNames(partialImports: namespaces())").expect("reads");
+        assert!(config.partial_imports.is_empty());
+        assert!(config.warnings.iter().any(|warning| warning.contains("not fully read")));
     }
 
     #[test]

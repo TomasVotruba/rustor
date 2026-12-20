@@ -265,9 +265,10 @@ fn run_sets(
             .collect(),
     );
     let decision = match (import_flag, config) {
-        (None, Some(config)) if config.import_names == Some(true) => {
-            ImportNames::Always("rector.php imports names".to_string())
-        }
+        (None, Some(config)) if config.import_names == Some(true) => ImportNames::Partially {
+            reason: "rector.php imports names".to_string(),
+            namespaces: config.partial_imports.clone(),
+        },
         (None, Some(_)) => ImportNames::Qualified("rector.php does not import names".to_string()),
         _ => import_decision(import_flag, paths, convention),
     };
