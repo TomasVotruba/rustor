@@ -1827,6 +1827,44 @@ final class Lines
     }
 
     #[test]
+    fn skips_a_property_referenced_in_an_array_item() {
+        let source = r#"<?php
+final class Items
+{
+    public function __construct(private array $items)
+    {
+    }
+
+    public function share(): array
+    {
+        return [&$this->items];
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_class_writing_a_property_by_variable_name_in_a_foreach_untouched() {
+        let source = r#"<?php
+final class Items
+{
+    private array $items;
+
+    public function __construct(array $items)
+    {
+        $this->items = $items;
+    }
+
+    public function run(string $name, array $values): void
+    {
+        foreach ($values as $this->$name) {
+        }
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
     fn skips_a_property_passed_to_a_project_function_by_reference() {
         check(
             r#"<?php
