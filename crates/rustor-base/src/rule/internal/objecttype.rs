@@ -7,121 +7,20 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Node, is_reserved_type};
-use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use super::callarg::is_first_class_callable;
-use super::classscope::Kind;
+use super::declarations::Declarations;
+use super::docclass::ClassHierarchy;
 use super::funccall::is_constant;
 use super::nodeutil::{identifier_name, name_text, text};
 use super::nodewalk::inspect;
+pub use super::scope::{Kind, Scope, class_like_name, normalize, walk};
 use super::variablescope::has_hidden_access;
 use crate::classsignature::Collector;
 
 mod narrowing;
-
-/// Where a node sits.
-#[derive(Clone, Default)]
-pub struct Scope<'t, 'a> {
-    pub kind: Kind,
-    /// The enclosing class-like declaration, an anonymous class included.
-    pub class_like: Option<&'t Node<'a>>,
-    /// The fully qualified name of class_like, or a synthetic one for an anonymous class.
-    pub class_name: String,
-    /// The fully qualified name class_like extends, empty when none.
-    pub parent_name: String,
-    /// The nearest enclosing method, function or closure; none in top-level code.
-    /// An arrow function shares the scope around it.
-    pub function: Option<&'t Node<'a>>,
-}
-
-/// Calls visit for every node under root with the scope it sits in. A class-like
-/// node is visited with its own scope.
-pub fn walk<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t Node<'a>, &Scope<'t, 'a>)) {
-    walk_node(root, &Scope::default(), visit);
-}
-
-fn walk_node<'t, 'a>(node: &'t Node<'a>, scope: &Scope<'t, 'a>, visit: &mut dyn FnMut(&'t Node<'a>, &Scope<'t, 'a>)) {
-    let statements = match node {
-        Node::StmtClass(class) => {
-            let inner = class_like_scope(node);
-            visit(node, &inner);
-            for argument in class.args.iter().flatten() {
-                walk_node(argument, scope, visit);
-            }
-            for statement in class.stmts.iter().flatten() {
-                walk_node(statement, &inner, visit);
-            }
-            return;
-        }
-        Node::StmtTrait(typed) => &typed.stmts,
-        Node::StmtInterface(typed) => &typed.stmts,
-        Node::StmtEnum(typed) => &typed.stmts,
-        Node::StmtFunction(_) => {
-            visit(node, scope);
-            let inner = Scope {
-                function: Some(node),
-                ..Scope::default()
-            };
-            for_each_child(node, &mut |child| walk_node(child, &inner, visit));
-            return;
-        }
-        Node::StmtClassMethod(_) | Node::ExprClosure(_) => {
-            visit(node, scope);
-            let inner = Scope {
-                function: Some(node),
-                ..scope.clone()
-            };
-            for_each_child(node, &mut |child| walk_node(child, &inner, visit));
-            return;
-        }
-        _ => {
-            visit(node, scope);
-            for_each_child(node, &mut |child| walk_node(child, scope, visit));
-            return;
-        }
-    };
-    let inner = class_like_scope(node);
-    visit(node, &inner);
-    for statement in statements.iter().flatten() {
-        walk_node(statement, &inner, visit);
-    }
-}
-
-fn class_like_scope<'t, 'a>(node: &'t Node<'a>) -> Scope<'t, 'a> {
-    let mut scope = Scope {
-        class_like: Some(node),
-        class_name: class_like_name(node),
-        ..Scope::default()
-    };
-    scope.kind = match node {
-        Node::StmtClass(class) => {
-            if let Some(extends) = &class.extends {
-                scope.parent_name = normalize(resolved_name(extends).unwrap_or_default()).to_string();
-            }
-            Kind::Class
-        }
-        Node::StmtTrait(_) => Kind::Trait,
-        Node::StmtInterface(_) => Kind::Interface,
-        Node::StmtEnum(_) => Kind::Enum,
-        _ => Kind::None,
-    };
-    scope
-}
-
-/// The declaration's fully qualified name, or a name unique to the node for an
-/// anonymous class.
-pub fn class_like_name(node: &Node<'_>) -> String {
-    match resolved_name(node) {
-        Some(name) => normalize(name).to_string(),
-        None => format!("class@anonymous{:p}", node.attributes()),
-    }
-}
-
-fn normalize(name: &str) -> &str {
-    name.strip_prefix('\\').unwrap_or(name)
-}
 
 /// Whether two references point at the same node.
 fn same(left: &Node<'_>, right: &Node<'_>) -> bool {
@@ -132,41 +31,16 @@ fn holds(slot: &Option<Node<'_>>, node: &Node<'_>) -> bool {
     slot.as_ref().is_some_and(|held| same(held, node))
 }
 
-/// PHP's own classes, lowercased, with the classes and interfaces they directly
-/// extend or implement.
-fn builtin_supertypes(name: &str) -> &'static [&'static str] {
-    match name {
-        "reflectionfunctionabstract" => &["reflector"],
-        "reflectionfunction" | "reflectionmethod" => &["reflectionfunctionabstract"],
-        "reflectionclass" => &["reflector"],
-        "reflectionobject" | "reflectionenum" => &["reflectionclass"],
-        "reflectionclassconstant" => &["reflector"],
-        "reflectionenumunitcase" => &["reflectionclassconstant"],
-        "reflectionenumbackedcase" => &["reflectionenumunitcase"],
-        "reflectionproperty" | "reflectionparameter" => &["reflector"],
-        "reflector" => &["stringable"],
-        _ => &[],
-    }
-}
-
-/// What the current file says about one class-like.
-struct Declaration {
-    supertypes: Vec<String>,
-    traits: Vec<String>,
-}
-
-type SubtypeCheck<'r> = Box<dyn Fn(&str, &str) -> bool + 'r>;
-
 /// The classes a variable resolved to, keyed by its function and name.
 type VariableTypes = Option<Vec<String>>;
 
 /// Answers type questions for one file.
 pub struct Resolver<'t, 'a, 'r> {
     root: &'t Node<'a>,
-    registry: Option<SubtypeCheck<'r>>,
+    hierarchy: Option<&'r dyn ClassHierarchy>,
     /// The project-wide class hierarchy, for members declared in other files.
     class_registry: Option<&'r crate::classresolver::Registry>,
-    declarations: HashMap<String, Declaration>,
+    declarations: Declarations,
     variables: RefCell<HashMap<(usize, String), VariableTypes>>,
     /// The classes an `instanceof` check or an assertion narrows each variable read to, by node id
     narrowed: HashMap<usize, Vec<String>>,
@@ -175,45 +49,13 @@ pub struct Resolver<'t, 'a, 'r> {
 }
 
 impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
-    /// Reads the class-likes root declares; the registry answers for the rest of the project.
-    pub fn new(root: &'t Node<'a>, registry: Option<&'r Registry<'_, '_>>) -> Self {
-        let mut declarations = HashMap::new();
-        inspect(root, &mut |node| {
-            let (supertypes, statements): (Vec<&Node<'_>>, _) = match node {
-                Node::StmtClass(class) => (
-                    class.extends.iter().chain(class.implements.iter().flatten()).collect(),
-                    &class.stmts,
-                ),
-                Node::StmtInterface(interface) => (interface.extends.iter().flatten().collect(), &None),
-                Node::StmtEnum(declaration) => (declaration.implements.iter().flatten().collect(), &declaration.stmts),
-                Node::StmtTrait(declaration) => (Vec::new(), &declaration.stmts),
-                _ => return true,
-            };
-            let traits = statements
-                .iter()
-                .flatten()
-                .filter_map(|statement| match statement {
-                    Node::StmtTraitUse(trait_use) => Some(names(trait_use.traits.iter().flatten())),
-                    _ => None,
-                })
-                .flatten()
-                .collect();
-            declarations.insert(
-                class_like_name(node).to_lowercase(),
-                Declaration {
-                    supertypes: names(supertypes.into_iter()),
-                    traits,
-                },
-            );
-            true
-        });
+    /// Reads the class-likes root declares.
+    pub fn new(root: &'t Node<'a>) -> Self {
         Resolver {
             root,
-            registry: registry.map(|registry| {
-                Box::new(move |name: &str, target: &str| registry.is_subtype_of(name, target)) as SubtypeCheck<'r>
-            }),
+            hierarchy: None,
             class_registry: None,
-            declarations,
+            declarations: Declarations::of(root),
             variables: RefCell::new(HashMap::new()),
             narrowed: narrowing::narrowings(root),
             signatures: None,
@@ -230,40 +72,7 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
     /// Whether name is target, extends or implements it, or uses it as a trait, as
     /// far as the file and the registry prove. False means "not proven".
     pub fn is_subtype(&self, name: &str, target: &str) -> bool {
-        self.is_subtype_seen(name, normalize(target), &mut HashSet::new())
-    }
-
-    fn is_subtype_seen(&self, name: &str, target: &str, seen: &mut HashSet<String>) -> bool {
-        if name.eq_ignore_ascii_case(target) {
-            return true;
-        }
-        let key = name.to_lowercase();
-        if !seen.insert(key.clone()) {
-            return false;
-        }
-        if let Some(found) = self.declarations.get(&key) {
-            if found
-                .traits
-                .iter()
-                .any(|trait_name| trait_name.eq_ignore_ascii_case(target))
-            {
-                return true;
-            }
-            if found
-                .supertypes
-                .iter()
-                .any(|supertype| self.is_subtype_seen(supertype, target, seen))
-            {
-                return true;
-            }
-        }
-        if builtin_supertypes(normalize(&key))
-            .iter()
-            .any(|supertype| self.is_subtype_seen(supertype, target, seen))
-        {
-            return true;
-        }
-        self.registry.as_ref().is_some_and(|registry| registry(name, target))
+        self.declarations.is_subtype(name, target, self.hierarchy)
     }
 
     /// Whether names is not empty and every one is a subtype of target, the union case included.
@@ -715,13 +524,6 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
     }
 }
 
-fn names<'t, 'a: 't>(nodes: impl Iterator<Item = &'t Node<'a>>) -> Vec<String> {
-    nodes
-        .filter_map(resolved_name)
-        .map(|name| normalize(name).to_string())
-        .collect()
-}
-
 fn node_id(node: &Node<'_>) -> usize {
     std::ptr::from_ref(node.attributes()) as usize
 }
@@ -1023,11 +825,9 @@ impl<'t, 'a, 'r> Resolver<'t, 'a, 'r> {
     /// Like [`Resolver::new`], with the project-wide class hierarchy answering
     /// for the rest of the project.
     pub fn with_class_registry(root: &'t Node<'a>, registry: Option<&'r crate::classresolver::Registry>) -> Self {
-        let mut resolver = Resolver::new(root, None);
+        let mut resolver = Resolver::new(root);
         resolver.class_registry = registry;
-        resolver.registry = registry.map(|registry| {
-            Box::new(move |name: &str, target: &str| registry.is_subtype_of(name, target)) as SubtypeCheck<'r>
-        });
+        resolver.hierarchy = registry.map(|registry| registry as &dyn ClassHierarchy);
         resolver
     }
 }
@@ -1101,7 +901,7 @@ mod tests {
     ) -> Vec<R> {
         with_root(source, |_, root| {
             let root = &*root;
-            let resolver = Resolver::new(root, None);
+            let resolver = Resolver::new(root);
             let mut results = Vec::new();
             walk(root, &mut |node, scope| {
                 let Node::ExprFunctionCall(call) = node else {
@@ -1292,7 +1092,7 @@ class Base implements Countable2 {}
 class Child extends Base { use Helper; }
 "#,
             |_, root| {
-                let resolver = Resolver::new(root, None);
+                let resolver = Resolver::new(root);
                 assert!(resolver.is_subtype("App\\Child", "\\Countable"));
                 assert!(resolver.is_subtype("App\\Child", "App\\Helper"));
                 assert!(resolver.is_subtype("ReflectionMethod", "Stringable"));

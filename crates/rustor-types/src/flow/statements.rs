@@ -20,8 +20,16 @@ impl<'a> Flow<'a, '_> {
     where
         'a: 't,
     {
+        let mut dead = Vec::new();
         for statement in statements {
-            self.statement(statement);
+            if self.env.is_none() && !is_hoisted(statement) {
+                dead.push(statement);
+            } else {
+                self.statement(statement);
+            }
+        }
+        if !dead.is_empty() {
+            self.unreachable(|flow| flow.statements(dead));
         }
     }
 
@@ -39,7 +47,9 @@ impl<'a> Flow<'a, '_> {
                 );
                 self.class = outer_class;
             }
-            Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtEnum(_) => self.class_like(node),
+            Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtEnum(_) | Node::StmtInterface(_) => {
+                self.class_like(node)
+            }
             _ if self.env.is_none() => {}
             Node::Root(root) => self.statements(root.stmts.iter().flatten()),
             Node::StmtNamespace(namespace) => {
@@ -50,6 +60,9 @@ impl<'a> Flow<'a, '_> {
             Node::StmtDeclare(declare) => self.optional_statement(declare.stmt.as_ref()),
             Node::StmtExpression(statement) => {
                 self.optional(statement.expr.as_ref());
+                if let Some(expr) = &statement.expr {
+                    self.assertion(expr);
+                }
             }
             Node::StmtEcho(echo) => {
                 for expr in echo.exprs.iter().flatten() {
@@ -145,8 +158,13 @@ impl<'a> Flow<'a, '_> {
         body: Option<&Node<'a>>,
         after: &mut Option<Env<'a>>,
     ) -> Option<Env<'a>> {
+        let before = self.env.clone();
         let (taken, otherwise) = self.optional_condition(condition);
         self.env = taken;
+        if self.env.is_none() && before.is_some() {
+            self.last = before;
+            self.unreachable(|flow| flow.optional_statement(body));
+        }
         self.optional_statement(body);
         *after = join(self.env.take(), after.take());
         otherwise
@@ -233,11 +251,11 @@ impl<'a> Flow<'a, '_> {
             |flow| {
                 let leave = flow.env.clone();
                 if let Some(key) = &foreach.key {
-                    flow.assign(key, None);
+                    flow.assign(key, None, None);
                 }
                 if let Some(target) = &foreach.var {
                     // a directory iterator hands out itself
-                    flow.assign(target, item.clone());
+                    flow.assign(target, item.clone(), None);
                 }
                 (flow.env.take(), leave)
             },
@@ -294,6 +312,7 @@ impl<'a> Flow<'a, '_> {
             _ => 1_usize,
         };
         let env = self.env.take();
+        self.last = env.clone().or(self.last.take());
         if let Some(index) = self.jumps.len().checked_sub(levels.max(1))
             && let Some(jump) = self.jumps.get_mut(index)
         {
@@ -316,6 +335,9 @@ impl<'a> Flow<'a, '_> {
             {
                 let types = catch.types.iter().flatten();
                 let caught: Option<Type> = types.map(|name| Some(Atom::class(resolved_name(name)?))).collect();
+                if let Some(target) = &catch.var {
+                    self.record_bound(target, caught.clone());
+                }
                 self.write(name, caught);
             }
             self.statements(catch.stmts.iter().flatten());
@@ -337,6 +359,7 @@ impl<'a> Flow<'a, '_> {
         let (statements, parent, is_trait) = match node {
             Node::StmtClass(class) => (&class.stmts, class.extends.as_ref(), false),
             Node::StmtEnum(declaration) => (&declaration.stmts, None, false),
+            Node::StmtInterface(declaration) => (&declaration.stmts, None, false),
             Node::StmtTrait(declaration) => (&declaration.stmts, None, true),
             _ => return,
         };
@@ -396,23 +419,53 @@ impl<'a> Flow<'a, '_> {
             }
         }
         for statement in statements.iter().flatten() {
-            if let Node::StmtClassMethod(method) = statement
-                && let Some(Node::StmtStmtList(body)) = &method.stmt
-            {
+            if let Node::StmtPropertyList(list) = statement {
+                self.class.has_this = true;
+                self.hooks(list.hooks.as_deref(), list.r#type.as_ref());
+            }
+            if let Node::StmtClassMethod(method) = statement {
                 let modifiers = method.modifiers.iter().flatten();
                 self.class.has_this = !modifiers
                     .filter_map(|modifier| identifier_name(Some(modifier)))
                     .any(|modifier| modifier.eq_ignore_ascii_case("static"));
                 let parameters = method.params.as_deref().unwrap_or_default();
-                self.callable(
-                    parameters,
-                    &[],
-                    body.stmts.as_deref().unwrap_or_default(),
-                    Env::default(),
-                );
+                let body = match &method.stmt {
+                    Some(Node::StmtStmtList(body)) => body.stmts.as_deref().unwrap_or_default(),
+                    _ => &[],
+                };
+                self.callable(parameters, &[], body, Env::default());
+                for parameter in parameters {
+                    if let Node::Parameter(parameter) = parameter {
+                        self.class.has_this = true;
+                        self.hooks(parameter.hooks.as_deref(), parameter.r#type.as_ref());
+                    }
+                }
             }
         }
         self.class = outer_class;
+    }
+
+    /// Walks the hooks of a property. An assignment in one may go through the hook, so they only get bounds.
+    fn hooks(&mut self, hooks: Option<&[Node<'a>]>, property_type: Option<&Node<'a>>) {
+        for hook in hooks.unwrap_or_default() {
+            let Node::PropertyHook(hook) = hook else {
+                continue;
+            };
+            let outer_aside = std::mem::replace(&mut self.aside, true);
+            let parameters = hook.params.as_deref().unwrap_or_default();
+            let mut env = Env::default();
+            if parameters.is_empty() {
+                env.set("$value", declared_type(property_type, &self.class));
+            }
+            self.declare_parameters(parameters, &mut env);
+            let nodes = || parameters.iter().chain(&hook.expr).chain(&hook.stmt);
+            let facts = Facts::collect(nodes());
+            self.function(facts, env, |flow| {
+                flow.optional(hook.expr.as_ref());
+                flow.optional_statement(hook.stmt.as_ref());
+            });
+            self.aside = outer_aside;
+        }
     }
 
     /// Types the constants by their value, as PHPStan reads `self::NAME` even when a type is declared.
@@ -440,7 +493,7 @@ impl<'a> Flow<'a, '_> {
         self.function(facts, env, |flow| flow.statements(body));
     }
 
-    pub(super) fn declare_parameters(&self, parameters: &[Node<'a>], env: &mut Env<'a>) {
+    pub(super) fn declare_parameters(&mut self, parameters: &[Node<'a>], env: &mut Env<'a>) {
         for parameter in parameters {
             let Node::Parameter(parameter) = parameter else {
                 continue;
@@ -459,9 +512,20 @@ impl<'a> Flow<'a, '_> {
                 declared = Some(Atom::Array.into());
             }
             env.maybe_undefined.remove(name);
+            if let Some(target) = &parameter.var {
+                self.record_bound(target, declared.clone());
+            }
             env.set(name, declared);
         }
     }
+}
+
+/// Whether a declaration counts wherever it stands.
+fn is_hoisted(statement: &Node<'_>) -> bool {
+    matches!(
+        statement,
+        Node::StmtFunction(_) | Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtEnum(_) | Node::StmtInterface(_)
+    )
 }
 
 /// Where PHPStan puts the types a `break` leaves a loop with, around those at the end of the body.
@@ -485,6 +549,7 @@ fn settle<'a>(start: Option<Env<'a>>, next: Option<Env<'a>>, round: usize) -> Op
     let mut next = next?;
     next.variables
         .retain(|name, value| start.variables.get(name) == Some(value));
+    next.bounds.retain(|name, value| start.bounds.get(name) == Some(value));
     for (place, value) in &mut next.properties {
         if start.properties.get(place) != Some(value) {
             *value = None;
@@ -529,10 +594,13 @@ fn declared_type(node: Option<&Node<'_>>, class: &ClassScope) -> Option<Type> {
         Node::Nullable(nullable) => (nullable.expr.as_ref()?, true),
         node => (node, false),
     };
-    if let Some(name) = resolved_name(node)
-        && name.eq_ignore_ascii_case("self")
-    {
-        let own: Type = (!class.name.is_empty()).then(|| Atom::class(&class.name))?.into();
+    let own_class = match resolved_name(node) {
+        Some(name) if name.eq_ignore_ascii_case("self") => Some(&class.name),
+        Some(name) if name.eq_ignore_ascii_case("parent") => Some(&class.parent),
+        _ => None,
+    };
+    if let Some(name) = own_class {
+        let own: Type = (!name.is_empty()).then(|| Atom::class(name))?.into();
         return Some(if nullable { own.union(&Atom::Null.into()) } else { own });
     }
     let declared = Type::parse(&type_of(Some(node)).source)?;

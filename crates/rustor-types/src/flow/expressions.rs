@@ -30,11 +30,23 @@ impl<'a> Flow<'a, '_> {
     pub(super) fn expression(&mut self, expr: &Node<'a>) -> Option<Type> {
         self.env.as_ref()?;
         let found = self.infer(expr);
+        if self.aside {
+            let bound = found.clone().or_else(|| self.bound(expr));
+            self.record_bound(expr, bound);
+            return found;
+        }
         match &found {
-            Some(found) => self.types.insert(node_id(expr), found.clone()),
+            Some(found) => {
+                self.bounds.remove(&node_id(expr));
+                self.types.insert(node_id(expr), found.clone());
+            }
             // an earlier round of a loop may have known more
-            None => self.types.remove(&node_id(expr)),
-        };
+            None => {
+                self.types.remove(&node_id(expr));
+                let bound = self.bound(expr);
+                self.record_bound(expr, bound);
+            }
+        }
         if let Node::ExprVariable(variable) = expr
             && let Some(name) = identifier_name(variable.name.as_ref())
             && self.env.as_ref().is_some_and(|env| env.maybe_undefined.contains(name))
@@ -42,6 +54,14 @@ impl<'a> Flow<'a, '_> {
             self.maybe_undefined.insert(node_id(expr));
         }
         found
+    }
+
+    /// Records the bound of an expression, or of a target as it is once written.
+    pub(super) fn record_bound(&mut self, expr: &Node<'a>, bound: Option<Type>) {
+        match bound.filter(|bound| !bound.is_never()) {
+            Some(bound) => self.bounds.insert(node_id(expr), bound),
+            None => self.bounds.remove(&node_id(expr)),
+        };
     }
 
     fn infer(&mut self, expr: &Node<'a>) -> Option<Type> {
@@ -117,7 +137,8 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprAssign(assign) => {
                 let value = self.optional(assign.expr.as_ref());
-                self.assign(assign.var.as_ref()?, value.clone());
+                let bound = assign.expr.as_ref().and_then(|expr| self.bound_at(expr));
+                self.assign(assign.var.as_ref()?, value.clone(), bound);
                 value
             }
             Node::ExprAssignReference(assign) => {
@@ -127,7 +148,8 @@ impl<'a> Flow<'a, '_> {
             Node::ExprAssignCoalesce(assign) => {
                 let target = assign.var.as_ref()?;
                 let (value, _) = self.coalesce(target, assign.expr.as_ref()?);
-                self.assign(target, value.clone());
+                let bound = self.bound(expr);
+                self.assign(target, value.clone(), bound);
                 value
             }
             Node::ExprAssignConcat(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, concat),
@@ -319,7 +341,7 @@ impl<'a> Flow<'a, '_> {
             Node::ExprNew(new) => {
                 let class = new.class.as_ref()?;
                 if let Node::StmtClass(declaration) = class {
-                    self.arguments(declaration.args.as_deref(), |_, _| true);
+                    self.unknown_arguments(declaration.args.as_deref(), |_, _| true);
                     self.class_like(class);
                     return None;
                 }
@@ -435,7 +457,7 @@ impl<'a> Flow<'a, '_> {
         let left = self.expression(target);
         let right = self.expression(operand);
         let value = combine(left.as_ref(), right.as_ref());
-        self.assign(target, value.clone());
+        self.assign(target, value.clone(), None);
         value
     }
 
@@ -459,21 +481,24 @@ impl<'a> Flow<'a, '_> {
         };
         let before = self.expression(target);
         let after = before.clone().filter(is_number);
-        self.assign(target, after.clone());
+        self.assign(target, after.clone(), None);
         (before, after)
     }
 
-    /// Writes a value to a variable, an array item, a property or each variable of a list.
-    pub(super) fn assign(&mut self, target: &Node<'a>, value: Option<Type>) {
+    /// Writes a value, or one of unknown type with its bound, to a variable, an array item, a property or each
+    /// variable of a list.
+    pub(super) fn assign(&mut self, target: &Node<'a>, value: Option<Type>, bound: Option<Type>) {
         match target {
             Node::ExprVariable(variable) => {
                 if let Some(name) = identifier_name(variable.name.as_ref()) {
-                    self.write(name, value);
+                    self.write_bound(name, value, bound);
+                    let written = self.env.as_ref().and_then(|env| env.bound(name)).cloned();
+                    self.record_bound(target, written);
                 }
             }
             Node::ExprBrackets(brackets) => {
                 if let Some(target) = &brackets.expr {
-                    self.assign(target, value);
+                    self.assign(target, value, bound);
                 }
             }
             Node::ExprArrayDimFetch(fetch) => {
@@ -489,12 +514,20 @@ impl<'a> Flow<'a, '_> {
                             return;
                         };
                         // an item write keeps an array an array, a string a string and an object an object
+                        let bound = self.env.as_ref().and_then(|env| env.bound(name)).cloned();
+                        if let Some(base) = base {
+                            self.record_bound(base, bound.clone());
+                        }
                         let kept = self.read(name).filter(|known| {
                             known.is(&Atom::Array)
                                 || known.is(&Atom::String)
                                 || known.atoms().iter().all(Atom::is_object)
                         });
-                        self.write(name, kept);
+                        self.write_bound(
+                            name,
+                            kept,
+                            bound.filter(|known| known.atoms().iter().all(Atom::is_object)),
+                        );
                     }
                     Some(base) => {
                         let known = self.expression(base);
@@ -518,6 +551,8 @@ impl<'a> Flow<'a, '_> {
             Node::ExprList(list) => self.assign_items(list.items.as_deref()),
             Node::ExprPropertyFetch(fetch) => {
                 self.optional(fetch.var.as_ref());
+                let declared = self.bound(target);
+                self.record_bound(target, declared);
                 if let Some(Place::Property(object, property)) = Place::of(target) {
                     self.assign_property(object, property, value);
                 }
@@ -531,7 +566,7 @@ impl<'a> Flow<'a, '_> {
             if let Node::ExprArrayItem(item) = item {
                 self.optional(item.key.as_ref());
                 if let Some(target) = &item.val {
-                    self.assign(target, None);
+                    self.assign(target, None, None);
                 }
             }
         }
@@ -548,9 +583,10 @@ impl<'a> Flow<'a, '_> {
             if let Node::ExprClosureUse(used) = used
                 && let Some(Node::ExprVariable(variable)) = &used.var
                 && let Some(name) = identifier_name(variable.name.as_ref())
-                && let Some(known) = self.read(name)
+                && let Some(outer) = &self.env
             {
-                env.set(name, Some(known));
+                env.set(name, outer.variable(name));
+                env.set_bound(name, outer.bounds.get(name).cloned());
                 if self.env.as_ref().is_some_and(|env| env.maybe_undefined.contains(name)) {
                     env.maybe_undefined.insert(name);
                 }

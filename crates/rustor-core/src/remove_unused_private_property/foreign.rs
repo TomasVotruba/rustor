@@ -51,7 +51,7 @@ pub(super) fn foreign_fetches(class_node: &Node<'_>) -> HashSet<usize> {
             if rustor_base::rule::internal::nodeutil::text(identifier.value).eq_ignore_ascii_case("final"))
     });
 
-    let resolver = Resolver::new(class_node, None);
+    let resolver = Resolver::new(class_node);
     objecttype::walk(class_node, &mut |node, scope| {
         let receiver = match node {
             Node::ExprPropertyFetch(fetch) => fetch.var.as_ref(),

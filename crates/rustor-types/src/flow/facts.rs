@@ -14,8 +14,10 @@ use crate::variablescope::has_hidden_access;
 pub struct Facts<'a> {
     /// Nothing is tracked: a variable-variable, `compact()`, an include, `goto` and alike.
     opaque: bool,
-    /// Variables bound by reference, global, static, or touched in a `finally`.
+    /// Variables bound by reference, global, static, or assigned in a `finally`.
     untracked: HashSet<&'a str>,
+    /// Variables read in a `finally`, which may run from anywhere in its `try`.
+    in_finally: HashSet<&'a str>,
     /// Every variable named, nested functions included.
     variables: HashSet<&'a str>,
     /// Properties bound by reference, by name.
@@ -40,6 +42,11 @@ impl<'a> Facts<'a> {
     }
 
     pub fn tracks(&self, variable: &str) -> bool {
+        self.tracks_bound(variable) && !self.in_finally.contains(variable)
+    }
+
+    /// Whether what is written to a variable bounds what it holds.
+    pub fn tracks_bound(&self, variable: &str) -> bool {
         !self.opaque && !self.untracked.contains(variable)
     }
 
@@ -84,10 +91,12 @@ impl<'a> Facts<'a> {
             Node::StmtStaticVar(variable) => self.untrack(variable.var.as_ref()),
             Node::StmtFinally(finally) => {
                 for statement in finally.stmts.iter().flatten() {
-                    walk(statement, &mut |node| {
-                        if let Node::ExprVariable(_) = node {
-                            self.untrack(Some(node));
+                    walk(statement, &mut |node| match node {
+                        Node::ExprVariable(variable) => {
+                            self.in_finally.extend(identifier_name(variable.name.as_ref()));
                         }
+                        Node::ExprAssign(assign) => self.untrack(assign.var.as_ref()),
+                        _ => {}
                     });
                 }
             }

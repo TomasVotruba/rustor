@@ -15,6 +15,8 @@ use crate::classsignature::Collector;
 use facts::Facts;
 pub use types::{Atom, Type};
 
+mod asserts;
+mod bounds;
 mod calls;
 mod conditions;
 mod expressions;
@@ -28,6 +30,8 @@ pub struct TypeMap {
     types: HashMap<usize, Type>,
     /// The variable reads a path reaches without a write.
     maybe_undefined: HashSet<usize>,
+    /// The bound of each expression without a proven type.
+    bounds: HashMap<usize, Type>,
 }
 
 impl TypeMap {
@@ -36,6 +40,9 @@ impl TypeMap {
             signatures,
             types: HashMap::new(),
             maybe_undefined: HashSet::new(),
+            bounds: HashMap::new(),
+            aside: false,
+            last: None,
             class: ClassScope::default(),
             namespace: String::new(),
             facts: Rc::new(Facts::collect(std::iter::once(root))),
@@ -47,12 +54,19 @@ impl TypeMap {
         TypeMap {
             types: flow.types,
             maybe_undefined: flow.maybe_undefined,
+            bounds: flow.bounds,
         }
     }
 
     /// The type of an expression of the walked tree; None when the pass did not prove it.
     pub fn get(&self, expr: &Node<'_>) -> Option<&Type> {
         self.types.get(&node_id(expr))
+    }
+
+    /// The type of an expression, or the widest one it may hold where the pass proves none: what is declared, also in
+    /// code no path reaches. A check PHPStan follows may narrow it further.
+    pub fn bound(&self, expr: &Node<'_>) -> Option<&Type> {
+        self.get(expr).or_else(|| self.bounds.get(&node_id(expr)))
     }
 
     /// Like [`Self::get`], also None for a variable some path leaves undefined, which reads as null.
@@ -70,6 +84,8 @@ struct Env<'a> {
     variables: HashMap<&'a str, Type>,
     /// The variables of known type some path here leaves undefined.
     maybe_undefined: HashSet<&'a str>,
+    /// The bounds of the variables of unknown type.
+    bounds: HashMap<&'a str, Type>,
     /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
     /// one without a type may hold anything.
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
@@ -128,6 +144,11 @@ struct Flow<'a, 's> {
     signatures: Option<&'s Collector>,
     types: HashMap<usize, Type>,
     maybe_undefined: HashSet<usize>,
+    bounds: HashMap<usize, Type>,
+    /// Whether the walk is in code no path reaches, which only gets bounds.
+    aside: bool,
+    /// Where the last path ended.
+    last: Option<Env<'a>>,
     class: ClassScope,
     /// The namespace the walk is in, empty for the global one
     namespace: String,
@@ -142,12 +163,14 @@ struct Flow<'a, 's> {
 impl<'a> Flow<'a, '_> {
     /// Walks a function body in a scope of its own.
     fn function(&mut self, facts: Facts<'a>, mut env: Env<'a>, walk: impl FnOnce(&mut Self)) {
-        env.variables.retain(|name, _| facts.tracks(name));
+        env.untrack(&facts);
         let outer_facts = std::mem::replace(&mut self.facts, Rc::new(facts));
         let outer_env = self.env.replace(env);
         let outer_jumps = std::mem::take(&mut self.jumps);
         let outer_tries = std::mem::take(&mut self.tries);
+        let outer_last = self.last.take();
         walk(self);
+        self.last = outer_last;
         self.facts = outer_facts;
         self.env = outer_env;
         self.jumps = outer_jumps;
@@ -160,8 +183,18 @@ impl<'a> Flow<'a, '_> {
 
     /// Writes a variable; None stops knowing its type.
     fn write(&mut self, name: &'a str, value: Option<Type>) {
+        self.write_bound(name, value, None);
+    }
+
+    /// Writes a variable, with the bound of a value of unknown type.
+    fn write_bound(&mut self, name: &'a str, value: Option<Type>, bound: Option<Type>) {
+        let bound = value.clone().or(bound).filter(|_| self.facts.tracks_bound(name));
         let value = value.filter(|_| self.facts.tracks(name));
         for thrown in &mut self.tries {
+            let widened = thrown
+                .bound(name)
+                .zip(value.as_ref().or(bound.as_ref()))
+                .map(|(known, value)| known.union(value));
             thrown.properties.retain(|(object, _), _| *object != name);
             match (&value, thrown.variables.get_mut(name)) {
                 (Some(value), Some(known)) => {
@@ -175,11 +208,13 @@ impl<'a> Flow<'a, '_> {
                 }
                 _ => {}
             }
+            thrown.set_bound(name, widened);
         }
         if let Some(env) = &mut self.env {
             env.properties.retain(|(object, _), _| *object != name);
             env.maybe_undefined.remove(name);
             env.set(name, value);
+            env.set_bound(name, bound);
         }
     }
 
@@ -227,7 +262,25 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn die(&mut self) {
+        if let Some(env) = self.env.take() {
+            self.last = Some(env);
+        }
+    }
+
+    /// Walks code no path reaches, starting from where the path ended.
+    fn unreachable(&mut self, walk: impl FnOnce(&mut Self)) {
+        let Some(env) = self.last.clone() else {
+            return;
+        };
+        let outer_aside = std::mem::replace(&mut self.aside, true);
+        let outer_jumps = std::mem::take(&mut self.jumps);
+        let outer_tries = std::mem::take(&mut self.tries);
+        self.env = Some(env);
+        walk(self);
         self.env = None;
+        self.aside = outer_aside;
+        self.jumps = outer_jumps;
+        self.tries = outer_tries;
     }
 }
 
@@ -242,12 +295,37 @@ impl<'a> Env<'a> {
             Some(value) => self.variables.insert(name, value),
             None => self.variables.remove(name),
         };
+        self.bounds.remove(name);
+    }
+
+    /// Stops knowing the variables something may write behind the statements' back.
+    fn untrack(&mut self, facts: &Facts<'a>) {
+        let untracked = self.variables.extract_if(|name, _| !facts.tracks(name));
+        self.bounds.extend(untracked.filter(|(_, known)| !known.is_never()));
+        self.bounds.retain(|name, _| facts.tracks_bound(name));
+    }
+
+    /// The type of a variable, the never type included, or its bound.
+    fn bound(&self, name: &str) -> Option<&Type> {
+        self.variables.get(name).or_else(|| self.bounds.get(name))
+    }
+
+    /// Sets the bound of a variable, unless its type is known.
+    fn set_bound(&mut self, name: &'a str, bound: Option<Type>) {
+        match bound.filter(|bound| !bound.is_never() && !self.variables.contains_key(name)) {
+            Some(bound) => self.bounds.insert(name, bound),
+            None => self.bounds.remove(name),
+        };
     }
 
     /// Narrows a place; None stops knowing it.
     fn narrow(&mut self, place: Place<'a>, value: Option<Type>) {
         match place {
-            Place::Variable(name) => self.set(name, value),
+            Place::Variable(name) => {
+                let bound = self.bound(name).cloned();
+                self.set(name, value);
+                self.set_bound(name, bound);
+            }
             Place::Property(object, property) => {
                 self.properties.insert((object, property), value);
             }
@@ -289,13 +367,19 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
         .collect();
     let unknown = |env: &Env<'a>| env.properties.clone().into_iter().filter(|(_, known)| known.is_none());
     properties.extend(unknown(left).chain(unknown(right)));
-    Some(Env {
+    let mut joined = Env {
         variables: variables
             .filter_map(|(name, known)| Some((*name, known.union(right.variables.get(name)?))))
             .collect(),
         maybe_undefined,
+        bounds: HashMap::new(),
         properties,
-    })
+    };
+    for name in left.bounds.keys().chain(right.bounds.keys()) {
+        let bound = left.bound(name).zip(right.bound(name));
+        joined.set_bound(name, bound.map(|(left, right)| left.union(right)));
+    }
+    Some(joined)
 }
 
 #[cfg(test)]

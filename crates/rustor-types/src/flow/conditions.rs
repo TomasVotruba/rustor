@@ -48,7 +48,7 @@ impl<'a> Flow<'a, '_> {
                 let (mut holds, mut fails) = self.narrow(condition, env);
                 // a check of a variable bound by reference holds only until something else writes it
                 for env in [&mut holds, &mut fails].into_iter().flatten() {
-                    env.variables.retain(|name, _| self.facts.tracks(name));
+                    env.untrack(&self.facts);
                 }
                 (holds, fails)
             }
@@ -121,13 +121,21 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn narrow_instance(&mut self, check: &ExprInstanceOf<'a>, env: Env<'a>) -> Split<'a> {
-        let Some(place) = check.expr.as_ref().and_then(subject) else {
+        match (&check.expr, &check.class) {
+            (Some(checked), Some(class)) => self.instance_of(checked, class, env),
+            _ => both(env),
+        }
+    }
+
+    /// Narrows what is checked to an instance of the class, or to anything else.
+    pub(super) fn instance_of(&mut self, checked: &Node<'a>, class: &Node<'a>, env: Env<'a>) -> Split<'a> {
+        let Some(place) = subject(checked) else {
             return both(env);
         };
-        let Some(target) = check.class.as_ref().and_then(|class| self.class_atom(class)) else {
+        let Some(target) = self.class_atom(class) else {
             return self.split(env, place, |_| (None, None));
         };
-        self.split(env, place, |known| {
+        let (mut holds, fails) = self.split(env, place, |known| {
             let Some(known) = known else {
                 return (Some(target.clone().into()), None);
             };
@@ -135,7 +143,21 @@ impl<'a> Flow<'a, '_> {
                 self.instances(known, &target),
                 Some(known.keep(|atom| !self.is_instance(atom, &target))),
             )
-        })
+        });
+        // an instance of both classes at least is one of the checked
+        if let (Some(env), Place::Variable(name)) = (&mut holds, place)
+            && self.facts.tracks_bound(name)
+        {
+            env.set_bound(name, Some(target.into()));
+        }
+        (holds, fails)
+    }
+
+    /// Goes on as if the condition held.
+    pub(super) fn assume(&mut self, condition: &Node<'a>) {
+        let before = self.env.clone();
+        let (holds, _) = self.condition(condition);
+        self.env = holds.or(before);
     }
 
     /// What is left of a type once `instanceof` holds; None when the classes are not surely related, where PHPStan

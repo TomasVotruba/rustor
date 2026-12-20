@@ -8,11 +8,18 @@ use php_parser::ast::Node;
 use php_parser::visitor::classresolver::Registry;
 
 use super::nodeutil::text;
+use crate::classsignature::Collector;
 
 /// What the project-wide class hierarchy answers.
 pub trait ClassHierarchy {
     /// Whether the name was declared exactly once.
     fn is_unique(&self, class_fqn: &str) -> bool;
+
+    /// Whether the class surely is, extends or implements the ancestor.
+    fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool;
+
+    /// The signatures of the project, when known.
+    fn signatures(&self) -> Option<&Collector>;
 }
 
 /// PHP core classes and interfaces a property is typed with often enough to

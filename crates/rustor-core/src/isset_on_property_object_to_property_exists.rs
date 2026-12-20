@@ -58,7 +58,7 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
         let arena = context.arena;
         let mut replacements = {
             let tree: &Node<'a> = root;
-            let resolver = objecttype::Resolver::new(tree, None);
+            let resolver = objecttype::Resolver::new(tree);
             let mut classes = HashMap::new();
             nodewalk::inspect(tree, &mut |node| {
                 if let Node::StmtClass(class) = node

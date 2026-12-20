@@ -1145,6 +1145,14 @@ impl ClassHierarchy for Registry {
     fn is_unique(&self, class_fqn: &str) -> bool {
         Registry::is_unique(self, class_fqn)
     }
+
+    fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
+        Registry::is_subtype_of(self, class_fqn, ancestor_fqn)
+    }
+
+    fn signatures(&self) -> Option<&Collector> {
+        self.signatures.as_deref()
+    }
 }
 
 #[cfg(test)]

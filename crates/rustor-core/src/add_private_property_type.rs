@@ -785,7 +785,7 @@ fn own_object_fetches(class_node: &Node<'_>) -> HashSet<usize> {
     if targets.is_empty() {
         return targets;
     }
-    let resolver = objecttype::Resolver::new(class_node, None);
+    let resolver = objecttype::Resolver::new(class_node);
     let mut own = HashSet::new();
     objecttype::walk(class_node, &mut |node, scope| {
         if let Node::ExprPropertyFetch(fetch) = node

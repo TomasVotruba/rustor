@@ -102,7 +102,7 @@ impl Rule for ArrayToFirstClassCallable {
 fn plans(root: &Node<'_>, collector: &Collector) -> HashMap<usize, Plan> {
     let mut converter = Converter {
         collector,
-        resolver: Resolver::new(root, None),
+        resolver: Resolver::new(root),
         skipped: skipped_arrays(root),
         static_this: static_this(root),
         var_tags: var_tag_classes(root),

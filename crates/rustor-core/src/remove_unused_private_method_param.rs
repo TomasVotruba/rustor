@@ -297,7 +297,7 @@ fn own_receiver_calls(class_node: &Node<'_>, name: &str) -> HashSet<usize> {
         return calls;
     };
     let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
-    let resolver = Resolver::new(class_node, None);
+    let resolver = Resolver::new(class_node);
     objecttype::walk(class_node, &mut |node, scope| {
         let (receiver, method) = match node {
             Node::ExprMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),

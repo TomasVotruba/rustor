@@ -61,7 +61,7 @@ fn decide(root: &Node<'_>) -> Decisions {
     });
 
     let typer = ClosureTyper {
-        resolver: Resolver::new(root, None),
+        resolver: Resolver::new(root),
         call_scopes,
     };
     let mut decisions = Decisions::new();
