@@ -121,6 +121,9 @@ pub struct Method {
     pub doc_return_type: String,
     /// The item class of a `@return Item[]`, fully qualified; empty otherwise.
     pub doc_return_item_type: String,
+    /// The native type every item of the array the method documents fits, e.g. `string` of `class-string[]`; classes
+    /// with a leading backslash, empty when unknown.
+    pub doc_return_array_items: String,
     /// For a function, the `@phpstan-return`, `@psalm-return` or `@return`
     /// type as written, generics and shapes kept; empty when absent.
     pub raw_doc_return_type: String,

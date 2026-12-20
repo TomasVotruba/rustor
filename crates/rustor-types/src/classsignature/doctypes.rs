@@ -20,6 +20,16 @@ const DOC_KEYWORDS: &[&str] = &[
 pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>, imports: &Imports, class_doc: &str) {
     let carrier = first_carrier(node.attr_groups.as_deref(), node.modifiers.as_deref()).or(node.function_tkn);
     let doc = last_doc_comment(carrier);
+    if method.return_type.source.is_empty() || method.return_type.text.eq_ignore_ascii_case("array") {
+        method.doc_return_array_items = ["@phpstan-return", "@psalm-return", "@return"]
+            .iter()
+            .find_map(|tag| raw_tag_type(doc, tag))
+            .and_then(|type_text| {
+                let is_template = |name: &str| declares_template(doc, name) || declares_template(class_doc, name);
+                array_items(type_text, imports, &is_template)
+            })
+            .unwrap_or_default();
+    }
     let returned = tag_type_text(doc, "@return");
     method.documents_side_effects =
         returned.is_some_and(|returned| returned.eq_ignore_ascii_case("void")) || doc.contains("@phpstan-impure");
@@ -56,6 +66,92 @@ fn item_doc_type(type_text: &str, imports: &Imports) -> Option<String> {
     }
     let resolved = resolve_doc_type(item, imports)?;
     (!resolved.contains('|')).then_some(resolved)
+}
+
+/// The native type of the items of `T[]`, `array<T>`, `array<K, T>` or `list<T>`, none for any other type or an item
+/// no native type spells.
+fn array_items(type_text: &str, imports: &Imports, is_template: &dyn Fn(&str) -> bool) -> Option<String> {
+    let [array] = split_top_level(type_text, '|')[..] else {
+        return None;
+    };
+    let item = match array.strip_suffix("[]") {
+        Some(item) => item
+            .strip_prefix('(')
+            .and_then(|item| item.strip_suffix(')'))
+            .unwrap_or(item),
+        None => {
+            let (base, arguments) = array.strip_suffix('>')?.split_once('<')?;
+            let arguments = split_top_level(arguments, ',');
+            match (base, arguments.len()) {
+                ("array" | "non-empty-array", 1 | 2) | ("list" | "non-empty-list", 1) => arguments.last()?.trim(),
+                _ => return None,
+            }
+        }
+    };
+    let mut members: Vec<String> = Vec::new();
+    let mut nullable = false;
+    for member in split_top_level(item, '|') {
+        let member = member.trim();
+        let required = member.strip_prefix('?').unwrap_or(member);
+        nullable |= required != member;
+        if required.eq_ignore_ascii_case("null") {
+            nullable = true;
+            continue;
+        }
+        let native = native_item(required, imports, is_template)?;
+        if !members.contains(&native) {
+            members.push(native);
+        }
+    }
+    match members.as_slice() {
+        [] => None,
+        [only] if nullable => Some(format!("?{only}")),
+        _ => {
+            members.extend(nullable.then(|| "null".to_string()));
+            Some(members.join("|"))
+        }
+    }
+}
+
+/// The native type of one member of a docblock union.
+fn native_item(member: &str, imports: &Imports, is_template: &dyn Fn(&str) -> bool) -> Option<String> {
+    if member.ends_with("[]") {
+        return Some("array".to_string());
+    }
+    let base = member.split(['<', '{']).next().unwrap_or(member);
+    let native = match base.to_lowercase().as_str() {
+        "string" | "class-string" | "non-empty-string" | "numeric-string" | "literal-string" => "string",
+        "int" | "integer" | "positive-int" | "non-negative-int" => "int",
+        "float" | "double" => "float",
+        "bool" | "boolean" => "bool",
+        "array" | "list" | "non-empty-array" | "non-empty-list" => "array",
+        keyword if DOC_KEYWORDS.contains(&keyword) || keyword == "parent" => return None,
+        _ if !is_doc_class_name(base) || is_template(base) => return None,
+        // a lowercase word is a pseudo type, not a class
+        lowered if lowered == base && !base.contains('\\') => return None,
+        _ => return Some(format!("\\{}", imports.resolve(base)?)),
+    };
+    Some(native.to_string())
+}
+
+/// Splits a docblock type by a separator outside of any bracket.
+fn split_top_level(type_text: &str, separator: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for (index, character) in type_text.char_indices() {
+        match character {
+            '<' | '(' | '{' | '[' => depth += 1,
+            '>' | ')' | '}' | ']' => depth -= 1,
+            _ if character == separator && depth == 0 => {
+                parts.push(&type_text[start..index]);
+                start = index + separator.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&type_text[start..]);
+    parts
 }
 
 /// The return type a function's docblock gives, as written, from its `@phpstan-return`, `@psalm-return` or
@@ -326,6 +422,40 @@ class Client
         assert_eq!(method.doc_return_type, "Vendor\\Http\\Response|null");
         let other = collector.method("App\\Client", "other").expect("other");
         assert_eq!(other.doc_return_type, "", "no doc return type from a longer tag");
+    }
+
+    #[test]
+    fn doc_return_array_items() {
+        let cases = [
+            ("array", "class-string[]", "string"),
+            ("array", "list<string>", "string"),
+            ("array", "array<string, Item|null>", "?\\Vendor\\Item"),
+            ("array", "(int|string)[]", "int|string"),
+            ("array", "list<array{name: string, tags: list<string>}>", "array"),
+            ("array", "int|string[]", ""),
+            ("array", "string[]|null", ""),
+            ("array", "T[]", ""),
+            ("array", "mixed[]", ""),
+            ("array", "list<Type::*|string>", ""),
+            ("iterable", "string[]", ""),
+        ];
+        for (native, documented, expected) in cases {
+            let collector = collect(&format!(
+                "<?php
+namespace App;
+use Vendor\\Item;
+class Repository
+{{
+    /**
+     * @template T
+     * @return {documented}
+     */
+    public function all(): {native} {{}}
+}}"
+            ));
+            let method = collector.method("App\\Repository", "all").expect("all");
+            assert_eq!(method.doc_return_array_items, expected, "{documented}");
+        }
     }
 
     #[test]
