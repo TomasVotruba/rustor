@@ -1236,6 +1236,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(alternative_if_to_bracket::AlternativeIfToBracket),
         Box::new(and_assigns_to_separate_lines::AndAssignsToSeparateLines),
         Box::new(array_explicit_bool_compare::ArrayExplicitBoolCompare::new(signatures())),
+        Box::new(array_filter_preg_match_to_bool::ArrayFilterPregMatchToBool),
         Box::new(array_first_last::ArrayFirstLast::new(data.php_version)),
         Box::new(array_key_exists_null_to_empty_string::ArrayKeyExistsNullToEmptyString::new(data.php_version)),
         Box::new(

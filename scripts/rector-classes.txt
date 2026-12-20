@@ -142,6 +142,7 @@ argument-adder Rector\Arguments\Rector\ClassMethod\ArgumentAdderRector
 argument-remover Rector\Removing\Rector\ClassMethod\ArgumentRemoverRector
 argument-value-resolver-to-value-resolver Rector\Symfony\Symfony62\Rector\ClassMethod\ClassMethod\ArgumentValueResolverToValueResolverRector
 array-explicit-bool-compare Rector\CodeQuality\Rector\If_\ArrayExplicitBoolCompareRector
+array-filter-preg-match-to-bool Rector\CodeQuality\Rector\FuncCall\ArrayFilterPregMatchToBoolRector
 array-first-last Rector\Php85\Rector\ArrayDimFetch\ArrayFirstLastRector
 array-key-exists-null-to-empty-string Rector\Php85\Rector\FuncCall\ArrayKeyExistsNullToEmptyStringRector
 array-key-exists-on-property-to-property-exists Rector\Php74\Rector\FuncCall\ArrayKeyExistsOnPropertyRector
