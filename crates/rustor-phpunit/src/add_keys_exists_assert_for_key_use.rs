@@ -1,6 +1,7 @@
 //! Adds `$this->assertArrayHasKey()` ahead of a test's `assertSame(...,
 //! $data['key'])`, so a missing key fails with the keys that exist rather than
-//! an undefined index warning. Like Rector, the variable's type is not checked.
+//! an undefined index warning. Like Rector, the variable's type is not checked,
+//! and only a string key counts: a missing list item is clear from the assert.
 
 use std::collections::HashSet;
 
@@ -14,6 +15,7 @@ use php_parser::{Config, parse};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, set_leading_trivia, token_text};
 use rustor_base::rule::internal::phpunit::extends_test_case;
@@ -32,12 +34,13 @@ impl Rule for AddKeysExistsAssertForKeyUse {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let types = context.types(root, None);
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && extends_test_case(class)
             {
-                changed |= refactor_class(arena, class);
+                changed |= refactor_class(arena, class, &types);
             }
             true
         });
@@ -46,7 +49,7 @@ impl Rule for AddKeysExistsAssertForKeyUse {
 }
 
 /// Whether the class changed.
-fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
+fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, types: &TypeMap) -> bool {
     let mut changed = false;
     for statement in class.stmts.iter_mut().flatten() {
         let Node::StmtClassMethod(method) = statement else {
@@ -66,7 +69,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
             if statements.len() < 2 {
                 continue;
             }
-            key_asserts(arena, statements)
+            key_asserts(arena, statements, types)
         };
         let Node::StmtStmtList(list) = body else {
             continue;
@@ -85,7 +88,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
 
 /// The assertArrayHasKey() statements to insert, each with the index of the
 /// statement it goes ahead of, in statement order.
-fn key_asserts<'a>(arena: &'a Arena, statements: &[Node<'a>]) -> Vec<(usize, Node<'a>)> {
+fn key_asserts<'a>(arena: &'a Arena, statements: &[Node<'a>], types: &TypeMap) -> Vec<(usize, Node<'a>)> {
     let mut known: HashSet<(String, String)> = HashSet::new();
     let mut insertions = Vec::new();
     for (index, statement) in statements.iter().enumerate() {
@@ -121,6 +124,9 @@ fn key_asserts<'a>(arena: &'a Arena, statements: &[Node<'a>]) -> Vec<(usize, Nod
         let Some(dim) = dim_fetch.dim.as_ref() else {
             continue;
         };
+        if !is_string(dim, types) {
+            continue;
+        }
         let Some(variable @ Node::ExprVariable(_)) = dim_fetch.var.as_ref() else {
             continue;
         };
@@ -249,6 +255,14 @@ fn has_key_arguments<'a>(arguments: &[&Argument<'a>]) -> Option<(&'a str, String
         .as_ref()
         .filter(|expr| matches!(expr, Node::ExprVariable(_)))?;
     Some((plain_variable_name(variable)?, key))
+}
+
+/// Whether the key is proven a string.
+fn is_string(expr: &Node<'_>, types: &TypeMap) -> bool {
+    matches!(
+        expr,
+        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ExprBinaryConcat(_)
+    ) || types.get(expr).is_some_and(|known| known.is(&Atom::String))
 }
 
 /// What identifies a key: a string literal whatever its quotes, any other expression as written.
@@ -543,6 +557,56 @@ final class ByReference extends TestCase
         $this->fill($data);
         $this->assertArrayHasKey('key', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
         $this->assertSame(123, $data['key']);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_int_and_constant_keys() {
+        let source = r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SkipIntKey extends TestCase
+{
+    public function test(): void
+    {
+        $data = $this->getData();
+        $this->assertSame(123, $data[0]);
+        $this->assertSame(123, $data[CURLOPT_URL]);
+    }
+}"#;
+        assert_rule(&AddKeysExistsAssertForKeyUse, source, source);
+    }
+
+    #[test]
+    fn adds_a_key_assert_for_a_string_expression() {
+        assert_rule(
+            &AddKeysExistsAssertForKeyUse,
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class StringExpression extends TestCase
+{
+    public function test(string $first): void
+    {
+        $data = $this->getData();
+        $this->assertSame(123, $data[$first]);
+        $this->assertSame(123, $data[$first . '_suffix']);
+    }
+}"#,
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class StringExpression extends TestCase
+{
+    public function test(string $first): void
+    {
+        $data = $this->getData();
+        $this->assertArrayHasKey($first, $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
+        $this->assertSame(123, $data[$first]);
+        $this->assertArrayHasKey($first . '_suffix', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
+        $this->assertSame(123, $data[$first . '_suffix']);
     }
 }"#,
         );
