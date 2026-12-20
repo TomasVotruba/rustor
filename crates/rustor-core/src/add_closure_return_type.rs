@@ -139,11 +139,11 @@ impl Rule for AddClosureReturnType {
             if returns.is_empty() || !statements.last().is_some_and(methodreturn::always_returns) {
                 return true;
             }
-            // the value can be changed from outside, e.g. after the closure is created
+            // the value can be changed from outside, e.g. after the closure is created; isset() and empty() stay bool
             if returns
                 .iter()
                 .filter_map(|node| node.expr.as_ref())
-                .any(|expr| by_ref_variables.mentioned_in(expr))
+                .any(|expr| by_ref_variables.mentioned_outside_isset(expr))
             {
                 return true;
             }
@@ -3514,5 +3514,44 @@ class Holder
             );
             check(&source, &source);
         }
+    }
+
+    #[test]
+    fn adds_bool_to_isset_of_a_by_reference_variable() {
+        let source = r#"<?php
+final class CRLTest
+{
+    public function test(): void
+    {
+        X509::setCRLLookupCallback(function (string $url, BigInteger $serial) use (&$CRLCache, &$cacheHits, &$cacheMisses) {
+            $this->assertSame('...', $url);
+            if (isset($CRLCache[$url])) {
+                $cacheHits++;
+            } else {
+                $CRLCache[$url] = [];
+                $cacheMisses++;
+            }
+            return isset($CRLCache[$url][$serial->toHex()]);
+        });
+    }
+}"#;
+        let expected = r#"<?php
+final class CRLTest
+{
+    public function test(): void
+    {
+        X509::setCRLLookupCallback(function (string $url, BigInteger $serial) use (&$CRLCache, &$cacheHits, &$cacheMisses): bool {
+            $this->assertSame('...', $url);
+            if (isset($CRLCache[$url])) {
+                $cacheHits++;
+            } else {
+                $CRLCache[$url] = [];
+                $cacheMisses++;
+            }
+            return isset($CRLCache[$url][$serial->toHex()]);
+        });
+    }
+}"#;
+        check(source, expected);
     }
 }
