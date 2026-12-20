@@ -30,6 +30,19 @@ impl ByRefVariables {
         });
         found
     }
+
+    /// Whether the expression mentions one of them outside `isset()` and `empty()`.
+    pub fn mentioned_outside_isset(&self, expr: &Node<'_>) -> bool {
+        let mut found = false;
+        inspect(expr, &mut |node| {
+            if matches!(node, Node::ExprIsset(_) | Node::ExprEmpty(_)) {
+                return false;
+            }
+            found |= self.addresses.contains(&address(node));
+            !found
+        });
+        found
+    }
 }
 
 /// Walks the tree with the by-reference names of each enclosing function.
