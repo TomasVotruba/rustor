@@ -1,12 +1,12 @@
 //! Adds a `never` return type to a closure that always throws and whose body
-//! holds no `return`. A body with a branch is left alone, as in Rector.
+//! holds no `return`, or replaces its `void`. A body with a branch is left alone, as in Rector.
 //! Requires PHP 8.1+.
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodnever::is_never_body;
+use rustor_base::rule::internal::methodnever::{is_named_type, is_never_body};
 use rustor_base::rule::internal::methodreturn::type_identifier;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 
@@ -39,7 +39,11 @@ impl Rule for AddClosureNeverReturnType {
             let Node::ExprClosure(closure) = node else {
                 return true;
             };
-            if closure.return_type.is_some() || closure.ampersand_tkn.is_some() {
+            let is_void = closure
+                .return_type
+                .as_ref()
+                .is_some_and(|node| is_named_type(node, "void"));
+            if (closure.return_type.is_some() && !is_void) || closure.ampersand_tkn.is_some() {
                 return true;
             }
             let statements = closure.stmts.as_deref().unwrap_or_default();
@@ -138,14 +142,48 @@ $rows = function () {
     throw new RuntimeException();
 };"#,
             ),
-            // leaves an already typed closure untouched
+            // replaces void
             (
                 r#"<?php
 $fail = function (): void {
     throw new RuntimeException();
 };"#,
                 r#"<?php
-$fail = function (): void {
+$fail = function (): never {
+    throw new RuntimeException();
+};"#,
+            ),
+            // replaces void inside a non-final class
+            (
+                r#"<?php
+class Foo
+{
+    public static function open()
+    {
+        set_error_handler(function ($errno, $errstr) use ($filename): void {
+            throw new FileSystemException("x");
+        });
+    }
+}"#,
+                r#"<?php
+class Foo
+{
+    public static function open()
+    {
+        set_error_handler(function ($errno, $errstr) use ($filename): never {
+            throw new FileSystemException("x");
+        });
+    }
+}"#,
+            ),
+            // leaves an already typed closure untouched
+            (
+                r#"<?php
+$fail = function (): int {
+    throw new RuntimeException();
+};"#,
+                r#"<?php
+$fail = function (): int {
     throw new RuntimeException();
 };"#,
             ),
