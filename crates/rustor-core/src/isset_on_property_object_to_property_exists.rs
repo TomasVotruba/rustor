@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{
     Arena, ExprBinaryBooleanAnd, ExprBinaryBooleanOr, ExprBinaryIdentical, ExprBinaryNotIdentical, ExprBooleanNot,
-    ExprConstFetch, ExprPropertyFetch, IntoNode, Name, Node, ScalarString, StmtClass, Vec as ArenaVec,
+    ExprConstFetch, ExprIsset, ExprPropertyFetch, IntoNode, Name, Node, ScalarString, StmtClass, Vec as ArenaVec,
 };
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::nsresolver::resolved_name;
@@ -19,6 +19,7 @@ use php_parser::visitor::walk::for_each_child;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
+use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil::{self, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk;
@@ -50,6 +51,12 @@ struct Check<'t, 'a> {
     declared: bool,
 }
 
+/// One operand of the replacement: a null check, or the isset vars next to each other that stay checked by isset.
+enum Part<'t, 'a> {
+    Check(Check<'t, 'a>),
+    Kept(Vec<&'t Node<'a>>),
+}
+
 impl Rule for IssetOnPropertyObjectToPropertyExists {
     fn name(&self) -> &'static str {
         "isset-on-property-object-to-property-exists"
@@ -78,18 +85,21 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
                 let Node::ExprIsset(isset) = node else {
                     return;
                 };
-                let mut isset_checks = Vec::new();
+                let mut parts = Vec::new();
                 for variable in isset.vars.iter().flatten() {
-                    if property_name(variable).is_some_and(|name| unset_properties.contains(name)) {
-                        return;
-                    }
-                    match self.resolve_check(variable, scope, &resolver, &classes) {
-                        Some(check) => isset_checks.push(check),
-                        None => return,
+                    let check = if property_name(variable).is_some_and(|name| unset_properties.contains(name)) {
+                        None
+                    } else {
+                        self.resolve_check(variable, scope, &resolver, &classes)
+                    };
+                    match (check, parts.last_mut()) {
+                        (Some(check), _) => parts.push(Part::Check(check)),
+                        (None, Some(Part::Kept(kept))) => kept.push(variable),
+                        (None, _) => parts.push(Part::Kept(vec![variable])),
                     }
                 }
-                if !isset_checks.is_empty() {
-                    checks.insert(address(node), isset_checks);
+                if parts.iter().any(|part| matches!(part, Part::Check(_))) {
+                    checks.insert(address(node), parts);
                 }
             });
             if checks.is_empty() {
@@ -123,7 +133,7 @@ impl IssetOnPropertyObjectToPropertyExists {
         };
         let property = identifier_name(fetch.prop.as_ref())?.to_string();
         let object = fetch.var.as_ref()?;
-        if !is_plain_object(object, scope) {
+        if !is_plain_object(object, scope) && !is_proven_object(object, resolver) {
             return None;
         }
         let Some(class) = object_class(object, scope, resolver, classes) else {
@@ -249,7 +259,7 @@ fn address(node: &Node<'_>) -> usize {
 fn collect_replacements<'t, 'a>(
     arena: &'a Arena,
     node: &'t Node<'a>,
-    checks: &mut HashMap<usize, Vec<Check<'t, 'a>>>,
+    checks: &mut HashMap<usize, Vec<Part<'t, 'a>>>,
     replacements: &mut HashMap<usize, Node<'a>>,
 ) {
     for_each_child(node, &mut |child| {
@@ -325,6 +335,13 @@ fn is_plain_object(object: &Node<'_>, scope: &Scope<'_, '_>) -> bool {
         });
     }
     assignments == 1 && all_new
+}
+
+/// Whether the flow pass proves the object is an instance of a class, not null.
+fn is_proven_object(object: &Node<'_>, resolver: &Types<'_>) -> bool {
+    resolver
+        .get(object)
+        .is_some_and(|known| !known.atoms().is_empty() && known.atoms().iter().all(Atom::is_object))
 }
 
 fn is_nullable_type(type_node: Option<&Node<'_>>) -> bool {
@@ -455,10 +472,13 @@ fn variable_name<'a>(node: Option<&Node<'a>>) -> &'a str {
 
 /// Joins the null checks with `&&`; negated, each check flips to `=== null`, guarded by `!property_exists()
 /// ||`, and they join with `||`.
-fn build<'a>(arena: &'a Arena, checks: &[Check<'_, 'a>], negated: bool) -> Node<'a> {
+fn build<'a>(arena: &'a Arena, parts: &[Part<'_, 'a>], negated: bool) -> Node<'a> {
     let mut result: Option<Node<'a>> = None;
-    for check in checks {
-        let mut null_check = build_one(arena, check, negated);
+    for part in parts {
+        let mut null_check = match part {
+            Part::Check(check) => build_one(arena, check, negated),
+            Part::Kept(variables) => build_isset(arena, variables, negated),
+        };
         let Some(left) = result.take() else {
             result = Some(null_check);
             continue;
@@ -481,6 +501,38 @@ fn build<'a>(arena: &'a Arena, checks: &[Check<'_, 'a>], negated: bool) -> Node<
         });
     }
     result.unwrap_or_else(|| null_fetch(arena))
+}
+
+/// `isset()` of the kept vars, `!isset()` when negated.
+fn build_isset<'a>(arena: &'a Arena, variables: &[&Node<'a>], negated: bool) -> Node<'a> {
+    let mut vars = ArenaVec::new_in(arena);
+    let mut separators = ArenaVec::new_in(arena);
+    for (index, variable) in variables.iter().enumerate() {
+        let mut variable = nodewalk::clone(arena, variable);
+        if index > 0 {
+            separators.push(tokens::char_token(arena, b','));
+        }
+        nodewalk::set_leading_trivia(arena, &mut variable, if index > 0 { space(arena) } else { None });
+        vars.push(variable);
+    }
+    let isset = ExprIsset {
+        isset_tkn: Some(tokens::token(arena, TokenId::T_ISSET, "isset")),
+        open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+        vars: Some(vars),
+        separator_tkns: Some(separators),
+        close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena);
+    if !negated {
+        return isset;
+    }
+    ExprBooleanNot {
+        exclamation_tkn: Some(tokens::char_token(arena, b'!')),
+        expr: Some(isset),
+        ..Default::default()
+    }
+    .node(arena)
 }
 
 fn build_one<'a>(arena: &'a Arena, check: &Check<'_, 'a>, negated: bool) -> Node<'a> {
@@ -678,6 +730,50 @@ mod tests {
             "<?php final class Some { private ?array $items = null; public function drop() { unset($this->items['a']); } public function run() { return isset($this->items); } }",
             "<?php final class Some { private ?array $items = null; public function drop() { unset($this->items['a']); } public function run() { return $this->items !== null; } }",
         );
+    }
+
+    #[test]
+    fn keeps_isset_of_an_unset_property_next_to_a_checked_one() {
+        check(
+            "<?php final class Some { private $removed; private $kept; public function remove() { unset($this->removed); } public function run() { return isset($this->removed, $this->kept) || ! isset($this->removed, $this->kept); } }",
+            "<?php final class Some { private $removed; private $kept; public function remove() { unset($this->removed); } public function run() { return isset($this->removed) && $this->kept !== null || (!isset($this->removed) || $this->kept === null); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_isset_of_other_expressions() {
+        check(
+            "<?php final class Some { private $key; private array $map = []; public function run() { return isset($this->key, $this->map[$this->key]); } public function negated() { return ! isset($this->key, $this->map[$this->key]); } }",
+            "<?php final class Some { private $key; private array $map = []; public function run() { return $this->key !== null && isset($this->map[$this->key]); } public function negated() { return $this->key === null || !isset($this->map[$this->key]); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_neighboring_expressions_together() {
+        check(
+            "<?php final class Some { private $key; public function run(array $a, array $b) { isset($a['x'], $b['y'], $this->key); return isset($a['x'], $this->key, $b['y']); } public function negated(array $a, array $b) { return ! isset($a['x'], $b['y'], $this->key); } }",
+            "<?php final class Some { private $key; public function run(array $a, array $b) { isset($a['x'], $b['y']) && $this->key !== null; return isset($a['x']) && $this->key !== null && isset($b['y']); } public function negated(array $a, array $b) { return !isset($a['x'], $b['y']) || $this->key === null; } }",
+        );
+    }
+
+    #[test]
+    fn skips_isset_without_a_checked_property() {
+        let source = "<?php final class Some { private string $name; public function run(array $a) { return isset($a['x'], $this->name); } }";
+        check(source, source);
+    }
+
+    #[test]
+    fn a_nullable_parameter_checked_against_null_before() {
+        check(
+            "<?php final class Some { private $name; public function run(?Some $object) { if ($object === null) { return false; } return isset($object->name); } }",
+            "<?php final class Some { private $name; public function run(?Some $object) { if ($object === null) { return false; } return $object->name !== null; } }",
+        );
+    }
+
+    #[test]
+    fn skips_a_nullable_parameter_not_checked() {
+        let source = "<?php final class Some { private $name; public function run(?Some $object) { return isset($object->name) && isset($object->name); } }";
+        check(source, source);
     }
 
     #[test]

@@ -23,9 +23,9 @@ use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 use rustor_base::rule::internal::types::Types;
 
-/// The one class whose empty instances are falsy, so its truthiness and empty() checks differ from
-/// instanceof.
-const FALSY_OBJECT_CLASS: &str = "SimpleXMLElement";
+/// The classes whose instances may be falsy - an empty SimpleXMLElement, a GMP or BcMath\Number of 0 - so
+/// their truthiness and empty() checks differ from instanceof.
+const FALSY_OBJECT_CLASSES: [&str; 3] = ["SimpleXMLElement", "GMP", "BcMath\\Number"];
 
 /// Replaces implicit nullable object checks with instanceof.
 #[derive(Default)]
@@ -308,7 +308,9 @@ impl<'t, 'a> Checker<'_> {
     }
 
     fn is_falsy_object(&self, name: &str) -> bool {
-        self.resolver.is_subtype(name, FALSY_OBJECT_CLASS)
+        FALSY_OBJECT_CLASSES
+            .iter()
+            .any(|class| self.resolver.is_subtype(name, class))
     }
 }
 
@@ -743,6 +745,15 @@ mod tests {
     fn skips_a_simple_xml_element_whose_empty_instance_is_falsy() {
         let source = "<?php\nfunction run(?\\SimpleXMLElement $xml) {\n    if (!$xml) {}\n}";
         check(source, source);
+    }
+
+    #[test]
+    fn skips_a_gmp_or_bc_math_number_whose_zero_is_falsy() {
+        let source = "<?php\nfunction run(?\\GMP $number, ?\\BcMath\\Number $decimal, ?\\stdClass $item) {\n    if ($decimal) {}\n    if ($number && $item) {}\n    return $number ? 1 : 0;\n}";
+        check(
+            source,
+            &source.replace("$number && $item", "$number && $item instanceof \\stdClass"),
+        );
     }
 
     #[test]
