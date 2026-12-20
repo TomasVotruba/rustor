@@ -790,7 +790,6 @@ static-to-self-on-final-class Rector\Php55\Rector\ClassConstFetch\StaticToSelfOn
 strict-array-search Rector\CodingStyle\Rector\FuncCall\StrictArraySearchRector
 strict-in-array Rector\CodingStyle\Rector\FuncCall\StrictInArrayRector
 string-callable-to-first-class-callable Rector\CodingStyle\Rector\FuncCall\FunctionFirstClassCallableRector
-string-cast-assert-string-contains-string Rector\PHPUnit\CodeQuality\Rector\MethodCall\StringCastAssertStringContainsStringRector
 string-cast-debug-response Rector\Symfony\CodeQuality\Rector\MethodCall\StringCastDebugResponseRector
 string-form-type-to-class Rector\Symfony\Symfony30\Rector\MethodCall\StringFormTypeToClassRector
 stringable-for-to-string Rector\Php80\Rector\Class_\StringableForToStringRector

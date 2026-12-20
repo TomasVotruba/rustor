@@ -775,7 +775,6 @@ const PHPUNIT_CODE_QUALITY: &[&str] = &[
     "single-with-consecutive-to-with",
     "type-will-return-callable-arrow-function",
     "void-method-with-callback-to-will-return-callback",
-    "string-cast-assert-string-contains-string",
     "add-param-type-from-depends",
     "add-return-type-to-depended",
     "scalar-argument-to-expected-param-type",

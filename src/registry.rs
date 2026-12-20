@@ -231,7 +231,6 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(specific_assert_contains_without_identity::SpecificAssertContainsWithoutIdentity),
         Box::new(specific_assert_internal_type::SpecificAssertInternalType),
         Box::new(static_data_provider_class_method::StaticDataProviderClassMethod::with_providers(Arc::clone(&data.providers))),
-        Box::new(string_cast_assert_string_contains_string::StringCastAssertStringContainsString::with_signatures(Arc::clone(&data.signatures))),
         Box::new(test_listener_to_hooks::TestListenerToHooks),
         Box::new(test_with_annotation_to_attribute::TestWithAnnotationToAttribute::new(data.php_version)),
         Box::new(test_with_to_data_provider::TestWithToDataProvider),
