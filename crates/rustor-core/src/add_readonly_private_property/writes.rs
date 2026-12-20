@@ -129,7 +129,16 @@ impl<'t, 'a> Scanner<'_, '_, 't, 'a> {
                     self.record_through(Some(target));
                 }
             }
-            Node::StmtForeach(foreach) if foreach.ampersand_tkn.is_some() => self.record_through(foreach.expr.as_ref()),
+            Node::StmtForeach(foreach) => {
+                if foreach.ampersand_tkn.is_some() {
+                    self.record_through(foreach.expr.as_ref());
+                }
+                // each iteration assigns the key and value targets
+                self.record_through(foreach.key.as_ref());
+                self.record_through(foreach.var.as_ref());
+            }
+            // `[&$this->items]` binds a reference to the property
+            Node::ExprArrayItem(item) if item.ampersand_tkn.is_some() => self.record_through(item.val.as_ref()),
             Node::ExprFunctionCall(call) => {
                 let native = function_name(call.function.as_ref())
                     .is_some_and(|name| BY_REFERENCE_FUNCTIONS.contains(&name.as_str()));
