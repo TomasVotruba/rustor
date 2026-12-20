@@ -1,15 +1,19 @@
 //! Infers the item type of an array expression from how the enclosing function builds it: literals, locals only
-//! assigned and appended to, native array functions, and declared types of `$this` properties and methods. Items are
-//! scalars, arrays or null; anything else is not inferred. A local counts with every value written to it, so the type
+//! assigned and appended to, native array functions, declared types of `$this` properties and methods, and the items a
+//! called method documents with `@return`. Items of other origin are scalars, arrays or null; anything else is not
+//! inferred. A local counts with every value written to it, so the type
 //! holds wherever the local is read.
 
 use std::collections::HashSet;
 
 use php_parser::ast::{Argument, ExprFunctionCall, Node};
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolved_name;
 
+use super::flow::{self, Atom, TypeMap};
 use super::funccall::{is_constant, single_name_part};
 use super::methodreturn::{body_write_count, expression_type, merge_types, type_text};
+use super::nativeclass;
 use super::nativefunction;
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
@@ -37,6 +41,7 @@ pub struct Scope<'t, 'a, 'c> {
     pub collector: Option<&'c Collector>,
     /// The functions the file declares, which may shadow a native one
     pub declared_functions: &'c HashSet<String>,
+    pub types: &'c TypeMap,
 }
 
 /// The distinct native types a value may have, in order of appearance.
@@ -93,8 +98,73 @@ impl<'t, 'a> Scope<'t, 'a, '_> {
             }
             Node::ExprVariable(variable) => self.local_items(identifier_name(variable.name.as_ref())?, visiting),
             Node::ExprFunctionCall(call) => self.call_items(call, visiting),
+            Node::ExprMethodCall(call) => {
+                self.documented_items(&self.object_class(call.var.as_ref()?)?, call.method.as_ref())
+            }
+            Node::ExprStaticCall(call) => {
+                let class = resolved_name(call.class.as_ref()?)?;
+                let is_own = ["self", "static"].iter().any(|own| class.eq_ignore_ascii_case(own));
+                self.documented_items(if is_own { self.class_fqn? } else { class }, call.call.as_ref())
+            }
             _ => None,
         }
+    }
+
+    /// The one class an object is of, also read from the `@var` tag of an untyped property.
+    fn object_class(&self, object: &Node<'_>) -> Option<String> {
+        if let Some(known) = self.types.bound(object) {
+            return self.only_class(known);
+        }
+        let collector = self.collector?;
+        let declared = match object {
+            Node::ExprPropertyFetch(fetch) => {
+                let class_fqn = self.object_class(fetch.var.as_ref()?)?;
+                collector.property_doc_type(&class_fqn, identifier_name(fetch.prop.as_ref())?)?
+            }
+            Node::ExprMethodCall(call) => {
+                let class_fqn = self.object_class(call.var.as_ref()?)?;
+                let method = collector.declared_method(&class_fqn, identifier_name(call.method.as_ref())?)?;
+                if method.return_type.source == "static" {
+                    return Some(class_fqn);
+                }
+                &method.return_type.source
+            }
+            _ => return None,
+        };
+        self.only_class(&flow::Type::parse(declared)?)
+    }
+
+    fn only_class(&self, known: &flow::Type) -> Option<String> {
+        match known.without_null().atoms() {
+            [Atom::Static] => self.class_fqn.map(str::to_string),
+            [Atom::Class(name)] => Some(name.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The items of the array the called method documents with `@return`.
+    fn documented_items(&self, class_fqn: &str, method: Option<&Node<'_>>) -> Option<Members> {
+        let method = self.collector?.declared_method(class_fqn, identifier_name(method)?)?;
+        let items = method.doc_return_array_items.as_str();
+        let (core, nullable) = match items.strip_prefix('?') {
+            Some(core) => (core, true),
+            None => (items, false),
+        };
+        // a name of no known class may be a `@phpstan-type` alias
+        let is_known = |member: &str| {
+            !member.starts_with('\\')
+                || nativeclass::exists(member)
+                || self.collector.is_some_and(|all| all.uses_traits(member).is_some())
+        };
+        if core.is_empty() || !core.split('|').all(is_known) {
+            return None;
+        }
+        Some(
+            core.split('|')
+                .chain(nullable.then_some("null"))
+                .map(str::to_string)
+                .collect(),
+        )
     }
 
     fn local_items(&self, name: &'a str, visiting: &mut Vec<&'a str>) -> Option<Members> {

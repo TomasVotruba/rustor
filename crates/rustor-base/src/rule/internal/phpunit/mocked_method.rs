@@ -24,7 +24,8 @@ const DOUBLE_CREATORS: [&str; 5] = [
 
 /// The declaration a `->method('name')` call configures: the double is created
 /// right there, held by a local variable assigned once, or held by a
-/// `$this->property` that setUp() alone assigns or that is typed `X&MockObject`.
+/// `$this->property` that setUp() alone assigns or that is typed `X&MockObject`,
+/// or returned by a method of the class typed `X&MockObject`.
 /// An `->expects()` in between is looked through.
 pub fn mocked_method<'s>(
     method_call: &ExprMethodCall<'_>,
@@ -55,14 +56,14 @@ pub fn mocked_method<'s>(
 
 fn mocked_class(receiver: &Node<'_>, method: &StmtClassMethod<'_>, class: &StmtClass<'_>) -> Option<String> {
     match receiver {
-        Node::ExprMethodCall(call) => created_double_class(call),
+        Node::ExprMethodCall(call) => double_class(call, class),
         Node::ExprVariable(variable) => {
             let name = identifier_name(variable.name.as_ref())?;
             if name == "$this" {
                 return None;
             }
             match method_assigned_values(method, name)?.as_slice() {
-                [Node::ExprMethodCall(call)] => created_double_class(call),
+                [Node::ExprMethodCall(call)] => double_class(call, class),
                 _ => None,
             }
         }
@@ -77,6 +78,24 @@ fn mocked_class(receiver: &Node<'_>, method: &StmtClassMethod<'_>, class: &StmtC
         }
         _ => None,
     }
+}
+
+/// X from `$this->createMock(X::class)`, or from `$this->helper()` the class declares as `X&MockObject`.
+fn double_class(call: &ExprMethodCall<'_>, class: &StmtClass<'_>) -> Option<String> {
+    created_double_class(call).or_else(|| {
+        if !is_this(call.var.as_ref()) {
+            return None;
+        }
+        let name = identifier_name(call.method.as_ref())?;
+        class.stmts.iter().flatten().find_map(|statement| match statement {
+            Node::StmtClassMethod(helper)
+                if identifier_name(helper.name.as_ref()).is_some_and(|helper| helper.eq_ignore_ascii_case(name)) =>
+            {
+                intersected_class(helper.return_type.as_ref()?)
+            }
+            _ => None,
+        })
+    })
 }
 
 /// X from `$this->createMock(X::class)` and its siblings.

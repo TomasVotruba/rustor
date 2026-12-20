@@ -461,6 +461,45 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
         );
     }
 
+    /// doctrine/orm#12854: the mock comes from a helper method.
+    #[test]
+    fn types_a_mock_a_helper_method_returns() {
+        let source = r#"<?php
+use PHPUnit\Framework\MockObject\MockObject;
+class Connection
+{
+    public function quote(string $value): string
+    {
+        return $value;
+    }
+}
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test(): void
+    {
+        $connection = $this->getMockConnection();
+        $connection->method('quote')->willReturnCallback(static fn ($value): string => $value);
+        $other = $this->getConnection();
+        $other->method('quote')->willReturnCallback(static fn ($other): string => $other);
+    }
+
+    private function getMockConnection(): Connection&MockObject
+    {
+        return $this->createMock(Connection::class);
+    }
+
+    private function getConnection(): Connection
+    {
+        return $this->createMock(Connection::class);
+    }
+}"#;
+        assert_rule(
+            &TypeWillReturnCallableArrowFunction::new(),
+            source,
+            &source.replace("fn ($value)", "fn (string $value)"),
+        );
+    }
+
     #[test]
     fn types_only_the_parameters_of_a_with_callback() {
         assert_rule(

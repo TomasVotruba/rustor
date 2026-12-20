@@ -4,7 +4,8 @@
 //! literal whose items share one type, a local assigned such a literal once, a
 //! `self::` constant holding such a literal, a range() of ints, a variable typed
 //! by a `@param` or `@var` docblock, or array_keys() or array_values() of one.
-//! Else the items are inferred from how the function builds the array.
+//! Else the items are inferred from how the function builds the array, or from
+//! the `@return` tag of the method it comes from.
 //! The carry of an array_reduce() closure - no arrow function - is typed as the
 //! union of the initial literal's type and the closure's return type; without
 //! an initial value, a carry only appended to and returned is `?array`.
@@ -18,6 +19,7 @@
 //! to be something other than arrays.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprArray, ExprClosure, ExprFunctionCall, ExprVariable, Node, Parameter, StmtExpression};
@@ -30,6 +32,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::{self, Kind};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::docclass::{self, Imports};
+use rustor_base::rule::internal::flow::TypeMap;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::inferreditem;
 use rustor_base::rule::internal::methodparam;
@@ -195,6 +198,7 @@ impl Rule for AddArrayCallbackClosureParamType {
         // nested call reads, so repeat until nothing changes, as typing in walk
         // order does
         let mut changed = false;
+        let types = context.types(root, self.collector.as_deref());
         loop {
             let typer = ClosureTyper {
                 declared_functions: declared_functions(root),
@@ -205,6 +209,7 @@ impl Rule for AddArrayCallbackClosureParamType {
                 imports: docclass::collect(root),
                 method_classes: method_classes(root),
                 collector: self.collector.clone(),
+                types: Rc::clone(&types),
             };
             let mut decisions = Decisions::new();
             typer.walk_scope(std::slice::from_ref(root), true, None, false, None, &mut decisions);
@@ -274,6 +279,7 @@ struct ClosureTyper {
     /// The class of each method, by its address.
     method_classes: HashMap<usize, String>,
     collector: Option<Arc<Collector>>,
+    types: Rc<TypeMap>,
 }
 
 impl ClosureTyper {
@@ -462,6 +468,7 @@ impl ClosureTyper {
             class_fqn: current.class_fqn,
             collector: self.collector.as_deref(),
             declared_functions: &self.declared_functions,
+            types: &self.types,
         }
         .item_type(array_expr, self.php_version.as_ref())
     }
@@ -1792,6 +1799,85 @@ class Importer extends AbstractImporter
             .replace("fn ($group)", "fn (array $group)")
             .replace("fn ($entry)", "fn (string|array $entry)")
             .replace("fn ($value)", "fn (string|int|bool|null $value)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
+    /// doctrine/orm#12854: callbacks over the result of a method documenting its items.
+    #[test]
+    fn types_items_a_called_method_documents() {
+        let source = r#"<?php
+namespace App;
+
+abstract class Platform
+{
+    /** @return list<string> */
+    public function getAlterSql(): array {}
+}
+
+interface Connection
+{
+    public function fresh(): static;
+
+    public function getPlatform(): Platform;
+}
+
+class Item {}
+
+/** @phpstan-type Alias array{name: string} */
+class Command
+{
+    /** @var Connection|null */
+    protected $connection;
+
+    public function direct(): array
+    {
+        return array_filter($this->getNames(), static fn ($direct): bool => $direct !== 'a');
+    }
+
+    public function reassigned(): array
+    {
+        $sql = $this->connection->fresh()->getPlatform()->getAlterSql();
+        $sql = array_filter($sql, static fn ($sql): bool => ! str_contains($sql, 'DROP'));
+
+        return $sql;
+    }
+
+    public function objects(): array
+    {
+        return array_map(fn ($item) => $item->name, self::getItems());
+    }
+
+    public function unknown(): array
+    {
+        return array_map(fn ($unknown) => $unknown, $this->getUnknown());
+    }
+
+    public function alias(): array
+    {
+        return array_map(fn ($alias) => $alias['name'], $this->getAliases());
+    }
+
+    /** @return list<Alias> */
+    private function getAliases(): array {}
+
+    /** @return class-string[] */
+    private function getNames(): array {}
+
+    /** @return Item[] */
+    private static function getItems(): array {}
+
+    private function getUnknown(): array {}
+}"#;
+        let expected = source
+            .replace("fn ($direct)", "fn (string $direct)")
+            .replace("fn ($sql)", "fn (string $sql)")
+            .replace("fn ($item)", "fn (\\App\\Item $item)");
         let mut collector = Collector::new();
         rustor_base::testing::with_root(source, |_, root| collector.collect(root));
         assert_rule(
