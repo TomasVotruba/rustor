@@ -64,7 +64,11 @@ pub fn returned_members(
                     }),
             }
         {
-            members.insert(address(expr), inferrer.normalize(inferred, scope));
+            let inferred = inferrer.normalize(inferred, scope);
+            // an anonymous class has no name to write
+            if !inferred.iter().any(|member| member.starts_with("\\class@anonymous")) {
+                members.insert(address(expr), inferred);
+            }
         }
     });
     members
@@ -601,6 +605,22 @@ function run($value) {
 }"#
             ),
             vec![None]
+        );
+    }
+
+    #[test]
+    fn leaves_an_anonymous_class_out() {
+        assert_eq!(
+            returned(
+                r#"<?php
+function run($value) {
+    if ($value) {
+        return new class extends Base {};
+    }
+    return $value ? new class extends Base {} : 1;
+}"#
+            ),
+            vec![None, None]
         );
     }
 }
