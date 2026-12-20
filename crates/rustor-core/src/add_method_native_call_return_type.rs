@@ -3,6 +3,9 @@
 //! union in order of appearance. Returns all calling bool functions are left
 //! to add-method-native-bool-call-return-type. Requires PHP 8.0+.
 //!
+//! `getenv()` of a name that cannot be null returns `string|false`, as PHPStan
+//! types it.
+//!
 //! A public or protected method is held back when a subclass overrides it or
 //! its hierarchy cannot be proven.
 
@@ -17,9 +20,11 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::replacecall::returned_replacement_types;
 
@@ -79,7 +84,9 @@ impl Rule for AddMethodNativeCallReturnType {
         };
         let method_call_types = native_method_call_types(root);
         let signatures = self.signatures.as_deref();
-        let replacement_types = returned_replacement_types(root, signatures, Some(&context.types(root, signatures)));
+        let flow = context.types(root, signatures);
+        let mut replacement_types = returned_replacement_types(root, signatures, Some(&flow));
+        replacement_types.extend(getenv_types(root, &flow));
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
             let type_name = resolve_native_call_return(returns, body, &method_call_types, &replacement_types);
@@ -122,6 +129,35 @@ fn native_method_call_types(root: &Node<'_>) -> HashMap<usize, &'static str> {
             if let Some(type_name) = type_name {
                 types.insert(std::ptr::from_ref(return_node) as usize, type_name);
             }
+        }
+        true
+    });
+    types
+}
+
+/// `string|false` for each `getenv()` call of a name the flow pass proves is
+/// not null, by call address.
+fn getenv_types(root: &Node<'_>, flow: &TypeMap) -> HashMap<usize, &'static str> {
+    let mut types = HashMap::new();
+    inspect(root, &mut |node| {
+        let Node::ExprFunctionCall(call) = node else {
+            return true;
+        };
+        let is_getenv = single_name_part(call.function.as_ref())
+            .is_some_and(|part| text(part.value).eq_ignore_ascii_case("getenv"));
+        let Some(Node::Argument(first)) = call.args.as_deref().unwrap_or_default().first() else {
+            return true;
+        };
+        if !is_getenv || first.name.is_some() || first.variadic_tkn.is_some() || first.placeholder_tkn.is_some() {
+            return true;
+        }
+        let not_null = first
+            .expr
+            .as_ref()
+            .and_then(|name| flow.get_defined(name))
+            .is_some_and(|name_type| !name_type.is_never() && !name_type.atoms().contains(&Atom::Null));
+        if not_null {
+            types.insert(std::ptr::from_ref(node).addr(), "string|false");
         }
         true
     });
@@ -210,6 +246,50 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&AddMethodNativeCallReturnType::default(), source, expected);
+    }
+
+    #[test]
+    fn types_getenv_of_a_name_that_cannot_be_null() {
+        let source = |read_type: &str, literal_type: &str| {
+            format!(
+                "<?php\nfinal class Env\n{{\n    private function read($variable){read_type}\n    {{\n        return getenv($this->prefix($variable));\n    }}\n\n    private function literal(){literal_type}\n    {{\n        return getenv('HOME');\n    }}\n\n    private function prefix($variable): string\n    {{\n        return 'APP_' . $variable;\n    }}\n}}"
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(&source("", ""), |_, root| signatures.collect(root));
+        assert_rule(
+            &AddMethodNativeCallReturnType::default().with_signatures(Arc::new(signatures)),
+            &source("", ""),
+            &source(": string|false", ": string|false"),
+        );
+    }
+
+    #[test]
+    fn skips_getenv_of_a_name_that_may_be_null() {
+        let source = "<?php
+final class Env
+{
+    private function all()
+    {
+        return getenv();
+    }
+
+    private function untyped($name)
+    {
+        return getenv($name);
+    }
+
+    private function nullable(?string $name)
+    {
+        return getenv($name);
+    }
+
+    private function named()
+    {
+        return getenv(local_only: true);
+    }
+}";
+        check(source, source);
     }
 
     #[test]
