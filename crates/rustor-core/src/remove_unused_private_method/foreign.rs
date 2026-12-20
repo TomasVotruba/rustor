@@ -4,20 +4,22 @@
 use std::collections::HashSet;
 
 use php_parser::ast::{Node, StmtClass};
-use php_parser::visitor::nsresolver::attributes_resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use super::data_providers;
 use rustor_base::methodusage;
 use rustor_base::rule::internal::docclass::Imports;
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::types::{FileTypes, Types};
-use rustor_base::rule::internal::{docblock, nodeutil, nodewalk};
+use rustor_base::rule::internal::{docblock, localvalue, nodeutil, nodewalk};
 
 /// The lowercased method names the class reaches only through
 /// `$this->other->name()` where the property is typed, natively or by `@var`,
-/// with another class. Only for a final class that extends and implements
-/// nothing. A name that also shows up as another call, a string or a
-/// `@dataProvider` tag is not returned.
+/// with another class, or a `[$other, 'name']` callable. Only for a final class
+/// that extends and implements nothing; any class without parents for a
+/// parameter typed with an intersection lacking this class, as Rector does. A
+/// name that also shows up as another call, a string or a `@dataProvider` tag
+/// is not returned.
 pub(super) fn foreign_only_names(class_node: &Node<'_>, imports: &Imports) -> HashSet<String> {
     let Node::StmtClass(class) = class_node else {
         return HashSet::new();
@@ -36,14 +38,33 @@ pub(super) fn foreign_only_names(class_node: &Node<'_>, imports: &Imports) -> Ha
     let Some(class_name) = attributes_resolved_name(&class.attributes) else {
         return HashSet::new();
     };
-    if !is_final {
-        return HashSet::new();
-    }
-
     let resolver = Types::new(FileTypes::alone(class_node), None);
+    let foreign_receiver = |receiver: &Node<'_>, scope: &Scope<'_, '_>| {
+        if is_final {
+            is_foreign(&resolver, receiver, scope, class, class_name, imports)
+        } else {
+            intersection_parameter_types(receiver, scope).is_some_and(|types| is_other_class(&types, class_name))
+        }
+    };
+
     let mut foreign = HashSet::new();
     let mut own = HashSet::new();
+    let mut foreign_callables = HashSet::new();
     scope::walk(class_node, &mut |node, scope| {
+        let in_class = scope
+            .class_like
+            .is_some_and(|class_like| std::ptr::eq(class_like, class_node));
+        if let Node::ExprArray(array) = node
+            && let Some([Node::ExprArrayItem(caller), Node::ExprArrayItem(method)]) = array.items.as_deref()
+            && caller.key.is_none()
+            && method.key.is_none()
+            && let (Some(caller), Some(method @ Node::ScalarString(_))) = (caller.val.as_ref(), method.val.as_ref())
+            && in_class
+            && foreign_receiver(caller, scope)
+        {
+            foreign_callables.insert(std::ptr::from_ref(method));
+            return;
+        }
         let (receiver, method) = match node {
             Node::ExprMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),
             Node::ExprNullsafeMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),
@@ -55,10 +76,8 @@ pub(super) fn foreign_only_names(class_node: &Node<'_>, imports: &Imports) -> Ha
         };
         let lower_name = name.to_lowercase();
         if let Some(receiver) = receiver
-            && scope
-                .class_like
-                .is_some_and(|class_like| std::ptr::eq(class_like, class_node))
-            && is_foreign(&resolver, receiver, scope, class, class_name, imports)
+            && in_class
+            && foreign_receiver(receiver, scope)
         {
             foreign.insert(lower_name);
             return;
@@ -70,6 +89,10 @@ pub(super) fn foreign_only_names(class_node: &Node<'_>, imports: &Imports) -> Ha
     nodewalk::inspect(class_node, &mut |node| {
         if let Node::ScalarString(literal) = node {
             let value = methodusage::string_literal_value(literal.value.unwrap_or_default()).to_lowercase();
+            if foreign_callables.contains(&std::ptr::from_ref(node)) {
+                foreign.insert(value);
+                return true;
+            }
             if let Some(index) = value.rfind("::") {
                 literals.insert(value[index + 2..].to_string());
             }
@@ -100,6 +123,10 @@ fn is_foreign<'t, 'a>(
     else {
         return false;
     };
+    is_other_class(&types, class_name)
+}
+
+fn is_other_class(types: &[String], class_name: &str) -> bool {
     !types.is_empty()
         && types.iter().all(|type_name| {
             !type_name
@@ -107,6 +134,45 @@ fn is_foreign<'t, 'a>(
                 .unwrap_or(type_name)
                 .eq_ignore_ascii_case(class_name)
         })
+}
+
+/// The classes of a parameter typed with an intersection, which the function body never writes.
+fn intersection_parameter_types(receiver: &Node<'_>, scope: &Scope<'_, '_>) -> Option<Vec<String>> {
+    let Node::ExprVariable(variable) = receiver else {
+        return None;
+    };
+    let name = nodeutil::identifier_name(variable.name.as_ref())?;
+    let Some(Node::StmtClassMethod(method)) = scope.function else {
+        return None;
+    };
+    let Some(Node::StmtStmtList(body)) = method.stmt.as_ref() else {
+        return None;
+    };
+    let parameter = method.params.iter().flatten().find_map(|parameter| match parameter {
+        Node::Parameter(parameter)
+            if matches!(&parameter.var, Some(Node::ExprVariable(declared))
+                if nodeutil::identifier_name(declared.name.as_ref()) == Some(name)) =>
+        {
+            Some(parameter)
+        }
+        _ => None,
+    })?;
+    if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+        return None;
+    }
+    let Some(Node::Intersection(intersection)) = parameter.r#type.as_ref() else {
+        return None;
+    };
+    let (values, written) = localvalue::assigned_values_in(body.stmts.as_deref().unwrap_or_default(), name);
+    if written || !values.is_empty() {
+        return None;
+    }
+    intersection
+        .types
+        .iter()
+        .flatten()
+        .map(|member| resolved_name(member).map(str::to_string))
+        .collect()
 }
 
 /// The class a `$this->property` fetch holds, read from the property's

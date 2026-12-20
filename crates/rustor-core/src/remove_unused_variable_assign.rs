@@ -150,7 +150,7 @@ impl Remover {
             _ => None,
         }
         .unwrap_or_default();
-        if statements.is_empty() || variablescope::has_hidden_access(function) || has_jump(function) {
+        if statements.is_empty() || variablescope::has_hidden_access_in_scope(function) || has_jump(function) {
             return (dropped, replaced);
         }
 
@@ -1156,6 +1156,46 @@ function run($name)
 {
     $value = 'foobar';
     return $$name;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_assignments_when_eval_may_read_them() {
+        check(
+            r#"<?php
+function run(int $modulo)
+{
+    $n = $modulo;
+    return eval('return $n;');
+}"#,
+            r#"<?php
+function run(int $modulo)
+{
+    $n = $modulo;
+    return eval('return $n;');
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_an_assignment_when_only_a_nested_closure_evaluates_code() {
+        check(
+            r#"<?php
+function run(int $modulo): \Closure
+{
+    $unused = $modulo;
+
+    return function (string $code) {
+        return eval($code);
+    };
+}"#,
+            r#"<?php
+function run(int $modulo): \Closure
+{
+    return function (string $code) {
+        return eval($code);
+    };
 }"#,
         );
     }

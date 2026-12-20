@@ -360,7 +360,7 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_duplicated_array_key::RemoveDuplicatedArrayKey::new()),
         Box::new(simplify_if_else_with_same_content::SimplifyIfElseWithSameContent),
         Box::new(remove_null_property_initialization::RemoveNullPropertyInitialization::new()),
-        Box::new(remove_dead_statement::RemoveDeadStatement::new()),
+        Box::new(remove_dead_statement::RemoveDeadStatement::with_collector(signatures())),
         Box::new(remove_dead_try_catch::RemoveDeadTryCatch::new()),
         Box::new(remove_and_true::RemoveAndTrue::new()),
         Box::new(direct_return::DirectReturn::new()),
