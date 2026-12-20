@@ -85,6 +85,7 @@ const CODE_QUALITY: &[&str] = &[
     "sort-attribute-named-args",
     "safe-declare-strict-types",
     "dirname-dir-concat-to-direct-path",
+    "array-filter-preg-match-to-bool",
 ];
 
 /// Rector set `coding-style`.

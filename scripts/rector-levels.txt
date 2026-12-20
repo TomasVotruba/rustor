@@ -219,6 +219,7 @@ code-quality SortCallLikeNamedArgsRector
 code-quality SortAttributeNamedArgsRector
 code-quality SafeDeclareStrictTypesRector
 code-quality DirnameDirConcatStringToDirectStringPathRector
+code-quality ArrayFilterPregMatchToBoolRector
 coding-style SeparateMultiUseImportsRector
 coding-style AlternativeIfToBracketRector
 coding-style CompleteMissingIfElseBracketRector

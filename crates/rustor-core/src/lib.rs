@@ -106,6 +106,7 @@ pub mod annotation_to_attribute;
 pub mod argument_adder;
 pub mod argument_remover;
 pub mod array_explicit_bool_compare;
+pub mod array_filter_preg_match_to_bool;
 pub mod array_first_last;
 pub mod array_key_exists_null_to_empty_string;
 pub mod array_key_exists_on_property_to_property_exists;
