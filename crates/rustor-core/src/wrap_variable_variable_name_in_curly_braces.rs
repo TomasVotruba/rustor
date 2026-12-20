@@ -1,5 +1,6 @@
 //! Writes a variable variable `$$name` as `${$name}`, stating the grouping
-//! PHP 7.0 changed for `$$name['key']` and `$$name->prop`.
+//! PHP 7.0 changed for `$$name['key']` and `$$name->prop`. Dynamic property
+//! and method names get the same braces, `$this->$name` is `$this->{$name}`.
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
@@ -8,7 +9,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::tokens::char_token;
 
-/// Braces the name of a variable variable.
+/// Braces the name of a variable variable, dynamic property and dynamic method.
 #[derive(Default)]
 pub struct WrapVariableVariableNameInCurlyBraces {
     php_version: Option<Version>,
@@ -35,17 +36,39 @@ impl Rule for WrapVariableVariableNameInCurlyBraces {
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            let Node::ExprVariable(variable) = node else {
-                return true;
+            let (name, open, close) = match node {
+                Node::ExprVariable(variable) if variable.dollar_tkn.is_some() => (
+                    &variable.name,
+                    &mut variable.open_curly_bracket_tkn,
+                    &mut variable.close_curly_bracket_tkn,
+                ),
+                Node::ExprPropertyFetch(fetch) => (
+                    &fetch.prop,
+                    &mut fetch.open_curly_bracket_tkn,
+                    &mut fetch.close_curly_bracket_tkn,
+                ),
+                Node::ExprNullsafePropertyFetch(fetch) => (
+                    &fetch.prop,
+                    &mut fetch.open_curly_bracket_tkn,
+                    &mut fetch.close_curly_bracket_tkn,
+                ),
+                Node::ExprMethodCall(call) => (
+                    &call.method,
+                    &mut call.open_curly_bracket_tkn,
+                    &mut call.close_curly_bracket_tkn,
+                ),
+                Node::ExprNullsafeMethodCall(call) => (
+                    &call.method,
+                    &mut call.open_curly_bracket_tkn,
+                    &mut call.close_curly_bracket_tkn,
+                ),
+                _ => return true,
             };
-            if variable.dollar_tkn.is_none() || variable.open_curly_bracket_tkn.is_some() {
+            if open.is_some() || !matches!(name, Some(Node::ExprVariable(_))) {
                 return true;
             }
-            if !matches!(variable.name, Some(Node::ExprVariable(_))) {
-                return true;
-            }
-            variable.open_curly_bracket_tkn = Some(char_token(arena, b'{'));
-            variable.close_curly_bracket_tkn = Some(char_token(arena, b'}'));
+            *open = Some(char_token(arena, b'{'));
+            *close = Some(char_token(arena, b'}'));
             changed = true;
             true
         });
@@ -77,6 +100,36 @@ mod tests {
     #[test]
     fn braces_each_level() {
         check("<?php $$$name = 1;", "<?php ${${$name}} = 1;");
+    }
+
+    #[test]
+    fn braces_a_dynamic_property() {
+        check(
+            "<?php $this->$name = $object?->$name['key'];",
+            "<?php $this->{$name} = $object?->{$name}['key'];",
+        );
+    }
+
+    #[test]
+    fn braces_a_dynamic_method() {
+        check(
+            "<?php $this\n    ->$name(\n        $a, // first\n        $b,\n    )\n    ->$name(...);\n$object?->$name();",
+            "<?php $this\n    ->{$name}(\n        $a, // first\n        $b,\n    )\n    ->{$name}(...);\n$object?->{$name}();",
+        );
+    }
+
+    #[test]
+    fn braces_a_dynamic_property_in_a_string() {
+        check(
+            r#"<?php echo "value {$object->$name}";"#,
+            r#"<?php echo "value {$object->{$name}}";"#,
+        );
+    }
+
+    #[test]
+    fn leaves_braced_and_plain_members_untouched() {
+        let source = r#"<?php $this->{$name} = $object?->{ $name }(); $object->name(); self::$name(); echo "$object->name $name";"#;
+        check(source, source);
     }
 
     #[test]
