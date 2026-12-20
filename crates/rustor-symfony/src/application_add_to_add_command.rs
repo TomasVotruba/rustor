@@ -11,7 +11,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::symfony::rename;
 
 const CONSOLE_APPLICATION_CLASS: &str = "Symfony\\Component\\Console\\Application";
@@ -95,7 +95,7 @@ impl Rule for ApplicationAddToAddCommand {
                     &local_collector
                 }
             };
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let (method, classes) = match node {
                     Node::ExprMethodCall(call) => (

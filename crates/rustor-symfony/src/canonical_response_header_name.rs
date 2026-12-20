@@ -11,12 +11,14 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::headername::{canonical, change_literal, set_literal};
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{
     RESPONSE_CLASS, is_class_name, is_identifier, is_instance_of_through_calls,
 };
+use rustor_base::rule::internal::types::Types;
 
 const RESPONSE_HEADER_BAG_CLASS: &str = "Symfony\\Component\\HttpFoundation\\ResponseHeaderBag";
 
@@ -48,7 +50,8 @@ impl CanonicalResponseHeaderName {
 
     fn is_response_header_bag<'t, 'a>(
         &self,
-        resolver: &Resolver<'t, 'a, '_>,
+        root: &'t Node<'a>,
+        resolver: &Types<'_>,
         expr: &Node<'_>,
         scope: &Scope<'t, 'a>,
     ) -> bool {
@@ -67,10 +70,10 @@ impl CanonicalResponseHeaderName {
         // $headers = $response->headers;
         if let Node::ExprVariable(variable) = expr
             && let Some(name) = identifier_name(variable.name.as_ref())
-            && let Some((Some(value), _)) = resolver.sole_definition(name, scope)
+            && let Some((Some(value), _)) = sole_definition(root, name, scope)
             && matches!(value, Node::ExprPropertyFetch(_))
         {
-            return self.is_response_header_bag(resolver, value, scope);
+            return self.is_response_header_bag(root, resolver, value, scope);
         }
         is_instance_of_through_calls(resolver, collector, expr, scope, &[RESPONSE_HEADER_BAG_CLASS])
     }
@@ -85,8 +88,8 @@ impl Rule for CanonicalResponseHeaderName {
         let mut names: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let literals = match node {
                     Node::ExprNew(new) => new_names(new.class.as_ref(), new.args.as_deref().unwrap_or_default()),
                     Node::ExprMethodCall(call) => {
@@ -106,7 +109,7 @@ impl Rule for CanonicalResponseHeaderName {
                     && !call
                         .var
                         .as_ref()
-                        .is_some_and(|var| self.is_response_header_bag(&resolver, var, scope))
+                        .is_some_and(|var| self.is_response_header_bag(tree, &resolver, var, scope))
                 {
                     return;
                 }

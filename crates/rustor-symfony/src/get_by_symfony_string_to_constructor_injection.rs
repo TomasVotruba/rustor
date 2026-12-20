@@ -9,7 +9,6 @@ use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::symfony::{
     Dependency, each_class, each_class_mut, inject_container_gets, service_property_name, string_or_class_value,
 };
@@ -96,7 +95,7 @@ impl Rule for GetBySymfonyStringToConstructorInjection {
         let mut picked = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             each_class(tree, &mut |class, class_name| {
                 if resolver.is_subtype(class_name, CONTAINER_AWARE_COMMAND)
                     || resolver.is_subtype(class_name, CONTROLLER)

@@ -28,8 +28,24 @@ pub struct FileContext<'a> {
     pub arena: &'a Arena,
     /// The file the root was parsed from; None when unknown.
     pub path: Option<&'a Path>,
-    /// The types of the tree as it is, with the address of the signatures they were read with.
-    types: RefCell<Vec<(Option<usize>, FileTypes)>>,
+    /// The types of the tree as it is, by the signatures they were read with.
+    types: RefCell<Vec<(Source, FileTypes)>>,
+}
+
+/// The signatures the types of a file are read with.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    None,
+    /// What the file itself declares.
+    File,
+    /// A collector, by its address.
+    Project(usize),
+}
+
+impl Source {
+    fn of(signatures: &Collector) -> Self {
+        Source::Project(std::ptr::from_ref(signatures).addr())
+    }
 }
 
 impl<'a> FileContext<'a> {
@@ -53,25 +69,33 @@ impl<'a> FileContext<'a> {
     /// The type of every expression the flow pass proves, walked once and shared by the rules until one changes the
     /// tree. A rule reads it before its own changes.
     pub fn types(&self, root: &Node<'_>, signatures: Option<&Collector>) -> Rc<TypeMap> {
-        self.file_types(root, signatures).flow
+        let source = signatures.map_or(Source::None, Source::of);
+        self.file_types(source, || FileTypes::of(root, signatures)).flow
     }
 
     /// Answers the type questions of a rule: the classes of an object and how they relate, with the hierarchy and the
     /// signatures of the project. A rule asks before its own changes.
     pub fn object_types<'r>(&self, root: &Node<'_>, hierarchy: Option<&'r impl ClassHierarchy>) -> Types<'r> {
         let hierarchy = hierarchy.map(|hierarchy| hierarchy as &dyn ClassHierarchy);
-        let signatures = hierarchy.and_then(ClassHierarchy::signatures);
-        Types::new(self.file_types(root, signatures), hierarchy)
+        let file = match hierarchy.and_then(ClassHierarchy::signatures) {
+            Some(signatures) => self.file_types(Source::of(signatures), || FileTypes::of(root, Some(signatures))),
+            None => self.file_types(Source::File, || FileTypes::alone(root)),
+        };
+        Types::new(file, hierarchy)
     }
 
-    fn file_types(&self, root: &Node<'_>, signatures: Option<&Collector>) -> FileTypes {
-        let key = signatures.map(|signatures| std::ptr::from_ref(signatures).addr());
+    /// Like [`Self::object_types`], for a rule that knows nothing of the project around the file.
+    pub fn file_object_types(&self, root: &Node<'_>) -> Types<'static> {
+        Types::new(self.file_types(Source::File, || FileTypes::alone(root)), None)
+    }
+
+    fn file_types(&self, source: Source, walk: impl FnOnce() -> FileTypes) -> FileTypes {
         let mut cached = self.types.borrow_mut();
-        if let Some((_, types)) = cached.iter().find(|(known, _)| *known == key) {
+        if let Some((_, types)) = cached.iter().find(|(known, _)| *known == source) {
             return types.clone();
         }
-        let types = FileTypes::of(root, signatures);
-        cached.push((key, types.clone()));
+        let types = walk();
+        cached.push((source, types.clone()));
         types
     }
 

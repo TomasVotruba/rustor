@@ -9,7 +9,7 @@ use super::constructorinjection::{
     Dependency, Injection, container_gets, replace_container_gets, service_property_name,
 };
 use crate::rule::internal::nodewalk::inspect_mut;
-use crate::rule::internal::objecttype;
+use crate::rule::internal::scope;
 
 /// Maps a `$this->get(SomeType::class)` argument to the service it fetches.
 pub fn class_type_dependency(argument: &Node<'_>) -> Option<Dependency> {
@@ -46,7 +46,7 @@ pub fn inject_container_gets<'a>(
 
 /// Calls visit for every named class under root, with its fully qualified name.
 pub fn each_class<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t StmtClass<'a>, &str)) {
-    objecttype::walk(root, &mut |node, scope| {
+    scope::walk(root, &mut |node, scope| {
         if let Node::StmtClass(class) = node
             && class.name.is_some()
         {

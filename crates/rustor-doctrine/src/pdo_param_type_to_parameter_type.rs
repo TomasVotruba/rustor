@@ -15,7 +15,7 @@ use rustor_base::rule::internal::doctrine::{
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::snippet;
 
 const PARAMETER_TYPE_CLASS: &str = "Doctrine\\DBAL\\ParameterType";
@@ -98,8 +98,8 @@ impl Rule for PdoParamTypeToParameterType {
         let mut replacements: HashMap<usize, Node<'a>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

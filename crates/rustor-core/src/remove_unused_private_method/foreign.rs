@@ -9,7 +9,8 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use super::data_providers;
 use rustor_base::methodusage;
 use rustor_base::rule::internal::docclass::Imports;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::{FileTypes, Types};
 use rustor_base::rule::internal::{docblock, nodeutil, nodewalk};
 
 /// The lowercased method names the class reaches only through
@@ -39,10 +40,10 @@ pub(super) fn foreign_only_names(class_node: &Node<'_>, imports: &Imports) -> Ha
         return HashSet::new();
     }
 
-    let resolver = Resolver::new(class_node);
+    let resolver = Types::new(FileTypes::alone(class_node), None);
     let mut foreign = HashSet::new();
     let mut own = HashSet::new();
-    objecttype::walk(class_node, &mut |node, scope| {
+    scope::walk(class_node, &mut |node, scope| {
         let (receiver, method) = match node {
             Node::ExprMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),
             Node::ExprNullsafeMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),
@@ -86,7 +87,7 @@ pub(super) fn foreign_only_names(class_node: &Node<'_>, imports: &Imports) -> Ha
 
 /// Whether every class the receiver may hold is known and is not this class.
 fn is_foreign<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     receiver: &Node<'_>,
     scope: &Scope<'t, 'a>,
     class: &StmtClass<'_>,

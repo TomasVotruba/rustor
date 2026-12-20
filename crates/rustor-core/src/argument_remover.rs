@@ -14,7 +14,8 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
+use rustor_base::rule::internal::scope::walk;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{literalvalue, paramremove};
 
 const ARGUMENT_REMOVER_CLASS: &str = "Rector\\Removing\\ValueObject\\ArgumentRemover";
@@ -82,7 +83,7 @@ impl ArgumentRemover {
 
     fn matching_removals(
         &self,
-        resolver: &Resolver<'_, '_, '_>,
+        resolver: &Types<'_>,
         method_name: Option<&Node<'_>>,
         receiver_types: &[String],
     ) -> Vec<usize> {
@@ -102,7 +103,7 @@ impl ArgumentRemover {
     /// The positions of the arguments a call loses.
     fn removed_arguments(
         &self,
-        resolver: &Resolver<'_, '_, '_>,
+        resolver: &Types<'_>,
         method_name: Option<&Node<'_>>,
         receiver_types: Option<Vec<String>>,
         arguments: Option<&[Node<'_>]>,
@@ -173,7 +174,7 @@ impl Rule for ArgumentRemover {
         let mut call_removals: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut method_removals: Vec<(usize, Vec<usize>)> = Vec::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.registry.as_deref());
+            let resolver = context.object_types(root, self.registry.as_deref());
             walk(root, &mut |node, scope| {
                 let removed = match node {
                     Node::ExprMethodCall(call) => self.removed_arguments(

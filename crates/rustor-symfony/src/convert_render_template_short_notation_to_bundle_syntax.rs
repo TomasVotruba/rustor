@@ -14,8 +14,8 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::phpstring::encode;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 const CONTROLLER: &str = "Symfony\\Bundle\\FrameworkBundle\\Controller\\Controller";
@@ -44,8 +44,8 @@ impl Rule for ConvertRenderTemplateShortNotationToBundleSyntax {
         let mut literals: HashMap<usize, Vec<u8>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

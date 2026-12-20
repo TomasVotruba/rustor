@@ -12,13 +12,16 @@ use super::property::{DeclaredProperty, find_property, writes_only_collections};
 use super::type_node::is_null_type;
 use super::{COLLECTION_CLASS, is_subtype};
 use crate::classresolver::Registry;
+use crate::rector::FileContext;
 use crate::rule::internal::docclass::{self, Imports};
 use crate::rule::internal::funccall::is_constant;
 use crate::rule::internal::localcallee::is_this;
+use crate::rule::internal::localvalue::{self, sole_definition};
 use crate::rule::internal::nodeutil::{identifier_name, name_text};
 use crate::rule::internal::nodewalk::{inspect, leading_token};
-use crate::rule::internal::objecttype::{self, Resolver, Scope};
 use crate::rule::internal::propertyinit::{assigned_on_every_path, has_hooks, is_mapped};
+use crate::rule::internal::scope::Scope;
+use crate::rule::internal::types::Types;
 use crate::rule::internal::variablescope::has_hidden_access;
 
 const READABLE_COLLECTION_CLASS: &str = "Doctrine\\Common\\Collections\\ReadableCollection";
@@ -28,7 +31,8 @@ const READABLE_COLLECTION_CLASS: &str = "Doctrine\\Common\\Collections\\Readable
 /// definition is one of those. Each question a rule asks has its own method, since they differ in what null and an
 /// uninitialized property mean to them.
 pub struct CollectionTypes<'t, 'a, 'r> {
-    resolver: Resolver<'t, 'a, 'r>,
+    root: &'t Node<'a>,
+    resolver: Types<'r>,
     imports: Imports,
 }
 
@@ -50,15 +54,16 @@ pub struct CollectionValue {
 
 impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
     /// Reads the file under root; the registry answers for the rest of the project.
-    pub fn new(root: &'t Node<'a>, class_registry: Option<&'r Registry>) -> Self {
+    pub fn new(context: &FileContext<'_>, root: &'t Node<'a>, class_registry: Option<&'r Registry>) -> Self {
         CollectionTypes {
-            resolver: Resolver::with_class_registry(root, class_registry),
+            root,
+            resolver: context.object_types(root, class_registry),
             imports: docclass::collect(root),
         }
     }
 
     /// The object type resolver the checks run on.
-    pub fn resolver(&self) -> &Resolver<'t, 'a, 'r> {
+    pub fn resolver(&self) -> &Types<'r> {
         &self.resolver
     }
 
@@ -232,7 +237,7 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
                 if !seen.insert(name.to_string()) {
                     return CollectionValue::default();
                 }
-                match self.resolver.sole_definition(name, scope) {
+                match sole_definition(self.root, name, scope) {
                     None => CollectionValue::default(),
                     Some((_, Some(Node::Parameter(parameter)))) => {
                         let mut result = self.native_type(parameter.r#type.as_ref(), scope);
@@ -390,7 +395,7 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
     /// The one value a local variable, which is no parameter, is assigned in its scope.
     pub fn single_assigned_value(&self, variable: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<&'t Node<'a>> {
         let name = local_variable_name(variable)?;
-        self.resolver.sole_definition(name, scope)?.0
+        sole_definition(self.root, name, scope)?.0
     }
 
     fn this_property(&self, fetch: &ExprPropertyFetch<'_>, scope: &Scope<'t, 'a>) -> Option<DeclaredProperty<'t, 'a>> {
@@ -439,7 +444,7 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
         }
     }
 
-    /// Resolves a local variable assigned once from a collection. Unlike [`Resolver::sole_definition`] it lets
+    /// Resolves a local variable assigned once from a collection. Unlike [`Types::sole_definition`] it lets
     /// `$variable[...]` reads and writes through, which call ArrayAccess on an object and never rebind the variable.
     fn variable_collection(&self, variable: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
         let Some(name) = local_variable_name(variable) else {
@@ -502,11 +507,11 @@ fn visit_variable<'t, 'a>(
             }
             return;
         }
-        Node::ExprAssign(assign) if objecttype::destructures(assign.var.as_ref(), name) => {
+        Node::ExprAssign(assign) if localvalue::destructures(assign.var.as_ref(), name) => {
             *written = true;
             return;
         }
-        Node::StmtForeach(foreach) if objecttype::destructures(foreach.var.as_ref(), name) => {
+        Node::StmtForeach(foreach) if localvalue::destructures(foreach.var.as_ref(), name) => {
             *written = true;
             return;
         }

@@ -24,7 +24,7 @@ use rustor_base::rule::internal::configtype::{self, Type};
 use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{self, inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::tokens;
 
 const ARGUMENT_ADDER_CLASS: &str = "Rector\\Arguments\\ValueObject\\ArgumentAdder";
@@ -163,7 +163,7 @@ impl Rule for ArgumentAdder {
         // declarations first, as Rector enters a class before the calls inside it
         let mut declarations: HashMap<usize, Vec<usize>> = HashMap::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.registry.as_deref());
+            let resolver = context.object_types(root, self.registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
@@ -183,7 +183,7 @@ impl Rule for ArgumentAdder {
 
         let mut plans: HashMap<usize, Vec<PlannedArgument<'a>>> = HashMap::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.registry.as_deref());
+            let resolver = context.object_types(root, self.registry.as_deref());
             let mut classes: HashMap<String, &StmtClass<'a>> = HashMap::new();
             let mut calls: Vec<(&Node<'a>, Scope<'_, 'a>)> = Vec::new();
             walk(root, &mut |node, scope| match node {

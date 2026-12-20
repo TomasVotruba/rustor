@@ -10,10 +10,10 @@ use std::sync::LazyLock;
 use php_parser::ast::{ExprFunctionCall, Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
-use crate::docclass::Imports;
+use crate::docclass::{ClassHierarchy, Imports};
 use crate::funccall::single_name_part;
 use crate::nativeclass;
-use crate::nodeutil::{identifier_name, name_text, text};
+use crate::nodeutil::{identifier_name, lists_modifier, name_text, text};
 use crate::nodewalk::inspect;
 
 mod doctypes;
@@ -175,6 +175,8 @@ struct Class {
     properties: HashMap<String, Type>,
     /// Declared type of each non-static property with hooks, keyed by name without `$`
     hooked_properties: HashMap<String, Type>,
+    /// The private ones of both, which a subclass does not see
+    private_properties: HashSet<String>,
     /// The properties set from the start: by a default value or by constructor promotion
     initialized: HashSet<String>,
     /// The names of the constants declared final here
@@ -1695,7 +1697,7 @@ impl Collector {
 
     /// The declared type of a property of a class or its parents, static ones
     /// apart. None when a class on the way is unknown, declared twice, an
-    /// interface or uses a trait, or when no class declares it.
+    /// interface or uses a trait, when a parent declares it private, or when no class declares it.
     pub fn property_type(&self, class_fqn: &str, property_name: &str, is_static: bool) -> Option<&Type> {
         let key = if is_static {
             format!("::{property_name}")
@@ -1710,7 +1712,8 @@ impl Collector {
                 return None;
             }
             if let Some(declared_type) = current.properties.get(&key) {
-                return Some(declared_type);
+                let is_inherited = seen.len() > 1;
+                return (!is_inherited || !current.private_properties.contains(&key)).then_some(declared_type);
             }
             if current.uses_traits {
                 return None;
@@ -1721,7 +1724,7 @@ impl Collector {
     }
 
     /// The declared type a read of a non-static property of a class or its parents sees, a property with hooks
-    /// included. None when a class on the way is unknown, declared twice, an interface or uses a trait, or when
+    /// included. None for a private one of a parent, when a class on the way is unknown, declared twice, an interface or uses a trait, or when
     /// no class declares it.
     pub fn read_property_type(&self, class_fqn: &str, property_name: &str) -> Option<&Type> {
         let mut seen = HashSet::new();
@@ -1736,7 +1739,8 @@ impl Collector {
                 .get(property_name)
                 .or_else(|| current.hooked_properties.get(property_name))
             {
-                return Some(declared_type);
+                let is_inherited = seen.len() > 1;
+                return (!is_inherited || !current.private_properties.contains(property_name)).then_some(declared_type);
             }
             if current.uses_traits {
                 return None;
@@ -2017,6 +2021,7 @@ fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyL
         .flatten()
         .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
     let prefix = if is_static { "::" } else { "" };
+    let is_private = lists_modifier(list.modifiers.as_deref(), "private");
     for property in list.props.iter().flatten() {
         if let Node::StmtProperty(property) = property
             && let Some(name) = property_name(property.var.as_ref())
@@ -2024,6 +2029,9 @@ fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyL
             declared
                 .properties
                 .insert(format!("{prefix}{name}"), type_of(list.r#type.as_ref()));
+            if is_private {
+                declared.private_properties.insert(format!("{prefix}{name}"));
+            }
             if property.expr.is_some() {
                 declared.initialized.insert(format!("{prefix}{name}"));
             }
@@ -2040,6 +2048,9 @@ fn record_hooked_properties(declared: &mut Class, list: &php_parser::ast::StmtPr
             declared
                 .hooked_properties
                 .insert(name.to_string(), type_of(list.r#type.as_ref()));
+            if lists_modifier(list.modifiers.as_deref(), "private") {
+                declared.private_properties.insert(name.to_string());
+            }
         }
     }
 }
@@ -2063,6 +2074,9 @@ fn record_promoted_properties(declared: &mut Class, params: &[Node<'_>]) {
             declared
                 .properties
                 .insert(name.to_string(), type_of(parameter.r#type.as_ref()));
+            if lists_modifier(parameter.modifiers.as_deref(), "private") {
+                declared.private_properties.insert(name.to_string());
+            }
             declared.initialized.insert(name.to_string());
         }
     }
@@ -2591,6 +2605,21 @@ impl Collector {
             name.clone_from(&declaration.parent);
         }
         false
+    }
+}
+
+impl ClassHierarchy for Collector {
+    fn is_unique(&self, class_fqn: &str) -> bool {
+        self.class(&normalize(class_fqn))
+            .is_some_and(|declaration| !declaration.ambiguous)
+    }
+
+    fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
+        Collector::is_subtype_of(self, class_fqn, ancestor_fqn)
+    }
+
+    fn signatures(&self) -> Option<&Collector> {
+        Some(self)
     }
 }
 

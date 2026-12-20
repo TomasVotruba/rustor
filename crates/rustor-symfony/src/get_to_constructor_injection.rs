@@ -17,7 +17,7 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{comment_text, indentation, inspect, inspect_mut, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{in_controller, is_identifier, positional_argument, this_property_fetch};
 use rustor_base::servicemap::ServiceMap;
 
@@ -69,8 +69,8 @@ impl Rule for GetToConstructorInjection {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
                 };

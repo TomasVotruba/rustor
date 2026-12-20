@@ -8,9 +8,10 @@ use php_parser::token::TokenId;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::node_id;
 use rustor_base::rule::internal::funccall::{self, named, single_name_part};
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{clone, inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens;
 
@@ -27,9 +28,8 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
         let mut commands = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, None);
-            objecttype::walk(tree, &mut |node, scope| {
-                if let Some(command) = command_to_wrap(node, &resolver, scope) {
+            scope::walk(tree, &mut |node, scope| {
+                if let Some(command) = command_to_wrap(node, tree, scope) {
                     commands.insert(node_id(command));
                 }
             });
@@ -59,11 +59,7 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
 }
 
 /// The first argument of a `proc_open()` call that may be an array.
-fn command_to_wrap<'t, 'a>(
-    node: &'t Node<'a>,
-    resolver: &Resolver<'t, 'a, '_>,
-    scope: &Scope<'t, 'a>,
-) -> Option<&'t Node<'a>> {
+fn command_to_wrap<'t, 'a>(node: &'t Node<'a>, root: &'t Node<'a>, scope: &Scope<'t, 'a>) -> Option<&'t Node<'a>> {
     let Node::ExprFunctionCall(call) = node else {
         return None;
     };
@@ -79,7 +75,7 @@ fn command_to_wrap<'t, 'a>(
         return None;
     }
     let command = argument.expr.as_ref()?;
-    if is_wrapped(command) || !sideeffect::pure(Some(command)) || is_string(command, resolver, scope) {
+    if is_wrapped(command) || !sideeffect::pure(Some(command)) || is_string(command, root, scope) {
         return None;
     }
     Some(command)
@@ -139,7 +135,7 @@ fn is_wrapped(command: &Node<'_>) -> bool {
 
 /// Whether the command is proven to be a string: a string literal, a concatenation, or a local variable whose
 /// only definition is a `string` parameter or a string literal.
-fn is_string<'t, 'a>(command: &Node<'_>, resolver: &Resolver<'t, 'a, '_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_string<'t, 'a>(command: &Node<'_>, root: &'t Node<'a>, scope: &Scope<'t, 'a>) -> bool {
     match command {
         Node::ExprVariable(variable) => {
             let Some(name) = identifier_name(variable.name.as_ref()) else {
@@ -148,7 +144,7 @@ fn is_string<'t, 'a>(command: &Node<'_>, resolver: &Resolver<'t, 'a, '_>, scope:
             if scope.function.is_none() {
                 return false;
             }
-            let Some((value, parameter)) = resolver.sole_definition(name, scope) else {
+            let Some((value, parameter)) = sole_definition(root, name, scope) else {
                 return false;
             };
             if let Some(parameter) = parameter {

@@ -8,7 +8,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CollectionTypes, function_call, new_method_call};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::walk;
+use rustor_base::rule::internal::scope::walk;
 
 /// Turns the never-null Collection arguments of array_merge() into arrays.
 #[derive(Default)]
@@ -37,7 +37,7 @@ impl Rule for ArrayMergeOnCollectionToArray {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut arguments = Vec::new();
         {
-            let collection_types = CollectionTypes::new(root, self.class_registry.as_deref());
+            let collection_types = CollectionTypes::new(context, root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Some((_, call_arguments)) = function_call(node, "array_merge") else {
                     return;

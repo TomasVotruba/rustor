@@ -3,7 +3,8 @@
 use php_parser::ast::Node;
 
 use super::objecttype::is_instance_of_across_assignments;
-use crate::rule::internal::objecttype::{Resolver, Scope};
+use crate::rule::internal::scope::Scope;
+use crate::rule::internal::types::Types;
 
 /// The dispatcher interface of symfony/contracts.
 pub const CONTRACTS_EVENT_DISPATCHER: &str = "Symfony\\Contracts\\EventDispatcher\\EventDispatcherInterface";
@@ -19,6 +20,6 @@ const EVENT_DISPATCHERS: &[&str] = &[
 ];
 
 /// Whether expr is proven a contracts event dispatcher.
-pub fn is_event_dispatcher<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+pub fn is_event_dispatcher<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     is_instance_of_across_assignments(resolver, expr, scope, EVENT_DISPATCHERS)
 }

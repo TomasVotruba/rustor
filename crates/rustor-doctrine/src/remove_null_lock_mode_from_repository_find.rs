@@ -15,7 +15,7 @@ use rustor_base::rule::internal::doctrine::{ENTITY_REPOSITORY_CLASS, is_instance
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nodeutil::identifier;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 /// Removes the null lock mode from find() on a proven EntityRepository.
@@ -44,8 +44,8 @@ impl Rule for RemoveNullLockModeFromRepositoryFind {
         let mut changed: HashMap<usize, bool> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

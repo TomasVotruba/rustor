@@ -11,7 +11,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CollectionTypes, node_address};
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 /// Drops the nullsafe operator on a non-null Collection.
@@ -39,8 +39,8 @@ impl Rule for RemoveNullsafeOnCollection {
         let mut dropped = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let collection_types = CollectionTypes::new(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let collection_types = CollectionTypes::new(context, tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 if let Node::ExprNullsafeMethodCall(call) = node
                     && call
                         .var

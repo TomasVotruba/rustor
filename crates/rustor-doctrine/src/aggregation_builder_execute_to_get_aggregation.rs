@@ -10,7 +10,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{arguments, is_instance, is_method, new_method_call, rename_method};
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
+use rustor_base::rule::internal::scope::walk;
 
 const AGGREGATION_BUILDER_CLASS: &str = "Doctrine\\ODM\\MongoDB\\Aggregation\\Builder";
 
@@ -42,7 +42,7 @@ impl Rule for AggregationBuilderExecuteToGetAggregation {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut execute_calls = HashSet::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;

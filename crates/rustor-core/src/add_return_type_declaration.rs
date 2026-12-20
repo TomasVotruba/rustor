@@ -14,7 +14,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::configtype::{self, Position, Type};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::tokens;
 
 const ADD_RETURN_TYPE_DECLARATION_CLASS: &str = "Rector\\TypeDeclaration\\ValueObject\\AddReturnTypeDeclaration";
@@ -125,7 +125,7 @@ impl Rule for AddReturnTypeDeclaration {
 
         let mut decisions: Vec<(usize, usize, String)> = Vec::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.registry.as_deref());
+            let resolver = context.object_types(root, self.registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;

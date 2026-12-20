@@ -42,12 +42,13 @@ use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype;
 use rustor_base::rule::internal::propertyinit;
 use rustor_base::rule::internal::propertyinit::has_modifier;
 use rustor_base::rule::internal::propertywrite;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::setupvartype::add_property_type;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::{FileTypes, Types};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 const MOCK_OBJECT_TYPE: &str = "\\PHPUnit\\Framework\\MockObject\\MockObject";
@@ -785,9 +786,9 @@ fn own_object_fetches(class_node: &Node<'_>) -> HashSet<usize> {
     if targets.is_empty() {
         return targets;
     }
-    let resolver = objecttype::Resolver::new(class_node);
+    let resolver = Types::new(FileTypes::alone(class_node), None);
     let mut own = HashSet::new();
-    objecttype::walk(class_node, &mut |node, scope| {
+    scope::walk(class_node, &mut |node, scope| {
         if let Node::ExprPropertyFetch(fetch) = node
             && targets.contains(&address(node))
             && let Some(types) = fetch

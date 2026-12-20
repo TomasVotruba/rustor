@@ -23,6 +23,10 @@ impl<'a> Flow<'a, '_> {
             Node::ExprErrorSuppress(suppress) => self.bound_at(suppress.expr.as_ref()?),
             Node::ExprVariable(variable) => {
                 let name = identifier_name(variable.name.as_ref())?;
+                if name == "$this" {
+                    // a static method has none, yet the rules read what it stands for
+                    return Some(Atom::Static.into());
+                }
                 self.env.as_ref()?.bounds.get(name).cloned()
             }
             Node::ExprAssign(assign) => self.bound_at(assign.expr.as_ref()?),
@@ -46,6 +50,20 @@ impl<'a> Flow<'a, '_> {
                 let object = self.bound_at(fetch.var.as_ref()?)?;
                 let property = identifier_name(fetch.prop.as_ref())?;
                 self.over_classes(&object, |atom| self.declared_by(atom, property))
+            }
+            Node::ExprStaticPropertyFetch(fetch) => {
+                let class = self.class_atom(fetch.class.as_ref()?)?;
+                let Some(Node::ExprVariable(property)) = &fetch.prop else {
+                    return None;
+                };
+                let property = identifier_name(property.name.as_ref())?.trim_start_matches('$');
+                if class == Atom::Static || class == Atom::class(&self.class.name) {
+                    return self.class.properties.get(property).cloned();
+                }
+                let declared = self
+                    .signatures?
+                    .property_type(&self.class_name(&class)?, property, true)?;
+                Type::parse(&declared.source)
             }
             Node::ExprMethodCall(call) => {
                 let object = self.bound_at(call.var.as_ref()?)?;

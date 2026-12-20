@@ -16,9 +16,10 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::methodvoid::is_public;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
 use rustor_base::rule::internal::paramremove::{remove_items, unused_params};
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::symfony::{REQUEST_CLASS, declared_by_ancestor, in_controller, is_subtype};
+use rustor_base::rule::internal::types::Types;
 
 /// Removes the parameters.
 #[derive(Default)]
@@ -58,7 +59,7 @@ impl Rule for RemoveUnusedRequestParam {
                     &local_registry
                 }
             };
-            let resolver = Resolver::with_class_registry(tree, Some(class_registry));
+            let resolver = context.object_types(tree, Some(class_registry));
             walk(tree, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
@@ -123,7 +124,7 @@ impl Rule for RemoveUnusedRequestParam {
 }
 
 /// The Request parameters to drop, none when one of them is read.
-fn request_params_to_drop(method: &StmtClassMethod<'_>, resolver: &Resolver<'_, '_, '_>) -> Option<Vec<usize>> {
+fn request_params_to_drop(method: &StmtClassMethod<'_>, resolver: &Types<'_>) -> Option<Vec<usize>> {
     let (unused, _) = unused_params(method);
     let mut drop = Vec::new();
     for (index, param) in method.params.iter().flatten().enumerate() {

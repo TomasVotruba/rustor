@@ -15,9 +15,10 @@ use rustor_base::rule::internal::doctrine::{
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{clone, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::phpstring;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet;
+use rustor_base::rule::internal::types::Types;
 
 const ABSTRACT_PLATFORM_CLASS: &str = "Doctrine\\DBAL\\Platforms\\AbstractPlatform";
 
@@ -58,9 +59,9 @@ impl Rule for PlatformGetNameToInstanceof {
         let mut replacements: HashMap<usize, Node<'a>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let imports = docclass::collect(tree);
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let (left, right) = match node {
                     Node::ExprBinaryIdentical(typed) => (typed.left.as_ref(), typed.right.as_ref()),
                     Node::ExprBinaryEqual(typed) => (typed.left.as_ref(), typed.right.as_ref()),
@@ -134,7 +135,7 @@ fn matched<'t, 'a>(
 /// Whether expr is a `$this->property` with no native type whose `@var` tag
 /// names an AbstractPlatform.
 fn is_doc_typed_platform<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     imports: &Imports,
     expr: &Node<'_>,
     scope: &Scope<'t, 'a>,

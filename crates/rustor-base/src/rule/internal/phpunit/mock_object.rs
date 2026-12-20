@@ -4,9 +4,9 @@ use php_parser::ast::{ExprMethodCall, Node, StmtClass, StmtClassMethod};
 
 use crate::rule::internal::localcallee::is_this;
 use crate::rule::internal::nodeutil::identifier_name;
-use crate::rule::internal::objecttype::assigned_values;
 
 use super::expects::is_mock_object_type;
+use crate::rule::internal::localvalue::assigned_values;
 
 /// The TestCase methods returning a MockObject; createStub() returns a Stub,
 /// which takes no expectations.

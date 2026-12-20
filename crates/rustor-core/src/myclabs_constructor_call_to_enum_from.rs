@@ -15,7 +15,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::enumcase::Prover;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier};
 use rustor_base::rule::internal::nodewalk::{leading_token, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 const ENUM_BASE: &str = "MyCLabs\\Enum\\Enum";
@@ -56,9 +56,9 @@ impl Rule for MyCLabsConstructorCallToEnumFrom {
         let registry = self.class_registry.as_deref();
         let mut class_names: HashMap<usize, String> = HashMap::new();
         {
-            let resolver = Resolver::with_class_registry(root, registry);
+            let resolver = context.object_types(root, registry);
             let prover = Prover::new(&resolver, registry, ENUM_BASE, &[]);
-            objecttype::walk(root, &mut |node, scope| {
+            scope::walk(root, &mut |node, scope| {
                 let Node::ExprNew(new_expr) = node else {
                     return;
                 };

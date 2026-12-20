@@ -10,7 +10,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{COLLECTION_CLASS, CollectionTypes, return_locked};
 use rustor_base::rule::internal::methodreturn::{file_registry, type_identifier};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::walk;
+use rustor_base::rule::internal::scope::walk;
 
 /// Turns `public function getItems(): array { return $this->items; }` into a `\Doctrine\Common\Collections\Collection`
 /// return type when `$this->items` is a Collection that excludes null.
@@ -40,7 +40,7 @@ impl Rule for CollectionGetterNativeType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods = Vec::new();
         {
-            let detector = CollectionTypes::new(root, self.class_registry.as_deref());
+            let detector = CollectionTypes::new(context, root, self.class_registry.as_deref());
             let file_class_registry;
             let class_registry = match self.class_registry.as_deref() {
                 Some(class_registry) => class_registry,

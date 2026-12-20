@@ -13,8 +13,8 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::phpunit::new_this_call;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{in_controller, is_identifier, is_name, new_short_array};
 
 const URL_GENERATOR_INTERFACE: &str = "Symfony\\Component\\Routing\\Generator\\UrlGeneratorInterface";
@@ -47,8 +47,8 @@ impl Rule for RedirectToRoute {
         let mut redirects = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 if let Node::ExprMethodCall(call) = node
                     && is_this_call(call, "redirect")
                     && in_controller(&resolver, scope)

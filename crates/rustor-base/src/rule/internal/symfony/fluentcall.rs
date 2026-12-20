@@ -10,12 +10,13 @@ use crate::classsignature::Collector;
 use crate::rule::internal::doctrine::node_address;
 use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::nodewalk::{remove_statements, replace, rewrite_statements};
-use crate::rule::internal::objecttype::{Resolver, Scope};
+use crate::rule::internal::scope::Scope;
+use crate::rule::internal::types::Types;
 
 /// Like [`is_instance_of_through_calls`], also reading the declared type of a static property, `self::$client` or
 /// `static::$client`.
 pub fn is_receiver_instance_of<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     collector: Option<&Collector>,
     expr: &Node<'_>,
     scope: &Scope<'t, 'a>,

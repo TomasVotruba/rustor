@@ -21,7 +21,7 @@ use rustor_base::rule::internal::nodeutil::{
     fully_qualified_name, has_attribute, has_modifier, identifier_name, move_leading_trivia, text,
 };
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{in_controller, positional_argument};
 use rustor_base::rule::internal::tokens;
 
@@ -71,8 +71,8 @@ impl Rule for GetRequest {
         let mut actions: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
                 };

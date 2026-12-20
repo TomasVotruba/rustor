@@ -14,8 +14,8 @@ use rustor_base::rule::internal::callarg::{positional_arguments, string_value};
 use rustor_base::rule::internal::doctrine::{QUERY_BUILDER_CLASS, is_instance, is_method, node_address};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::phpstring::encode;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 /// The split of one call: the literal the entity string turns into, none for a class constant, and the alias.
@@ -49,8 +49,8 @@ impl Rule for SplitDeleteUpdateAliasArg {
         let mut splits: HashMap<usize, Split> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

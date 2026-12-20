@@ -13,8 +13,10 @@ use rustor_base::rule::internal::callarg::{is_first_class_callable, string_value
 use rustor_base::rule::internal::doctrine::{
     DBAL_CONNECTION_CLASS, DBAL_STATEMENT_CLASS, is_instance, is_method, node_address, rename_method_calls,
 };
+use rustor_base::rule::internal::localvalue::{assigned_values, assigned_values_in};
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope, assigned_values, assigned_values_in};
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// SQL keywords opening a statement that changes data or schema rather than reading rows.
@@ -47,9 +49,9 @@ impl Rule for StatementExecuteToExecuteQueryOrExecuteStatement {
         let mut renamed = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
+            let resolver = context.object_types(tree, self.registry.as_deref());
             let mut unused_results = HashSet::new();
-            objecttype::walk(tree, &mut |node, scope| match node {
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::StmtExpression(statement) => {
                     if let Some(expr) = statement.expr.as_ref() {
                         unused_results.insert(node_address(expr));
@@ -83,11 +85,7 @@ impl Rule for StatementExecuteToExecuteQueryOrExecuteStatement {
 }
 
 /// The SQL literal a proven DBAL Statement was prepared from, empty when unknown.
-fn prepared_statement<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    expr: &Node<'_>,
-    scope: &Scope<'t, 'a>,
-) -> Option<String> {
+fn prepared_statement<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
     if let Some(sql) = connection_prepare(resolver, expr, scope) {
         return Some(sql);
     }
@@ -113,11 +111,7 @@ fn prepared_statement<'t, 'a>(
 }
 
 /// Whether expr is a prepare() call on a proven DBAL Connection, with its SQL when that is a string literal.
-fn connection_prepare<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    expr: &Node<'_>,
-    scope: &Scope<'t, 'a>,
-) -> Option<String> {
+fn connection_prepare<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
     let Node::ExprMethodCall(call) = expr else {
         return None;
     };

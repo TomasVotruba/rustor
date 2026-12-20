@@ -13,8 +13,9 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{clone, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{is_identifier, positional_argument};
+use rustor_base::rule::internal::types::Types;
 
 const EXECUTION_CONTEXT_INTERFACE: &str = "Symfony\\Component\\Validator\\Context\\ExecutionContextInterface";
 const CONSTRAINT_VALIDATOR: &str = "Symfony\\Component\\Validator\\ConstraintValidator";
@@ -53,8 +54,8 @@ impl Rule for AddViolationToBuildViolation {
         let mut replacements: HashMap<usize, Node<'a>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };
@@ -90,7 +91,7 @@ fn positional_arguments<'t, 'a>(arguments: &'t [Node<'a>]) -> Option<Vec<&'t Arg
         .collect()
 }
 
-fn is_execution_context<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, receiver: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_execution_context<'t, 'a>(resolver: &Types<'_>, receiver: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     if let Some(object_types) = resolver.object_types(receiver, scope) {
         return object_types.len() == 1 && resolver.is_subtype(&object_types[0], EXECUTION_CONTEXT_INTERFACE);
     }
@@ -99,7 +100,7 @@ fn is_execution_context<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, receiver: &Node
 
 /// Whether the receiver is `$this->context` in a ConstraintValidator subclass that does not declare the property
 /// itself, so it is the parent's ExecutionContextInterface.
-fn is_inherited_context(resolver: &Resolver<'_, '_, '_>, receiver: &Node<'_>, scope: &Scope<'_, '_>) -> bool {
+fn is_inherited_context(resolver: &Types<'_>, receiver: &Node<'_>, scope: &Scope<'_, '_>) -> bool {
     let Node::ExprPropertyFetch(fetch) = receiver else {
         return false;
     };

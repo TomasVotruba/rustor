@@ -8,7 +8,8 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use super::address;
 use rustor_base::rule::internal::nodewalk;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
+use rustor_base::rule::internal::types::{FileTypes, Types};
 
 /// PHP core classes, lowercased, no class extending nothing can be.
 const BUILTIN_CLASSES: &[&str] = &[
@@ -51,8 +52,8 @@ pub(super) fn foreign_fetches(class_node: &Node<'_>) -> HashSet<usize> {
             if rustor_base::rule::internal::nodeutil::text(identifier.value).eq_ignore_ascii_case("final"))
     });
 
-    let resolver = Resolver::new(class_node);
-    objecttype::walk(class_node, &mut |node, scope| {
+    let resolver = Types::new(FileTypes::alone(class_node), None);
+    scope::walk(class_node, &mut |node, scope| {
         let receiver = match node {
             Node::ExprPropertyFetch(fetch) => fetch.var.as_ref(),
             Node::ExprNullsafePropertyFetch(fetch) => fetch.var.as_ref(),

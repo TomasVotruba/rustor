@@ -15,7 +15,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::symfony::{REQUEST_CLASS, is_identifier, is_instance_of, rename};
 
 const KERNEL_CLASSES: &[&str] = &[
@@ -56,7 +56,7 @@ impl Rule for RequestIsMain {
         let mut picked: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             walk(tree, &mut |node, scope| {
                 let (left, right) = match node {
                     Node::ExprBinaryIdentical(typed) => (typed.left.as_ref(), typed.right.as_ref()),

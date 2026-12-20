@@ -14,7 +14,7 @@ use rustor_base::rule::internal::docblock::{
 use rustor_base::rule::internal::downgrade::{document_var, node_id, written_order_doc_type};
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
 
 /// Moves DNF types into docblocks.
@@ -27,7 +27,7 @@ impl Rule for DowngradeUnionIntersection {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut with_ancestor = HashSet::new();
-        objecttype::walk(root, &mut |node, scope| {
+        scope::walk(root, &mut |node, scope| {
             if matches!(node, Node::StmtClassMethod(_)) && has_ancestor(scope) {
                 with_ancestor.insert(node_id(node));
             }

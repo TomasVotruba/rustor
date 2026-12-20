@@ -14,7 +14,7 @@ use rustor_base::rule::internal::doctrine::{
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 const ORDER_CLASS: &str = "Doctrine\\Common\\Collections\\Order";
 
@@ -49,8 +49,8 @@ impl Rule for CriteriaOrderToSortDirection {
         let mut order_cases: HashMap<usize, &'static str> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let (argument_nodes, position) = match node {
                     Node::ExprMethodCall(call) => {
                         if !is_method(call, &["orderBy"])

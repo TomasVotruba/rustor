@@ -11,8 +11,9 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{QUERY_EXPR_CLASS, is_instance};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 /// The Expr methods taking a string operand.
 const COMPARISON_METHODS: [&str; 13] = [
@@ -78,7 +79,7 @@ impl Rule for CastExprToString {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut arguments = Vec::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
@@ -131,7 +132,7 @@ impl Rule for CastExprToString {
 
 /// Whether the call is one of methods on a proven Expr.
 fn is_expr_call<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     call: &ExprMethodCall<'_>,
     scope: &Scope<'t, 'a>,
     methods: &[&str],

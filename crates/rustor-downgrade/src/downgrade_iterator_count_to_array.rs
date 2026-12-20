@@ -3,34 +3,21 @@
 //! `is_array($x) ? new \ArrayIterator($x) : $x`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use php_parser::ast::{Argument, ExprFunctionCall, ExprTernary, Node};
 
-use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{expression, node_id};
 use rustor_base::rule::internal::funccall::{named, single_name_part};
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{
     clone, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 
 /// Wraps a possibly-array iterator argument in an ArrayIterator.
-#[derive(Default)]
-pub struct DowngradeIteratorCountToArray {
-    class_registry: Option<Arc<Registry>>,
-}
-
-impl DowngradeIteratorCountToArray {
-    /// Resolves class hierarchies declared in other files.
-    pub fn with_registry(class_registry: Arc<Registry>) -> Self {
-        DowngradeIteratorCountToArray {
-            class_registry: Some(class_registry),
-        }
-    }
-}
+pub struct DowngradeIteratorCountToArray;
 
 impl Rule for DowngradeIteratorCountToArray {
     fn name(&self) -> &'static str {
@@ -50,8 +37,7 @@ impl Rule for DowngradeIteratorCountToArray {
                 }
                 true
             });
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprFunctionCall(call) = node else {
                     return;
                 };
@@ -64,7 +50,7 @@ impl Rule for DowngradeIteratorCountToArray {
                 let Some(expr) = argument.expr.as_ref() else {
                     return;
                 };
-                if is_wrapped(expr) || !may_be_array(&resolver, expr, scope) {
+                if is_wrapped(expr) || !may_be_array(tree, expr, scope) {
                     return;
                 }
                 wrapped.insert(node_id(expr));
@@ -195,7 +181,7 @@ fn is_wrapped(expr: &Node<'_>) -> bool {
 /// Whether a plain variable is proven to be declared by a parameter that may
 /// hold an array: untyped, or typed with array, iterable or mixed. A variable
 /// read three times by the wrap has no side effect.
-fn may_be_array<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn may_be_array<'t, 'a>(root: &'t Node<'a>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     let Node::ExprVariable(variable) = expr else {
         return false;
     };
@@ -205,7 +191,7 @@ fn may_be_array<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope:
     if name == "$this" {
         return false;
     }
-    let Some((_, Some(Node::Parameter(parameter)))) = resolver.sole_definition(name, scope) else {
+    let Some((_, Some(Node::Parameter(parameter)))) = sole_definition(root, name, scope) else {
         return false;
     };
     parameter.r#type.as_ref().is_none_or(allows_array)
@@ -239,12 +225,7 @@ mod tests {
     use rustor_base::testing::assert_rule_as;
 
     fn check(source: &str, expected: &str) {
-        assert_rule_as(
-            &DowngradeIteratorCountToArray::default(),
-            Version::new(8, 2),
-            source,
-            expected,
-        );
+        assert_rule_as(&DowngradeIteratorCountToArray, Version::new(8, 2), source, expected);
     }
 
     #[test]

@@ -130,7 +130,7 @@ impl Rule for AddReadonlyPrivateProperty {
                         .union(local.by_reference_function_names())
                         .cloned()
                         .collect(),
-                    arguments: references::by_reference_arguments(root, self.collector.as_deref()),
+                    arguments: references::by_reference_arguments(root, context, self.collector.as_deref()),
                 },
             };
 

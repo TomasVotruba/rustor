@@ -10,9 +10,9 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::paramremove::{remove_items, remove_params};
 use rustor_base::rule::internal::samefile::find_method;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{
     REMEMBER_ME_DETAILS_CLASS, is_identifier, is_subtype, parent_construct_call_mut, user_fqcn_parent_construct_call,
 };
@@ -45,8 +45,8 @@ impl Rule for RemoveRememberMeDetailsSubclassUserFqcnParam {
         let mut classes = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
                 };

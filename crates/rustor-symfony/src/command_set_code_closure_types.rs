@@ -15,7 +15,7 @@ use rustor_base::rule::internal::methodreturn::{always_returns, collect_returns,
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::snippet::parse_statements;
 use rustor_base::rule::internal::symfony::{is_instance_of, is_name, set_leading, space};
 use rustor_base::rule::internal::tokens;
@@ -71,10 +71,10 @@ impl Rule for CommandSetCodeClosureTypes {
         let mut plans: HashMap<usize, Return> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let kinds = nativetype::Resolver::new(tree);
             let is_int = |expr: &Node<'_>| kinds.kind(expr) == Kind::Int || is_status_constant(expr);
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

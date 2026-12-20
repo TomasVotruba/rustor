@@ -21,13 +21,15 @@ use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::callarg::string_value;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::phpunit::{
     by_value_assert_calls, call_name, call_positional_arguments, extends_test_case, rename_call, test_case_calls,
 };
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::Types;
 
 /// What a class constant of another file holds: only literals and enum cases
 /// keep their meaning away from their file.
@@ -139,7 +141,7 @@ impl Rule for AssertEqualsToSame {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let flow = context.types(root, self.signatures.as_deref());
-        let renames = self.renames(root, &flow);
+        let renames = self.renames(root, &flow, context);
         if renames.is_empty() {
             return false;
         }
@@ -157,13 +159,13 @@ impl Rule for AssertEqualsToSame {
 
 impl AssertEqualsToSame {
     /// The new name of each assert call to rename, known by its address.
-    fn renames(&self, root: &Node<'_>, flow: &TypeMap) -> HashMap<usize, &'static str> {
+    fn renames(&self, root: &Node<'_>, flow: &TypeMap, context: &FileContext<'_>) -> HashMap<usize, &'static str> {
         let calls = test_case_calls(root);
         let mut outside_test_case = HashSet::new();
         collect_calls_outside_test_case(root, false, &mut outside_test_case);
         let mut renames = HashMap::new();
         let mut types: Option<Checker<'_, '_, '_>> = None;
-        objecttype::walk(root, &mut |node, scope| {
+        scope::walk(root, &mut |node, scope| {
             if !calls.contains(node) || outside_test_case.contains(&call_key(node)) {
                 return;
             }
@@ -190,7 +192,8 @@ impl AssertEqualsToSame {
                     flow,
                     project_constants: self.constants.as_deref(),
                     calls: self.signatures.as_deref().map(|signatures| CallTypes {
-                        objects: objecttype::Resolver::new(root).with_signatures(signatures),
+                        root,
+                        objects: context.object_types(root, Some(signatures)),
                         signatures,
                     }),
                 }
@@ -243,7 +246,8 @@ impl Constant<'_, '_> {
 
 /// Types a call by the native return type of the method it reaches.
 struct CallTypes<'t, 'a, 'r> {
-    objects: objecttype::Resolver<'t, 'a, 'r>,
+    root: &'t Node<'a>,
+    objects: Types<'r>,
     signatures: &'r Collector,
 }
 
@@ -256,7 +260,7 @@ impl<'t, 'a> CallTypes<'t, 'a, '_> {
                 .as_ref()
                 .map_or(Kind::Unknown, |inner| self.kind(inner, scope)),
             Node::ExprVariable(variable) => identifier_name(variable.name.as_ref())
-                .and_then(|name| self.objects.sole_definition(name, scope))
+                .and_then(|name| sole_definition(self.root, name, scope))
                 .and_then(|(value, _)| value)
                 .filter(|value| is_call(value))
                 .map_or(Kind::Unknown, |value| self.kind(value, scope)),

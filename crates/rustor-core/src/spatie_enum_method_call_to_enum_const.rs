@@ -18,7 +18,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::enumcase::{self, Prover};
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 const ENUM_BASE: &str = "Spatie\\Enum\\Enum";
 
@@ -80,9 +80,9 @@ impl Rule for SpatieEnumMethodCallToEnumConst {
         {
             let tree = &*root;
             let registry = self.registry.as_deref();
-            let resolver = Resolver::with_class_registry(tree, registry);
+            let resolver = context.object_types(tree, registry);
             let prover = Prover::new(&resolver, registry, ENUM_BASE, LIBRARY_METHODS);
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let call = match node {
                     Node::ExprStaticCall(_) => node,
                     Node::ExprMethodCall(method_call) => match &method_call.var {

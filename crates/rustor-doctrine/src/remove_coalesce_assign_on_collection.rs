@@ -12,7 +12,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CollectionTypes, node_address};
 use rustor_base::rule::internal::nodewalk::{remove_statements, rewrite_statements};
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 
 /// Drops the coalesce assignments on Collections.
 #[derive(Default)]
@@ -39,15 +39,15 @@ impl Rule for RemoveCoalesceAssignOnCollection {
         {
             let tree: &Node<'a> = root;
             let mut collection_types = None;
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtExpression(statement) = node else {
                     return;
                 };
                 let Some(Node::ExprAssignCoalesce(assign)) = statement.expr.as_ref() else {
                     return;
                 };
-                let types =
-                    collection_types.get_or_insert_with(|| CollectionTypes::new(tree, self.class_registry.as_deref()));
+                let types = collection_types
+                    .get_or_insert_with(|| CollectionTypes::new(context, tree, self.class_registry.as_deref()));
                 // the result is the left side without null, or the right side: a
                 // Collection when both are
                 let (Some(target), Some(value)) = (assign.var.as_ref(), assign.expr.as_ref()) else {

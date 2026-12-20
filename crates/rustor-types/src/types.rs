@@ -27,6 +27,13 @@ impl FileTypes {
             declarations: Rc::new(Declarations::of(root)),
         }
     }
+
+    /// The types as the tree alone tells them, by the signatures it declares itself.
+    pub fn alone(root: &Node<'_>) -> Self {
+        let mut signatures = Collector::new();
+        signatures.collect(root);
+        FileTypes::of(root, Some(&signatures))
+    }
 }
 
 /// The types of one file, with the class hierarchy of the project around it.
@@ -45,6 +52,14 @@ impl<'r> Types<'r> {
         self.file.flow.get(expr)
     }
 
+    /// The type of an expression, or the widest one it may hold; the pass looks through the brackets of a condition.
+    fn bound(&self, expr: &Node<'_>) -> Option<&Type> {
+        self.file.flow.bound(expr).or_else(|| match expr {
+            Node::ExprBrackets(brackets) => self.bound(brackets.expr.as_ref()?),
+            _ => None,
+        })
+    }
+
     /// Whether name is target, extends or implements it, or uses it as a trait, as far as the file and the project
     /// prove. False means "not proven".
     pub fn is_subtype(&self, name: &str, target: &str) -> bool {
@@ -59,7 +74,7 @@ impl<'r> Types<'r> {
     /// The classes an object may be an instance of when it is not null: it is an instance of one of them. None means
     /// unknown, or that it may be something else than an object of a known class.
     pub fn object_types(&self, expr: &Node<'_>, scope: &Scope<'_, '_>) -> Option<Vec<String>> {
-        if let Some(known) = self.file.flow.bound(expr) {
+        if let Some(known) = self.bound(expr) {
             return class_names(known, scope);
         }
         match expr {
@@ -104,11 +119,11 @@ impl<'r> Types<'r> {
         }
     }
 
-    /// The single class an expression's value is an instance of, or null, and whether it may be null.
+    /// The single named class an expression's value is an instance of, or null, and whether it may be null.
     pub fn nullable_object_type(&self, expr: &Node<'_>, scope: &Scope<'_, '_>) -> Option<(String, bool)> {
-        let known = self.file.flow.bound(expr)?;
+        let known = self.bound(expr)?;
         let [name] = <[String; 1]>::try_from(class_names(known, scope)?).ok()?;
-        Some((name, known.atoms().contains(&Atom::Null)))
+        (!name.contains('@')).then(|| (name, known.atoms().contains(&Atom::Null)))
     }
 }
 
@@ -159,6 +174,7 @@ fn named_class(name_node: &Node<'_>, scope: &Scope<'_, '_>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::funccall::single_name_part;
     use crate::nodeutil::identifier_name;
     use crate::scope::walk;
     use crate::testing::with_root;
@@ -217,6 +233,29 @@ mod tests {
                 "class Foo { private Bar $bar; function run() { return $this->bar; } }",
                 "Bar",
             ),
+            (
+                "class Foo { private static ?Bar $bar; function run() { return self::$bar; } }",
+                "Bar",
+            ),
+            (
+                "class Foo { protected static Bar $bar; } class Baz { function run() { return Foo::$bar; } }",
+                "Bar",
+            ),
+            (
+                "class Foo { protected Bar $bar; } class Baz extends Foo { function run() { return $this->bar; } }",
+                "Bar",
+            ),
+            // a subclass does not see it
+            (
+                "class Foo { private Bar $bar; } class Baz extends Foo { function run() { return $this->bar; } }",
+                "-",
+            ),
+            (
+                "class Foo { private static Bar $bar; } class Baz extends Foo { function run() { return Baz::$bar; } }",
+                "-",
+            ),
+            ("class Foo { static function run() { return $this; } }", "Foo"),
+            ("function run(?Foo $a, Foo $b) { return ($a ??= $b); }", "Foo"),
             ("class Foo { private Bar $bar { get { return $this->bar; } } }", "Bar"),
             (
                 "class Foo { function get(): static {} function run(Foo $other) { return $other->get(); } }",
@@ -307,5 +346,381 @@ mod tests {
             let found = returned(source, |types, _, _| types.is_subtype(name, target));
             assert_eq!(found, [expected], "{name} {target}");
         }
+    }
+
+    /// Resolves the argument of every `check()` call in the source with f.
+    fn check_arguments<R>(source: &str, f: impl Fn(&Types<'_>, &Node<'_>, &Scope<'_, '_>) -> R) -> Vec<R> {
+        with_root(source, |_, root| {
+            let types = Types::new(FileTypes::alone(root), None);
+            let mut results = Vec::new();
+            walk(root, &mut |node, scope| {
+                let Node::ExprFunctionCall(call) = node else {
+                    return;
+                };
+                if single_name_part(call.function.as_ref()).is_none_or(|part| text(part.value) != "check") {
+                    return;
+                }
+                if let Some(Node::Argument(argument)) = call.args.iter().flatten().next()
+                    && let Some(expr) = argument.expr.as_ref()
+                {
+                    results.push(f(&types, expr, scope));
+                }
+            });
+            results
+        })
+    }
+
+    fn checked(source: &str) -> Vec<Option<Vec<String>>> {
+        check_arguments(source, |types, expr, scope| types.object_types(expr, scope))
+    }
+
+    fn checked_nullable(source: &str) -> Vec<Option<(String, bool)>> {
+        check_arguments(source, |types, expr, scope| types.nullable_object_type(expr, scope))
+    }
+
+    fn some(name: &str) -> Option<Vec<String>> {
+        Some(vec![name.to_string()])
+    }
+
+    #[test]
+    fn resolves_this_self_parent_and_new() {
+        let source = r#"<?php
+namespace App;
+class Base {}
+class Foo extends Base {
+    public function run() {
+        check($this);
+        check(new self());
+        check(new static());
+        check(new parent());
+        check(new \DateTime());
+        check(new Bar());
+    }
+}
+interface Contract {
+    public function run() { check($this); }
+}
+check($this);
+"#;
+        assert_eq!(
+            checked(source),
+            vec![
+                some("App\\Foo"),
+                some("App\\Foo"),
+                some("App\\Foo"),
+                some("App\\Base"),
+                some("DateTime"),
+                some("App\\Bar"),
+                some("App\\Contract"),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn resolves_typed_property_and_parameter() {
+        let source = r#"<?php
+use Some\Service;
+class Foo {
+    private ?Service $service;
+    public function __construct(private Service|null $other) {}
+    public function run(Service $param, &$ref, int $number, Service ...$many) {
+        check($this->service);
+        check($this->other);
+        check($param);
+        check($ref);
+        check($number);
+        check($many);
+    }
+}
+"#;
+        assert_eq!(
+            checked(source),
+            vec![
+                some("Some\\Service"),
+                some("Some\\Service"),
+                some("Some\\Service"),
+                None,
+                None,
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn resolves_the_last_assignment() {
+        let source = r#"<?php
+function run(\Foo $param) {
+    $one = new \Bar();
+    check($one);
+    $alias = $param;
+    check($alias);
+    $twice = new \Bar();
+    $twice = new \Bar();
+    check($twice);
+    $incremented = new \Bar();
+    $incremented++;
+    check($incremented);
+    $param = new \Bar();
+    check($param);
+}
+function hidden() {
+    $object = new \Bar();
+    extract([]);
+    check($object);
+}
+function imported() {
+    $object = new \Bar();
+    $closure = function () use (&$object) {};
+    check($object);
+}
+"#;
+        assert_eq!(
+            checked(source),
+            vec![some("Bar"), some("Foo"), some("Bar"), None, some("Bar"), None, None]
+        );
+    }
+
+    #[test]
+    fn top_level_variable_declined_when_globals_are_reachable() {
+        assert_eq!(checked("<?php $a = new \\Foo(); check($a);"), vec![some("Foo")]);
+        assert_eq!(
+            checked("<?php $a = new \\Foo(); check($a); function f() { global $a; }"),
+            vec![None]
+        );
+    }
+
+    #[test]
+    fn resolves_nullable_object_types() {
+        let source = r#"<?php
+class Foo {
+    private ?\Bar $bar;
+    public function make(): ?\Bar {}
+    public function run(?\Bar $param, \Bar $defaulted = null) {
+        check($this->bar);
+        check($this->make());
+        check($param);
+        check($defaulted);
+        $maybe = rand() ? new \Bar() : null;
+        check($maybe);
+        $later = null;
+        $later = new \Bar();
+        check($later);
+        $mixed = rand() ? new \Bar() : new \Baz();
+        check($mixed);
+        $nothing = null;
+        check($nothing);
+        check(new \Bar());
+    }
+}
+"#;
+        let bar = |nullable| Some(("Bar".to_string(), nullable));
+        assert_eq!(
+            checked_nullable(source),
+            vec![
+                bar(true),
+                bar(true),
+                bar(true),
+                bar(true),
+                bar(true),
+                bar(false),
+                None,
+                None,
+                bar(false)
+            ]
+        );
+    }
+
+    #[test]
+    fn checks_subtypes_through_file_and_builtins() {
+        with_root(
+            r#"<?php
+namespace App;
+interface Countable2 extends \Countable {}
+trait Helper {}
+class Base implements Countable2 {}
+class Child extends Base { use Helper; }
+"#,
+            |_, root| {
+                let types = Types::new(FileTypes::alone(root), None);
+                assert!(types.is_subtype("App\\Child", "\\Countable"));
+                assert!(types.is_subtype("App\\Child", "App\\Helper"));
+                assert!(types.is_subtype("ReflectionMethod", "Stringable"));
+                assert!(!types.is_subtype("App\\Other", "Countable"));
+                let names = vec!["App\\Child".to_string(), "App\\Base".to_string()];
+                assert!(types.all_subtypes(&names, "Countable"));
+                assert!(!types.all_subtypes(&[], "Countable"));
+            },
+        );
+    }
+
+    /// The class each read of `$x` is narrowed to, in source order.
+    fn narrowed_reads(source: &str) -> Vec<Option<String>> {
+        with_root(source, |_, root| {
+            let types = Types::new(FileTypes::alone(root), None);
+            let mut reads = Vec::new();
+            walk(root, &mut |node, scope| {
+                if let Node::ExprVariable(variable) = node
+                    && identifier_name(variable.name.as_ref()) == Some("$x")
+                {
+                    reads.push(types.object_types(node, scope).map(|classes| classes.join("|")));
+                }
+            });
+            reads
+        })
+    }
+
+    #[test]
+    fn narrows_inside_an_instanceof_branch() {
+        let source = r#"<?php
+use App\ForeignKey;
+function run($x, $other) {
+    if ($x instanceof ForeignKey) {
+        $x->setColumns(array_merge((array)$x->getReferencedColumns(), []));
+    }
+    if ($other && $x instanceof ForeignKey) {
+        $x->run();
+    } else {
+        $x->run();
+    }
+    $x->run();
+}
+"#;
+        let foreign_key = Some("App\\ForeignKey".to_string());
+        assert_eq!(
+            narrowed_reads(source),
+            vec![
+                None,
+                None,
+                foreign_key.clone(),
+                foreign_key.clone(),
+                None,
+                foreign_key,
+                None,
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn narrows_after_an_early_exit() {
+        let source = r#"<?php
+function run($x) {
+    if (!$x instanceof \Foo) {
+        throw new \Exception();
+    }
+    $x->run();
+}
+function other($x) {
+    if (!($x instanceof \Foo)) {
+        return;
+    } else {
+        $x->run();
+    }
+    $x->run();
+}
+"#;
+        let foo = Some("Foo".to_string());
+        assert_eq!(
+            narrowed_reads(source),
+            vec![None, None, foo.clone(), None, None, foo.clone(), foo]
+        );
+    }
+
+    #[test]
+    fn narrows_after_an_assertion() {
+        let source = r#"<?php
+class FooTest {
+    public function testAssertInstanceOf() {
+        $x = make();
+        $this->assertInstanceOf(\Foo::class, $x);
+        $this->assertSame('tag', $x->getName());
+    }
+    public function testStaticAssert() {
+        $x = make();
+        self::assertInstanceOf(\Foo::class, $x);
+        $x->run();
+    }
+    public function testAssert() {
+        $x = make();
+        assert($x instanceof \Foo);
+        $x->run();
+    }
+    public function testOtherObject() {
+        $x = make();
+        $other->assertInstanceOf(\Foo::class, $x);
+        $x->run();
+    }
+}
+"#;
+        let foo = Some("Foo".to_string());
+        assert_eq!(
+            narrowed_reads(source),
+            vec![
+                None,
+                None,
+                foo.clone(),
+                None,
+                None,
+                foo.clone(),
+                None,
+                None,
+                foo,
+                None,
+                None,
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn narrows_up_to_the_first_possible_write() {
+        let source = r#"<?php
+function run($x, $other) {
+    if ($x instanceof \Foo) {
+        $x->run();
+        $x = $other;
+        $x->run();
+    }
+    if ($x instanceof \Foo) {
+        preg_match('/a/', 'a', $x);
+        $x->run();
+    }
+    if (!$x instanceof \Foo) {
+        $x->run();
+    }
+    $x->run();
+    if ($x instanceof \Foo) {
+        $closure = function () use ($x) { return $x; };
+        $arrow = fn($x) => $x;
+    }
+}
+"#;
+        let mut expected = vec![None; 16];
+        // the first call, the variable as it is passed to preg_match(), and the one the closure imports
+        for read in [2, 6, 13] {
+            expected[read] = Some("Foo".to_string());
+        }
+        assert_eq!(narrowed_reads(source), expected);
+    }
+
+    #[test]
+    fn knows_no_variable_of_a_function_calling_extract() {
+        let source = r"<?php function run($x) { if ($x instanceof \Foo) { extract([]); $x->run(); } }";
+        assert!(narrowed_reads(source).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn leaves_a_variable_bound_by_reference() {
+        let source = r#"<?php
+function run($x) {
+    $alias = &$x;
+    if ($x instanceof \Foo) {
+        $alias = 1;
+        $x->run();
+    }
+}
+"#;
+        assert!(narrowed_reads(source).iter().all(Option::is_none));
     }
 }

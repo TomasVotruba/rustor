@@ -16,7 +16,8 @@ use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments, token_text,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{funccall, precedence, tokens};
 
 /// Replaces `$a !== null ? $a->b() : null` with `$a?->b()`, and a ternary with another fallback with
@@ -62,12 +63,12 @@ impl Rule for TernaryToNullsafe {
         {
             let tree = &*root;
             let referenced = reference_context_ternaries(tree);
-            let resolver = Resolver::new(tree);
+            let resolver = context.file_object_types(tree);
             let types = AccessTypes {
                 resolver: &resolver,
                 collector: self.collector.as_deref(),
             };
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 if let Node::ExprTernary(ternary) = node
                     && !referenced.contains(&address(ternary))
                     && can_convert(node, ternary, &|access| types.never_null(access, scope))
@@ -352,12 +353,12 @@ fn builtin_return_type(key: &str) -> Option<&'static str> {
 }
 
 /// Resolves the declared type of a method call or property fetch.
-struct AccessTypes<'p, 't, 'a, 'r> {
-    resolver: &'p Resolver<'t, 'a, 'r>,
+struct AccessTypes<'p, 'r> {
+    resolver: &'p Types<'r>,
     collector: Option<&'p Collector>,
 }
 
-impl<'t, 'a> AccessTypes<'_, 't, 'a, '_> {
+impl<'t, 'a> AccessTypes<'_, '_> {
     /// Whether a method call or property fetch is declared with a native type that excludes null: no type,
     /// `mixed`, `void` and nullable types fail.
     fn never_null(&self, access: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
@@ -387,7 +388,7 @@ impl<'t, 'a> AccessTypes<'_, 't, 'a, '_> {
     }
 
     /// The single class an object expression is an instance of, null aside: a variable or `$this` property
-    /// through objecttype, or a link whose declared type is one class.
+    /// through [`Types`], or a link whose declared type is one class.
     fn class_name(&self, object: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
         if let Some((name, _)) = self.resolver.nullable_object_type(object, scope) {
             return Some(name.strip_prefix('\\').unwrap_or(&name).to_string());

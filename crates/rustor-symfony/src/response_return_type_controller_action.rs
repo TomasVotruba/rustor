@@ -26,12 +26,13 @@ use rustor_base::rule::internal::methodreturn::{
 use rustor_base::rule::internal::methodvoid::is_public;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::snippet::parse_statements;
 use rustor_base::rule::internal::symfony::{
     RESPONSE_CLASS, has_attribution, in_controller, is_framework_controller, is_subtype, method_route, object_types,
 };
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const TEMPLATE_CLASSES: &[&str] = &[
     "sensio\\bundle\\frameworkextrabundle\\configuration\\template",
@@ -84,7 +85,7 @@ impl ResponseReturnTypeControllerAction {
         method: &StmtClassMethod<'_>,
         returns: &[&StmtReturn<'_>],
         scope: &Scope<'t, 'a>,
-        resolver: &Resolver<'t, 'a, '_>,
+        resolver: &Types<'_>,
         collector: &Collector,
         imports: &Imports,
     ) -> Option<String> {
@@ -144,7 +145,7 @@ impl Rule for ResponseReturnTypeControllerAction {
                     &local_collector
                 }
             };
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let overridden = match self.class_registry.as_deref() {
                 Some(class_registry) => overridden_methods_in(tree, class_registry),
                 None => overridden_methods_in(tree, &file_registry(tree)),

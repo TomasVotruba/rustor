@@ -14,7 +14,8 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{self, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::{arraycallable, funccall, objecttype, phpstring, tokens};
+use rustor_base::rule::internal::scope;
+use rustor_base::rule::internal::{arraycallable, funccall, phpstring, tokens};
 
 /// Replaces call_user_func_array() with a variadic call.
 #[derive(Default)]
@@ -52,11 +53,11 @@ impl CallUserFuncArrayToVariadic {
         }
     }
 
-    fn plan(&self, root: &Node<'_>) -> HashMap<usize, Plan> {
-        let object_types = objecttype::Resolver::with_class_registry(root, self.class_registry.as_deref());
+    fn plan(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, Plan> {
+        let object_types = context.object_types(root, self.class_registry.as_deref());
         let callables = arraycallable::Resolver::new(root, &object_types);
         let mut plans = HashMap::new();
-        objecttype::walk(root, &mut |node, scope| {
+        scope::walk(root, &mut |node, scope| {
             let Node::ExprFunctionCall(call) = node else {
                 return;
             };
@@ -128,7 +129,7 @@ impl Rule for CallUserFuncArrayToVariadic {
         {
             return false;
         }
-        let plans = self.plan(root);
+        let plans = self.plan(root, context);
         if plans.is_empty() {
             return false;
         }

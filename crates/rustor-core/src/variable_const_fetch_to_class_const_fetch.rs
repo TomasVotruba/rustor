@@ -13,7 +13,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 
 /// Replaces a constant fetch on a typed variable with one on its class.
 #[derive(Default)]
@@ -46,7 +46,7 @@ impl VariableConstFetchToClassConstFetch {
     }
 
     /// The fetches to rewrite, by address, each with the class it names.
-    fn plan(&self, root: &Node<'_>) -> HashMap<usize, String> {
+    fn plan(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, String> {
         let mut classes = HashMap::new();
         nodewalk::inspect(root, &mut |node| {
             if let Node::StmtClass(class) = node
@@ -60,8 +60,8 @@ impl VariableConstFetchToClassConstFetch {
         if classes.is_empty() && self.collector.is_none() {
             return planned;
         }
-        let resolver = Resolver::new(root);
-        objecttype::walk(root, &mut |node, scope| {
+        let resolver = context.file_object_types(root);
+        scope::walk(root, &mut |node, scope| {
             let Node::ExprClassConstFetch(fetch) = node else {
                 return;
             };
@@ -97,7 +97,7 @@ impl Rule for VariableConstFetchToClassConstFetch {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let planned = self.plan(root);
+        let planned = self.plan(root, context);
         if planned.is_empty() {
             return false;
         }

@@ -13,7 +13,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::CollectionTypes;
 use rustor_base::rule::internal::nodeutil::identifier;
 use rustor_base::rule::internal::nodewalk::{replace, set_leading_trivia};
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 /// Turns empty() on a Collection into isEmpty().
@@ -45,12 +45,12 @@ impl Rule for EmptyOnCollectionToIsEmptyCall {
         {
             let tree: &Node<'a> = root;
             let mut collection_types = None;
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprEmpty(empty) = node else {
                     return;
                 };
-                let collection_types =
-                    collection_types.get_or_insert_with(|| CollectionTypes::new(tree, self.class_registry.as_deref()));
+                let collection_types = collection_types
+                    .get_or_insert_with(|| CollectionTypes::new(context, tree, self.class_registry.as_deref()));
                 if empty
                     .expr
                     .as_ref()

@@ -10,7 +10,7 @@ use super::facts::Facts;
 use super::{Atom, ClassScope, Env, Flow, Jump, Place, Type, join};
 use crate::boolexpr;
 use crate::classsignature::type_of;
-use crate::nodeutil::{identifier_name, name_text, text};
+use crate::nodeutil::{identifier_name, lists_modifier, name_text, text};
 
 /// Rounds after which a loop variable still changing its type is given up.
 const MAX_LOOP_ROUNDS: usize = 6;
@@ -380,10 +380,10 @@ impl<'a> Flow<'a, '_> {
                             declare_property(&mut properties, &class, property.var.as_ref(), list.r#type.as_ref());
                             let name = property_name(property.var.as_ref());
                             let modifiers = list.modifiers.as_deref();
-                            if list.hooks.is_none() && !has_modifier(modifiers, "static") {
+                            if list.hooks.is_none() && !lists_modifier(modifiers, "static") {
                                 plain.extend(name.clone());
                             }
-                            if has_modifier(modifiers, "readonly") {
+                            if lists_modifier(modifiers, "readonly") {
                                 readonly.extend(name);
                             }
                         }
@@ -400,7 +400,7 @@ impl<'a> Flow<'a, '_> {
                             if parameter.hooks.is_none() {
                                 plain.extend(name.clone());
                             }
-                            if has_modifier(parameter.modifiers.as_deref(), "readonly") {
+                            if lists_modifier(parameter.modifiers.as_deref(), "readonly") {
                                 readonly.extend(name);
                             }
                         }
@@ -580,13 +580,6 @@ fn property_name(variable: Option<&Node<'_>>) -> Option<String> {
             .trim_start_matches('$')
             .to_string(),
     )
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    let modifiers = modifiers.unwrap_or_default().iter();
-    modifiers
-        .filter_map(|modifier| identifier_name(Some(modifier)))
-        .any(|modifier| modifier.eq_ignore_ascii_case(name))
 }
 
 fn declared_type(node: Option<&Node<'_>>, class: &ClassScope) -> Option<Type> {

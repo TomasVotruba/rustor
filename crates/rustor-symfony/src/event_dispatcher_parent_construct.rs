@@ -16,7 +16,7 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, token_text};
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::append_statement;
 
 const EVENT_DISPATCHER: &str = "Symfony\\Component\\EventDispatcher\\EventDispatcher";
@@ -60,7 +60,7 @@ impl Rule for EventDispatcherParentConstruct {
         let mut constructors: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
                 };

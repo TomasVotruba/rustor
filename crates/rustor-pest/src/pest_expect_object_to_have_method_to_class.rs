@@ -12,8 +12,8 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::pest::{is_function_call, method_call_named};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 /// Turns `expect($object)->toHaveMethod(...)` into
@@ -49,8 +49,8 @@ impl Rule for PestExpectObjectToHaveMethodToClass {
         let mut matched = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Some(call) = method_call_named(node, &["toHaveMethod", "toHaveMethods"]) else {
                     return;
                 };

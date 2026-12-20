@@ -1,15 +1,16 @@
 //! Turns getter calls into property fetches.
 
+use crate::rector::FileContext;
+use crate::rule::internal::scope;
 use std::collections::HashMap;
 
-use php_parser::ast::{Arena, ExprPropertyFetch, IntoNode, Node};
+use php_parser::ast::{ExprPropertyFetch, IntoNode, Node};
 use php_parser::token::TokenId;
 
 use crate::classresolver::Registry;
 use crate::rule::internal::doctrine::node_address;
 use crate::rule::internal::nodeutil::{self, identifier_name};
 use crate::rule::internal::nodewalk::replace;
-use crate::rule::internal::objecttype::{self, Resolver};
 
 /// The property each getter of a class reads, keyed by fully qualified class name.
 pub type PropertyByGetterByClass<'s> = &'s [(&'s str, &'s [(&'s str, &'s str)])];
@@ -18,7 +19,7 @@ pub type PropertyByGetterByClass<'s> = &'s [(&'s str, &'s [(&'s str, &'s str)])]
 /// instance of exactly a class of property_by_getter_by_class - a subclass may override the getter - and the class
 /// maps the getter to the property.
 pub fn getters_to_properties<'a>(
-    arena: &'a Arena,
+    context: &FileContext<'a>,
     root: &mut Node<'a>,
     registry: Option<&Registry>,
     property_by_getter_by_class: PropertyByGetterByClass<'_>,
@@ -26,8 +27,8 @@ pub fn getters_to_properties<'a>(
     let mut properties: HashMap<usize, String> = HashMap::new();
     {
         let tree: &Node<'a> = root;
-        let resolver = Resolver::with_class_registry(tree, registry);
-        objecttype::walk(tree, &mut |node, scope| {
+        let resolver = context.object_types(tree, registry);
+        scope::walk(tree, &mut |node, scope| {
             let Node::ExprMethodCall(call) = node else {
                 return;
             };
@@ -79,10 +80,10 @@ pub fn getters_to_properties<'a>(
             ExprPropertyFetch {
                 var: call.var.take(),
                 object_operator_tkn: call.object_operator_tkn,
-                prop: Some(nodeutil::identifier(arena, TokenId::T_STRING, property)),
+                prop: Some(nodeutil::identifier(context.arena, TokenId::T_STRING, property)),
                 ..Default::default()
             }
-            .node(arena),
+            .node(context.arena),
         )
     });
 }

@@ -33,7 +33,7 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 - Resolved names are stored on the nodes, no resolved-names map is passed around.
 - Tokens are immutable: edits swap in new tokens allocated in the `Arena` from `FileContext`.
-- Helpers that read the tree (`nativetype::Resolver`, `objecttype::Resolver`, `MockUsage`) borrow it: collect the
+- Helpers that read the tree (`nativetype::Resolver`, `MockUsage`) borrow it: collect the
   decisions first, then mutate in a second pass, identifying nodes by address.
 - For the type of an expression, read `context.types(root, signatures)` first: the flow pass (`flow.rs`) walks the file
   once for all rules, until one changes the tree. It leaves out what it cannot prove.

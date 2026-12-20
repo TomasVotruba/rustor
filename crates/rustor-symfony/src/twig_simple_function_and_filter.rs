@@ -12,7 +12,6 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::phpstring::{decode, encode};
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::symfony::{append_to_list, each_class, each_class_mut, set_leading, space};
@@ -54,7 +53,7 @@ impl Rule for TwigSimpleFunctionAndFilter {
         let mut extensions: HashSet<String> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             each_class(tree, &mut |_, class_name| {
                 if resolver.is_subtype(class_name, "Twig_Extension") {
                     extensions.insert(class_name.to_string());

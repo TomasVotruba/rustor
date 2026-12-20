@@ -18,9 +18,10 @@ use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil;
 use rustor_base::rule::internal::nodewalk;
-use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens::{self, Trivia};
+use rustor_base::rule::internal::types::Types;
 
 /// The one class whose empty instances are falsy, so its truthiness and empty() checks differ from
 /// instanceof.
@@ -81,12 +82,12 @@ impl Rule for ExplicitNullableObjectInstance {
             let types = context.types(tree, self.signatures.as_deref());
             let checker = Checker {
                 types: &types,
-                resolver: objecttype::Resolver::with_class_registry(tree, self.class_registry.as_deref()),
+                resolver: context.object_types(tree, self.class_registry.as_deref()),
             };
             let mut parents = HashMap::new();
             collect_parents(tree, &mut parents);
             let mut plans = HashMap::new();
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 if let Some(key) = address(node)
                     && let Some(plan) = checker.plan(node, parents.get(&key).copied(), scope)
                 {
@@ -136,12 +137,12 @@ fn collect_parents<'t, 'a>(node: &'t Node<'a>, parents: &mut HashMap<usize, &'t 
     });
 }
 
-struct Checker<'t, 'a, 'r> {
+struct Checker<'r> {
     types: &'r TypeMap,
-    resolver: objecttype::Resolver<'t, 'a, 'r>,
+    resolver: Types<'r>,
 }
 
-impl<'t, 'a> Checker<'t, 'a, '_> {
+impl<'t, 'a> Checker<'_> {
     /// The class of an expression that is an object or null, and whether it may be null.
     fn nullable_object_type(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<(String, bool)> {
         self.resolver
@@ -510,7 +511,7 @@ mod tests {
     fn rewrites_a_truthiness_check_and_its_negation() {
         check(
             "<?php\nfunction run(?\\stdClass $item) {\n    if (!$item) {\n        return 1;\n    }\n    return $item ? 'yes' : 'no';\n}",
-            "<?php\nfunction run(?\\stdClass $item) {\n    if (!$item instanceof \\stdClass) {\n        return 1;\n    }\n    return $item instanceof \\stdClass ? 'yes' : 'no';\n}",
+            "<?php\nfunction run(?\\stdClass $item) {\n    if (!$item instanceof \\stdClass) {\n        return 1;\n    }\n    return $item ? 'yes' : 'no';\n}",
         );
     }
 
@@ -565,11 +566,17 @@ mod tests {
     /// Checks the source with a registry of both the table source and the source.
     fn check_with_table(source: &str, expected: &str) {
         let mut registry = Registry::new();
+        let mut signatures = Collector::new();
         for collected in [TABLE, source] {
-            with_root(collected, |_, root| registry.collect(root));
+            with_root(collected, |_, root| {
+                registry.collect(root);
+                signatures.collect(root);
+            });
         }
+        let signatures = Arc::new(signatures);
+        registry.set_signatures(Arc::clone(&signatures));
         assert_rule(
-            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry), Arc::new(Collector::new())),
+            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry), signatures),
             source,
             expected,
         );
@@ -578,11 +585,17 @@ mod tests {
     /// Checks the child source with a registry of both the parent and the child source.
     fn check_with_parent(parent: &str, source: &str, expected: &str) {
         let mut registry = Registry::new();
+        let mut signatures = Collector::new();
         for collected in [parent, source] {
-            with_root(collected, |_, root| registry.collect(root));
+            with_root(collected, |_, root| {
+                registry.collect(root);
+                signatures.collect(root);
+            });
         }
+        let signatures = Arc::new(signatures);
+        registry.set_signatures(Arc::clone(&signatures));
         assert_rule(
-            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry), Arc::new(Collector::new())),
+            &ExplicitNullableObjectInstance::with_registry(Arc::new(registry), signatures),
             source,
             expected,
         );
@@ -616,9 +629,11 @@ mod tests {
     }
 
     #[test]
-    fn skips_a_project_method_returning_no_single_class() {
-        let source = "<?php\nnamespace App;\nclass Controller {\n    public function run(DataTable $table, ?DataTable $maybe) {\n        $name = $table->getName();\n        if ($name === null) {}\n        $self = $table->getSelf();\n        if ($self === null) {}\n        $action = $maybe->getAction('x');\n        if ($action === null) {}\n    }\n}";
-        check_with_table(source, source);
+    fn reads_the_class_a_project_method_returns_on_any_object() {
+        check_with_table(
+            "<?php\nnamespace App;\nclass Controller {\n    public function run(DataTable $table, ?DataTable $maybe) {\n        $name = $table->getName();\n        if ($name === null) {}\n        $self = $table->getSelf();\n        if ($self === null) {}\n        $action = $maybe->getAction('x');\n        if ($action === null) {}\n    }\n}",
+            "<?php\nnamespace App;\nclass Controller {\n    public function run(DataTable $table, ?DataTable $maybe) {\n        $name = $table->getName();\n        if ($name === null) {}\n        $self = $table->getSelf();\n        if (!$self instanceof \\App\\DataTable) {}\n        $action = $maybe->getAction('x');\n        if (!$action instanceof \\App\\Action\\RowAction) {}\n    }\n}",
+        );
     }
 
     #[test]

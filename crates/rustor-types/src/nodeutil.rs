@@ -131,6 +131,14 @@ pub fn has_modifier(method: &StmtClassMethod<'_>, name: &str) -> bool {
     })
 }
 
+/// Whether the modifiers of a member name one, in any case.
+pub(crate) fn lists_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
+    let modifiers = modifiers.unwrap_or_default().iter();
+    modifiers
+        .filter_map(|modifier| identifier_name(Some(modifier)))
+        .any(|modifier| modifier.eq_ignore_ascii_case(name))
+}
+
 /// Whether a method cannot carry a return type: the constructor, destructor
 /// or `__clone`.
 pub fn is_return_type_forbidden(method: &StmtClassMethod<'_>) -> bool {

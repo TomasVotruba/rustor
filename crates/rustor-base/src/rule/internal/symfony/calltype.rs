@@ -7,14 +7,15 @@ use super::instance::all_subtypes_of_any;
 use crate::classsignature::Collector;
 use crate::rule::internal::localcallee::is_this;
 use crate::rule::internal::nodeutil::identifier_name;
-use crate::rule::internal::objecttype::{Resolver, Scope};
+use crate::rule::internal::scope::Scope;
+use crate::rule::internal::types::Types;
 
-/// Like [`Resolver::object_types`], reaching on to a method call whose receiver is one known class (or the trait it
+/// Like [`Types::object_types`], reaching on to a method call whose receiver is one known class (or the trait it
 /// uses) declaring the method's return type as one class, `self` or `static`, natively or by `@return`, and to a
 /// property typed by `@var`. The collector renders `self` (and the all but unused `parent`) as an empty,
 /// incomparable type, read here as the receiver.
 pub fn object_types<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     collector: Option<&Collector>,
     expr: &Node<'_>,
     scope: &Scope<'t, 'a>,
@@ -25,7 +26,7 @@ pub fn object_types<'t, 'a>(
 /// Like [`object_types`]; with drop_null a docblock type of a class or null reads as the class, as Rector's
 /// isObjectType removes null.
 fn object_types_dropping_null<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     collector: Option<&Collector>,
     expr: &Node<'_>,
     scope: &Scope<'t, 'a>,
@@ -44,7 +45,7 @@ fn object_types_dropping_null<'t, 'a>(
 }
 
 fn call_types<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     collector: &Collector,
     call: &ExprMethodCall<'_>,
     scope: &Scope<'t, 'a>,
@@ -132,7 +133,7 @@ fn is_doc_keyword(name: &str) -> bool {
 
 /// Like [`super::is_instance_of`], reaching on through method call return types, as [`object_types`] does.
 pub fn is_instance_of_through_calls<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     collector: Option<&Collector>,
     expr: &Node<'_>,
     scope: &Scope<'t, 'a>,

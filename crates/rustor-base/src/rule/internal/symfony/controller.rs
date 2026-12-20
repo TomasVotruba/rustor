@@ -2,7 +2,8 @@
 
 use super::instance::is_subtype;
 use crate::rule::internal::classscope::Kind;
-use crate::rule::internal::objecttype::{Resolver, Scope};
+use crate::rule::internal::scope::Scope;
+use crate::rule::internal::types::Types;
 
 const CONTROLLER_CLASSES: &[&str] = &[
     "Symfony\\Bundle\\FrameworkBundle\\Controller\\Controller",
@@ -10,14 +11,14 @@ const CONTROLLER_CLASSES: &[&str] = &[
 ];
 
 /// Whether the class is proven to extend a Symfony controller base class.
-pub fn is_controller(resolver: &Resolver<'_, '_, '_>, class_name: &str) -> bool {
+pub fn is_controller(resolver: &Types<'_>, class_name: &str) -> bool {
     CONTROLLER_CLASSES
         .iter()
         .any(|controller| is_subtype(resolver, class_name, controller))
 }
 
 /// Whether the scope sits in a controller class body.
-pub fn in_controller<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, scope: &Scope<'t, 'a>) -> bool {
+pub fn in_controller<'t, 'a>(resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> bool {
     scope.kind == Kind::Class && !scope.class_name.is_empty() && is_controller(resolver, &scope.class_name)
 }
 

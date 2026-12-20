@@ -11,7 +11,7 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::adopt_leading_trivia;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::symfony::is_instance_of_across_assignments;
 
@@ -41,8 +41,8 @@ impl Rule for FormIsValid {
         {
             let tree: &Node<'a> = root;
             let checked = submitted_checked(tree);
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtIf(if_statement) = node else {
                     return;
                 };

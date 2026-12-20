@@ -12,7 +12,7 @@ use rustor_base::rule::internal::doctrine::{ARRAY_COLLECTION_CLASS, CollectionTy
 use rustor_base::rule::internal::ifunwrap::{self, Branch};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::token_text;
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 
 /// Removes an if that refills an empty Collection with an empty one.
 #[derive(Default)]
@@ -38,8 +38,8 @@ impl Rule for RemoveUselessIsEmptyAssign {
         let mut removed = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let collection_types = CollectionTypes::new(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let collection_types = CollectionTypes::new(context, tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtIf(if_node) = node else {
                     return;
                 };

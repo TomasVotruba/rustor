@@ -14,7 +14,7 @@ use rustor_base::rule::internal::downgrade::{
     node_id, nullable_of, remove_param_type, set_param_type, union_doc,
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 
 /// Replaces union types.
 #[derive(Default)]
@@ -49,8 +49,8 @@ impl Rule for UnionTypeDeclaration {
         let mut visited: HashMap<usize, MethodReturn> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 if !is_function_like(node) {
                     return;
                 }

@@ -14,7 +14,7 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::methodreturn::add_type;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, replace, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{is_class_name, rename};
 use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -50,8 +50,8 @@ impl Rule for RouteCollectionBuilderToRoutingConfigurator {
         let mut methods: HashMap<usize, HashSet<usize>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
                 };

@@ -16,9 +16,10 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{is_instance_of_across_assignments, plain_arguments, space};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const VAR_DUMPER_TEST_TRAIT: &str = "Symfony\\Component\\VarDumper\\Test\\VarDumperTestTrait";
 
@@ -47,7 +48,7 @@ impl VarDumperTestTraitMethodArgs {
     }
 
     /// Whether every class the object may be uses the trait, as the project declarations prove.
-    fn uses_trait<'t, 'a>(&self, resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+    fn uses_trait<'t, 'a>(&self, resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
         let Some(collector) = self.collector.as_deref() else {
             return false;
         };
@@ -70,8 +71,8 @@ impl Rule for VarDumperTestTraitMethodArgs {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

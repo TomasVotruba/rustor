@@ -16,7 +16,7 @@ use rustor_base::rule::internal::callarg::{is_first_class_callable, positional_a
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::symfony::{
     RESPONSE_CLASS, is_controller, is_instance_of_through_calls, is_subtype, status_code_constant,
 };
@@ -72,7 +72,7 @@ impl Rule for ResponseStatusCode {
                     &local_collector
                 }
             };
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let is_response = |expr: Option<&Node<'_>>, scope: &Scope<'_, 'a>| {
                 expr.is_some_and(|expr| {
                     is_instance_of_through_calls(&resolver, Some(collector), expr, scope, &[RESPONSE_CLASS])

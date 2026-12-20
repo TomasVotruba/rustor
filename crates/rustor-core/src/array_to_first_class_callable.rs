@@ -22,10 +22,12 @@ use rustor_base::classsignature::{self, Collector, Method, Parameter};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::localcallee::is_this;
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia, token_text};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{docblock, docclass};
 
 /// Replaces `[$this, 'name']` with `$this->name(...)`.
@@ -75,7 +77,7 @@ impl Rule for ArrayToFirstClassCallable {
         let Some(collector) = self.collector.as_deref() else {
             return false;
         };
-        let plans = plans(root, collector);
+        let plans = plans(root, context, collector);
         if plans.is_empty() {
             return false;
         }
@@ -99,10 +101,11 @@ impl Rule for ArrayToFirstClassCallable {
     }
 }
 
-fn plans(root: &Node<'_>, collector: &Collector) -> HashMap<usize, Plan> {
+fn plans(root: &Node<'_>, context: &FileContext<'_>, collector: &Collector) -> HashMap<usize, Plan> {
     let mut converter = Converter {
+        root,
         collector,
-        resolver: Resolver::new(root),
+        resolver: context.file_object_types(root),
         skipped: skipped_arrays(root),
         static_this: static_this(root),
         var_tags: var_tag_classes(root),
@@ -111,7 +114,7 @@ fn plans(root: &Node<'_>, collector: &Collector) -> HashMap<usize, Plan> {
     };
     mark_returns_rejecting_closure(root, &mut converter.skipped);
 
-    objecttype::walk(root, &mut |node, scope| match node {
+    scope::walk(root, &mut |node, scope| match node {
         Node::ExprMethodCall(_)
         | Node::ExprNullsafeMethodCall(_)
         | Node::ExprStaticCall(_)
@@ -158,8 +161,9 @@ fn build<'a>(arena: &'a Arena, plan: &Plan, caller: Node<'a>) -> Option<Node<'a>
 }
 
 struct Converter<'t, 'a, 'c> {
+    root: &'t Node<'a>,
     collector: &'c Collector,
-    resolver: Resolver<'t, 'a, 'static>,
+    resolver: Types<'static>,
     /// The arrays the context rules out
     skipped: HashSet<usize>,
     /// The `$this` reads in a static method or closure, which have no object
@@ -264,7 +268,7 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             return None;
         };
         let name = identifier_name(variable.name.as_ref())?;
-        let (Some(value), None) = self.resolver.sole_definition(name, scope)? else {
+        let (Some(value), None) = sole_definition(self.root, name, scope)? else {
             return None;
         };
         if let Some(class) = self.var_tags.get(&node_id(value)) {
@@ -690,7 +694,7 @@ fn anonymous_class_methods(root: &Node<'_>) -> HashMap<String, HashMap<String, M
                 })
                 .map(|method| (method.name.to_lowercase(), method))
                 .collect();
-            classes.insert(objecttype::class_like_name(class).to_lowercase(), methods);
+            classes.insert(scope::class_like_name(class).to_lowercase(), methods);
         }
         true
     });

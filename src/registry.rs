@@ -750,7 +750,7 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(downgrade::downgrade_is_countable::DowngradeIsCountable),
         Box::new(downgrade::downgrade_is_enum::DowngradeIsEnum::with_registry(registry())),
         Box::new(
-            downgrade::downgrade_iterator_count_to_array::DowngradeIteratorCountToArray::with_registry(registry()),
+            downgrade::downgrade_iterator_count_to_array::DowngradeIteratorCountToArray,
         ),
         Box::new(downgrade::downgrade_json_decode_null_associative_arg::DowngradeJsonDecodeNullAssociativeArg),
         Box::new(downgrade::downgrade_json_validate::DowngradeJsonValidate),

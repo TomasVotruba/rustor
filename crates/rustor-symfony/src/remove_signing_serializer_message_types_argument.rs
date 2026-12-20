@@ -8,10 +8,11 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::paramremove::remove_items;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{is_name, plain_arguments};
 
 const SIGNING_SERIALIZER_CLASS: &str = "Symfony\\Component\\Messenger\\Transport\\Serialization\\SigningSerializer";
@@ -31,8 +32,7 @@ impl Rule for RemoveSigningSerializerMessageTypesArgument {
         let mut found = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, None);
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprNew(new_expr) = node else {
                     return;
                 };
@@ -42,10 +42,7 @@ impl Rule for RemoveSigningSerializerMessageTypesArgument {
                     return;
                 }
                 if let Node::Argument(argument) = &arguments[2]
-                    && argument
-                        .expr
-                        .as_ref()
-                        .is_some_and(|expr| is_array(&resolver, expr, scope))
+                    && argument.expr.as_ref().is_some_and(|expr| is_array(tree, expr, scope))
                 {
                     found.insert(node_address(node));
                 }
@@ -72,7 +69,7 @@ impl Rule for RemoveSigningSerializerMessageTypesArgument {
     }
 }
 
-fn is_array<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_array<'t, 'a>(root: &'t Node<'a>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     if matches!(expr, Node::ExprArray(_)) {
         return true;
     }
@@ -85,7 +82,7 @@ fn is_array<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Sc
     if name == "$this" {
         return false;
     }
-    let Some((value, parameter)) = resolver.sole_definition(name, scope) else {
+    let Some((value, parameter)) = sole_definition(root, name, scope) else {
         return false;
     };
     let Some(Node::Parameter(parameter)) = parameter else {

@@ -14,8 +14,9 @@ use rustor_base::rule::internal::doctrine::{
 };
 use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet::{parse_expression, print};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// Wraps setParameters() arrays in an ArrayCollection of Parameters.
@@ -45,9 +46,9 @@ impl Rule for SetParametersArrayToCollection {
         {
             let tree: &Node<'a> = root;
             let converter = Converter {
-                resolver: Resolver::with_class_registry(tree, self.registry.as_deref()),
+                resolver: context.object_types(tree, self.registry.as_deref()),
             };
-            objecttype::walk(tree, &mut |node, scope| match node {
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::StmtClassMethod(method) => {
                     let scope = Scope {
                         function: Some(node),
@@ -74,11 +75,11 @@ impl Rule for SetParametersArrayToCollection {
     }
 }
 
-struct Converter<'t, 'a, 'r> {
-    resolver: Resolver<'t, 'a, 'r>,
+struct Converter<'r> {
+    resolver: Types<'r>,
 }
 
-impl<'t, 'a> Converter<'t, 'a, '_> {
+impl<'t, 'a> Converter<'_> {
     /// The single argument of a setParameters() call on a proven query builder.
     fn set_parameters_argument(&self, node: &'t Node<'a>, scope: &Scope<'t, 'a>) -> Option<&'t Argument<'a>> {
         let Node::ExprMethodCall(call) = node else {

@@ -11,9 +11,10 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::localcallee::is_this;
+use rustor_base::rule::internal::localvalue::assigned_values;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, token_text};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope, assigned_values};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::symfony::{
     append_argument, array_item_key, class_reference, in_controller, is_collection_type, is_form_add_call,
@@ -122,8 +123,8 @@ impl Rule for FormTypeInstanceToClassConst {
         let mut entries: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

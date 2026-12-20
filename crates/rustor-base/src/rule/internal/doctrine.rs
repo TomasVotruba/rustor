@@ -1,6 +1,8 @@
 //! Tells a Doctrine-mapped class or property, whose values Doctrine hydrates
 //! through reflection rather than through the class's own code.
 
+use crate::rule::internal::scope::Scope;
+use crate::rule::internal::types::Types;
 use std::collections::HashMap;
 
 use php_parser::ast::{
@@ -12,7 +14,6 @@ use super::callarg::positional_arguments;
 use super::funccall::single_name_part;
 use super::nodeutil::{fully_qualified_name, identifier, identifier_name, text};
 use super::nodewalk::{comment_text, inspect_mut, leading_token, set_leading_trivia, token_comments};
-use super::objecttype::{Resolver, Scope};
 use super::precedence;
 use super::tokens;
 
@@ -186,7 +187,7 @@ const CRITERIA_FLUENT_METHODS: [&str; 6] = [
 
 /// Whether name is target or proven to extend or implement it, through the project's classes or Doctrine's own
 /// hierarchy.
-pub fn is_subtype(resolver: &Resolver<'_, '_, '_>, name: &str, target: &str) -> bool {
+pub fn is_subtype(resolver: &Types<'_>, name: &str, target: &str) -> bool {
     resolver.is_subtype(name, target)
         || KNOWN_SUPERTYPES
             .iter()
@@ -194,18 +195,13 @@ pub fn is_subtype(resolver: &Resolver<'_, '_, '_>, name: &str, target: &str) -> 
 }
 
 /// Whether names is not empty and every one is a subtype of target.
-pub fn all_subtypes(resolver: &Resolver<'_, '_, '_>, names: &[String], target: &str) -> bool {
+pub fn all_subtypes(resolver: &Types<'_>, names: &[String], target: &str) -> bool {
     !names.is_empty() && names.iter().all(|name| is_subtype(resolver, name, target))
 }
 
 /// Whether expr is proven an instance of target: a typed parameter or property, `new`, a single assignment, or a
 /// `$this->method()` declaring a non-nullable return type.
-pub fn is_instance<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    expr: &Node<'_>,
-    scope: &Scope<'t, 'a>,
-    target: &str,
-) -> bool {
+pub fn is_instance<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>, target: &str) -> bool {
     if let Some(names) = resolver.object_types(expr, scope) {
         return all_subtypes(resolver, &names, target);
     }
@@ -216,7 +212,7 @@ pub fn is_instance<'t, 'a>(
 
 /// Proves expr a Criteria: a proven instance, `Criteria::create()`, or a chain
 /// of fluent calls on one.
-pub fn is_criteria<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+pub fn is_criteria<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     if is_instance(resolver, expr, scope, CRITERIA_CLASS) {
         return true;
     }

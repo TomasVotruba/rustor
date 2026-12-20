@@ -12,8 +12,9 @@ use php_parser::ast::{Arena, ExprClosure, ExprFunctionCall, Node, Parameter};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::{FileTypes, Types};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// Types a closure parameter from the class every call through its variable passes.
@@ -52,7 +53,7 @@ type Decisions = HashMap<usize, String>;
 fn decide(root: &Node<'_>) -> Decisions {
     let mut call_scopes = HashMap::new();
     let mut functions = Vec::new();
-    objecttype::walk(root, &mut |node, scope| match node {
+    scope::walk(root, &mut |node, scope| match node {
         Node::ExprFunctionCall(call) => {
             call_scopes.insert(std::ptr::from_ref(&**call) as usize, scope.clone());
         }
@@ -61,7 +62,7 @@ fn decide(root: &Node<'_>) -> Decisions {
     });
 
     let typer = ClosureTyper {
-        resolver: Resolver::new(root),
+        resolver: Types::new(FileTypes::alone(root), None),
         call_scopes,
     };
     let mut decisions = Decisions::new();
@@ -72,7 +73,7 @@ fn decide(root: &Node<'_>) -> Decisions {
 }
 
 struct ClosureTyper<'t, 'a> {
-    resolver: Resolver<'t, 'a, 'static>,
+    resolver: Types<'static>,
     call_scopes: HashMap<usize, Scope<'t, 'a>>,
 }
 

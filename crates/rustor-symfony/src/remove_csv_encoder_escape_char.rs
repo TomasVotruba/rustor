@@ -13,12 +13,13 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::paramremove::remove_items;
 use rustor_base::rule::internal::phpstring;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{
     is_identifier, is_name, is_receiver_instance_of, is_subtype, remove_fluent_calls,
 };
+use rustor_base::rule::internal::types::Types;
 
 const CSV_ENCODER_CLASS: &str = "Symfony\\Component\\Serializer\\Encoder\\CsvEncoder";
 const CONTEXT_BUILDER_CLASS: &str = "Symfony\\Component\\Serializer\\Context\\Encoder\\CsvEncoderContextBuilder";
@@ -53,8 +54,8 @@ impl Rule for RemoveCsvEncoderEscapeChar {
         let mut arrays: HashMap<usize, Vec<usize>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| match node {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::ExprMethodCall(call) => {
                     if !is_identifier(call.method.as_ref(), "withEscapeChar") {
                         return;
@@ -133,7 +134,7 @@ fn builder_root<'t, 'a>(receiver: &'t Node<'a>) -> &'t Node<'a> {
     }
 }
 
-fn is_escape_char_key<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, key: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_escape_char_key<'t, 'a>(resolver: &Types<'_>, key: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     match key {
         Node::ScalarString(literal) => {
             phpstring::decode(literal.value.unwrap_or_default()).is_some_and(|(value, _)| value == b"csv_escape_char")

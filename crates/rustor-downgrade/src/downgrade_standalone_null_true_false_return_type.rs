@@ -16,7 +16,7 @@ use rustor_base::rule::internal::docblock::{
 use rustor_base::rule::internal::downgrade::node_id;
 use rustor_base::rule::internal::nodeutil::name_text;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia, token_text};
-use rustor_base::rule::internal::objecttype::{self, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet::parse_statements;
 
 /// Widens null/true/false return types.
@@ -44,7 +44,7 @@ impl Rule for DowngradeStandaloneNullTrueFalseReturnType {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changes = HashMap::new();
-        objecttype::walk(root, &mut |node, scope| {
+        scope::walk(root, &mut |node, scope| {
             let change = match node {
                 Node::StmtFunction(function) => self.replacement(function.return_type.as_ref(), None, scope),
                 Node::StmtClassMethod(method) => self.replacement(method.return_type.as_ref(), Some(method), scope),

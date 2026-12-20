@@ -10,7 +10,6 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::{has_attribute, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::phpstring;
 use rustor_base::rule::internal::symfony::{
     AS_MESSAGE_HANDLER_ATTRIBUTE, MESSAGE_HANDLER_INTERFACE, add_as_message_handler, each_class, implements_directly,
@@ -56,7 +55,7 @@ impl Rule for MessageHandlerInterfaceToAttribute {
         let mut changes: HashMap<usize, Change> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             each_class(tree, &mut |class, class_name| {
                 if has_attribute(
                     class.attr_groups.as_deref().unwrap_or_default(),

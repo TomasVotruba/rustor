@@ -2,28 +2,29 @@
 //! ArrayCallableToMethodCallFactory does: exactly two items, the second a string literal and the first a variable or
 //! property fetch known to hold an object of one class.
 
+use crate::rule::internal::scope::{self, Scope};
+use crate::rule::internal::types::Types;
 use std::collections::HashMap;
 
 use php_parser::ast::{Node, StmtClassMethod};
 
 use super::nodeutil::{identifier_name, text};
-use super::objecttype::{self, Scope};
 use super::phpstring;
 use super::privatize::has_modifier;
 
 /// Answers the class of an array callable's object within one file.
-pub struct Resolver<'o, 't, 'a, 'r> {
-    object_types: &'o objecttype::Resolver<'t, 'a, 'r>,
+pub struct Resolver<'o, 'r> {
+    object_types: &'o Types<'r>,
     /// Per class-like address and property name, the single class every assignment to an untyped `$this->name`
     /// stores, or "" when unknown.
     property_classes: HashMap<usize, HashMap<String, String>>,
 }
 
-impl<'o, 't, 'a, 'r> Resolver<'o, 't, 'a, 'r> {
+impl<'o, 'r> Resolver<'o, 'r> {
     /// Reads the assignments of root's untyped properties.
-    pub fn new(root: &'t Node<'a>, object_types: &'o objecttype::Resolver<'t, 'a, 'r>) -> Self {
+    pub fn new(root: &Node<'_>, object_types: &'o Types<'r>) -> Self {
         let mut property_classes: HashMap<usize, HashMap<String, String>> = HashMap::new();
-        objecttype::walk(root, &mut |node, scope| {
+        scope::walk(root, &mut |node, scope| {
             let Node::ExprAssign(assign) = node else {
                 return;
             };
@@ -58,7 +59,7 @@ impl<'o, 't, 'a, 'r> Resolver<'o, 't, 'a, 'r> {
 
     /// The object and method name an array callable names, or none when it is not one Rector turns into a method
     /// call.
-    pub fn method_call<'n>(&self, expr: &'n Node<'a>, scope: &Scope<'t, 'a>) -> Option<(&'n Node<'a>, String)> {
+    pub fn method_call<'n, 'a>(&self, expr: &'n Node<'a>, scope: &Scope<'_, '_>) -> Option<(&'n Node<'a>, String)> {
         let Node::ExprArray(array) = expr else {
             return None;
         };
@@ -97,7 +98,7 @@ impl<'o, 't, 'a, 'r> Resolver<'o, 't, 'a, 'r> {
     }
 
     /// Whether an object expression is known to be an instance of a single class.
-    fn has_class(&self, expr: &Node<'a>, scope: &Scope<'t, 'a>) -> bool {
+    fn has_class(&self, expr: &Node<'_>, scope: &Scope<'_, '_>) -> bool {
         if let Some(names) = self.object_types.object_types(expr, scope) {
             return names.len() == 1;
         }

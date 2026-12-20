@@ -12,7 +12,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 const STATIC_CALL_TO_FUNC_CALL_CLASS: &str = "Rector\\Transform\\ValueObject\\StaticCallToFuncCall";
 
@@ -66,10 +66,10 @@ impl StaticCallToFuncCall {
     }
 
     /// The static calls to replace, by address, each with its function.
-    fn plan(&self, root: &Node<'_>) -> HashMap<usize, String> {
-        let resolver = Resolver::with_class_registry(root, self.registry.as_deref());
+    fn plan(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, String> {
+        let resolver = context.object_types(root, self.registry.as_deref());
         let mut functions = HashMap::new();
-        objecttype::walk(root, &mut |node, scope| {
+        scope::walk(root, &mut |node, scope| {
             let Node::ExprStaticCall(call) = node else {
                 return;
             };
@@ -102,7 +102,7 @@ impl Rule for StaticCallToFuncCall {
         if self.replacements.is_empty() {
             return false;
         }
-        let functions = self.plan(root);
+        let functions = self.plan(root, context);
         if functions.is_empty() {
             return false;
         }

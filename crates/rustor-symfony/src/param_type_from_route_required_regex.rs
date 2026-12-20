@@ -19,7 +19,7 @@ use rustor_base::rule::internal::methodparam::{add_type, is_typeable};
 use rustor_base::rule::internal::methodvoid::is_public;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{declared_by_ancestor, in_controller, method_annotation_route};
 
 /// Types the parameters.
@@ -48,9 +48,9 @@ impl Rule for ParamTypeFromRouteRequiredRegex {
         let mut typed: HashMap<usize, &'static str> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let imports = docclass::collect(tree);
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
                 };

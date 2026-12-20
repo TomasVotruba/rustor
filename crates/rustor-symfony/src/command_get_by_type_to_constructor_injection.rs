@@ -9,7 +9,6 @@ use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::propertyinit::has_modifier;
 use rustor_base::rule::internal::symfony::{class_type_dependency, each_class, each_class_mut, inject_container_gets};
 
@@ -47,7 +46,7 @@ impl Rule for CommandGetByTypeToConstructorInjection {
         let mut picked = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             each_class(tree, &mut |class, class_name| {
                 if !has_modifier(class.modifiers.as_deref(), "abstract")
                     && resolver.is_subtype(class_name, CONTAINER_AWARE_COMMAND)

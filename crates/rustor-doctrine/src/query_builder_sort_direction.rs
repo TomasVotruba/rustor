@@ -16,7 +16,8 @@ use rustor_base::rule::internal::doctrine::{
 use rustor_base::rule::internal::funccall::plain_string;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::Types;
 
 /// The QueryBuilder methods returning the builder itself, lowercased.
 const FLUENT_METHODS: &[&str] = &[
@@ -108,8 +109,8 @@ impl Rule for QueryBuilderSortDirection {
         let mut directions: HashMap<usize, &'static str> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let arguments = match node {
                     Node::ExprMethodCall(call) => {
                         let Some(name) = identifier_name(call.method.as_ref()) else {
@@ -170,12 +171,7 @@ impl Rule for QueryBuilderSortDirection {
     }
 }
 
-fn is_order_call<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    receiver: Option<&Node<'_>>,
-    name: &str,
-    scope: &Scope<'t, 'a>,
-) -> bool {
+fn is_order_call<'t, 'a>(resolver: &Types<'_>, receiver: Option<&Node<'_>>, name: &str, scope: &Scope<'t, 'a>) -> bool {
     match name {
         "orderby" | "addorderby" => {
             is_query_builder(resolver, receiver, scope)
@@ -188,7 +184,7 @@ fn is_order_call<'t, 'a>(
 }
 
 /// Proves a builder, or a chain of fluent calls on one.
-fn is_query_builder<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: Option<&Node<'_>>, scope: &Scope<'t, 'a>) -> bool {
+fn is_query_builder<'t, 'a>(resolver: &Types<'_>, expr: Option<&Node<'_>>, scope: &Scope<'t, 'a>) -> bool {
     if expr.is_some_and(|expr| is_instance(resolver, expr, scope, QUERY_BUILDER_CLASS)) {
         return true;
     }
@@ -203,7 +199,7 @@ fn is_query_builder<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: Option<&Node<
 /// builder's `setOrderBy()`, or the 'orderBy' entry of the array passed to
 /// `ClassMetadata::mapOneToMany()`/`mapManyToMany()`.
 fn mapping_order_by_array<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     call: &'t ExprMethodCall<'a>,
     name: &str,
     scope: &Scope<'t, 'a>,
@@ -248,11 +244,7 @@ fn mapping_order_by_array<'t, 'a>(
 /// Proves a to-many association builder: a typed one, one
 /// `ClassMetadataBuilder::createOneToMany()`/`createManyToMany()` returns, or a
 /// chain of fluent calls on one.
-fn is_association_builder<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    expr: Option<&Node<'_>>,
-    scope: &Scope<'t, 'a>,
-) -> bool {
+fn is_association_builder<'t, 'a>(resolver: &Types<'_>, expr: Option<&Node<'_>>, scope: &Scope<'t, 'a>) -> bool {
     if expr.is_some_and(|expr| is_instance(resolver, expr, scope, ONE_TO_MANY_ASSOCIATION_BUILDER))
         || expr.is_some_and(|expr| is_instance(resolver, expr, scope, MANY_TO_MANY_ASSOCIATION_BUILDER))
     {

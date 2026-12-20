@@ -14,10 +14,11 @@ use rustor_base::rule::internal::nodeutil::identifier;
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, expression_statements, leading_token, rewrite_statements, token_comments,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::phpunit::{
     call_name, call_positional_arguments, extends_test_case, is_test_case_call, new_this_call,
 };
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{literalvalue, tokens};
 
 /// Splits an assert on an object cast to array into one assert per property.
@@ -33,8 +34,8 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
         let mut splits: HashMap<usize, std::vec::Vec<Node<'a>>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::new(tree);
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.file_object_types(tree);
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtExpression(statement) = node else {
                     return;
                 };
@@ -82,8 +83,8 @@ fn address(node: &Node<'_>) -> usize {
 fn split<'t, 'a>(
     arena: &'a Arena,
     call: &Node<'a>,
-    resolver: &Resolver<'t, 'a, '_>,
-    scope: &objecttype::Scope<'t, 'a>,
+    resolver: &Types<'_>,
+    scope: &Scope<'t, 'a>,
 ) -> Option<std::vec::Vec<Node<'a>>> {
     let arguments = call_positional_arguments(call)?;
     if arguments.len() != 2 {

@@ -22,10 +22,11 @@ use rustor_base::rule::internal::methodreturn::{
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::append_statement;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 mod integer;
 
@@ -82,13 +83,13 @@ impl Rule for ConsoleExecuteReturnInt {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let mut resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            if let Some(collector) = self.collector.as_deref() {
-                resolver = resolver.with_signatures(collector);
-            }
+            let resolver = match self.class_registry.as_deref() {
+                Some(registry) => context.object_types(tree, Some(registry)),
+                None => context.object_types(tree, self.collector.as_deref()),
+            };
             let mut commands = Vec::new();
             let mut int_properties = HashSet::new();
-            objecttype::walk(tree, &mut |node, scope| match node {
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::StmtClass(class) if resolver.is_subtype(&scope.class_name, COMMAND) => {
                     if let Some(method_node) = execute_method(class) {
                         commands.push((class, scope.class_name.clone(), method_node));
@@ -136,7 +137,7 @@ impl Rule for ConsoleExecuteReturnInt {
 /// Whether every class the object is proven to be declares the property `int`, as PHPStan types the fetch.
 fn is_int_property<'t, 'a>(
     collector: &Collector,
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     fetch: &ExprPropertyFetch<'_>,
     scope: &Scope<'t, 'a>,
 ) -> bool {
@@ -571,7 +572,10 @@ class ComposerHelper
 }",
             |_, root| collector.collect(root),
         );
-        let rule = ConsoleExecuteReturnInt::with_registry(Arc::new(Registry::new()), Arc::new(collector));
+        let collector = Arc::new(collector);
+        let mut registry = Registry::new();
+        registry.set_signatures(Arc::clone(&collector));
+        let rule = ConsoleExecuteReturnInt::with_registry(Arc::new(registry), collector);
         assert_rule(&rule, source, expected);
     }
 

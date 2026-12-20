@@ -1,6 +1,7 @@
 //! Types returned calls of the native functions that give back what they replace in: a string for a string, and the
 //! union the function declares for a subject PHPStan reads as `mixed`.
 
+use crate::rule::internal::scope::{self, Scope};
 use std::collections::HashMap;
 
 use php_parser::ast::{ExprFunctionCall, Node, StmtClassMethod};
@@ -12,7 +13,6 @@ use super::methodreturn::{collect_returns, is_written, type_text};
 use super::nativetype::{Kind, Options, Resolver};
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
-use super::objecttype::{self, Scope};
 use super::variablescope::has_hidden_access;
 use super::{docblock, nativefunction};
 use crate::classsignature::Collector;
@@ -27,7 +27,7 @@ pub fn returned_replacement_types(
 ) -> HashMap<usize, &'static str> {
     let mut found = HashMap::new();
     let resolver = Resolver::with_options(root, &|_| false, Options::STRICT_RETURNS);
-    objecttype::walk(root, &mut |node, scope| {
+    scope::walk(root, &mut |node, scope| {
         let Node::StmtClassMethod(method) = node else {
             return;
         };

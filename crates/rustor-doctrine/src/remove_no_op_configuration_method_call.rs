@@ -45,7 +45,7 @@ impl Rule for RemoveNoOpConfigurationMethodCall {
         if !called {
             return false;
         }
-        remove_configuration_calls(context.arena, root, self.class_registry.as_deref(), &methods);
+        remove_configuration_calls(context, root, self.class_registry.as_deref(), &methods);
         true
     }
 }

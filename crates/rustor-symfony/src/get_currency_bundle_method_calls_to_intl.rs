@@ -15,9 +15,10 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::adopt_leading_trivia;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::symfony::{is_class_name, is_instance_of_across_assignments, local_assigned_values};
+use rustor_base::rule::internal::types::Types;
 
 const INTL: &str = "Symfony\\Component\\Intl\\Intl";
 
@@ -75,8 +76,8 @@ impl Rule for GetCurrencyBundleMethodCallsToIntl {
         let mut replacements: HashMap<usize, (&'static str, &'static str)> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };
@@ -123,7 +124,7 @@ impl Rule for GetCurrencyBundleMethodCallsToIntl {
 /// assigned that call.
 fn is_bundle<'t, 'a>(
     root: &'t Node<'a>,
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     receiver: &Node<'_>,
     scope: &Scope<'t, 'a>,
     candidate: &Bundle,
