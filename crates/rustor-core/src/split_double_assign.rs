@@ -168,7 +168,7 @@ fn is_target(node: Option<&Node<'_>>) -> bool {
 }
 
 /// Whether the value holds, at any depth, a call, a write or a construct that must not run twice.
-fn has_side_effect(node: &Node<'_>) -> bool {
+pub(crate) fn has_side_effect(node: &Node<'_>) -> bool {
     let mut found = false;
     inspect(node, &mut |child| {
         found |= matches!(
