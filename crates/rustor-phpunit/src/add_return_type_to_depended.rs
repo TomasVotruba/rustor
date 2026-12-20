@@ -2,36 +2,60 @@
 //! depending test receives - port of Rector's AddReturnTypeToDependedRector.
 //! A public test method with no return type and a single `return` of an
 //! expression whose native type its syntax proves - a `new`, a literal, a
-//! native function call, a local holding one - gains it.
+//! native function call, a static call the project declares a return type for,
+//! a parameter declared with a class, a local every write assigns one - gains it.
 //!
 //! Beyond Rector it declines a method a subclass may redeclare and a returned
 //! `true`/`false` literal, whose native type depends on the PHP version.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClassMethod};
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::may_be_overridden;
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse_tag_line};
+use rustor_base::rule::internal::localvalue::assigned_values;
 use rustor_base::rule::internal::methodreturn::{
-    add_type, always_returns, collect_returns, contains_yield, expression_type,
+    add_type, always_returns, collect_returns, contains_yield, expression_type, parameter_class,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
 
 /// The declarable types a returned scalar expression maps to.
 const SCALAR_TYPES: [&str; 5] = ["int", "float", "string", "bool", "array"];
 
+/// The declared return types a returned static call may take.
+const UNDECLARABLE_TYPES: [&str; 5] = ["void", "never", "null", "self", "static"];
+
 /// Declares the return types.
-pub struct AddReturnTypeToDepended;
+#[derive(Default)]
+pub struct AddReturnTypeToDepended {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl AddReturnTypeToDepended {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Also types a returned static call by the return type the project declares.
+    pub fn with_signatures(signatures: Arc<Collector>) -> Self {
+        Self {
+            signatures: Some(signatures),
+        }
+    }
+}
 
 impl Rule for AddReturnTypeToDepended {
     fn name(&self) -> &'static str {
@@ -39,7 +63,7 @@ impl Rule for AddReturnTypeToDepended {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let types = return_types(root);
+        let types = return_types(root, self.signatures.as_deref());
         if types.is_empty() {
             return false;
         }
@@ -60,7 +84,7 @@ fn method_id(method: &StmtClassMethod<'_>) -> usize {
 }
 
 /// The type to declare per method, keyed by [`method_id`].
-fn return_types(root: &Node<'_>) -> HashMap<usize, String> {
+fn return_types(root: &Node<'_>, signatures: Option<&Collector>) -> HashMap<usize, String> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut resolver = None;
@@ -93,7 +117,13 @@ fn return_types(root: &Node<'_>) -> HashMap<usize, String> {
                 continue;
             };
             let resolver = resolver.get_or_insert_with(|| nativetype::Resolver::new(root));
-            let Some(type_name) = returned_type(expr, resolver, true) else {
+            let returned = Returned {
+                method,
+                body,
+                resolver,
+                signatures,
+            };
+            let Some(type_name) = returned.type_of(expr, true) else {
                 continue;
             };
             let method_name = identifier_name(method.name.as_ref()).unwrap_or_default();
@@ -107,43 +137,116 @@ fn return_types(root: &Node<'_>) -> HashMap<usize, String> {
     types
 }
 
-/// The native type a returned expression provably has.
-fn returned_type(expr: &Node<'_>, resolver: &nativetype::Resolver<'_, '_>, follow_variable: bool) -> Option<String> {
-    let scalar = |type_name: &str| SCALAR_TYPES.contains(&type_name).then(|| type_name.to_string());
-    match expr {
-        Node::ExprNew(new) => {
-            let class = new.class.as_ref()?;
-            if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
-                return None;
+/// What a returned expression is typed with.
+struct Returned<'r, 't, 'a> {
+    method: &'r StmtClassMethod<'a>,
+    body: &'r Node<'a>,
+    resolver: &'r nativetype::Resolver<'t, 'a>,
+    signatures: Option<&'r Collector>,
+}
+
+impl Returned<'_, '_, '_> {
+    /// The native type a returned expression provably has.
+    fn type_of(&self, expr: &Node<'_>, follow_variable: bool) -> Option<String> {
+        let scalar = |type_name: &str| SCALAR_TYPES.contains(&type_name).then(|| type_name.to_string());
+        match expr {
+            Node::ExprNew(new) => {
+                let class = new.class.as_ref()?;
+                if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+                    return None;
+                }
+                class_type(class)
             }
-            let resolved = resolved_name(class)?;
-            if ["self", "static", "parent"]
-                .iter()
-                .any(|keyword| resolved.eq_ignore_ascii_case(keyword))
-            {
-                return None;
+            Node::ExprStaticCall(call) => self.static_call_type(call.class.as_ref()?, call.call.as_ref()?),
+            Node::ExprConstFetch(_) => None,
+            Node::ExprFunctionCall(_) => nativefunction::return_type(expr).and_then(scalar),
+            Node::ExprVariable(_) => {
+                if !follow_variable {
+                    return None;
+                }
+                if let Some(class) = parameter_class(self.method, expr) {
+                    return Some(format!("\\{}", class.strip_prefix('\\').unwrap_or(class)));
+                }
+                if let Some(value) = self.resolver.value(expr) {
+                    return self.type_of(value, false);
+                }
+                match self.resolver.kind(expr) {
+                    Kind::Int => Some("int".to_string()),
+                    Kind::Float => Some("float".to_string()),
+                    Kind::String => Some("string".to_string()),
+                    Kind::Array => Some("array".to_string()),
+                    _ => self.assigned_type(expr),
+                }
             }
-            Some(format!("\\{}", resolved.strip_prefix('\\').unwrap_or(resolved)))
+            _ => expression_type(expr).and_then(scalar),
         }
-        Node::ExprConstFetch(_) => None,
-        Node::ExprFunctionCall(_) => nativefunction::return_type(expr).and_then(scalar),
-        Node::ExprVariable(_) => {
-            if !follow_variable {
-                return None;
-            }
-            if let Some(value) = resolver.value(expr) {
-                return returned_type(value, resolver, false);
-            }
-            match resolver.kind(expr) {
-                Kind::Int => Some("int".to_string()),
-                Kind::Float => Some("float".to_string()),
-                Kind::String => Some("string".to_string()),
-                Kind::Array => Some("array".to_string()),
-                _ => None,
-            }
-        }
-        _ => expression_type(expr).and_then(scalar),
     }
+
+    /// The return type the project declares for a static call on a named class.
+    fn static_call_type(&self, class: &Node<'_>, name: &Node<'_>) -> Option<String> {
+        let signatures = self.signatures?;
+        if !matches!(class, Node::Name(_) | Node::NameFullyQualified(_)) {
+            return None;
+        }
+        let class_name = class_type(class)?;
+        let method = signatures.declared_method(&class_name, identifier_name(Some(name))?)?;
+        let type_name = method.return_type.source.as_str();
+        if !method.is_static
+            || type_name.is_empty()
+            || UNDECLARABLE_TYPES
+                .iter()
+                .any(|undeclarable| type_name.trim_start_matches('?').eq_ignore_ascii_case(undeclarable))
+        {
+            return None;
+        }
+        Some(type_name.to_string())
+    }
+
+    /// The one type of a local every write assigns, one of them a statement of
+    /// the method body itself, so the local is defined wherever it is returned.
+    fn assigned_type(&self, expr: &Node<'_>) -> Option<String> {
+        let Node::ExprVariable(variable) = expr else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref()).filter(|name| *name != "$this")?;
+        if has_hidden_access(self.body) {
+            return None;
+        }
+        let (values, written) = assigned_values(self.body, name);
+        if written || !self.assigns_on_top(name) {
+            return None;
+        }
+        let mut types = values.iter().map(|value| self.type_of(value, false));
+        let first = types.next()??;
+        types
+            .all(|type_name| type_name.as_deref() == Some(first.as_str()))
+            .then_some(first)
+    }
+
+    /// Whether a statement of the method body itself assigns the local.
+    fn assigns_on_top(&self, name: &str) -> bool {
+        let Node::StmtStmtList(list) = self.body else {
+            return false;
+        };
+        list.stmts.iter().flatten().any(|statement| {
+            matches!(statement, Node::StmtExpression(statement)
+                if matches!(statement.expr.as_ref(), Some(Node::ExprAssign(assign))
+                    if matches!(assign.var.as_ref(), Some(Node::ExprVariable(variable))
+                        if identifier_name(variable.name.as_ref()) == Some(name))))
+        })
+    }
+}
+
+/// The fully qualified type of a named class, not self, static or parent.
+fn class_type(class: &Node<'_>) -> Option<String> {
+    let resolved = resolved_name(class)?;
+    if ["self", "static", "parent"]
+        .iter()
+        .any(|keyword| resolved.eq_ignore_ascii_case(keyword))
+    {
+        return None;
+    }
+    Some(format!("\\{}", resolved.strip_prefix('\\').unwrap_or(resolved)))
 }
 
 /// Whether PHPUnit runs the public method as a test: named `test*`, or
@@ -170,12 +273,15 @@ fn is_test_method(method: &StmtClassMethod<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::AddReturnTypeToDepended;
+    use rustor_base::classsignature::Collector;
     use rustor_base::testing::assert_rule;
 
     fn check(source: &str, expected: &str) {
         let expected = if expected.is_empty() { source } else { expected };
-        assert_rule(&AddReturnTypeToDepended, source, expected);
+        assert_rule(&AddReturnTypeToDepended::new(), source, expected);
     }
 
     #[test]
@@ -356,6 +462,239 @@ final class ChildTest extends SkipOpenTest
     public function test()
     {
         return 1;
+    }
+}",
+            r"",
+        );
+    }
+
+    #[test]
+    fn types_a_returned_class_param() {
+        check(
+            r"<?php
+
+use PHPUnit\Framework\TestCase;
+
+final class SftpTest extends TestCase
+{
+    #[\PHPUnit\Framework\Attributes\Depends('testConstructor')]
+    public function testPasswordLogin(\App\Sftp $sftp)
+    {
+        $this->assertTrue($sftp->login('user', 'password'));
+
+        return $sftp;
+    }
+}",
+            r"<?php
+
+use PHPUnit\Framework\TestCase;
+
+final class SftpTest extends TestCase
+{
+    #[\PHPUnit\Framework\Attributes\Depends('testConstructor')]
+    public function testPasswordLogin(\App\Sftp $sftp): \App\Sftp
+    {
+        $this->assertTrue($sftp->login('user', 'password'));
+
+        return $sftp;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_a_reassigned_or_untyped_param() {
+        check(
+            r"<?php
+
+use PHPUnit\Framework\TestCase;
+
+final class SkipParamTest extends TestCase
+{
+    public function testReassigned(\App\Sftp $sftp)
+    {
+        $sftp = make();
+
+        return $sftp;
+    }
+
+    public function testUntyped($sftp)
+    {
+        return $sftp;
+    }
+}",
+            r"",
+        );
+    }
+
+    #[test]
+    fn types_a_returned_local_new_with_calls_on_it() {
+        check(
+            r"<?php
+
+use PHPUnit\Framework\TestCase;
+
+final class ScpTest extends TestCase
+{
+    public function testConstructor()
+    {
+        $scp = new \App\Scp('localhost');
+        $this->assertTrue(
+            $scp->login('user', 'password')
+        );
+
+        return $scp;
+    }
+}",
+            r"<?php
+
+use PHPUnit\Framework\TestCase;
+
+final class ScpTest extends TestCase
+{
+    public function testConstructor(): \App\Scp
+    {
+        $scp = new \App\Scp('localhost');
+        $this->assertTrue(
+            $scp->login('user', 'password')
+        );
+
+        return $scp;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_a_local_defined_only_in_a_branch() {
+        check(
+            r"<?php
+
+use PHPUnit\Framework\TestCase;
+
+final class SkipBranchTest extends TestCase
+{
+    public function test()
+    {
+        if (rand(0, 1)) {
+            $scp = new \App\Scp('localhost');
+        }
+
+        return $scp;
+    }
+}",
+            r"",
+        );
+    }
+
+    fn check_with_signatures(source: &str, expected: &str) {
+        let callees = r"<?php
+namespace App;
+final class Dsa
+{
+    public static function createParameters(int $length = 2048): Parameters {}
+    public static function nothing(): void {}
+    public static function same(): static {}
+    public function notStatic(): Parameters {}
+}";
+        let mut signatures = Collector::new();
+        for code in [callees, source] {
+            rustor_base::testing::with_root(code, |_, root| signatures.collect(root));
+        }
+        let expected = if expected.is_empty() { source } else { expected };
+        assert_rule(
+            &AddReturnTypeToDepended::with_signatures(Arc::new(signatures)),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn types_a_local_every_write_assigns_a_static_call() {
+        check_with_signatures(
+            r"<?php
+
+use App\Dsa;
+use PHPUnit\Framework\TestCase;
+
+final class CreateKeyTest extends TestCase
+{
+    public function testCreateParameters()
+    {
+        $dsa = Dsa::createParameters();
+        $this->assertNotEmpty((string) $dsa);
+
+        $dsa = Dsa::createParameters(512);
+
+        return $dsa;
+    }
+
+    public function testDirect()
+    {
+        return Dsa::createParameters();
+    }
+}",
+            r"<?php
+
+use App\Dsa;
+use PHPUnit\Framework\TestCase;
+
+final class CreateKeyTest extends TestCase
+{
+    public function testCreateParameters(): \App\Parameters
+    {
+        $dsa = Dsa::createParameters();
+        $this->assertNotEmpty((string) $dsa);
+
+        $dsa = Dsa::createParameters(512);
+
+        return $dsa;
+    }
+
+    public function testDirect(): \App\Parameters
+    {
+        return Dsa::createParameters();
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn skips_undeclarable_or_unknown_static_calls() {
+        check_with_signatures(
+            r"<?php
+
+use App\Dsa;
+use PHPUnit\Framework\TestCase;
+
+final class SkipStaticTest extends TestCase
+{
+    public function testVoid()
+    {
+        return Dsa::nothing();
+    }
+
+    public function testStatic()
+    {
+        return Dsa::same();
+    }
+
+    public function testNotStatic()
+    {
+        return Dsa::notStatic();
+    }
+
+    public function testUnknown()
+    {
+        return Unknown::createParameters();
+    }
+
+    public function testMixed()
+    {
+        $dsa = Dsa::createParameters();
+        $dsa = new \App\Other();
+
+        return $dsa;
     }
 }",
             r"",

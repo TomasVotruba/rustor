@@ -144,7 +144,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(add_keys_exists_assert_for_key_use::AddKeysExistsAssertForKeyUse),
         Box::new(add_param_type_from_depends::AddParamTypeFromDepends),
         Box::new(add_prophecy_trait::AddProphecyTrait),
-        Box::new(add_return_type_to_depended::AddReturnTypeToDepended),
+        Box::new(add_return_type_to_depended::AddReturnTypeToDepended::with_signatures(Arc::clone(&data.signatures))),
         Box::new(add_see_test_annotation::AddSeeTestAnnotation),
         Box::new(add_stub_intersection_var_to_stub_property::AddStubIntersectionVarToStubProperty),
         Box::new(data.php_version.map_or_else(allow_mock_objects_for_data_provider::AllowMockObjectsForDataProvider::new, allow_mock_objects_for_data_provider::AllowMockObjectsForDataProvider::with_version)),
