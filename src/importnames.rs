@@ -15,6 +15,12 @@ use crate::rule::internal::tokens::{with_trivia, with_value};
 /// Whether added names are imported.
 pub enum ImportNames {
     Always(String),
+    /// Like `Always`, but a class of one of the namespaces is written under its imported namespace, as
+    /// `Node\Expr\Assign` with `use PhpParser\Node;`.
+    Partially {
+        reason: String,
+        namespaces: Vec<String>,
+    },
     Never(String),
     /// Every added name stays fully qualified, also one the file imports, as Rector writes it.
     Qualified(String),
@@ -25,16 +31,34 @@ pub enum ImportNames {
 impl ImportNames {
     pub fn imports(&self, namespace: &str) -> bool {
         match self {
-            ImportNames::Always(_) => true,
+            ImportNames::Always(_) | ImportNames::Partially { .. } => true,
             ImportNames::Never(_) | ImportNames::Qualified(_) => false,
             ImportNames::Convention(convention) => convention.prefers_import(namespace),
         }
     }
 
+    /// The most specific namespace to import instead of the class.
+    fn partial_import(&self, class_name: &str) -> Option<&str> {
+        let ImportNames::Partially { namespaces, .. } = self else {
+            return None;
+        };
+        namespaces
+            .iter()
+            .map(String::as_str)
+            .filter(|namespace| {
+                class_name
+                    .strip_prefix(namespace)
+                    .is_some_and(|rest| rest.starts_with('\\'))
+            })
+            .max_by_key(|namespace| namespace.len())
+    }
+
     /// The decision for the summary, one line per namespace for the convention.
     pub fn describe(&self, namespaces: &[String]) -> Vec<String> {
         match self {
-            ImportNames::Always(reason) => vec![format!("import names: yes - {reason}")],
+            ImportNames::Always(reason) | ImportNames::Partially { reason, .. } => {
+                vec![format!("import names: yes - {reason}")]
+            }
             ImportNames::Never(reason) | ImportNames::Qualified(reason) => {
                 vec![format!("import names: no - {reason}")]
             }
@@ -288,6 +312,26 @@ pub fn import_added_names<'a>(
         {
             given.insert(lowered_short, lowered);
             short_names.insert(name, short);
+        } else if let Some(import) = decision.partial_import(&name) {
+            let lowered_import = import.to_ascii_lowercase();
+            let import_short = import.rsplit('\\').next().unwrap_or(import);
+            let key = import_short.to_ascii_lowercase();
+            let imported_name = if let Some(alias) = file_scope.alias_of(&lowered_import) {
+                alias
+            } else if given.get(&key) == Some(&lowered_import) {
+                import_short.to_string()
+            } else if file_scope.taken.contains(&key) || given.contains_key(&key) {
+                result
+                    .skipped
+                    .push(format!("{import_short} is already taken, {name} stays fully qualified"));
+                continue;
+            } else {
+                given.insert(key, lowered_import);
+                to_add.push(import.to_string());
+                import_short.to_string()
+            };
+            let partial_name = format!("{imported_name}{}", &name[import.len()..]);
+            short_names.insert(name, partial_name);
         } else if given.get(&lowered_short) == Some(&lowered) {
             short_names.insert(name, short);
         } else if !decision.imports(namespace) {
@@ -782,6 +826,54 @@ mod tests {
             )
         );
         assert_eq!(imports.namespaces, vec!["PHPUnit\\Framework\\Attributes".to_string()]);
+    }
+
+    fn partially(namespaces: &[&str]) -> ImportNames {
+        ImportNames::Partially {
+            reason: "test".to_string(),
+            namespaces: namespaces.iter().map(|namespace| namespace.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn imports_the_most_specific_configured_namespace() {
+        let source = format!("<?php\n\nnamespace App;\n{TEST_CLASS}");
+        let (output, _) = add_attribute(
+            &source,
+            &partially(&["PHPUnit", "PHPUnit\\Framework", "PHPUnit\\Frame"]),
+        );
+        assert!(output.starts_with("<?php\n\nnamespace App;\n\nuse PHPUnit\\Framework;\n\nfinal class"));
+        assert!(output.contains("    #[Framework\\Attributes\\DataProvider('items')]\n"));
+    }
+
+    #[test]
+    fn reuses_the_imported_namespace_and_its_alias() {
+        for (import, name) in [
+            ("PHPUnit\\Framework", "Framework"),
+            ("PHPUnit\\Framework as PHPUnitFramework", "PHPUnitFramework"),
+        ] {
+            let source = format!("<?php\n\nnamespace App;\n\nuse {import};\n{TEST_CLASS}");
+            let (output, _) = add_attribute(&source, &partially(&["PHPUnit\\Framework"]));
+            assert_eq!(output.matches("use ").count(), 1);
+            assert!(output.contains(&format!("    #[{name}\\Attributes\\DataProvider('items')]\n")));
+        }
+    }
+
+    #[test]
+    fn keeps_fully_qualified_name_when_the_namespace_name_is_taken() {
+        let source = format!("<?php\n\nnamespace App;\n\nuse Other\\Framework;\n{TEST_CLASS}");
+        let (output, imports) = add_attribute(&source, &partially(&["PHPUnit\\Framework"]));
+        assert!(output.contains("#[\\PHPUnit\\Framework\\Attributes\\DataProvider('items')]"));
+        assert_eq!(output.matches("use ").count(), 1);
+        assert_eq!(imports.skipped.len(), 1);
+    }
+
+    #[test]
+    fn imports_the_class_outside_the_configured_namespaces() {
+        let source = format!("<?php\n\nnamespace App;\n{TEST_CLASS}");
+        let (output, _) = add_attribute(&source, &partially(&["PhpParser\\Node"]));
+        assert!(output.contains("use PHPUnit\\Framework\\Attributes\\DataProvider;\n"));
+        assert!(output.contains("    #[DataProvider('items')]\n"));
     }
 
     #[test]
