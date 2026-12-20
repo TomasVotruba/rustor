@@ -2,8 +2,9 @@
 //! array_map(), array_filter(), array_walk(), usort(), array_reduce(),
 //! array_any() or array_all() from the array's item type. The array is a
 //! literal whose items share one type, a local assigned such a literal once, a
-//! `self::` constant holding such a literal, a range() of ints, a variable typed
-//! by a `@param` or `@var` docblock, or array_keys() or array_values() of one.
+//! `self::` constant holding such a literal, a range() of ints, an `array`
+//! parameter typed by a `@param` docblock, a variable typed by a `@var`
+//! docblock, or array_keys() or array_values() of one.
 //! Else the items are inferred from how the function builds the array, or from
 //! the `@return` tag of the method it comes from.
 //! The carry of an array_reduce() closure - no arrow function - is typed as the
@@ -772,7 +773,7 @@ impl ClosureTyper {
     }
 
     /// The array type a docblock gives a variable: the `@param` tag of the
-    /// enclosing function-like for a parameter it never writes, or the `@var`
+    /// enclosing function-like for an `array` parameter it never writes, or the `@var`
     /// tag above the variable's one assignment. Err tells how much is known.
     fn documented_array(
         &self,
@@ -791,12 +792,14 @@ impl ClosureTyper {
             if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
                 return Err(Resolution::Unknown);
             }
-            if let Some(type_node) = &parameter.r#type {
-                let is_array =
-                    matches!(type_node, Node::Identifier(native) if text(native.value).eq_ignore_ascii_case("array"));
-                if !is_array {
-                    return Err(Resolution::Unknown);
-                }
+            // without a native array type nothing checks the callers, so the
+            // docblock items may be wrong, e.g. null from str_getcsv('')
+            let is_array = matches!(
+                &parameter.r#type,
+                Some(Node::Identifier(native)) if text(native.value).eq_ignore_ascii_case("array")
+            );
+            if !is_array {
+                return Err(Resolution::Unknown);
             }
             doc_tag(leading_token(function_like), "@param", name, &mut templates)
         } else {
@@ -1702,6 +1705,10 @@ mod tests {
             (
                 "leaves a parameter array untouched",
                 "<?php\nfunction run(array $items)\n{\n    return array_filter($items, fn ($item) => $item > 1);\n}".to_string(),
+            ),
+            (
+                "leaves a documented parameter without native array type untouched",
+                "<?php\nclass SomeClass\n{\n    /**\n     * @param array<int, int|string> $parameters\n     */\n    public function validateInArrayKeys($value, $parameters)\n    {\n        return array_any($parameters, fn ($param) => isset($value[$param]));\n    }\n}".to_string(),
             ),
             (
                 "leaves array_filter with a mode untouched",
