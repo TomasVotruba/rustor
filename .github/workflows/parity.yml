@@ -1,6 +1,6 @@
 name: Rector parity
 
-# fails when rustor writes different PHP than Rector on laravel/framework
+# fails when rustor writes different PHP than Rector on laravel/framework or in a fixture of its tests
 on:
   push:
     branches: [main]
@@ -71,3 +71,16 @@ jobs:
 
       - name: compare output
         run: rustor/scripts/compare_output.py rustor/target/release/rustor rector/vendor/bin/rector laravel
+
+      - name: clone Rector repositories
+        if: ${{ !cancelled() }}
+        run: |
+          for repository in rector-src rector-phpunit rector-symfony rector-doctrine rector-downgrade-php rector-pest; do
+            git clone --depth 1 "https://github.com/rectorphp/$repository.git"
+          done
+
+      - name: compare Rector fixtures
+        if: ${{ !cancelled() }}
+        run: >-
+          rustor/scripts/compare_fixtures.py rustor/target/release/rustor
+          rector-src rector-phpunit rector-symfony rector-doctrine rector-downgrade-php rector-pest

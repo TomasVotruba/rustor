@@ -51,3 +51,6 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass - CI runs
   the same checks. While iterating on one crate, `cargo test -p rustor-<package>` rebuilds only that crate.
+- CI runs every fixture of the Rector test suites. After a change that fixes some, or to accept a difference, run
+  `scripts/compare_fixtures.py --update target/release/rustor <rector repositories>`, which rewrites
+  `scripts/fixture-differences.txt`. Add `--diff <part of the path>` to see a difference.
