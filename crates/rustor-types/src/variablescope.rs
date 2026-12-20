@@ -6,6 +6,7 @@ use php_parser::visitor::walk::walk;
 
 use super::funccall::single_name_part;
 use super::nodeutil::{identifier_name, text};
+use super::nodewalk::inspect;
 
 /// Functions that read or write local variables by a runtime name.
 const SCOPE_FUNCTIONS: &[&str] = &["compact", "extract", "get_defined_vars", "parse_str"];
@@ -15,25 +16,51 @@ const SCOPE_FUNCTIONS: &[&str] = &["compact", "extract", "get_defined_vars", "pa
 /// `parse_str()`, `eval` or an include.
 pub fn has_hidden_access(node: &Node<'_>) -> bool {
     let mut found = false;
-    walk(node, &mut |node| {
-        found |= match node {
-            Node::ExprVariable(variable) => !matches!(variable.name, Some(Node::Identifier(_))),
-            Node::ScalarEncapsedStringVar(variable) => !matches!(variable.name, Some(Node::Identifier(_))),
-            Node::ExprFunctionCall(call) => single_name_part(call.function.as_ref()).is_some_and(|part| {
-                let name = text(part.value);
-                SCOPE_FUNCTIONS
-                    .iter()
-                    .any(|function| name.eq_ignore_ascii_case(function))
-            }),
-            Node::ExprEval(_)
-            | Node::ExprInclude(_)
-            | Node::ExprIncludeOnce(_)
-            | Node::ExprRequire(_)
-            | Node::ExprRequireOnce(_) => true,
-            _ => false,
-        };
+    walk(node, &mut |node| found |= is_hidden_access(node));
+    found
+}
+
+/// Like [`has_hidden_access`], without the nested functions, closures and classes, which have their own scope.
+pub fn has_hidden_access_in_scope(function: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(function, &mut |node| {
+        found |= is_hidden_access(node);
+        !found && (std::ptr::eq(node, function) || !is_scope(node))
     });
     found
+}
+
+fn is_hidden_access(node: &Node<'_>) -> bool {
+    match node {
+        Node::ExprVariable(variable) => !matches!(variable.name, Some(Node::Identifier(_))),
+        Node::ScalarEncapsedStringVar(variable) => !matches!(variable.name, Some(Node::Identifier(_))),
+        Node::ExprFunctionCall(call) => single_name_part(call.function.as_ref()).is_some_and(|part| {
+            let name = text(part.value);
+            SCOPE_FUNCTIONS
+                .iter()
+                .any(|function| name.eq_ignore_ascii_case(function))
+        }),
+        Node::ExprEval(_)
+        | Node::ExprInclude(_)
+        | Node::ExprIncludeOnce(_)
+        | Node::ExprRequire(_)
+        | Node::ExprRequireOnce(_) => true,
+        _ => false,
+    }
+}
+
+fn is_scope(node: &Node<'_>) -> bool {
+    matches!(
+        node,
+        Node::ExprClosure(_)
+            | Node::ExprArrowFunction(_)
+            | Node::StmtFunction(_)
+            | Node::StmtClassMethod(_)
+            | Node::StmtClass(_)
+            | Node::StmtInterface(_)
+            | Node::StmtTrait(_)
+            | Node::StmtEnum(_)
+    )
 }
 
 /// Counts the variables of the given name, `$` included, a subtree mentions,

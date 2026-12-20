@@ -436,4 +436,69 @@ final class SkipArrayCallablesStringClassName
 }"#;
         check(source, source);
     }
+
+    #[test]
+    fn removes_a_private_method_only_called_on_an_unrelated_intersection() {
+        check(
+            r#"<?php
+interface FirstInterface
+{
+}
+
+interface SecondInterface
+{
+}
+
+abstract class SomeClass
+{
+    public function run(FirstInterface&SecondInterface $another)
+    {
+        $another->getDefaultIndent();
+
+        return [$another, 'getDefaultIndent'];
+    }
+
+    private function getDefaultIndent()
+    {
+        return '    ';
+    }
+}"#,
+            r#"<?php
+interface FirstInterface
+{
+}
+
+interface SecondInterface
+{
+}
+
+abstract class SomeClass
+{
+    public function run(FirstInterface&SecondInterface $another)
+    {
+        $another->getDefaultIndent();
+
+        return [$another, 'getDefaultIndent'];
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_private_method_called_on_a_union_with_self() {
+        let source = r#"<?php
+abstract class SomeClass
+{
+    public function run(self|\DateTime $another)
+    {
+        return [$another->getDefaultIndent(), [$another, 'getDefaultIndent']];
+    }
+
+    private function getDefaultIndent()
+    {
+        return '    ';
+    }
+}"#;
+        check(source, source);
+    }
 }

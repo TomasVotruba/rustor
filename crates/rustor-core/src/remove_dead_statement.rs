@@ -2,15 +2,20 @@
 //! evaluation does nothing: a literal, a variable read, a comparison or
 //! arithmetic over those, an `isset()`, a bare closure. Calls wrapped in
 //! operators that run no user code are kept, each as its own statement. A
-//! property fetch, `&&`, `||`, `??` and a statement carrying a comment stay.
+//! property fetch, `&&`, `||`, `??` and a statement carrying a comment stay,
+//! so does a string conversion of what may be an object, as it runs __toString().
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Identifier, IntoNode, Node, StmtNop, Vec};
 use php_parser::token::Token;
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
@@ -20,11 +25,20 @@ use rustor_base::rule::internal::nodewalk::{
 
 /// Removes expression statements that have no effect.
 #[derive(Default)]
-pub struct RemoveDeadStatement;
+pub struct RemoveDeadStatement {
+    signatures: Option<Arc<Collector>>,
+}
 
 impl RemoveDeadStatement {
     pub fn new() -> Self {
-        RemoveDeadStatement
+        Self::default()
+    }
+
+    /// Also types the calls of functions and methods of other scanned files.
+    pub fn with_collector(signatures: Arc<Collector>) -> Self {
+        RemoveDeadStatement {
+            signatures: Some(signatures),
+        }
     }
 }
 
@@ -34,7 +48,7 @@ impl Rule for RemoveDeadStatement {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let analysis = Analysis::new(root);
+        let analysis = Analysis::new(root, context.types(root, self.signatures.as_deref()));
         let arena = context.arena;
         let mut changed = false;
         rewrite_statements(root, &mut |statements| changed |= analysis.clean(arena, statements));
@@ -46,10 +60,11 @@ impl Rule for RemoveDeadStatement {
 struct Analysis {
     /// The subscripted expressions proven to hold an object
     objects: HashSet<usize>,
+    types: Rc<TypeMap>,
 }
 
 impl Analysis {
-    fn new(root: &Node<'_>) -> Self {
+    fn new(root: &Node<'_>, types: Rc<TypeMap>) -> Self {
         let resolver = Resolver::new(root);
         let mut objects = HashSet::new();
         inspect(root, &mut |node| {
@@ -61,7 +76,7 @@ impl Analysis {
             }
             true
         });
-        Analysis { objects }
+        Analysis { objects, types }
     }
 
     /// Unwraps the statements that only need their calls kept and drops those
@@ -187,6 +202,25 @@ impl Analysis {
                 let vars: std::vec::Vec<Option<&Node<'_>>> = isset.vars.iter().flatten().map(Some).collect();
                 return self.collect_all(&vars);
             }
+            Node::ExprCastString(n) => {
+                if self.may_hold_object(n.expr.as_ref()) {
+                    return Some(vec![address(node)]);
+                }
+                return self.collect_living(n.expr.as_ref());
+            }
+            Node::ExprBinaryConcat(n) => {
+                let mut living = self.collect_living(n.left.as_ref())?;
+                let right = self.collect_living(n.right.as_ref())?;
+                if (living.is_empty() && self.may_hold_object(n.left.as_ref()))
+                    || (right.is_empty() && self.may_hold_object(n.right.as_ref()))
+                {
+                    return Some(vec![address(node)]);
+                }
+                living.extend(right);
+                return Some(living);
+            }
+            Node::ScalarEncapsed(n) => return self.collect_interpolation(node, n.parts.as_deref()),
+            Node::ScalarHeredoc(n) => return self.collect_interpolation(node, n.parts.as_deref()),
             // `call()::CONSTANT` only reads a constant of the class the call returns
             Node::ExprClassConstFetch(fetch)
                 if !is_name(fetch.class.as_ref()) && identifier_name(fetch.r#const.as_ref()).is_some() =>
@@ -196,6 +230,18 @@ impl Analysis {
             _ => {}
         }
         None
+    }
+
+    /// The living parts of an interpolated string, all of it when a part may be an object.
+    fn collect_interpolation(&self, node: &Node<'_>, parts: Option<&[Node<'_>]>) -> Option<std::vec::Vec<usize>> {
+        let mut living = std::vec::Vec::new();
+        for part in interpolated(parts)? {
+            if self.may_hold_object(Some(part)) {
+                return Some(vec![address(node)]);
+            }
+            living.extend(self.collect_living(Some(part))?);
+        }
+        Some(living)
     }
 
     fn collect_all(&self, exprs: &[Option<&Node<'_>>]) -> Option<std::vec::Vec<usize>> {
@@ -263,8 +309,12 @@ impl Analysis {
             Node::ExprCastArray(n) => return self.is_dead(n.expr.as_ref()),
             Node::ExprCastObject(n) => return self.is_dead(n.expr.as_ref()),
             // a string cast of an object runs __toString()
-            Node::ExprCastString(n) => return is_scalar(n.expr.as_ref()),
-            Node::ExprBinaryConcat(n) => return is_scalar(n.left.as_ref()) && is_scalar(n.right.as_ref()),
+            Node::ExprCastString(n) => return self.is_dead_string(n.expr.as_ref()),
+            Node::ExprBinaryConcat(n) => {
+                return self.is_dead_string(n.left.as_ref()) && self.is_dead_string(n.right.as_ref());
+            }
+            Node::ScalarEncapsed(n) => return self.is_dead_interpolation(n.parts.as_deref()),
+            Node::ScalarHeredoc(n) => return self.is_dead_interpolation(n.parts.as_deref()),
             Node::ExprInstanceOf(n) => {
                 return is_class_reference(n.class.as_ref()) && self.is_dead(n.expr.as_ref());
             }
@@ -284,6 +334,29 @@ impl Analysis {
         match evaluated_operands(node) {
             Some((left, right)) => self.is_dead(left) && self.is_dead(right),
             None => false,
+        }
+    }
+
+    /// Whether converting an expression to string does nothing.
+    fn is_dead_string(&self, expr: Option<&Node<'_>>) -> bool {
+        is_scalar(expr) || (self.is_dead(expr) && !self.may_hold_object(expr))
+    }
+
+    fn is_dead_interpolation(&self, parts: Option<&[Node<'_>]>) -> bool {
+        interpolated(parts).is_some_and(|parts| parts.iter().all(|part| self.is_dead_string(Some(part))))
+    }
+
+    /// Whether an expression may hold an object, unless its type proves otherwise.
+    fn may_hold_object(&self, expr: Option<&Node<'_>>) -> bool {
+        let Some(node) = expr else {
+            return false;
+        };
+        match self.types.get(node) {
+            Some(known) => known
+                .atoms()
+                .iter()
+                .any(|atom| atom.is_object() || matches!(atom, Atom::Iterable | Atom::Callable)),
+            None => !is_scalar(expr),
         }
     }
 
@@ -340,6 +413,20 @@ fn stand_in<'a>(arena: &'a Arena, node: &Node<'a>) -> Node<'a> {
         ..Default::default()
     }
     .node(arena)
+}
+
+/// The expressions an interpolated string converts, none when one is not a plain expression.
+fn interpolated<'t, 'a>(parts: Option<&'t [Node<'a>]>) -> Option<std::vec::Vec<&'t Node<'a>>> {
+    let mut exprs = std::vec::Vec::new();
+    for part in parts.unwrap_or_default() {
+        match part {
+            Node::ScalarEncapsedStringPart(_) => {}
+            Node::ScalarEncapsedStringBrackets(brackets) => exprs.push(brackets.var.as_ref()?),
+            Node::ScalarEncapsedStringVar(_) => return None,
+            expr => exprs.push(expr),
+        }
+    }
+    Some(exprs)
 }
 
 fn is_variable_variable(expr: Option<&Node<'_>>) -> bool {
@@ -465,11 +552,20 @@ fn address(node: &Node<'_>) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveDeadStatement;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&RemoveDeadStatement::new(), source, expected);
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &RemoveDeadStatement::with_collector(Arc::new(collector)),
+            source,
+            expected,
+        );
     }
 
     #[test]
@@ -686,5 +782,70 @@ function run($a)
     $a;
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_string_conversion_of_what_may_be_an_object() {
+        check(
+            r#"<?php
+final class SomeClass
+{
+    public function run(\Stringable $oid, int $number, string $name, $value)
+    {
+        (string) $oid;
+        (string) $number;
+        $oid . '';
+        '' . $oid;
+        $name . '';
+        "$oid";
+        "$name";
+        "$value";
+    }
+}"#,
+            r#"<?php
+final class SomeClass
+{
+    public function run(\Stringable $oid, int $number, string $name, $value)
+    {
+        (string) $oid;
+        $oid . '';
+        '' . $oid;
+        "$oid";
+        "$value";
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_the_call_interpolated_in_a_string() {
+        check(
+            r#"<?php
+final class SomeClass
+{
+    public function run()
+    {
+        "{$this->name()}";
+    }
+
+    private function name(): string
+    {
+        return 'name';
+    }
+}"#,
+            r#"<?php
+final class SomeClass
+{
+    public function run()
+    {
+        $this->name();
+    }
+
+    private function name(): string
+    {
+        return 'name';
+    }
+}"#,
+        );
     }
 }
