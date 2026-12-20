@@ -400,6 +400,10 @@ impl ConstructorPropertyPromotion {
             if has_default(property_list) && restores_without_constructor(class_statements) {
                 return None;
             }
+            // a mock or a child class can skip the constructor and rely on the default
+            if has_non_null_default(property_list) && class.name.is_some() && !has_class_modifier(class, "final") {
+                return None;
+            }
             let promoted_text = promoted_text(promoted_type, parameter, property_list);
             // Doctrine hydrates an entity's properties by reflection, so one
             // keeps exactly the type it declared
@@ -2037,6 +2041,12 @@ fn has_default(property_list: &php_parser::ast::StmtPropertyList<'_>) -> bool {
     matches!(slice(&property_list.props), [Node::StmtProperty(property)] if property.expr.is_some())
 }
 
+/// Whether the single property in a list declares a default value other than null.
+fn has_non_null_default(property_list: &php_parser::ast::StmtPropertyList<'_>) -> bool {
+    matches!(slice(&property_list.props), [Node::StmtProperty(property)]
+        if property.expr.is_some() && !is_null_constant(property.expr.as_ref()))
+}
+
 /// Unserialization skips the constructor, so a property left out by
 /// `__sleep()` or `__unserialize()` keeps only its default.
 fn restores_without_constructor(class_statements: &[Node<'_>]) -> bool {
@@ -2157,6 +2167,46 @@ class Repository
 {
     public function __construct(
         private string $name,
+    ) {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_default_in_a_non_final_class() {
+        let source = r#"<?php
+class SkipDefaultInNonFinalClass
+{
+    protected $prefix = '';
+
+    public function __construct($prefix = '')
+    {
+        $this->prefix = $prefix;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+    }
+
+    #[test]
+    fn promotes_a_default_in_a_final_class() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class DefaultInFinalClass
+{
+    protected $prefix = '';
+
+    public function __construct($prefix = '')
+    {
+        $this->prefix = $prefix;
+    }
+}"#,
+            r#"<?php
+final class DefaultInFinalClass
+{
+    public function __construct(
+        protected $prefix = '',
     ) {
     }
 }"#,
@@ -2857,7 +2907,7 @@ class Repository
     }
 
     #[test]
-    fn drops_a_property_default_in_a_non_final_class() {
+    fn keeps_a_private_property_default_in_a_non_final_class() {
         let source = r#"<?php
 class Repository
 {
@@ -2868,15 +2918,7 @@ class Repository
         $this->name = $name;
     }
 }"#;
-        let expected = r#"<?php
-class Repository
-{
-    public function __construct(
-        private string $name,
-    ) {
-    }
-}"#;
-        assert_rule(&ConstructorPropertyPromotion::default(), source, expected);
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
     }
 
     #[test]
