@@ -1,8 +1,8 @@
 //! Drops the default of a typed property the constructor always overwrites
 //! before anything can read it. The property must be non-static and either
 //! sit in a final class, or be private in a concrete class nothing scanned
-//! extends. A class with property hooks or a Doctrine-style mapping is left
-//! alone.
+//! extends. A class with property hooks, a Doctrine-style mapping or a
+//! `newInstanceWithoutConstructor()` call is left alone.
 
 use std::sync::Arc;
 
@@ -10,7 +10,8 @@ use php_parser::ast::{Node, StmtClass};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodewalk::{comment_text, inspect_mut, token_comments};
+use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments};
 use rustor_base::rule::internal::propertyinit::{
     assigned_first, has_hooks, has_modifier, is_mapped, is_unextended_concrete, variable_name,
 };
@@ -50,7 +51,7 @@ impl Rule for RemoveDefaultValueFromAssignedProperty {
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            if !matches!(node, Node::StmtClass(_)) || is_mapped(node) {
+            if !matches!(node, Node::StmtClass(_)) || is_mapped(node) || skips_constructor(node) {
                 return true;
             }
             if let Node::StmtClass(class) = node {
@@ -108,6 +109,21 @@ impl RemoveDefaultValueFromAssignedProperty {
         }
         changed
     }
+}
+
+/// Whether the class creates an object by `newInstanceWithoutConstructor()`, where only the default sets the property.
+fn skips_constructor(class: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(class, &mut |node| {
+        let name = match node {
+            Node::ExprMethodCall(call) => identifier_name(call.method.as_ref()),
+            Node::ExprNullsafeMethodCall(call) => identifier_name(call.method.as_ref()),
+            _ => None,
+        };
+        found |= name.is_some_and(|name| name.eq_ignore_ascii_case("newInstanceWithoutConstructor"));
+        !found
+    });
+    found
 }
 
 #[cfg(test)]
@@ -245,6 +261,12 @@ final class SomeClass
             "<?php\nfinal class SomeClass\n{\n    private ?string $name = null;\n    public function __construct(string $name)\n    {\n        $this->name = (function () use ($name): string {\n            return $name;\n        })();\n    }\n}",
             "<?php\nfinal class SomeClass\n{\n    private ?string $name;\n    public function __construct(string $name)\n    {\n        $this->name = (function () use ($name): string {\n            return $name;\n        })();\n    }\n}",
         );
+    }
+
+    #[test]
+    fn keeps_a_default_of_a_class_created_without_constructor() {
+        let source = "<?php\nfinal class SomeClass\n{\n    private ?string $data = null;\n    public function __construct(string $data)\n    {\n        $this->data = $data;\n    }\n    public static function load(): self\n    {\n        return (new \\ReflectionClass(self::class))->newInstanceWithoutConstructor();\n    }\n}";
+        check(source, source);
     }
 
     #[test]
