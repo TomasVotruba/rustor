@@ -1,7 +1,9 @@
 //! Folds `if (!isset($x)) { $x = $default; }`, and the `=== null` and
 //! `is_null()` forms of the guard, into `$x ??= $default`, the operator PHP
 //! 7.4 added. The assigned value must not read the target. A property declared
-//! with a type that rejects null is left alone.
+//! with a type that rejects null is left alone. So is a target that runs code
+//! when read, and an item of anything not proven to be an array: on an
+//! `ArrayAccess`, `??=` calls both `offsetExists()` and `offsetGet()`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,12 +15,15 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, inspect, leading_token, reindent, rewrite_statements, set_leading_trivia,
     token_comments, token_text,
 };
 use rustor_base::rule::internal::{funccall, tokens};
+
+use crate::split_double_assign::has_side_effect;
 
 /// Replaces a null-guarded assignment with `??=`.
 #[derive(Default)]
@@ -60,11 +65,12 @@ impl Rule for IfToNullCoalescingAssign {
         if let Some(collector) = &self.collector {
             add_inherited(root, collector, &mut nullable_properties);
         }
+        let types = context.types(root, self.collector.as_deref());
         let arena = context.arena;
         let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             for statement in statements.iter_mut() {
-                if can_fold(statement, &nullable_properties) {
+                if can_fold(statement, &nullable_properties, &types) {
                     fold(arena, statement);
                     changed = true;
                 }
@@ -76,7 +82,7 @@ impl Rule for IfToNullCoalescingAssign {
 
 /// Whether a statement is a null-guarded `if` holding only the assignment.
 /// The `if` may keep no comment of its own but the one before it.
-fn can_fold(statement: &Node<'_>, nullable_properties: &HashMap<String, bool>) -> bool {
+fn can_fold(statement: &Node<'_>, nullable_properties: &HashMap<String, bool>, types: &TypeMap) -> bool {
     let Node::StmtIf(if_statement) = statement else {
         return false;
     };
@@ -107,6 +113,10 @@ fn can_fold(statement: &Node<'_>, nullable_properties: &HashMap<String, bool>) -
     };
     let target = token_text(variable);
     if target != token_text(tested) {
+        return false;
+    }
+    // the `if` evaluates the target twice, `??=` once
+    if has_side_effect(tested) || !is_array_item(tested, types) {
         return false;
     }
     if reads_target(value, &target) || !nullable_target(variable, nullable_properties) {
@@ -193,6 +203,20 @@ fn null_guarded<'t, 'a>(cond: &'t Node<'a>) -> Option<&'t Node<'a>> {
             None
         }
         _ => None,
+    }
+}
+
+/// Whether every item fetch in the target reads a native array, or null, of which both forms make an array.
+fn is_array_item(target: &Node<'_>, types: &TypeMap) -> bool {
+    match target {
+        Node::ExprArrayDimFetch(fetch) => fetch.var.as_ref().is_some_and(|var| {
+            types
+                .bound(var)
+                .is_some_and(|known| known.without_null().is(&Atom::Array))
+                && is_array_item(var, types)
+        }),
+        Node::ExprPropertyFetch(fetch) => fetch.var.as_ref().is_none_or(|var| is_array_item(var, types)),
+        _ => true,
     }
 }
 
@@ -366,8 +390,8 @@ mod tests {
     #[test]
     fn folds_a_negated_isset_of_a_subscript() {
         check(
-            "<?php\n// fallback\nif (! isset($array['user_id'])) {\n    $array['user_id'] = 'value';\n}",
-            "<?php\n// fallback\n$array['user_id'] ??= 'value';",
+            "<?php\n$array = [];\n// fallback\nif (! isset($array['user_id'])) {\n    $array['user_id'] = 'value';\n}",
+            "<?php\n$array = [];\n// fallback\n$array['user_id'] ??= 'value';",
         );
     }
 
@@ -452,10 +476,34 @@ mod tests {
     }
 
     #[test]
-    fn folds_a_computed_key() {
+    fn folds_an_item_of_a_native_array() {
         check(
-            "<?php if (! isset($cache[key()])) {\n    $cache[key()] = 1;\n}",
-            "<?php $cache[key()] ??= 1;",
+            "<?php class A {\n    private array $items = [];\n    private ?array $nullable = null;\n    private static array $shared = [];\n\n    public function run(array $values, string $key) {\n        if (! isset($this->items[$key])) {\n            $this->items[$key] = 1;\n        }\n        if (! isset($this->nullable[$key])) {\n            $this->nullable[$key] = 1;\n        }\n        if (! isset(self::$shared[$key])) {\n            self::$shared[$key] = 1;\n        }\n        if ($values[$key] === null) {\n            $values[$key] = 1;\n        }\n    }\n}",
+            "<?php class A {\n    private array $items = [];\n    private ?array $nullable = null;\n    private static array $shared = [];\n\n    public function run(array $values, string $key) {\n        $this->items[$key] ??= 1;\n        $this->nullable[$key] ??= 1;\n        self::$shared[$key] ??= 1;\n        $values[$key] ??= 1;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_array_access_untouched() {
+        unchanged(
+            "<?php function run(\\ArrayAccess $items) {\n    if (! isset($items['a'])) {\n        $items['a'] = 1;\n    }\n    if ($items['a'] === null) {\n        $items['a'] = 1;\n    }\n    if ($items['a']['b'] === null) {\n        $items['a']['b'] = 1;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_an_unproven_array_untouched() {
+        unchanged(
+            "<?php\n/**\n * @param array<string, int> $items\n */\nfunction run($items) {\n    if (! isset($items['a'])) {\n        $items['a'] = 1;\n    }\n}",
+        );
+        unchanged(
+            "<?php\n/**\n * @param \\ArrayAccess[] $items\n */\nfunction run(array $items) {\n    if (! isset($items['a']['b'])) {\n        $items['a']['b'] = 1;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_key_with_side_effects_untouched() {
+        unchanged(
+            "<?php function run(array $items, \\Iterator $keys, int $i) {\n    if ($items[$keys->key()] === null) {\n        $items[$keys->key()] = 1;\n    }\n    if (! isset($items[$i++])) {\n        $items[$i++] = 1;\n    }\n}",
         );
     }
 
