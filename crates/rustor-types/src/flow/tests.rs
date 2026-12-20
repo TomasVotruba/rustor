@@ -580,11 +580,10 @@ fn narrows_by_assert() {
         ),
         ["string"]
     );
-    // Rector does not read these
     assert_eq!(
         returned(
             "class A { function run(?object $value) { $this->assertInstanceOf(A::class, $value); return $value; } }"
         ),
-        ["object|null"]
+        ["\\A"]
     );
 }

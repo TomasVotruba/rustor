@@ -1,10 +1,10 @@
-//! Narrows a variable by `assert()`, and bounds it by `assertInstanceOf()` of PHPUnit and `Assert::isInstanceOf()`
-//! of webmozart.
+//! Narrows a variable by what an assertion proves: `assert()`, `assertInstanceOf()` of PHPUnit and
+//! `Assert::isInstanceOf()` of webmozart, as the `@phpstan-assert` and `@psalm-assert` tags of the two declare.
 
 use php_parser::ast::{Argument, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
-use super::{Flow, Place};
+use super::Flow;
 use crate::funccall::single_name_part;
 use crate::nodeutil::{identifier_name, text};
 
@@ -51,15 +51,10 @@ impl<'a> Flow<'a, '_> {
         if !identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class")) {
             return;
         }
-        // Rector runs PHPStan without the extensions reading these, so the exact type stays as it is
-        let Some(Place::Variable(name)) = actual.expr.as_ref().and_then(Place::of) else {
-            return;
-        };
-        let class = fetch.class.as_ref().and_then(|class| self.class_atom(class));
-        if let Some(class) = class.filter(|_| self.facts.tracks_bound(name))
-            && let Some(env) = &mut self.env
+        if let (Some(class), Some(checked), Some(env)) = (&fetch.class, &actual.expr, self.env.clone())
+            && let (Some(holds), _) = self.instance_of(checked, class, env)
         {
-            env.set_bound(name, Some(class.into()));
+            self.env = Some(holds);
         }
     }
 }
