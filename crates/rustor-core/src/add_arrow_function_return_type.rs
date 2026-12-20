@@ -599,6 +599,13 @@ impl TypeResolver<'_> {
         if !method.is_static {
             return None;
         }
+        // an inherited `static` return on `Foo::method()` names `Foo`
+        if method.return_type.text.eq_ignore_ascii_case("static")
+            && !method.returns_template
+            && class_name(class_node).is_some()
+        {
+            return Some(Members::from([class]));
+        }
         self.declared_return_type(method, &class, method_name)
     }
 
@@ -1630,6 +1637,15 @@ class Item
     public static function count(): int { return 0; }
 }
 
+abstract class Recipient
+{
+    public static function load(): static { return new static(); }
+}
+
+class KeyRecipient extends Recipient
+{
+}
+
 /**
  * @template-covariant TParent of NodeParentInterface|null = null
  */
@@ -1725,6 +1741,11 @@ class NodeBuilder implements NodeParentInterface
             // static method
             ("fn () => Item::count()", "fn (): int => Item::count()"),
             ("fn () => Item::create()", "fn (): \\App\\Item => Item::create()"),
+            // a `static` return inherited from the parent names the called class
+            (
+                "fn () => KeyRecipient::load()",
+                "fn (): \\App\\KeyRecipient => KeyRecipient::load()",
+            ),
             // native mixed
             (
                 "fn (Item $item) => $item->anything()",
