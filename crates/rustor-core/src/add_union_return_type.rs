@@ -1131,6 +1131,15 @@ function run($value): int|string
     }
 
     #[test]
+    fn skips_anonymous_class_with_parent() {
+        let source = method(
+            "public function run($value)",
+            "return $value ? new class extends Base {} : 1;",
+        );
+        check_on(None, &source, &source);
+    }
+
+    #[test]
     fn skips_below_php80() {
         let source = method(
             "public function run($value)",
