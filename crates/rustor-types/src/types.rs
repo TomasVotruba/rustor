@@ -245,6 +245,19 @@ mod tests {
                 "class Foo { protected Bar $bar; } class Baz extends Foo { function run() { return $this->bar; } }",
                 "Bar",
             ),
+            // a trait can only repeat the type of the parent
+            (
+                "trait Helper {} class Foo { protected Bar $bar; } class Baz extends Foo { use Helper; function run() { return $this->bar; } }",
+                "Bar",
+            ),
+            (
+                "class Foo { protected Bar $bar; } class Baz extends Foo { use Unknown; function run() { return $this->bar; } }",
+                "Bar",
+            ),
+            (
+                "trait Helper { protected Bar $bar; } class Baz { use Helper; function run() { return $this->bar; } }",
+                "-",
+            ),
             // a subclass does not see it
             (
                 "class Foo { private Bar $bar; } class Baz extends Foo { function run() { return $this->bar; } }",

@@ -1724,8 +1724,8 @@ impl Collector {
     }
 
     /// The declared type a read of a non-static property of a class or its parents sees, a property with hooks
-    /// included. None for a private one of a parent, when a class on the way is unknown, declared twice, an interface or uses a trait, or when
-    /// no class declares it.
+    /// included. None for a private one of a parent, when a class on the way is unknown, declared twice or an
+    /// interface, or when no class declares it. A trait on the way must repeat the type of the parent.
     pub fn read_property_type(&self, class_fqn: &str, property_name: &str) -> Option<&Type> {
         let mut seen = HashSet::new();
         let mut name = normalize(class_fqn);
@@ -1741,9 +1741,6 @@ impl Collector {
             {
                 let is_inherited = seen.len() > 1;
                 return (!is_inherited || !current.private_properties.contains(property_name)).then_some(declared_type);
-            }
-            if current.uses_traits {
-                return None;
             }
             name = current.parent.clone();
         }
