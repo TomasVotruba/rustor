@@ -28,7 +28,7 @@ pub(super) fn by_reference_arguments(root: &Node<'_>, collector: Option<&Collect
     };
 
     let mut arguments = HashSet::new();
-    let resolver = Resolver::new(root, None);
+    let resolver = Resolver::new(root);
     objecttype::walk(root, &mut |node, scope| {
         let (class_names, method_name, call_arguments) = match node {
             Node::ExprMethodCall(call) => (

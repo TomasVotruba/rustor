@@ -47,7 +47,7 @@ impl Rule for AddRectorRefactorParamTag {
         let mut tags: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::new(tree, None);
+            let resolver = Resolver::new(tree);
             let registry = self.class_registry.as_deref();
             objecttype::walk(tree, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {

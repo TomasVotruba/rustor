@@ -60,7 +60,7 @@ impl VariableConstFetchToClassConstFetch {
         if classes.is_empty() && self.collector.is_none() {
             return planned;
         }
-        let resolver = Resolver::new(root, None);
+        let resolver = Resolver::new(root);
         objecttype::walk(root, &mut |node, scope| {
             let Node::ExprClassConstFetch(fetch) = node else {
                 return;

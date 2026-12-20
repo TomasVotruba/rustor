@@ -54,7 +54,7 @@ fn nullable_classes(root: &Node<'_>) -> HashMap<usize, String> {
     if calls.is_empty() {
         return classes;
     }
-    let resolver = Resolver::new(root, None);
+    let resolver = Resolver::new(root);
     walk(root, &mut |node, scope| {
         if !calls.contains(node)
             || !call_name(node).is_some_and(|name| ASSERT_NAMES.iter().any(|each| name.eq_ignore_ascii_case(each)))

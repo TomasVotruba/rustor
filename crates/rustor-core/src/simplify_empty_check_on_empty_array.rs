@@ -343,7 +343,7 @@ fn collect_array_properties(root: &Node<'_>, signatures: Option<&Collector>) -> 
     let mut local_properties: HashMap<usize, HashSet<String>> = HashMap::new();
 
     let mut fetches = HashSet::new();
-    let resolver = Resolver::new(root, None);
+    let resolver = Resolver::new(root);
     objecttype::walk(root, &mut |node, scope| {
         let Node::ExprPropertyFetch(fetch) = node else {
             return;

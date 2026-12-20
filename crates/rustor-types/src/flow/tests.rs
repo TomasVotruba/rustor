@@ -571,3 +571,20 @@ fn resets_a_property_after_a_call_with_side_effects() {
         "int string|null"
     );
 }
+
+#[test]
+fn narrows_by_assert() {
+    assert_eq!(
+        returned(
+            "class A { function run(string|int|null $value) { assert($value !== null); assert(is_string($value)); return $value; } }"
+        ),
+        ["string"]
+    );
+    // Rector does not read these
+    assert_eq!(
+        returned(
+            "class A { function run(?object $value) { $this->assertInstanceOf(A::class, $value); return $value; } }"
+        ),
+        ["object|null"]
+    );
+}

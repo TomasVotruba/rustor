@@ -88,7 +88,7 @@ fn take_counted<'a>(mut expression: Node<'a>, counted: Counted) -> (Option<Node<
 
 /// The new name and the counted part of every call to rewrite, keyed by the call's address.
 fn decide(root: &Node<'_>) -> HashMap<usize, (&'static str, Counted)> {
-    let resolver = Resolver::new(root, None);
+    let resolver = Resolver::new(root);
     let mut decisions = HashMap::new();
     walk(root, &mut |node, scope| {
         let in_test_case = matches!(scope.class_like, Some(Node::StmtClass(class)) if extends_test_case(class));

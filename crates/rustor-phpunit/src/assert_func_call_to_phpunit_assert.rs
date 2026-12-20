@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 
 use php_parser::ast::{Arena, ExprFunctionCall, Node};
-use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::rector::{FileContext, Rule};
@@ -52,9 +51,7 @@ impl Rule for AssertFuncCallToPhpunitAssert {
 /// Each assert() call of a test case or Behat context, mapped to whether it
 /// must call Assert:: statically.
 fn assert_calls(root: &Node<'_>) -> HashMap<usize, bool> {
-    let mut registry = Registry::new();
-    registry.collect_with_resolved_names(root);
-    let resolver = Resolver::new(root, Some(&registry));
+    let resolver = Resolver::new(root);
     let mut static_calls = HashMap::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {

@@ -21,7 +21,7 @@ impl<'a> Flow<'a, '_> {
             ) {
                 self.optional(call.function.as_ref());
             }
-            self.arguments(arguments, |_, _| true);
+            self.unknown_arguments(arguments, |_, _| true);
             return None;
         };
         let name = text(part.value);
@@ -39,9 +39,12 @@ impl<'a> Flow<'a, '_> {
         } else {
             let declared = call.function.as_ref().and_then(resolved_name);
             let declared = self.signatures.zip(declared).and_then(|(all, name)| all.function(name));
-            self.arguments(arguments, |position, named| {
-                declared.is_none_or(|declared| method_by_reference(declared, position, named))
-            });
+            match declared {
+                Some(declared) => self.arguments(arguments, |position, named| {
+                    method_by_reference(declared, position, named)
+                }),
+                None => self.unknown_arguments(arguments, |_, _| true),
+            }
             if declared.is_none_or(has_side_effects) {
                 self.forget_passed(arguments);
             }
@@ -72,7 +75,7 @@ impl<'a> Flow<'a, '_> {
     ) -> Option<Type> {
         let Some(name) = identifier_name(method) else {
             self.optional(method);
-            self.arguments(arguments, |_, _| true);
+            self.unknown_arguments(arguments, |_, _| true);
             if let Some(variable) = variable {
                 self.reset_properties(variable);
             }
@@ -91,7 +94,7 @@ impl<'a> Flow<'a, '_> {
         }
         let Some(name) = identifier_name(call.call.as_ref()) else {
             self.optional(call.call.as_ref());
-            self.arguments(call.args.as_deref(), |_, _| true);
+            self.unknown_arguments(call.args.as_deref(), |_, _| true);
             self.forget_properties("$this");
             self.forget_passed(call.args.as_deref());
             return None;
@@ -289,7 +292,7 @@ impl<'a> Flow<'a, '_> {
         })
     }
 
-    fn class_name(&self, atom: &Atom) -> Option<String> {
+    pub(super) fn class_name(&self, atom: &Atom) -> Option<String> {
         match atom {
             Atom::Class(name) => Some(name.to_string()),
             Atom::Static if !self.class.name.is_empty() => Some(self.class.name.clone()),
@@ -313,7 +316,7 @@ impl<'a> Flow<'a, '_> {
             return;
         }
         let signatures = self.signatures;
-        self.arguments(arguments, |position, named| {
+        self.unknown_arguments(arguments, |position, named| {
             let position = named.is_none().then_some(position);
             signatures.is_none_or(|signatures| signatures.any_method_takes_by_reference(name, position))
                 || nativeclass::any_method_takes_by_reference(name, position)
@@ -340,6 +343,23 @@ impl<'a> Flow<'a, '_> {
         let variable = identifier_name(variable.name.as_ref())?;
         let known = self.read(variable)?;
         (!known.atoms().is_empty() && known.atoms().iter().all(|atom| *atom == Atom::Array)).then_some(variable)
+    }
+
+    /// Walks the arguments of a call that may take some by reference. PHPStan reads them as passed by value.
+    pub(super) fn unknown_arguments(
+        &mut self,
+        arguments: Option<&[Node<'a>]>,
+        takes_reference: impl Fn(usize, Option<&str>) -> bool,
+    ) {
+        let bounds: Vec<_> = passed(arguments)
+            .filter_map(|name| Some((name, self.env.as_ref()?.bound(name)?.clone())))
+            .collect();
+        self.arguments(arguments, takes_reference);
+        if let Some(env) = &mut self.env {
+            for (name, bound) in bounds {
+                env.set_bound(name, Some(bound));
+            }
+        }
     }
 
     /// Walks the arguments. One passed by reference may come back as anything; takes_reference answers by position

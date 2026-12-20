@@ -7,18 +7,8 @@ use php_parser::visitor::walk::for_each_child;
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
 use super::nodeutil::{identifier, text};
+pub use super::scope::Kind;
 use super::tokens::{self, Trivia};
-
-/// The class-like declaration a body belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Kind {
-    #[default]
-    None,
-    Class,
-    Trait,
-    Interface,
-    Enum,
-}
 
 /// Where a node sits. C is what the walk tells about the enclosing class.
 #[derive(Debug, Clone, Copy)]

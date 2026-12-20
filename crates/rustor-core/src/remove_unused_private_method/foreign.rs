@@ -39,7 +39,7 @@ pub(super) fn foreign_only_names(class_node: &Node<'_>, imports: &Imports) -> Ha
         return HashSet::new();
     }
 
-    let resolver = Resolver::new(class_node, None);
+    let resolver = Resolver::new(class_node);
     let mut foreign = HashSet::new();
     let mut own = HashSet::new();
     objecttype::walk(class_node, &mut |node, scope| {

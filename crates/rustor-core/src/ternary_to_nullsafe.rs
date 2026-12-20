@@ -62,7 +62,7 @@ impl Rule for TernaryToNullsafe {
         {
             let tree = &*root;
             let referenced = reference_context_ternaries(tree);
-            let resolver = Resolver::new(tree, None);
+            let resolver = Resolver::new(tree);
             let types = AccessTypes {
                 resolver: &resolver,
                 collector: self.collector.as_deref(),

@@ -8,7 +8,9 @@ use php_parser::ast::{Arena, Node};
 use php_parser::visitor::nsresolver::resolve_names;
 
 use crate::classsignature::Collector;
+use crate::rule::internal::docclass::ClassHierarchy;
 use crate::rule::internal::flow::TypeMap;
+use crate::rule::internal::types::{FileTypes, Types};
 
 /// A single AST refactoring. Rules mutate the tree in place.
 pub trait Rule: Send + Sync {
@@ -27,7 +29,7 @@ pub struct FileContext<'a> {
     /// The file the root was parsed from; None when unknown.
     pub path: Option<&'a Path>,
     /// The types of the tree as it is, with the address of the signatures they were read with.
-    types: RefCell<Option<(Option<usize>, Rc<TypeMap>)>>,
+    types: RefCell<Vec<(Option<usize>, FileTypes)>>,
 }
 
 impl<'a> FileContext<'a> {
@@ -36,7 +38,7 @@ impl<'a> FileContext<'a> {
         FileContext {
             arena,
             path: None,
-            types: RefCell::new(None),
+            types: RefCell::default(),
         }
     }
 
@@ -51,15 +53,25 @@ impl<'a> FileContext<'a> {
     /// The type of every expression the flow pass proves, walked once and shared by the rules until one changes the
     /// tree. A rule reads it before its own changes.
     pub fn types(&self, root: &Node<'_>, signatures: Option<&Collector>) -> Rc<TypeMap> {
+        self.file_types(root, signatures).flow
+    }
+
+    /// Answers the type questions of a rule: the classes of an object and how they relate, with the hierarchy and the
+    /// signatures of the project. A rule asks before its own changes.
+    pub fn object_types<'r>(&self, root: &Node<'_>, hierarchy: Option<&'r impl ClassHierarchy>) -> Types<'r> {
+        let hierarchy = hierarchy.map(|hierarchy| hierarchy as &dyn ClassHierarchy);
+        let signatures = hierarchy.and_then(ClassHierarchy::signatures);
+        Types::new(self.file_types(root, signatures), hierarchy)
+    }
+
+    fn file_types(&self, root: &Node<'_>, signatures: Option<&Collector>) -> FileTypes {
         let key = signatures.map(|signatures| std::ptr::from_ref(signatures).addr());
         let mut cached = self.types.borrow_mut();
-        if let Some((known, types)) = &*cached
-            && *known == key
-        {
-            return Rc::clone(types);
+        if let Some((_, types)) = cached.iter().find(|(known, _)| *known == key) {
+            return types.clone();
         }
-        let types = Rc::new(TypeMap::of(root, signatures));
-        *cached = Some((key, Rc::clone(&types)));
+        let types = FileTypes::of(root, signatures);
+        cached.push((key, types.clone()));
         types
     }
 
@@ -67,7 +79,7 @@ impl<'a> FileContext<'a> {
     fn apply(&self, rule: &dyn Rule, root: &mut Node<'a>) -> bool {
         let maybe_changed = rule.apply(root, self);
         if maybe_changed {
-            self.types.take();
+            self.types.borrow_mut().clear();
         }
         maybe_changed
     }

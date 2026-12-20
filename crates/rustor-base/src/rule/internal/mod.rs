@@ -77,6 +77,6 @@ pub mod visibility;
 pub mod zerovariable;
 
 pub use rustor_types::{
-    boolexpr, callarg, docblock, docclass, flow, funccall, nativeclass, nativefunction, nodeutil, nodewalk, phpstring,
-    tokens, variablescope,
+    boolexpr, callarg, declarations, docblock, docclass, flow, funccall, nativeclass, nativefunction, nodeutil,
+    nodewalk, phpstring, scope, tokens, types, variablescope,
 };

@@ -39,7 +39,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
         let mut unwraps = HashSet::new();
         let mut early_returns = HashSet::new();
         let shared: &Node<'a> = root;
-        let resolver = objecttype::Resolver::new(shared, None);
+        let resolver = objecttype::Resolver::new(shared);
         nodewalk::inspect(shared, &mut |node| {
             match node {
                 Node::StmtClass(class) => {

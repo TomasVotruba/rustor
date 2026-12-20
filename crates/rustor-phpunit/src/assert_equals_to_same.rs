@@ -190,7 +190,7 @@ impl AssertEqualsToSame {
                     flow,
                     project_constants: self.constants.as_deref(),
                     calls: self.signatures.as_deref().map(|signatures| CallTypes {
-                        objects: objecttype::Resolver::new(root, None).with_signatures(signatures),
+                        objects: objecttype::Resolver::new(root).with_signatures(signatures),
                         signatures,
                     }),
                 }

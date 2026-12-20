@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Arena, ExprPropertyFetch, IntoNode, Node};
 use php_parser::token::TokenId;
-use php_parser::visitor::classresolver::Registry;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier;
@@ -34,9 +33,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
         let mut splits: HashMap<usize, std::vec::Vec<Node<'a>>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let mut registry = Registry::new();
-            registry.collect_with_resolved_names(tree);
-            let resolver = Resolver::new(tree, Some(&registry));
+            let resolver = Resolver::new(tree);
             objecttype::walk(tree, &mut |node, scope| {
                 let Node::StmtExpression(statement) = node else {
                     return;
