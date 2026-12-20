@@ -231,7 +231,9 @@ impl Scope {
         let Some(next_assign) = plain_assign(next) else {
             return false;
         };
-        if !is_target(assign.var.as_ref()) || !self.is_pure(assign.expr.as_ref()) {
+        if !is_target(assign.var.as_ref())
+            || !(self.is_pure(assign.expr.as_ref()) || assign.expr.as_ref().is_some_and(is_closure))
+        {
             return false;
         }
         let target_text = assign.var.as_ref().map(token_text).unwrap_or_default();
@@ -305,6 +307,11 @@ impl Scope {
 /// Whether a function name is one of a native function without side effects.
 fn is_native_without_side_effects(name: &str) -> bool {
     nativefunction::has_no_side_effects(name)
+}
+
+/// Whether the value is a closure or arrow function, whose body does not run on assign.
+fn is_closure(node: &Node<'_>) -> bool {
+    matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_))
 }
 
 fn mark_variable(unsafe_names: &mut HashSet<String>, node: Option<&Node<'_>>) {
@@ -427,6 +434,18 @@ function run()
     return $value;
 }",
         );
+    }
+
+    #[test]
+    fn drops_an_overwritten_closure() {
+        for closure in ["function () use ($i) {\n        $i++;\n    }", "fn () => $i++"] {
+            check(
+                &format!(
+                    "<?php\nfunction run(int $i)\n{{\n    $value = {closure};\n    $value = 5;\n    return $value;\n}}"
+                ),
+                "<?php\nfunction run(int $i)\n{\n    $value = 5;\n    return $value;\n}",
+            );
+        }
     }
 
     #[test]

@@ -5,8 +5,8 @@
 //! matching types. An enum case expected value qualifies whatever it meets; a
 //! class constant, of this file or another, is typed by its literal value, and
 //! a method or static call by the native return type its class declares. A
-//! bool or null literal, a numeric string, and a nullable or unknown value are
-//! declined, as are calls in a class that is no test case, like an anonymous one.
+//! bool or null literal, a numeric string, and an unknown value are declined, a
+//! nullable one unless it meets a truthy literal, as are calls in a class that is no test case, like an anonymous one.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -18,6 +18,8 @@ use php_parser::visitor::walk::for_each_child;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
+use rustor_base::rule::internal::callarg::string_value;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
@@ -136,7 +138,8 @@ impl Rule for AssertEqualsToSame {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let renames = self.renames(root);
+        let flow = context.types(root, self.signatures.as_deref());
+        let renames = self.renames(root, &flow);
         if renames.is_empty() {
             return false;
         }
@@ -154,7 +157,7 @@ impl Rule for AssertEqualsToSame {
 
 impl AssertEqualsToSame {
     /// The new name of each assert call to rename, known by its address.
-    fn renames(&self, root: &Node<'_>) -> HashMap<usize, &'static str> {
+    fn renames(&self, root: &Node<'_>, flow: &TypeMap) -> HashMap<usize, &'static str> {
         let calls = test_case_calls(root);
         let mut outside_test_case = HashSet::new();
         collect_calls_outside_test_case(root, false, &mut outside_test_case);
@@ -184,6 +187,7 @@ impl AssertEqualsToSame {
                 Checker {
                     resolver: Resolver::with_by_value_calls(root, &|call| by_value_calls.contains(call)),
                     constants: class_constants(root),
+                    flow,
                     project_constants: self.constants.as_deref(),
                     calls: self.signatures.as_deref().map(|signatures| CallTypes {
                         objects: objecttype::Resolver::new(root, None).with_signatures(signatures),
@@ -298,12 +302,27 @@ impl<'t, 'a> CallTypes<'t, 'a, '_> {
     }
 }
 
+/// The type of a non-empty string or a non-zero int literal.
+fn truthy_literal(expr: &Node<'_>) -> Option<Atom> {
+    match expr {
+        Node::ScalarString(_) => string_value(expr)
+            .filter(|value| !value.is_empty())
+            .map(|_| Atom::String),
+        Node::ScalarLnumber(number) => text(number.value)
+            .bytes()
+            .any(|byte| matches!(byte, b'1'..=b'9'))
+            .then_some(Atom::Int),
+        _ => None,
+    }
+}
+
 fn is_call(expr: &Node<'_>) -> bool {
     matches!(expr, Node::ExprMethodCall(_) | Node::ExprStaticCall(_))
 }
 
 struct Checker<'t, 'a, 'r> {
     resolver: Resolver<'t, 'a>,
+    flow: &'r TypeMap,
     constants: HashMap<String, &'t Node<'a>>,
     project_constants: Option<&'t ConstantCollector>,
     calls: Option<CallTypes<'t, 'a, 'r>>,
@@ -322,6 +341,9 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
         if self.is_constant_bool_or_null(expected) || is_numeric_string(expected) {
             return false;
         }
+        if self.is_nullable_of_truthy(expected, actual) {
+            return true;
+        }
         let expected_kind = self.kind(expected, scope);
         match expected_kind {
             Kind::Int | Kind::Float | Kind::String | Kind::Bool => self.kind(actual, scope) == expected_kind,
@@ -335,6 +357,16 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
             }
             _ => false,
         }
+    }
+
+    /// Whether actual is null or of the type of the truthy literal expected, which null never loosely equals.
+    fn is_nullable_of_truthy(&self, expected: &Node<'_>, actual: &Node<'_>) -> bool {
+        let Some(atom) = truthy_literal(expected) else {
+            return false;
+        };
+        self.flow
+            .get_defined(actual)
+            .is_some_and(|known| known.atoms().contains(&Atom::Null) && known.without_null().is(&atom))
     }
 
     fn kind(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>) -> Kind {
@@ -611,9 +643,16 @@ mod tests {
     }
 
     #[test]
-    fn skips_a_nullable_actual_value() {
-        let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(?int $value) {\n        $this->assertEquals(1, $value);\n    }\n}\n";
+    fn skips_a_nullable_actual_value_against_a_falsy_literal() {
+        let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(?int $value) {\n        $this->assertEquals(0, $value);\n    }\n}\n";
         assert_rule(&AssertEqualsToSame::new(), source, source);
+    }
+
+    #[test]
+    fn narrows_a_nullable_actual_value_against_a_truthy_literal() {
+        let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(?int $value, ?string $name) {\n        $this->assertEquals(5, $value);\n        $this->assertEquals('some', $name);\n        $this->assertEquals('some', $value);\n    }\n}\n";
+        let expected = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(?int $value, ?string $name) {\n        $this->assertSame(5, $value);\n        $this->assertSame('some', $name);\n        $this->assertEquals('some', $value);\n    }\n}\n";
+        assert_rule(&AssertEqualsToSame::new(), source, expected);
     }
 
     #[test]

@@ -488,10 +488,12 @@ impl<'a> Flow<'a, '_> {
                         let Some(name) = identifier_name(variable.name.as_ref()) else {
                             return;
                         };
-                        // an item write keeps an array an array and an object an object
-                        let kept = self
-                            .read(name)
-                            .filter(|known| known.is(&Atom::Array) || known.atoms().iter().all(Atom::is_object));
+                        // an item write keeps an array an array, a string a string and an object an object
+                        let kept = self.read(name).filter(|known| {
+                            known.is(&Atom::Array)
+                                || known.is(&Atom::String)
+                                || known.atoms().iter().all(Atom::is_object)
+                        });
                         self.write(name, kept);
                     }
                     Some(base) => {
