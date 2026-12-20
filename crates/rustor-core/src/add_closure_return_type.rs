@@ -50,6 +50,7 @@ use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
+use rustor_base::rule::internal::nullargument;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
@@ -212,7 +213,12 @@ impl Rule for AddClosureReturnType {
                 None => classifier
                     .resolve_returns(&returns)
                     .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
-                    .or_else(|| resolved_type(&returns, &resolver, php)),
+                    .or_else(|| resolved_type(&returns, &resolver, php))
+                    .or_else(|| {
+                        self.allows(7, 1)
+                            .then(|| classifier.resolve_nullable_returns(&returns))
+                            .flatten()
+                    }),
             };
             let Some(mut type_name) = type_name else {
                 return true;
@@ -221,7 +227,7 @@ impl Rule for AddClosureReturnType {
             if returns.iter().all(never_null) {
                 type_name = without_null(&type_name).to_string();
             }
-            if type_name == "object" && !object_allowed {
+            if without_null(&type_name) == "object" && !object_allowed {
                 return true;
             }
             closure.return_type = Some(methodreturn::type_identifier(context.arena, &type_name));
@@ -770,6 +776,18 @@ impl ReturnClassifier<'_, '_> {
             type_name = Some(return_type);
         }
         type_name
+    }
+
+    /// `?T` for returns of one type `T` beside `null` literals.
+    fn resolve_nullable_returns(&self, returns: &[&StmtReturn<'_>]) -> Option<String> {
+        let (nulls, values): (Vec<_>, Vec<_>) = returns
+            .iter()
+            .partition(|node| node.expr.as_ref().is_some_and(nullargument::is_null));
+        if nulls.is_empty() {
+            return None;
+        }
+        let type_name = self.resolve_returns(&values)?;
+        (!type_name.contains('|')).then(|| format!("?{type_name}"))
     }
 
     fn classify(&self, expr: &Node<'_>) -> Option<String> {
@@ -2709,6 +2727,17 @@ $callback = function (int $number) {
     return $number;
 };"#,
         );
+    }
+
+    #[test]
+    fn types_a_local_substr_or_null_as_nullable_string() {
+        let body = "$r = substr(self::$buffer, 0, $length);\n        self::$buffer = substr(self::$buffer, $length);\n        if (strlen($r)) {\n            return $r;\n        }\n        return null;";
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nclass Buffer\n{{\n    public static $buffer = '';\n\n    public function read()\n    {{\n        $closure = function ($length){return_type} {{\n        {body}\n        }};\n    }}\n}}"
+            )
+        };
+        check(&source(""), &source(": ?string"));
     }
 
     #[test]
