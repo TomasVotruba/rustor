@@ -14,7 +14,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{arguments, is_instance, is_method, node_address, rename_method};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 const CONNECTION_CLASS: &str = "Doctrine\\DBAL\\Connection";
 const RESULT_STATEMENT_CLASS: &str = "Doctrine\\DBAL\\Driver\\ResultStatement";
@@ -45,8 +45,8 @@ impl Rule for ReplaceFetchAllMethodCall {
         let mut changed: HashMap<usize, (&str, bool)> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

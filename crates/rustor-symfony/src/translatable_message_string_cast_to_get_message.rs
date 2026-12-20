@@ -10,8 +10,8 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::move_leading_trivia;
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::precedence::wrap;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::symfony::is_instance_of;
 
@@ -41,8 +41,8 @@ impl Rule for TranslatableMessageStringCastToGetMessage {
         let mut casts: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 if let Node::ExprCastString(cast) = node
                     && cast
                         .expr

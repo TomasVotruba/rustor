@@ -27,7 +27,7 @@ use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, replace, rewrite_statements, set_leading_trivia, token_comments, token_text,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::{arrayvariable, docblock, funccall, precedence, propertyinit, sideeffect, tokens};
 
 /// Replaces empty() on a provable array with a comparison to `[]`.
@@ -79,7 +79,7 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
             let collected = Collected {
                 resolver: nativetype::Resolver::new(root),
                 defined_reads: arrayvariable::defined_reads(root),
-                array_properties: self.collect_array_properties(root),
+                array_properties: self.collect_array_properties(root, context),
                 guarded_checks,
                 types: &types,
             };
@@ -325,12 +325,16 @@ impl SimplifyEmptyCheckOnEmptyArray {
     /// constructor - or an untyped one documented as an array whose default and every assignment in its class are
     /// arrays. A class declared in another scanned file answers from its signature: a typed `array` with a
     /// default or promoted.
-    fn collect_array_properties(&self, root: &Node<'_>) -> HashSet<usize> {
-        collect_array_properties(root, self.signatures.as_deref())
+    fn collect_array_properties(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashSet<usize> {
+        collect_array_properties(root, context, self.signatures.as_deref())
     }
 }
 
-fn collect_array_properties(root: &Node<'_>, signatures: Option<&Collector>) -> HashSet<usize> {
+fn collect_array_properties(
+    root: &Node<'_>,
+    context: &FileContext<'_>,
+    signatures: Option<&Collector>,
+) -> HashSet<usize> {
     let mut classes = HashMap::new();
     inspect(root, &mut |node| {
         if let Node::StmtClass(class) = node
@@ -343,8 +347,8 @@ fn collect_array_properties(root: &Node<'_>, signatures: Option<&Collector>) -> 
     let mut local_properties: HashMap<usize, HashSet<String>> = HashMap::new();
 
     let mut fetches = HashSet::new();
-    let resolver = Resolver::new(root);
-    objecttype::walk(root, &mut |node, scope| {
+    let resolver = context.file_object_types(root);
+    scope::walk(root, &mut |node, scope| {
         let Node::ExprPropertyFetch(fetch) = node else {
             return;
         };

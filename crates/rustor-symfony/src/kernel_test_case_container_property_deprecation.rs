@@ -11,7 +11,7 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia, name_text};
 use rustor_base::rule::internal::nodewalk::replace_with_parent;
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::snippet::parse_expression;
 
 const KERNEL_TEST_CASE_CLASS: &str = "Symfony\\Bundle\\FrameworkBundle\\Test\\KernelTestCase";
@@ -41,7 +41,7 @@ impl Rule for KernelTestCaseContainerPropertyDeprecation {
         let mut fetches: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             walk(tree, &mut |node, scope| {
                 let Node::ExprStaticPropertyFetch(fetch) = node else {
                     return;

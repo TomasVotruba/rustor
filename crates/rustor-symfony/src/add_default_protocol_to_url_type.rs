@@ -12,7 +12,7 @@ use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{
     append_argument, append_option, is_form_add_call, lacks_option, new_array_item, new_short_array, options_array_mut,
     single_quoted_string,
@@ -61,8 +61,8 @@ impl Rule for AddDefaultProtocolToUrlType {
         let mut changes: HashMap<usize, Change> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

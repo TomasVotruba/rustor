@@ -11,7 +11,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{
     constant, positional_argument, positional_argument_mut, replace_expr, single_quoted_string,
 };
@@ -46,8 +46,8 @@ impl Rule for CookieConstructorDefaults {
         let mut changes: HashMap<usize, (bool, bool)> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprNew(new_expr) = node else {
                     return;
                 };

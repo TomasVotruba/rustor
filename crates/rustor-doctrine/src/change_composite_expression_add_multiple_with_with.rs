@@ -9,9 +9,10 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{arguments, is_instance, is_method, rename_method};
+use rustor_base::rule::internal::localvalue::assigned_values;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, assigned_values, walk};
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
@@ -45,7 +46,7 @@ impl Rule for ChangeCompositeExpressionAddMultipleWithWith {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = Vec::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;

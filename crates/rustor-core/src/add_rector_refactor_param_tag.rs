@@ -14,7 +14,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 const ABSTRACT_RECTOR_CLASS: &str = "Rector\\Rector\\AbstractRector";
@@ -47,9 +47,9 @@ impl Rule for AddRectorRefactorParamTag {
         let mut tags: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::new(tree);
+            let resolver = context.file_object_types(tree);
             let registry = self.class_registry.as_deref();
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
                 };

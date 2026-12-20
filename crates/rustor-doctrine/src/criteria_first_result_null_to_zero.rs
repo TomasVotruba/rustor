@@ -12,7 +12,7 @@ use rustor_base::rule::internal::doctrine::{CRITERIA_CLASS, arguments, is_criter
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::snippet;
 
 /// Turns `$criteria->setFirstResult(null)` and the null third argument of
@@ -44,8 +44,8 @@ impl Rule for CriteriaFirstResultNullToZero {
         let mut replaced = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let (argument_nodes, position) = match node {
                     Node::ExprMethodCall(call) => {
                         if !is_method(call, &["setFirstResult"])

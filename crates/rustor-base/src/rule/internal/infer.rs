@@ -1,12 +1,14 @@
 //! Infers the native type an expression may hold, as PHPStan does without docblocks: the union of what each
 //! branch of a ternary, `match` or `??` holds, narrowed by the `is_*()`, `instanceof` and null checks of a
-//! ternary, over the scalar kinds of [`nativetype`] and the classes of [`objecttype`]. Method and static calls
+//! ternary, over the scalar kinds of [`nativetype`] and the classes of [`Types`]. Method and static calls
 //! take the return type the project's signatures declare. What this leaves open, the types of the [`super::flow`]
 //! pass answer.
 //!
 //! Members are spelled as Rector writes them: `int`, `?`-free `null`, `true`, `false` and fully qualified class
 //! names with a leading backslash, in order of appearance.
 
+use crate::rule::internal::scope::{self, Scope};
+use crate::rule::internal::types::Types;
 use std::collections::HashMap;
 
 use php_parser::ast::{ExprTernary, Node};
@@ -15,7 +17,6 @@ use super::flow::{Type, TypeMap};
 use super::nativefunction;
 use super::nativetype::{self, Kind};
 use super::nodeutil::{identifier_name, text};
-use super::objecttype::{self, Scope};
 use crate::classsignature::Collector;
 use crate::rector::FileContext;
 
@@ -32,10 +33,10 @@ pub fn returned_members(
 ) -> HashMap<usize, Members> {
     let natives =
         nativetype::Resolver::with_options(root, &|_| false, nativetype::Options::STRICT_RETURNS).with_narrowing(root);
-    let mut objects = objecttype::Resolver::with_class_registry(root, class_registry);
-    if let Some(signatures) = signatures {
-        objects = objects.with_signatures(signatures);
-    }
+    let objects = match class_registry {
+        Some(registry) => context.object_types(root, Some(registry)),
+        None => context.object_types(root, signatures),
+    };
     let types = context.types(root, signatures);
     let inferrer = Inferrer {
         natives,
@@ -44,7 +45,7 @@ pub fn returned_members(
         types: &types,
     };
     let mut members = HashMap::new();
-    objecttype::walk(root, &mut |node, scope| {
+    scope::walk(root, &mut |node, scope| {
         let expr = match node {
             Node::StmtReturn(statement) => statement.expr.as_ref(),
             Node::ExprArrowFunction(function) => function.expr.as_ref(),
@@ -71,7 +72,7 @@ pub fn returned_members(
 
 struct Inferrer<'t, 'a, 'r> {
     natives: nativetype::Resolver<'t, 'a>,
-    objects: objecttype::Resolver<'t, 'a, 'r>,
+    objects: Types<'r>,
     signatures: Option<&'r Collector>,
     types: &'r TypeMap,
 }
@@ -242,7 +243,7 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
         Some(members)
     }
 
-    /// An expression whose type [`nativetype`] or [`objecttype`] proves on its own.
+    /// An expression whose type [`nativetype`] or [`Types`] proves on its own.
     fn leaf(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Members> {
         let kind = self.natives.kind(expr);
         let scalar = match kind {

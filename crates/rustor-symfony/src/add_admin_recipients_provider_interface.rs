@@ -11,7 +11,6 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::nodeutil::{has_modifier, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::symfony::{add_implements, each_class};
 
 const NOTIFIER_INTERFACE: &str = "Symfony\\Component\\Notifier\\NotifierInterface";
@@ -46,7 +45,7 @@ impl Rule for AddAdminRecipientsProviderInterface {
         let mut classes = Vec::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             each_class(tree, &mut |class, class_name| {
                 if !resolver.is_subtype(class_name, NOTIFIER_INTERFACE)
                     || resolver.is_subtype(class_name, ADMIN_RECIPIENTS_PROVIDER_INTERFACE)

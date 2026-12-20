@@ -9,8 +9,8 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CollectionTypes, drops_comment};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::walk;
 use rustor_base::rule::internal::phpunit::{TestClasses, call_positional_arguments, rename_call};
+use rustor_base::rule::internal::scope::walk;
 
 /// Replaces an assertSame() on a Collection's count() with assertCount() on the Collection.
 #[derive(Default)]
@@ -39,7 +39,7 @@ impl Rule for AssertSameCountOnCollectionToAssertCount {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = Vec::new();
         {
-            let collection_types = CollectionTypes::new(root, self.class_registry.as_deref());
+            let collection_types = CollectionTypes::new(context, root, self.class_registry.as_deref());
             let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let method = match node {

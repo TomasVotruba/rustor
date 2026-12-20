@@ -24,10 +24,11 @@ use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{Kind, Options, Resolver, non_empty_item_kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::phpunit::by_value_assert_calls;
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::truthycall::truthy_repeated_calls;
+use rustor_base::rule::internal::types::Types;
 
 /// Removes casts to the type the operand already has.
 #[derive(Default)]
@@ -58,10 +59,10 @@ impl RemoveRecasting {
     }
 
     /// The casts, by address, whose operand provably has the cast's type.
-    fn redundant_casts(&self, root: &Node<'_>) -> HashSet<usize> {
+    fn redundant_casts(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashSet<usize> {
         // a variable passed to a PHPUnit assert or to a method taking every argument by value keeps its type
         let by_value_asserts = by_value_assert_calls(root);
-        let by_value_calls = self.by_value_member_calls(root);
+        let by_value_calls = self.by_value_member_calls(root, context);
         // php 8.0 changed the return type of some native functions, e.g. substr() returned false before
         let before_php80 = self
             .php_version
@@ -85,7 +86,7 @@ impl RemoveRecasting {
             };
             Resolver::with_options(root, &by_value_call, options)
         };
-        let member_kinds = self.member_kinds(root);
+        let member_kinds = self.member_kinds(root, context);
         let namespaces = namespaces(root);
         let mut found = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
@@ -184,13 +185,13 @@ impl RemoveRecasting {
     /// The method and static calls, by address, whose object or class is proven and every method they may reach
     /// takes the passed arguments by value. An override must take the same parameters by reference, so it holds
     /// for any subclass; an argument past the declared parameters could bind an extra one of an override.
-    fn by_value_member_calls(&self, root: &Node<'_>) -> HashSet<usize> {
+    fn by_value_member_calls(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashSet<usize> {
         let mut calls = HashSet::new();
         let Some(signatures) = self.signatures.as_deref() else {
             return calls;
         };
-        let objects = objecttype::Resolver::new(root).with_signatures(signatures);
-        objecttype::walk(root, &mut |node, scope| {
+        let objects = context.object_types(root, Some(signatures));
+        scope::walk(root, &mut |node, scope| {
             let (class_names, method, arguments) = match node {
                 Node::ExprMethodCall(call) => (
                     call.var.as_ref().and_then(|object| objects.object_types(object, scope)),
@@ -236,14 +237,14 @@ impl RemoveRecasting {
     /// with the same scalar or array return type, and each property fetch likewise. An override declares that
     /// type too, so it holds for any subclass. A repeat of a call an `if` condition proved truthy drops the null
     /// and false of its type.
-    fn member_kinds(&self, root: &Node<'_>) -> HashMap<usize, Kind> {
+    fn member_kinds(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, Kind> {
         let mut kinds = HashMap::new();
         let Some(signatures) = self.signatures.as_deref() else {
             return kinds;
         };
-        let objects = objecttype::Resolver::new(root).with_signatures(signatures);
+        let objects = context.object_types(root, Some(signatures));
         let truthy_calls = truthy_repeated_calls(root);
-        objecttype::walk(root, &mut |node, scope| {
+        scope::walk(root, &mut |node, scope| {
             if let Node::ExprPropertyFetch(fetch) = node {
                 if let Some(kind) = property_kind(signatures, &objects, fetch, scope) {
                     kinds.insert(address(node), kind);
@@ -303,7 +304,7 @@ impl Rule for RemoveRecasting {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let redundant = self.redundant_casts(root);
+        let redundant = self.redundant_casts(root, context);
         if redundant.is_empty() {
             return false;
         }
@@ -399,7 +400,7 @@ fn remove_cast<'a>(arena: &'a Arena, node: &mut Node<'a>, unbracket: bool) -> Op
 /// same scalar or array type. Property types are invariant, so it holds for any subclass.
 fn property_kind<'t, 'a>(
     signatures: &Collector,
-    objects: &objecttype::Resolver<'t, 'a, '_>,
+    objects: &Types<'_>,
     fetch: &ExprPropertyFetch<'_>,
     scope: &Scope<'t, 'a>,
 ) -> Option<Kind> {

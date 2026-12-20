@@ -9,7 +9,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{find_item, is_form_add_call, move_item_under, options_array_mut};
 
 /// Turns `'read_only' => true` in the options of a form `->add()` call into `'attr' => ['readonly' => true]`,
@@ -39,8 +39,8 @@ impl Rule for ReadOnlyOptionToAttribute {
         let mut calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 if let Node::ExprMethodCall(call) = node
                     && is_form_add_call(call, &resolver, scope)
                 {

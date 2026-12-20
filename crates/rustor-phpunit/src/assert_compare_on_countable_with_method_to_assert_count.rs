@@ -17,8 +17,9 @@ use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect_mut, leading_token, set_leading_trivia, token_comments,
 };
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
 use rustor_base::rule::internal::phpunit::{call_name, call_of, extends_test_case, is_test_case_call, rename_call};
+use rustor_base::rule::internal::scope::{Scope, walk};
+use rustor_base::rule::internal::types::Types;
 
 const COUNT_ASSERTS: [(&str, &str); 4] = [
     ("assertsame", "assertCount"),
@@ -45,7 +46,7 @@ impl Rule for AssertCompareOnCountableWithMethodToAssertCount {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let decisions = decide(root);
+        let decisions = decide(root, context);
         if decisions.is_empty() {
             return false;
         }
@@ -87,8 +88,8 @@ fn take_counted<'a>(mut expression: Node<'a>, counted: Counted) -> (Option<Node<
 }
 
 /// The new name and the counted part of every call to rewrite, keyed by the call's address.
-fn decide(root: &Node<'_>) -> HashMap<usize, (&'static str, Counted)> {
-    let resolver = Resolver::new(root);
+fn decide(root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, (&'static str, Counted)> {
+    let resolver = context.file_object_types(root);
     let mut decisions = HashMap::new();
     walk(root, &mut |node, scope| {
         let in_test_case = matches!(scope.class_like, Some(Node::StmtClass(class)) if extends_test_case(class));
@@ -135,7 +136,7 @@ fn decide(root: &Node<'_>) -> HashMap<usize, (&'static str, Counted)> {
 }
 
 /// What a count expression counts, when assertCount() counts it the same way.
-fn counted_expr<'t, 'a>(expr: &Node<'_>, resolver: &Resolver<'t, 'a, '_>, scope: &Scope<'t, 'a>) -> Option<Counted> {
+fn counted_expr<'t, 'a>(expr: &Node<'_>, resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> Option<Counted> {
     for function in ["count", "sizeof", "iterator_count"] {
         let Some(call) = funccall::named(expr, function, 1) else {
             continue;
@@ -168,7 +169,7 @@ fn counted_expr<'t, 'a>(expr: &Node<'_>, resolver: &Resolver<'t, 'a, '_>, scope:
 
 /// Whether an object is proven to be no Generator: none of its possible classes
 /// is Generator or an interface Generator implements.
-fn is_non_generator<'t, 'a>(expr: &Node<'_>, resolver: &Resolver<'t, 'a, '_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_non_generator<'t, 'a>(expr: &Node<'_>, resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> bool {
     let Some(types) = resolver.object_types(expr, scope) else {
         return false;
     };

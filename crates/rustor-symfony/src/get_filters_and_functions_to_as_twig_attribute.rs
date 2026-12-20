@@ -17,7 +17,6 @@ use rustor_base::rule::internal::doctrineannotation::{append_groups, parse_attri
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, remove_statements};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::paramremove::remove_items;
 use rustor_base::rule::internal::phpstring::decode;
 use rustor_base::rule::internal::samefile::find_method;
@@ -204,7 +203,7 @@ impl Rule for GetFiltersAndFunctionsToAsTwigAttribute {
         let mut plans: HashMap<usize, Vec<MethodConversions>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             each_class(tree, &mut |class, class_name| {
                 let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
                 if is_abstract(class) || !resolver.is_subtype(class_name, ABSTRACT_EXTENSION) {

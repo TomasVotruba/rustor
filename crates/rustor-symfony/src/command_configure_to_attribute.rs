@@ -14,7 +14,6 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::doctrineannotation::{append_groups, parse_attribute};
 use rustor_base::rule::internal::nodeutil::{attributes, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, replace, token_text};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::propertyinit::has_modifier;
 use rustor_base::rule::internal::symfony::{AS_COMMAND_ATTRIBUTE, COMMAND_CLASS, is_command, print_node};
 
@@ -60,7 +59,7 @@ impl Rule for CommandConfigureToAttribute {
         let mut commands = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             inspect(tree, &mut |node| {
                 if let Node::StmtClass(class) = node
                     && class.name.is_some()

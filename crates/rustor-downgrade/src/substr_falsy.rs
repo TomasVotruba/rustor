@@ -15,9 +15,9 @@ use rustor_base::rule::internal::downgrade::{
 use rustor_base::rule::internal::funccall::{named, single_name_part};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
-use rustor_base::rule::internal::objecttype;
 use rustor_base::rule::internal::phpstring;
 use rustor_base::rule::internal::samefile::{self, Declarations};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens;
 
 /// Per native function, which parameters accept false - a mixed one; the last entry repeats for a variadic tail.
@@ -59,7 +59,7 @@ impl Rule for SubstrFalsy {
 
             let declarations = samefile::collect(tree);
             let mut false_accepting = HashSet::new();
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let class = match scope.class_like {
                     Some(Node::StmtClass(class)) => Some(&**class),
                     _ => None,

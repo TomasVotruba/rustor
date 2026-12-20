@@ -1,30 +1,26 @@
 //! Proves the magic `Foo::CASE()` calls of a MyCLabs or Spatie enum, so the rules migrating to native enums
 //! can turn them into `\Foo::CASE` case fetches.
 
+use crate::rule::internal::scope::Scope;
+use crate::rule::internal::types::Types;
 use php_parser::ast::{Arena, ExprClassConstFetch, ExprStaticCall, IntoNode, Node};
 
 use super::nodeutil::{fully_qualified_name, identifier_name, text};
 use super::nodewalk::leading_token;
-use super::objecttype::{Resolver, Scope};
 use super::tokens;
 use crate::classresolver::Registry;
 
 /// Answers for one file which static calls are magic enum case calls.
-pub struct Prover<'p, 't, 'a, 'r> {
-    resolver: &'p Resolver<'t, 'a, 'r>,
+pub struct Prover<'p, 'r> {
+    resolver: &'p Types<'r>,
     registry: Option<&'p Registry>,
     base: &'p str,
     /// The static methods the library itself declares.
     omitted: &'p [&'p str],
 }
 
-impl<'p, 't, 'a, 'r> Prover<'p, 't, 'a, 'r> {
-    pub fn new(
-        resolver: &'p Resolver<'t, 'a, 'r>,
-        registry: Option<&'p Registry>,
-        base: &'p str,
-        omitted: &'p [&'p str],
-    ) -> Self {
+impl<'p, 'r> Prover<'p, 'r> {
+    pub fn new(resolver: &'p Types<'r>, registry: Option<&'p Registry>, base: &'p str, omitted: &'p [&'p str]) -> Self {
         Prover {
             resolver,
             registry,
@@ -34,7 +30,7 @@ impl<'p, 't, 'a, 'r> Prover<'p, 't, 'a, 'r> {
     }
 
     /// Whether every class the object may be is base or a subtype.
-    pub fn is_enum(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+    pub fn is_enum(&self, expr: &Node<'_>, scope: &Scope<'_, '_>) -> bool {
         self.resolver
             .object_types(expr, scope)
             .is_some_and(|types| self.resolver.all_subtypes(&types, self.base))
@@ -43,7 +39,7 @@ impl<'p, 't, 'a, 'r> Prover<'p, 't, 'a, 'r> {
     /// Matches `Foo::NAME()` - no argument, Foo a project class proven a subtype of the base - as a call the
     /// library answers through __callStatic: NAME is no library method and no method declared along Foo's
     /// project ancestry, and nothing there overrides __callStatic. Returns Foo and NAME.
-    pub fn magic_call(&self, node: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<(String, String)> {
+    pub fn magic_call(&self, node: &Node<'_>, scope: &Scope<'_, '_>) -> Option<(String, String)> {
         let Node::ExprStaticCall(call) = node else {
             return None;
         };

@@ -16,7 +16,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CollectionTypes, is_name, node_address};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{remove_statements, rewrite_statements};
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 
 const ASSERT_CLASS: &str = "PHPUnit\\Framework\\Assert";
 
@@ -45,15 +45,15 @@ impl Rule for RemoveAssertNotNullOnCollection {
         {
             let tree: &Node<'a> = root;
             let mut collection_types = None;
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtExpression(statement) = node else {
                     return;
                 };
                 let Some(argument) = assert_not_null_argument(statement) else {
                     return;
                 };
-                let types =
-                    collection_types.get_or_insert_with(|| CollectionTypes::new(tree, self.class_registry.as_deref()));
+                let types = collection_types
+                    .get_or_insert_with(|| CollectionTypes::new(context, tree, self.class_registry.as_deref()));
                 let value = types.value(argument, scope);
                 if value.is_collection && !value.nullable && (value.native || value.initialized) {
                     removed.insert(node_address(node));

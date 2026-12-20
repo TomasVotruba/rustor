@@ -17,7 +17,8 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::Types;
 
 const LIFECYCLE_EVENT_ARGS_CLASS: &str = "Doctrine\\ORM\\Event\\LifecycleEventArgs";
 
@@ -81,8 +82,8 @@ impl Rule for ReplaceLifecycleEventArgs {
                     &file_collector
                 }
             };
-            let resolver = Resolver::with_class_registry(tree, Some(registry));
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, Some(registry));
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
                 };
@@ -124,11 +125,7 @@ impl Rule for ReplaceLifecycleEventArgs {
 }
 
 /// Whether the parameter is typed LifecycleEventArgs or a subtype that is none of the dedicated classes.
-fn is_generic_event_args<'t, 'a>(
-    type_node: Option<&Node<'_>>,
-    resolver: &Resolver<'t, 'a, '_>,
-    scope: &Scope<'t, 'a>,
-) -> bool {
+fn is_generic_event_args<'t, 'a>(type_node: Option<&Node<'_>>, resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> bool {
     let Some(type_node @ (Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))) = type_node else {
         return false;
     };

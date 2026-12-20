@@ -13,7 +13,7 @@ use rustor_base::rule::internal::doctrine::{CollectionTypes, new_method_call};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::walk;
+use rustor_base::rule::internal::scope::walk;
 
 /// The position of the array each function takes.
 const ARRAY_ARGUMENT: [(&str, usize); 2] = [("array_map", 1), ("array_filter", 0)];
@@ -54,8 +54,8 @@ impl Rule for ArrayMapOnCollectionToArray {
                 let Some(expr @ (Node::ExprVariable(_) | Node::ExprPropertyFetch(_))) = argument.expr.as_ref() else {
                     return;
                 };
-                let collection_types =
-                    collection_types.get_or_insert_with(|| CollectionTypes::new(root, self.class_registry.as_deref()));
+                let collection_types = collection_types
+                    .get_or_insert_with(|| CollectionTypes::new(context, root, self.class_registry.as_deref()));
                 let value = collection_types.value(expr, scope);
                 // a null or uninitialized value fails array_map() and toArray() alike
                 if value.is_collection && (value.native || value.initialized || value.collection_writes) {

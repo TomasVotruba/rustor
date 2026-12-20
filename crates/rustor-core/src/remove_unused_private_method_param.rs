@@ -14,7 +14,8 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::last_name_part;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
+use rustor_base::rule::internal::types::{FileTypes, Types};
 use rustor_base::rule::internal::{classscope, nodeutil, nodewalk, paramremove, sideeffect};
 
 /// Picks the parameters of a method to drop: their positions and names.
@@ -297,8 +298,8 @@ fn own_receiver_calls(class_node: &Node<'_>, name: &str) -> HashSet<usize> {
         return calls;
     };
     let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
-    let resolver = Resolver::new(class_node);
-    objecttype::walk(class_node, &mut |node, scope| {
+    let resolver = Types::new(FileTypes::alone(class_node), None);
+    scope::walk(class_node, &mut |node, scope| {
         let (receiver, method) = match node {
             Node::ExprMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),
             Node::ExprNullsafeMethodCall(call) => (call.var.as_ref(), call.method.as_ref()),

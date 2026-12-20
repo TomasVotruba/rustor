@@ -12,7 +12,6 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::doctrineannotation::{append_groups, parse_attribute};
 use rustor_base::rule::internal::nodeutil::{has_attribute, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::samefile::find_method;
 use rustor_base::rule::internal::symfony::{
     AS_COMMAND_ATTRIBUTE, is_command, is_constant_expression, set_leading, space,
@@ -54,7 +53,7 @@ impl Rule for CommandDefaultNameToAsCommandAttribute {
         let mut classes: HashMap<usize, Moved> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             inspect(tree, &mut |node| {
                 let Node::StmtClass(class) = node else {
                     return true;

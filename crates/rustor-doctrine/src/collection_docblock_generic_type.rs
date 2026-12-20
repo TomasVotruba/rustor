@@ -14,7 +14,8 @@ use rustor_base::rule::internal::docblock::{self, add_tags, method_leading_token
 use rustor_base::rule::internal::doctrine::{ARRAY_COLLECTION_CLASS, COLLECTION_CLASS, doc_comment};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
+use rustor_base::rule::internal::scope::{Scope, walk};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// Adds the `@return` generic of the Collection a method fills with one class.
@@ -44,7 +45,7 @@ impl Rule for CollectionDocblockGenericType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods = Vec::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
@@ -97,7 +98,7 @@ impl Rule for CollectionDocblockGenericType {
 
 /// The single class of the items a method adds to the fresh ArrayCollection it returns. The variable must be
 /// assigned once, returned by the sole return, and otherwise only receive add() calls.
-fn added_class<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, body: &'t Node<'a>, scope: &Scope<'t, 'a>) -> Option<String> {
+fn added_class<'t, 'a>(resolver: &Types<'_>, body: &'t Node<'a>, scope: &Scope<'t, 'a>) -> Option<String> {
     let mut assigns: Vec<&ExprAssign<'_>> = Vec::new();
     let mut returns: Vec<&StmtReturn<'_>> = Vec::new();
     let mut add_calls: Vec<&ExprMethodCall<'_>> = Vec::new();

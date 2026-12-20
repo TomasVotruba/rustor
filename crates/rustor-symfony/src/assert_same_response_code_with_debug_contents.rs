@@ -15,10 +15,11 @@ use rustor_base::rule::internal::docblock::{doc_comment, parse_tag_line};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, token_text};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
 use rustor_base::rule::internal::phpunit::TestClasses;
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::symfony::{RESPONSE_CLASS, append_argument, is_instance_of_through_calls, is_subtype};
+use rustor_base::rule::internal::types::Types;
 
 /// Adds `(string) $response->getContent()` as the message.
 #[derive(Default)]
@@ -59,7 +60,7 @@ impl Rule for AssertSameResponseCodeWithDebugContents {
                     &local_collector
                 }
             };
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
             let imports = docclass::collect(root);
             walk(root, &mut |node, scope| {
@@ -125,7 +126,7 @@ impl Rule for AssertSameResponseCodeWithDebugContents {
 
 /// Whether expr is a local variable whose assignment statement carries an inline `@var` naming a Response.
 fn is_inline_doc_response<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     imports: &Imports,
     expr: &Node<'_>,
     scope: &Scope<'t, 'a>,

@@ -25,9 +25,9 @@ use rustor_base::rule::internal::ifunwrap::{self, Branch};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect_mut, leading_token, replace_with_parent, set_leading_trivia, token_comments,
 };
-use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope::{self, Scope};
 
 const BEHAT_CONTEXT_CLASS: &str = "Behat\\Behat\\Context\\Context";
 const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
@@ -76,12 +76,12 @@ impl Rule for RemoveIfInstanceofCollection {
         let mut expressions = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let types = CollectionTypes::new(tree, self.class_registry.as_deref());
+            let types = CollectionTypes::new(context, tree, self.class_registry.as_deref());
             if !types.names_collection_class(tree) {
                 return false;
             }
             let test_classes = TestClasses::new(tree, None);
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 if let Some(Node::StmtClass(class)) = scope.class_like {
                     let is_test_case = test_classes.is_test_case(class)
                         || self.class_registry.as_deref().is_some_and(|registry| {

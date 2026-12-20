@@ -18,8 +18,8 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia};
 use rustor_base::rule::internal::nodeutil::identifier;
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::paramremove::remove_items;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{is_identifier, is_parameter_bag};
 
 /// Rewrites the boolean reads.
@@ -47,8 +47,8 @@ impl Rule for ParameterBagTypedGetMethodCall {
         let mut replaced = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Some(Node::ExprMethodCall(call)) = boolean_read(node) else {
                     return;
                 };

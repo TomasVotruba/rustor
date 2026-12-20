@@ -12,10 +12,11 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{QUERY_BUILDER_CLASS, arguments, is_instance, is_method};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
 use rustor_base::rule::internal::phpstring::decode;
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::snippet::{parse_expression, replacement};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const JOIN_CLASS: &str = "Doctrine\\ORM\\Query\\Expr\\Join";
 
@@ -86,7 +87,7 @@ impl Rule for ArbitraryJoinWithToOn {
         // condition type argument address -> whether it is a 'WITH' string, else a `Join::WITH` fetch
         let mut condition_types = HashMap::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 if let Some(found) = self.condition_type(node, scope, &resolver) {
                     condition_types.insert(found.0, found.1);
@@ -132,7 +133,7 @@ impl ArbitraryJoinWithToOn {
         &self,
         node: &Node<'_>,
         scope: &Scope<'t, 'a>,
-        resolver: &Resolver<'t, 'a, '_>,
+        resolver: &Types<'_>,
     ) -> Option<(usize, bool)> {
         let (argument_nodes, join_position) = match node {
             Node::ExprMethodCall(call) => {
@@ -197,7 +198,7 @@ impl ArbitraryJoinWithToOn {
 }
 
 /// Proves an ORM QueryBuilder, or a chain of fluent calls on one.
-fn is_query_builder<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_query_builder<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     if is_instance(resolver, expr, scope, QUERY_BUILDER_CLASS) {
         return true;
     }

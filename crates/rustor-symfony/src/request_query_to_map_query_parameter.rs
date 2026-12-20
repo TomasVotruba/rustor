@@ -21,11 +21,12 @@ use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, remove_statements, set_leading_trivia, token_text,
 };
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
 use rustor_base::rule::internal::phpstring;
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::snippet::parse_statements;
 use rustor_base::rule::internal::symfony::{REQUEST_CLASS, in_controller, is_subtype};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const MAP_QUERY_PARAMETER_ATTRIBUTE: &str = "Symfony\\Component\\HttpKernel\\Attribute\\MapQueryParameter";
 
@@ -82,7 +83,7 @@ impl Rule for RequestQueryToMapQueryParameter {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             walk(tree, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
@@ -129,7 +130,7 @@ impl Rule for RequestQueryToMapQueryParameter {
 fn plan(
     method: &StmtClassMethod<'_>,
     statements: &[Node<'_>],
-    resolver: &Resolver<'_, '_, '_>,
+    resolver: &Types<'_>,
 ) -> Option<(std::vec::Vec<String>, HashSet<usize>)> {
     let mut request_names: HashSet<String> = HashSet::new();
     let mut parameter_names: std::vec::Vec<String> = std::vec::Vec::new();

@@ -13,7 +13,7 @@ use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, leading_token, replace, rewrite_statements, set_leading_trivia,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 /// Rewrites `hasPrototype()` calls on a ReflectionMethod.
 #[derive(Default)]
@@ -40,8 +40,8 @@ impl Rule for DowngradeReflectionMethodHasPrototype {
         let mut variables = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| match node {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::ExprVariable(variable) => {
                     if let Some(name) = identifier_name(variable.name.as_ref()) {
                         variables.insert(name.to_string());

@@ -15,12 +15,13 @@ use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::phpunit::{TestClasses, class_constant};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{
     is_identifier, is_instance_of, is_subtype, local_assigned_values, positional_argument, positional_argument_mut,
     replace_expr,
 };
+use rustor_base::rule::internal::types::Types;
 use rustor_base::servicemap::ServiceMap;
 
 const CONTAINER_INTERFACE: &str = "Symfony\\Component\\DependencyInjection\\ContainerInterface";
@@ -58,10 +59,10 @@ impl Rule for ContainerGetNameToTypeInTests {
         let mut classes: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
             let imports = docclass::collect(tree);
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };
@@ -129,12 +130,7 @@ fn aliased_id<'s>(service_map: &'s ServiceMap, id: &'s str) -> &'s str {
     }
 }
 
-fn is_container<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    imports: &Imports,
-    expr: &Node<'_>,
-    scope: &Scope<'t, 'a>,
-) -> bool {
+fn is_container<'t, 'a>(resolver: &Types<'_>, imports: &Imports, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     if resolver.object_types(expr, scope).is_some() {
         return is_instance_of(resolver, expr, scope, &[CONTAINER_INTERFACE]);
     }

@@ -22,9 +22,10 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil::{self, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk;
-use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens::{self, Trivia};
+use rustor_base::rule::internal::types::Types;
 
 /// Replaces isset on a property fetch with an explicit null check.
 #[derive(Default)]
@@ -58,7 +59,7 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
         let arena = context.arena;
         let mut replacements = {
             let tree: &Node<'a> = root;
-            let resolver = objecttype::Resolver::new(tree);
+            let resolver = context.file_object_types(tree);
             let mut classes = HashMap::new();
             nodewalk::inspect(tree, &mut |node| {
                 if let Node::StmtClass(class) = node
@@ -69,7 +70,7 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
                 true
             });
             let mut checks = HashMap::new();
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprIsset(isset) = node else {
                     return;
                 };
@@ -107,7 +108,7 @@ impl IssetOnPropertyObjectToPropertyExists {
         &self,
         variable: &'t Node<'a>,
         scope: &Scope<'t, 'a>,
-        resolver: &objecttype::Resolver<'t, 'a, '_>,
+        resolver: &Types<'_>,
         classes: &HashMap<String, &'t StmtClass<'a>>,
     ) -> Option<Check<'t, 'a>> {
         let Node::ExprPropertyFetch(fetch) = variable else {
@@ -194,7 +195,7 @@ impl IssetOnPropertyObjectToPropertyExists {
         fetch: &ExprPropertyFetch<'a>,
         property: String,
         scope: &Scope<'t, 'a>,
-        resolver: &objecttype::Resolver<'t, 'a, '_>,
+        resolver: &Types<'_>,
     ) -> Option<Check<'t, 'a>> {
         let signatures = self.signatures.as_ref()?;
         if variable_name(fetch.var.as_ref()) == "$this" {
@@ -329,7 +330,7 @@ fn is_null_name(type_node: &Node<'_>) -> bool {
 fn object_class<'t, 'a>(
     object: &Node<'_>,
     scope: &Scope<'t, 'a>,
-    resolver: &objecttype::Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     classes: &HashMap<String, &'t StmtClass<'a>>,
 ) -> Option<&'t StmtClass<'a>> {
     if variable_name(Some(object)) == "$this" {

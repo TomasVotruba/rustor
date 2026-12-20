@@ -12,7 +12,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CollectionTypes, drops_comment, node_address};
 use rustor_base::rule::internal::funccall::{adopt_leading_trivia, is_constant};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 
 /// Removes the null check of a Collection from an if condition.
 #[derive(Default)]
@@ -38,8 +38,8 @@ impl Rule for RemoveIfCollectionIdenticalToNull {
         let mut changed = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let types = CollectionTypes::new(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let types = CollectionTypes::new(context, tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtIf(if_node) = node else {
                     return;
                 };

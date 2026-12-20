@@ -12,11 +12,11 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::classmember::parse_members;
 use rustor_base::rule::internal::doctrine::node_address;
+use rustor_base::rule::internal::localvalue::assigned_values;
 use rustor_base::rule::internal::nodeutil::{has_attribute, identifier_name, is_boolean_constant, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, inspect, inspect_mut, leading_token, remove_statements, replace,
 };
-use rustor_base::rule::internal::objecttype::assigned_values;
 use rustor_base::rule::internal::phpstring::decode;
 use rustor_base::rule::internal::samefile::find_method;
 use rustor_base::rule::internal::symfony::{AS_COMMAND_ATTRIBUTE, COMMAND_CLASS, is_name, print_node};

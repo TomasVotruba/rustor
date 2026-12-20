@@ -17,8 +17,9 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::enumcollector::EnumCollector;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const METHOD_CALL_RENAME_CLASS: &str = "Rector\\Renaming\\ValueObject\\MethodCallRename";
 const METHOD_CALL_RENAME_WITH_ARRAY_KEY_CLASS: &str = "Rector\\Renaming\\ValueObject\\MethodCallRenameWithArrayKey";
@@ -114,7 +115,7 @@ impl RenameMethod {
     /// a project enum is an instance of that enum.
     fn receiver_types<'t, 'a>(
         &self,
-        resolver: &Resolver<'t, 'a, '_>,
+        resolver: &Types<'_>,
         receiver: &Node<'_>,
         scope: &Scope<'t, 'a>,
     ) -> Option<Vec<String>> {
@@ -138,12 +139,7 @@ impl RenameMethod {
     /// The rename a call matches: its name, a receiver proven a subtype of the
     /// configured class, and - for a subtype that already has both methods - no
     /// override the rename would bypass.
-    fn call_rename(
-        &self,
-        resolver: &Resolver<'_, '_, '_>,
-        name: &str,
-        receiver_types: &[String],
-    ) -> Option<&MethodRename> {
+    fn call_rename(&self, resolver: &Types<'_>, name: &str, receiver_types: &[String]) -> Option<&MethodRename> {
         self.renames.iter().find(|rename| {
             name.eq_ignore_ascii_case(&rename.old_method)
                 && (resolver.all_subtypes(receiver_types, &rename.class)
@@ -184,7 +180,7 @@ impl RenameMethod {
     /// or a subtype, unless it already declares the new name.
     fn rename_declarations<'t, 'a>(
         &self,
-        resolver: &Resolver<'t, 'a, '_>,
+        resolver: &Types<'_>,
         scope: &Scope<'t, 'a>,
         renamed: &mut HashMap<usize, String>,
     ) {
@@ -215,12 +211,7 @@ impl RenameMethod {
     /// A trait matches only when it is the configured one; an interface only
     /// when the configured interface extends nothing that could still declare
     /// the old method.
-    fn declaration_matches<'t, 'a>(
-        &self,
-        resolver: &Resolver<'t, 'a, '_>,
-        scope: &Scope<'t, 'a>,
-        rename: &MethodRename,
-    ) -> bool {
+    fn declaration_matches<'t, 'a>(&self, resolver: &Types<'_>, scope: &Scope<'t, 'a>, rename: &MethodRename) -> bool {
         match scope.kind {
             Kind::Trait => scope.class_name.eq_ignore_ascii_case(&rename.class),
             Kind::Interface => {
@@ -307,8 +298,8 @@ impl Rule for RenameMethod {
         let mut keyed_calls: HashMap<usize, &Value> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let (method_name, receiver_types) = match node {
                     Node::ExprMethodCall(call) => (
                         call.method.as_ref(),
@@ -652,10 +643,10 @@ enum SomeEnumWithMethod: string { case FIRST = 'first'; public function oldEnumM
                 r#"<?php namespace Fixture; use Source\AbstractType; class Scalar { public function run(AbstractType|string $type) { $type->setDefaultOptions(); } }"#,
                 r#"<?php namespace Fixture; use Source\AbstractType; class Scalar { public function run(AbstractType|string $type) { $type->setDefaultOptions(); } }"#,
             ),
-            // skips a variable imported into a closure
+            // renames on a variable imported into a closure
             (
                 r#"<?php namespace Fixture; class Closure { public function run() { $html = new \Nette\Utils\Html(); return function () use ($html) { $html->add('x'); }; } }"#,
-                r#"<?php namespace Fixture; class Closure { public function run() { $html = new \Nette\Utils\Html(); return function () use ($html) { $html->add('x'); }; } }"#,
+                r#"<?php namespace Fixture; class Closure { public function run() { $html = new \Nette\Utils\Html(); return function () use ($html) { $html->addHtml('x'); }; } }"#,
             ),
         ];
         for (source, expected) in cases {

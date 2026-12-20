@@ -4,15 +4,17 @@
 use php_parser::ast::Node;
 
 use super::instance::all_subtypes_of_any;
+use crate::rule::internal::localvalue::assigned_values;
 use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::nodewalk::inspect;
-use crate::rule::internal::objecttype::{Resolver, Scope, assigned_values};
+use crate::rule::internal::scope::Scope;
+use crate::rule::internal::types::Types;
 use crate::rule::internal::variablescope::has_hidden_access;
 
 /// Like [`super::is_instance_of`], Rector's isObjectType() without the guessing, that also counts a local variable
 /// assigned more than once when every assignment is such an instance.
 pub fn is_instance_of_across_assignments<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     expr: &Node<'_>,
     scope: &Scope<'t, 'a>,
     classes: &[&str],

@@ -11,8 +11,8 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::negated;
 use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::symfony::{bool_constant, is_instance_of, rename};
 
@@ -46,8 +46,8 @@ impl Rule for DefinitionAliasSetPrivateToSetPublic {
         let mut calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

@@ -14,9 +14,10 @@ use rustor_base::rule::internal::doctrine::{
 };
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::phpstring;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet;
+use rustor_base::rule::internal::types::Types;
 
 /// The reset method of each query part, `distinct` aside.
 const PART_TO_METHOD: &[(&str, &str)] = &[
@@ -50,7 +51,7 @@ impl MigrateQueryBuilderResetQueryPart {
     /// subclass may keep one.
     fn is_custom_method<'t, 'a>(
         &self,
-        resolver: &Resolver<'t, 'a, '_>,
+        resolver: &Types<'_>,
         receiver: &Node<'_>,
         scope: &Scope<'t, 'a>,
         method_name: &str,
@@ -82,8 +83,8 @@ impl Rule for MigrateQueryBuilderResetQueryPart {
         let mut changes: HashMap<usize, std::vec::Vec<String>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

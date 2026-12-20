@@ -13,7 +13,6 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::symfony::{each_class, member_indent};
 
 const CACHEABLE_SUPPORTS_METHOD_INTERFACE: &str =
@@ -65,7 +64,7 @@ impl Rule for AddGetSupportedTypesToNormalizer {
                     &own_collector
                 }
             };
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             each_class(tree, &mut |class, class_name| {
                 if is_abstract(class)
                     || !NORMALIZER_INTERFACES

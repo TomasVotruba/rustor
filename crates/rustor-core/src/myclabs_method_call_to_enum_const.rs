@@ -20,11 +20,13 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::enumcase::{self, Prover};
 use rustor_base::rule::internal::literalvariable;
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{leading_token, replace_with_parent, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const ENUM_BASE: &str = "MyCLabs\\Enum\\Enum";
 
@@ -101,7 +103,7 @@ impl Rule for MyCLabsMethodCallToEnumConst {
         {
             return false;
         }
-        let plans = self.plans(root);
+        let plans = self.plans(root, context);
         if plans.is_empty() {
             return false;
         }
@@ -137,10 +139,11 @@ impl Rule for MyCLabsMethodCallToEnumConst {
 
 impl MyCLabsMethodCallToEnumConst {
     /// Picks the rewrite of every call on the untouched tree, keyed by [`call_address`].
-    fn plans(&self, root: &Node<'_>) -> HashMap<usize, Plan> {
+    fn plans(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, Plan> {
         let registry = self.class_registry.as_deref();
-        let resolver = Resolver::with_class_registry(root, registry);
+        let resolver = context.object_types(root, registry);
         let mut prover = EnumProver {
+            root,
             prover: Prover::new(&resolver, registry, ENUM_BASE, LIBRARY_METHODS),
             magic_locals: HashSet::new(),
             resolver: &resolver,
@@ -149,7 +152,7 @@ impl MyCLabsMethodCallToEnumConst {
 
         // a local assigned a magic case call is read before the rewrite turns the assignment into a case fetch
         let mut calls = Vec::new();
-        objecttype::walk(root, &mut |node, scope| match node {
+        scope::walk(root, &mut |node, scope| match node {
             Node::ExprStaticCall(_) => calls.push((node, scope.clone())),
             Node::ExprMethodCall(call) => {
                 calls.push((node, scope.clone()));
@@ -186,9 +189,10 @@ impl MyCLabsMethodCallToEnumConst {
 
 /// Adds the locals whose only assignment is a magic case call, and the calls declared to return an enum.
 struct EnumProver<'p, 't, 'a, 'r> {
-    prover: Prover<'p, 't, 'a, 'r>,
+    root: &'t Node<'a>,
+    prover: Prover<'p, 'r>,
     magic_locals: HashSet<usize>,
-    resolver: &'p Resolver<'t, 'a, 'r>,
+    resolver: &'p Types<'r>,
     signatures: Option<&'p Collector>,
 }
 
@@ -245,7 +249,7 @@ impl<'t, 'a> EnumProver<'_, 't, 'a, '_> {
         if name == "$this" {
             return;
         }
-        let Some((Some(value), _)) = self.resolver.sole_definition(name, scope) else {
+        let Some((Some(value), _)) = sole_definition(self.root, name, scope) else {
             return;
         };
         if self.prover.magic_call(value, scope).is_some() {

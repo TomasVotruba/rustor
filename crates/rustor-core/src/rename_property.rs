@@ -14,8 +14,9 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const RENAME_PROPERTY_CLASS: &str = "Rector\\Renaming\\ValueObject\\RenameProperty";
 
@@ -75,7 +76,7 @@ impl RenameProperty {
     /// variable of a static fetch - when the fetched types match a rename.
     fn rename_fetch(
         &self,
-        resolver: &Resolver<'_, '_, '_>,
+        resolver: &Types<'_>,
         property: Option<&Node<'_>>,
         prefix: &str,
         types: &[String],
@@ -101,12 +102,7 @@ impl RenameProperty {
     /// Records the rename of a property the class-like declares when it is the
     /// configured class, a subtype, or uses the configured trait, unless it
     /// already declares the new name.
-    fn rename_declarations(
-        &self,
-        resolver: &Resolver<'_, '_, '_>,
-        scope: &Scope<'_, '_>,
-        renamed: &mut HashMap<usize, String>,
-    ) {
+    fn rename_declarations(&self, resolver: &Types<'_>, scope: &Scope<'_, '_>, renamed: &mut HashMap<usize, String>) {
         // the names as earlier renames of this class-like leave them
         let mut declared = declared_properties(scope.class_like);
         for rename in &self.renames {
@@ -186,8 +182,8 @@ impl Rule for RenameProperty {
         let mut renamed = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| match node {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::ExprPropertyFetch(fetch) => {
                     if let Some(types) = fetch.var.as_ref().and_then(|var| resolver.object_types(var, scope)) {
                         self.rename_fetch(&resolver, fetch.prop.as_ref(), "", &types, &mut renamed);

@@ -16,13 +16,15 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{comment_index, function_leading_token, method_leading_token, parse};
 use rustor_base::rule::internal::downgrade::{node_id, source, whitespace};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
 use rustor_base::rule::internal::samefile::{self, Declarations};
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::sideeffect::pure;
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 /// What the rewrite needs to know of a callee parameter.
 #[derive(Clone)]
@@ -107,7 +109,7 @@ impl Rule for DowngradeNamedArgument {
         {
             let tree: &Node<'a> = root;
             let declarations = samefile::collect(tree);
-            let resolver = Resolver::with_class_registry(tree, Some(&self.registry));
+            let resolver = context.object_types(tree, Some(&*self.registry));
             walk(tree, &mut |node, scope| {
                 let Some(arguments) = call_arguments(node) else {
                     return;
@@ -119,7 +121,7 @@ impl Rule for DowngradeNamedArgument {
                     // Rector drops the names of a call on a value of unknown type, to leave no syntax the older
                     // PHP cannot parse
                     if let Node::ExprMethodCall(call) = node
-                        && call.var.as_ref().is_some_and(|var| is_mixed(var, scope, &resolver))
+                        && call.var.as_ref().is_some_and(|var| is_mixed(var, scope, tree))
                     {
                         changes.insert(node_id(node), Change::DropNames);
                     }
@@ -159,7 +161,7 @@ impl DowngradeNamedArgument {
         node: &Node<'_>,
         scope: &Scope<'t, 'a>,
         declarations: Option<&Declarations<'_, '_>>,
-        resolver: &Resolver<'t, 'a, '_>,
+        resolver: &Types<'_>,
     ) -> Option<std::vec::Vec<Parameter>> {
         match node {
             Node::ExprFunctionCall(call) => {
@@ -261,7 +263,7 @@ fn native_parameters(name: &str) -> Option<std::vec::Vec<Parameter>> {
 
 /// Whether an expression is an untyped parameter that nothing reassigns and no `@param` tag documents, which
 /// PHPStan types as mixed.
-fn is_mixed<'t, 'a>(expr: &Node<'_>, scope: &Scope<'t, 'a>, resolver: &Resolver<'t, 'a, '_>) -> bool {
+fn is_mixed<'t, 'a>(expr: &Node<'_>, scope: &Scope<'t, 'a>, root: &'t Node<'a>) -> bool {
     let Node::ExprVariable(variable) = expr else {
         return false;
     };
@@ -271,7 +273,7 @@ fn is_mixed<'t, 'a>(expr: &Node<'_>, scope: &Scope<'t, 'a>, resolver: &Resolver<
     if name == "$this" {
         return false;
     }
-    let Some((_, Some(Node::Parameter(parameter)))) = resolver.sole_definition(name, scope) else {
+    let Some((_, Some(Node::Parameter(parameter)))) = sole_definition(root, name, scope) else {
         return false;
     };
     if parameter.r#type.is_some() {

@@ -12,8 +12,9 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::node_id;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens::{char_token, token, whitespace, with_trivia};
+use rustor_base::rule::internal::types::Types;
 
 /// DOMNode and its built-in subclasses, which the registry does not know.
 const DOM_NODE_CLASSES: [&str; 14] = [
@@ -57,8 +58,8 @@ impl Rule for DomNodeChildNodesForeach {
         let mut guarded = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtForeach(foreach) = node else {
                     return;
                 };
@@ -116,7 +117,7 @@ impl Rule for DomNodeChildNodesForeach {
     }
 }
 
-fn all_dom_nodes(resolver: &Resolver<'_, '_, '_>, types: &[String]) -> bool {
+fn all_dom_nodes(resolver: &Types<'_>, types: &[String]) -> bool {
     !types.is_empty()
         && types.iter().all(|name| {
             DOM_NODE_CLASSES

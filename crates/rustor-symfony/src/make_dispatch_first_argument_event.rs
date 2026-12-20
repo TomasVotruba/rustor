@@ -17,8 +17,9 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, set_leading_trivia, token_text};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{is_event_dispatcher, plain_arguments};
+use rustor_base::rule::internal::types::Types;
 
 /// What to do with a dispatch() call.
 #[derive(Clone, Copy)]
@@ -52,8 +53,8 @@ impl Rule for MakeDispatchFirstArgumentEvent {
         let mut changes: HashMap<usize, Change> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };
@@ -84,7 +85,7 @@ impl Rule for MakeDispatchFirstArgumentEvent {
     }
 }
 
-fn change<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, call: &ExprMethodCall<'a>, scope: &Scope<'t, 'a>) -> Option<Change> {
+fn change<'t, 'a>(resolver: &Types<'_>, call: &ExprMethodCall<'a>, scope: &Scope<'t, 'a>) -> Option<Change> {
     let arguments = call.args.as_deref().unwrap_or_default();
     if arguments.len() != 2 || !plain_arguments(arguments) {
         return None;
@@ -129,12 +130,7 @@ fn is_class_fetch(fetch: &ExprClassConstFetch<'_>) -> bool {
 }
 
 /// Whether name is `X::class` naming the one class the event is.
-fn is_event_class_name<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    name: &Node<'_>,
-    event: &Node<'_>,
-    scope: &Scope<'t, 'a>,
-) -> bool {
+fn is_event_class_name<'t, 'a>(resolver: &Types<'_>, name: &Node<'_>, event: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     let Node::ExprClassConstFetch(fetch) = name else {
         return false;
     };

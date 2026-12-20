@@ -25,7 +25,8 @@ use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text}
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_comments,
 };
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
+use rustor_base::rule::internal::scope::{Scope, walk};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{paramremove, samefile, tokens};
 
 /// A callee parameter, its name without `$`.
@@ -122,10 +123,9 @@ impl Rule for AddNameToArgument {
                     }
                 }
             }
-            let project = self
-                .signatures
-                .as_deref()
-                .map(|signatures| ProjectCallees::new(root, signatures, self.registry.as_deref(), &declarations));
+            let project = self.signatures.as_deref().map(|signatures| {
+                ProjectCallees::new(context, root, signatures, self.registry.as_deref(), &declarations)
+            });
 
             inspect(root, &mut |node| {
                 if let Some(parameters) = project.as_ref().and_then(|project| project.parameters(node)) {
@@ -532,13 +532,14 @@ fn cannot_be_overridden(class: Option<&Node<'_>>, method: &Node<'_>) -> bool {
 /// Resolves the calls reaching a class declared in another file, read from the project's class signatures.
 struct ProjectCallees<'p, 't, 'a> {
     signatures: &'p Collector,
-    resolver: Resolver<'t, 'a, 'p>,
+    resolver: Types<'p>,
     scopes: HashMap<usize, Scope<'t, 'a>>,
     declarations: &'p Declarations<'t, 'a>,
 }
 
 impl<'p, 't, 'a> ProjectCallees<'p, 't, 'a> {
     fn new(
+        context: &FileContext<'_>,
         root: &'t Node<'a>,
         signatures: &'p Collector,
         registry: Option<&'p Registry>,
@@ -552,7 +553,7 @@ impl<'p, 't, 'a> ProjectCallees<'p, 't, 'a> {
         });
         ProjectCallees {
             signatures,
-            resolver: Resolver::with_class_registry(root, registry),
+            resolver: context.object_types(root, registry),
             scopes,
             declarations,
         }

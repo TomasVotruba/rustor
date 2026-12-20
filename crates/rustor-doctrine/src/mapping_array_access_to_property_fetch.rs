@@ -17,8 +17,9 @@ use rustor_base::rule::internal::doctrine::{all_subtypes, is_instance, is_method
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 const FIELD_MAPPING_CLASS: &str = "Doctrine\\ORM\\Mapping\\FieldMapping";
@@ -148,8 +149,8 @@ impl Rule for MappingArrayAccessToPropertyFetch {
                 }
                 true
             });
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprArrayDimFetch(fetch) = node else {
                     return;
                 };
@@ -199,12 +200,7 @@ impl Rule for MappingArrayAccessToPropertyFetch {
 
 /// Whether expr is proven an instance of class_name, counting
 /// `ClassMetadata::getFieldMapping()`, which returns a FieldMapping.
-fn is_mapping<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    expr: &Node<'_>,
-    scope: &Scope<'t, 'a>,
-    class_name: &str,
-) -> bool {
+fn is_mapping<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>, class_name: &str) -> bool {
     if let Node::ExprMethodCall(call) = expr
         && class_name == FIELD_MAPPING_CLASS
         && is_method(call, &["getFieldMapping"])
@@ -215,7 +211,11 @@ fn is_mapping<'t, 'a>(
             .as_ref()
             .is_some_and(|var| is_instance(resolver, var, scope, CLASS_METADATA_CLASS));
     }
-    if is_instance(resolver, expr, scope, class_name) {
+    // reading a key of null gives null, reading a property of it warns
+    let nullable = resolver
+        .nullable_object_type(expr, scope)
+        .is_some_and(|(_, nullable)| nullable);
+    if !nullable && is_instance(resolver, expr, scope, class_name) {
         return true;
     }
     parameter_types(resolver, expr, scope).is_some_and(|names| all_subtypes(resolver, &names, class_name))
@@ -225,11 +225,7 @@ fn is_mapping<'t, 'a>(
 /// and never rebound. Unlike the shared resolver it counts array access on the
 /// variable as a read: on an object, `$mapping['key'] = $value` calls
 /// offsetSet() and keeps the object.
-fn parameter_types<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    expr: &Node<'_>,
-    scope: &Scope<'t, 'a>,
-) -> Option<Vec<String>> {
+fn parameter_types<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Vec<String>> {
     let Node::ExprVariable(variable) = expr else {
         return None;
     };

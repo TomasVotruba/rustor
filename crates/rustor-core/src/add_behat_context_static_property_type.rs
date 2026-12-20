@@ -18,9 +18,10 @@ use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::jmspropertytype::null_default;
 use rustor_base::rule::internal::nodeutil::name_text;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::propertyinit::has_modifier;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::setupvartype::add_property_type;
+use rustor_base::rule::internal::types::Types;
 
 /// Behat's Context interface and the vendor contexts known to implement it.
 const CONTEXT_TYPES: [&str; 2] = [
@@ -75,8 +76,8 @@ impl Rule for AddBehatContextStaticPropertyType {
         let imports = docclass::collect(root);
         let mut typings = HashMap::new();
         {
-            let resolver = Resolver::with_class_registry(root, class_registry);
-            objecttype::walk(root, &mut |node, scope| {
+            let resolver = context.object_types(root, class_registry);
+            scope::walk(root, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
                 };
@@ -125,7 +126,7 @@ impl Rule for AddBehatContextStaticPropertyType {
     }
 }
 
-fn is_context(resolver: &Resolver<'_, '_, '_>, class_name: &str) -> bool {
+fn is_context(resolver: &Types<'_>, class_name: &str) -> bool {
     CONTEXT_TYPES
         .iter()
         .any(|context_type| resolver.is_subtype(class_name, context_type))

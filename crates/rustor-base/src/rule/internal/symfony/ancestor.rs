@@ -1,10 +1,10 @@
 //! Tells methods whose signature a parent class or interface fixes.
 
+use crate::rule::internal::scope::Scope;
 use php_parser::ast::StmtClassMethod;
 
 use crate::classresolver::Registry;
 use crate::rule::internal::nodeutil::identifier_name;
-use crate::rule::internal::objecttype::Scope;
 
 /// Whether a scanned parent class or interface of the scope's class declares the method, so its signature is fixed
 /// by a contract.

@@ -11,7 +11,7 @@ use rustor_base::rule::internal::doctrine::{COLLECTION_CLASS, CollectionTypes, s
 use rustor_base::rule::internal::methodreturn::file_registry;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::walk;
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::tokens;
 
 /// Turns `public function setItems($items) { $this->items = $items; }` into a Collection-typed parameter, dropping
@@ -42,7 +42,7 @@ impl Rule for CollectionParamTypeSetterToCollectionProperty {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods = Vec::new();
         {
-            let detector = CollectionTypes::new(root, self.class_registry.as_deref());
+            let detector = CollectionTypes::new(context, root, self.class_registry.as_deref());
             let file_class_registry;
             let class_registry = match self.class_registry.as_deref() {
                 Some(class_registry) => class_registry,

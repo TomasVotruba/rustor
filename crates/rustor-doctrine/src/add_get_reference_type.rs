@@ -12,9 +12,10 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::doctrine::{arguments, is_method, method_name};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const ABSTRACT_FIXTURE_CLASS: &str = "Doctrine\\Common\\DataFixtures\\AbstractFixture";
 
@@ -60,7 +61,7 @@ impl Rule for AddGetReferenceType {
         };
         let mut references = Vec::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 if let Node::ExprMethodCall(call) = node
                     && let Some(found) = reference_class(call, scope, &resolver, collector)
@@ -106,7 +107,7 @@ impl Rule for AddGetReferenceType {
 fn reference_class<'t, 'a>(
     call: &ExprMethodCall<'_>,
     scope: &Scope<'t, 'a>,
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     collector: &Collector,
 ) -> Option<(usize, String)> {
     if scope.kind != Kind::Class || !resolver.is_subtype(&scope.class_name, ABSTRACT_FIXTURE_CLASS) {
@@ -146,7 +147,7 @@ fn reference_class<'t, 'a>(
 fn first_parameter_class<'t, 'a>(
     call: &ExprMethodCall<'_>,
     scope: &Scope<'t, 'a>,
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     collector: &Collector,
 ) -> Option<String> {
     let method_name = method_name(call)?;

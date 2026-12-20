@@ -15,8 +15,9 @@ use rustor_base::rule::internal::doctrine::{CollectionTypes, new_array_collectio
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{leading_token, replace, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 /// Wraps arrays passed to Collection parameters.
 #[derive(Default)]
@@ -32,12 +33,7 @@ impl SetArrayToNewCollection {
     }
 
     /// The declared method the call reaches, from one proven class.
-    fn callee<'t, 'a>(
-        &self,
-        node: &Node<'_>,
-        resolver: &Resolver<'t, 'a, '_>,
-        scope: &Scope<'t, 'a>,
-    ) -> Option<&Method> {
+    fn callee<'t, 'a>(&self, node: &Node<'_>, resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> Option<&Method> {
         let signatures = self.signatures.as_deref()?;
         let (class_names, method_name) = match node {
             Node::ExprMethodCall(call) => (
@@ -66,8 +62,8 @@ impl Rule for SetArrayToNewCollection {
         let mut wrapped = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let collection_types = CollectionTypes::new(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let collection_types = CollectionTypes::new(context, tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let arguments = match node {
                     Node::ExprMethodCall(call) => &call.args,
                     Node::ExprStaticCall(call) => &call.args,

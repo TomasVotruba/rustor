@@ -13,7 +13,7 @@ use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, leading_token, rewrite_statements, set_leading_trivia,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::snippet;
 use rustor_base::rule::internal::tokens;
@@ -53,8 +53,8 @@ impl Rule for ExecuteQueryParamsToBindValue {
         let mut candidates = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

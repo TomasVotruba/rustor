@@ -11,7 +11,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{
     ENTITY_MANAGER_INTERFACE_CLASS, is_instance, is_method, node_address, rename_method_calls,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 /// Renames transactional() whose result is unused.
 #[derive(Default)]
@@ -37,8 +37,8 @@ impl Rule for TransactionalToWrapInTransaction {
         let mut renamed = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtExpression(statement) = node else {
                     return;
                 };

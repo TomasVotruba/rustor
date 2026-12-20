@@ -11,8 +11,9 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{arguments, is_method};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet;
+use rustor_base::rule::internal::types::Types;
 
 const ABSTRACT_PLATFORM_CLASS: &str = "Doctrine\\DBAL\\Platforms\\AbstractPlatform";
 const PLATFORMS_NAMESPACE: &str = "doctrine\\dbal\\platforms\\";
@@ -68,8 +69,8 @@ impl Rule for DateIntervalIntToNumericString {
         let mut intervals: HashMap<usize, i64> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };
@@ -112,7 +113,7 @@ impl Rule for DateIntervalIntToNumericString {
 }
 
 /// Proves expr an instance of a DBAL platform.
-fn is_platform<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_platform<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     let Some(names) = resolver.object_types(expr, scope) else {
         return false;
     };

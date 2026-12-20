@@ -11,7 +11,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CollectionTypes, function_call, new_method_call};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 
 /// Adds `->toArray()` to a Collection passed to current().
 #[derive(Default)]
@@ -41,8 +41,8 @@ impl Rule for CurrentOnCollectionToArray {
         let mut matched = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let collection_types = CollectionTypes::new(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let collection_types = CollectionTypes::new(context, tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Some((_, arguments)) = function_call(node, "current") else {
                     return;
                 };

@@ -20,7 +20,7 @@ use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, rewrite_statements, set_leading_trivia,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{
     EVENT_SUBSCRIBER_INTERFACE, array_items, is_instance_of_through_calls, is_subtype,
 };
@@ -78,8 +78,8 @@ impl Rule for EventSubscriberMethodReturnVoid {
                     &own_collector
                 }
             };
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
                 };

@@ -12,7 +12,8 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{identifier, text};
 use rustor_base::rule::internal::nodewalk::{self, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::{arraycallable, funccall, objecttype, tokens};
+use rustor_base::rule::internal::scope;
+use rustor_base::rule::internal::{arraycallable, funccall, tokens};
 
 /// Replaces `call_user_func([$object, 'run'])` with `$object->run()`.
 #[derive(Default)]
@@ -33,11 +34,11 @@ impl CallUserFuncToMethodCall {
     }
 
     /// The calls to replace, by address, each with its method name.
-    fn plan(&self, root: &Node<'_>) -> HashMap<usize, String> {
-        let object_types = objecttype::Resolver::with_class_registry(root, self.class_registry.as_deref());
+    fn plan(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, String> {
+        let object_types = context.object_types(root, self.class_registry.as_deref());
         let callables = arraycallable::Resolver::new(root, &object_types);
         let mut plans = HashMap::new();
-        objecttype::walk(root, &mut |node, scope| {
+        scope::walk(root, &mut |node, scope| {
             let Node::ExprFunctionCall(call) = node else {
                 return;
             };
@@ -71,7 +72,7 @@ impl Rule for CallUserFuncToMethodCall {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let plans = self.plan(root);
+        let plans = self.plan(root, context);
         if plans.is_empty() {
             return false;
         }

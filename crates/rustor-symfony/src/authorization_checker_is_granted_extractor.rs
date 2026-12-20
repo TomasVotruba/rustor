@@ -14,10 +14,11 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{clone, leading_token, replace_with_parent, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{Resolver, Scope, walk};
 use rustor_base::rule::internal::precedence::{BOOLEAN_OR, needs_brackets, wrap};
+use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::symfony::is_instance_of_across_assignments;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const AUTHORIZATION_CHECKER: &str = "Symfony\\Component\\Security\\Core\\Authorization\\AuthorizationCheckerInterface";
 
@@ -54,7 +55,7 @@ impl Rule for AuthorizationCheckerIsGrantedExtractor {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
@@ -106,7 +107,7 @@ fn address(call: &ExprMethodCall<'_>) -> usize {
 }
 
 /// Proves the receiver an authorization checker, or `$this` in a controller.
-fn is_checker<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, receiver: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_checker<'t, 'a>(resolver: &Types<'_>, receiver: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     if let Node::ExprVariable(variable) = receiver
         && identifier_name(variable.name.as_ref()) == Some("$this")
     {

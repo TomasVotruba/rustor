@@ -14,7 +14,7 @@ use rustor_base::rule::internal::doctrine::{
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nodeutil::move_leading_trivia;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 /// Replaces useResultCache() on a proven AbstractQuery.
 #[derive(Default)]
@@ -42,8 +42,8 @@ impl Rule for UseResultCacheToEnableResultCache {
         let mut changed: HashMap<usize, bool> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

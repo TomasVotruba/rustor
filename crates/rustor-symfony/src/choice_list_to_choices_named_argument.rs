@@ -10,8 +10,8 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, name_text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::phpunit::array_items;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{is_class_name, space};
 use rustor_base::rule::internal::tokens;
 
@@ -37,7 +37,7 @@ impl Rule for ChoiceListToChoicesNamedArgument {
         let mut named = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let (class, arguments) = match node {
                     Node::ExprNew(new) => (new.class.as_ref(), new.args.as_deref()),
                     Node::Attribute(attribute) => (attribute.name.as_ref(), attribute.args.as_deref()),

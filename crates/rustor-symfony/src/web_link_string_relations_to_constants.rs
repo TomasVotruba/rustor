@@ -16,9 +16,10 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::adopt_leading_trivia;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::symfony::{is_instance_of_across_assignments, local_assigned_values};
+use rustor_base::rule::internal::types::Types;
 
 const LINK: &str = "Symfony\\Component\\WebLink\\Link";
 
@@ -187,8 +188,8 @@ impl Rule for WebLinkStringRelationsToConstants {
         let mut constants: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let call_arguments = match node {
                     Node::ExprNew(typed) => {
                         if !is_instance_of_across_assignments(&resolver, node, scope, &[LINK]) {
@@ -261,12 +262,7 @@ fn relation_constant(expr: &Node<'_>) -> Option<String> {
 }
 
 /// Proves a Link: its type, a copy method called on a Link, or a local variable only ever assigned one of those.
-fn is_link<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    expr: &Node<'_>,
-    scope: &Scope<'t, 'a>,
-    seen: &mut HashSet<String>,
-) -> bool {
+fn is_link<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> bool {
     if is_instance_of_across_assignments(resolver, expr, scope, &[LINK]) {
         return true;
     }

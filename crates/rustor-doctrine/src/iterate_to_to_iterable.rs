@@ -17,7 +17,7 @@ use rustor_base::rule::internal::doctrine::{
 };
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_part, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 /// Replaces iterate() with toIterable().
 #[derive(Default)]
@@ -53,8 +53,8 @@ impl Rule for IterateToToIterable {
         let mut entity_reads = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| match node {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::ExprMethodCall(call)
                     if is_method(call, &["iterate"])
                         && call

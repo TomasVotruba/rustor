@@ -16,8 +16,8 @@ use rustor_base::rule::internal::downgrade::node_id;
 use rustor_base::rule::internal::funccall::{self, single_name_part};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{clone, leading_token, replace_with_parent, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens;
 
@@ -45,9 +45,9 @@ impl Rule for DowngradeReflectionGetType {
         let mut targets = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
+            let resolver = context.object_types(tree, self.registry.as_deref());
             let mut guarded = HashSet::new();
-            objecttype::walk(tree, &mut |node, scope| match node {
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::ExprInstanceOf(instance_of) => {
                     if instance_of.class.as_ref().and_then(resolved_name).is_some_and(|name| {
                         name.strip_prefix('\\')

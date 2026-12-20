@@ -15,7 +15,6 @@ use rustor_base::rule::internal::doctrineannotation::parse_attribute;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{attributes, identifier_name, name_text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, replace};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::phpstring::decode;
 use rustor_base::rule::internal::samefile::find_method;
 use rustor_base::rule::internal::symfony::{AS_COMMAND_ATTRIBUTE, append_to_list, is_command};
@@ -59,7 +58,7 @@ impl Rule for CommandHelpToAttribute {
         let mut plans: HashMap<usize, Plan<'a>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             inspect(tree, &mut |node| {
                 if let Node::StmtClass(class) = node
                     && !is_abstract(class)

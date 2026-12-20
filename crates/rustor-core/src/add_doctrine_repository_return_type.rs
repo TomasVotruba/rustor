@@ -25,7 +25,7 @@ use rustor_base::rule::internal::methodreturn::{
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 const ENTITY_REPOSITORY_CLASS: &str = "Doctrine\\ORM\\EntityRepository";
 
@@ -132,10 +132,10 @@ impl Rule for AddDoctrineRepositoryReturnType {
         let mut changes = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let imports = docclass::collect(tree);
             let mut overridden: Option<HashSet<*const StmtClassMethod<'a>>> = None;
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClass(class) = node else {
                     return;
                 };

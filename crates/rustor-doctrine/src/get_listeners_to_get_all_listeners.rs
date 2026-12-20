@@ -11,7 +11,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{is_instance, is_method, rename_method};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 const EVENT_MANAGER_CLASS: &str = "Doctrine\\Common\\EventManager";
 /// Symfony's subclass owns a lazy-loading getAllListeners() only since
@@ -47,8 +47,8 @@ impl Rule for GetListenersToGetAllListeners {
         let mut renamed = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

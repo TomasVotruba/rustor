@@ -15,8 +15,8 @@ use rustor_base::rule::internal::doctrine::{CollectionTypes, drops_comment, func
 use rustor_base::rule::internal::funccall::{adopt_leading_trivia, is_constant};
 use rustor_base::rule::internal::ifunwrap::{self, Branch};
 use rustor_base::rule::internal::nodewalk::replace_with_parent;
-use rustor_base::rule::internal::objecttype::{self, Scope};
 use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::scope::{self, Scope};
 
 /// Removes is_array() checks on a Collection.
 #[derive(Default)]
@@ -44,7 +44,7 @@ impl Rule for RemoveIsArrayOnCollection {
         let mut ternaries = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let types = CollectionTypes::new(tree, self.class_registry.as_deref());
+            let types = CollectionTypes::new(context, tree, self.class_registry.as_deref());
             let is_array_on_collection = |expr: Option<&Node<'_>>, scope: &Scope<'_, 'a>| {
                 let Some((_, arguments)) = expr.and_then(|expr| function_call(expr, "is_array")) else {
                     return false;
@@ -57,7 +57,7 @@ impl Rule for RemoveIsArrayOnCollection {
                     .as_ref()
                     .is_some_and(|value| types.collection(value, scope).1)
             };
-            objecttype::walk(tree, &mut |node, scope| match node {
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::StmtIf(if_node) => {
                     let branch = match if_node.cond.as_ref() {
                         Some(Node::ExprBooleanNot(not)) if is_array_on_collection(not.expr.as_ref(), scope) => {

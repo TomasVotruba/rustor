@@ -11,8 +11,9 @@ use super::instance::is_instance_of;
 use crate::rule::internal::callarg::string_value;
 use crate::rule::internal::nodeutil::{self, fully_qualified_name, identifier_name, move_leading_trivia};
 use crate::rule::internal::nodewalk::leading_token;
-use crate::rule::internal::objecttype::{Resolver, Scope};
+use crate::rule::internal::scope::Scope;
 use crate::rule::internal::tokens;
+use crate::rule::internal::types::Types;
 
 const COLLECTION_TYPE_CLASS: &str = "Symfony\\Component\\Form\\Extension\\Core\\Type\\CollectionType";
 
@@ -99,11 +100,7 @@ pub fn form_type_class(name: &str) -> Option<&'static str> {
 }
 
 /// Whether a `->add($name, $type, ...)` call is made on a proven form builder or form.
-pub fn is_form_add_call<'t, 'a>(
-    call: &ExprMethodCall<'_>,
-    resolver: &Resolver<'t, 'a, '_>,
-    scope: &Scope<'t, 'a>,
-) -> bool {
+pub fn is_form_add_call<'t, 'a>(call: &ExprMethodCall<'_>, resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> bool {
     if !identifier_name(call.method.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("add")) {
         return false;
     }

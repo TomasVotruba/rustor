@@ -12,9 +12,10 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CRITERIA_CLASS, arguments, is_instance, is_method};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::phpstring::decode;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::snippet;
+use rustor_base::rule::internal::types::Types;
 
 /// Turns the 'ASC'/'DESC' directions of `$criteria->orderBy([...])` into
 /// `\Doctrine\Common\Collections\Order::Ascending`/`Descending`, and any other
@@ -52,9 +53,9 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
         let mut strings: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let mut in_order_by = HashSet::new();
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };
@@ -148,7 +149,7 @@ fn is_direction(text: &str) -> bool {
 
 /// An orderBy() direction: an 'ASC'/'DESC' string in any casing, or a Criteria
 /// constant.
-fn direction_of(value: &Node<'_>, resolver: &Resolver<'_, '_, '_>) -> Option<String> {
+fn direction_of(value: &Node<'_>, resolver: &Types<'_>) -> Option<String> {
     match value {
         Node::ScalarString(literal) => {
             let (text, _) = decode(literal.value.unwrap_or_default())?;
@@ -161,7 +162,7 @@ fn direction_of(value: &Node<'_>, resolver: &Resolver<'_, '_, '_>) -> Option<Str
 }
 
 /// Reads `Criteria::ASC` or `Criteria::DESC`, a Criteria subclass included.
-fn criteria_constant(node: &Node<'_>, resolver: &Resolver<'_, '_, '_>) -> Option<String> {
+fn criteria_constant(node: &Node<'_>, resolver: &Types<'_>) -> Option<String> {
     let Node::ExprClassConstFetch(fetch) = node else {
         return None;
     };

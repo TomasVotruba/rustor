@@ -11,7 +11,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{
     DBAL_QUERY_BUILDER_CLASS, is_instance, is_method, method_name, node_address, rename_method_calls,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 /// The DBAL QueryBuilder methods returning the builder itself, lowercased, so a
 /// chain of them keeps the root's type.
@@ -75,8 +75,8 @@ impl Rule for QueryBuilderExecuteToExecuteQueryOrStatement {
         let mut renamed = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

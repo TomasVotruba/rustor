@@ -14,8 +14,9 @@ use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     clone, indentation, leading_token, rewrite_statements, set_leading_trivia, token_text,
 };
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens::{whitespace, with_trivia};
+use rustor_base::rule::internal::types::Types;
 
 /// Names the variable a returned reflection is assigned to.
 const RETURN_VARIABLE: &str = "$reflection";
@@ -45,8 +46,8 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
         let mut return_variable_taken = false;
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| match node {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| match node {
                 Node::StmtForeach(foreach) if is_reflection_members_call(&resolver, foreach.expr.as_ref(), scope) => {
                     reflection_loops.insert(node_id(node));
                 }
@@ -123,11 +124,7 @@ fn is_reflection_new(expr: Option<&Node<'_>>) -> bool {
     name.eq_ignore_ascii_case("ReflectionProperty") || name.eq_ignore_ascii_case("ReflectionMethod")
 }
 
-fn is_reflection_members_call<'t, 'a>(
-    resolver: &Resolver<'t, 'a, '_>,
-    expr: Option<&Node<'_>>,
-    scope: &Scope<'t, 'a>,
-) -> bool {
+fn is_reflection_members_call<'t, 'a>(resolver: &Types<'_>, expr: Option<&Node<'_>>, scope: &Scope<'t, 'a>) -> bool {
     let Some(Node::ExprMethodCall(call)) = expr else {
         return false;
     };

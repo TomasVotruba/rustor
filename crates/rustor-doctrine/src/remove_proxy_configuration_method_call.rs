@@ -50,7 +50,7 @@ impl Rule for RemoveProxyConfigurationMethodCall {
         if !called {
             return false;
         }
-        remove_configuration_calls(context.arena, root, self.registry.as_deref(), &methods);
+        remove_configuration_calls(context, root, self.registry.as_deref(), &methods);
         true
     }
 }

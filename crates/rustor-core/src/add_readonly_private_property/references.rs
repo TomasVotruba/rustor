@@ -7,15 +7,20 @@ use php_parser::ast::{Argument, Node};
 
 use super::writes::{node_id, reaches_property};
 use rustor_base::classsignature::{Collector, Parameter};
+use rustor_base::rector::FileContext;
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 /// The methods of PHP's own classes declaring a by-reference parameter.
 const NATIVE_BY_REFERENCE_METHODS: [&str; 4] = ["bindparam", "bindcolumn", "bind_param", "bind_result"];
 
 /// The addresses of the property arguments passed to a by-reference parameter,
 /// the method resolved from the object or class it is called on.
-pub(super) fn by_reference_arguments(root: &Node<'_>, collector: Option<&Collector>) -> HashSet<usize> {
+pub(super) fn by_reference_arguments(
+    root: &Node<'_>,
+    context: &FileContext<'_>,
+    collector: Option<&Collector>,
+) -> HashSet<usize> {
     let local;
     let collector = match collector {
         Some(collector) => collector,
@@ -28,8 +33,8 @@ pub(super) fn by_reference_arguments(root: &Node<'_>, collector: Option<&Collect
     };
 
     let mut arguments = HashSet::new();
-    let resolver = Resolver::new(root);
-    objecttype::walk(root, &mut |node, scope| {
+    let resolver = context.file_object_types(root);
+    scope::walk(root, &mut |node, scope| {
         let (class_names, method_name, call_arguments) = match node {
             Node::ExprMethodCall(call) => (
                 call.var.as_ref().and_then(|var| resolver.object_types(var, scope)),

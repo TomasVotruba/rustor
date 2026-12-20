@@ -14,8 +14,9 @@ use rustor_base::rule::internal::downgrade::{
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{indentation, leading_token, rewrite_statements, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet::{parse_expression, parse_statements};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
 /// Each filter constant with the ReflectionClassConstant method testing it.
@@ -58,8 +59,8 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
         let mut rewrites = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 if let Some(rewrite) = find_rewrite(tree, node, &resolver, scope) {
                     rewrites.insert(node_id(node), rewrite);
                 }
@@ -101,7 +102,7 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
 fn find_rewrite<'t, 'a>(
     root: &'t Node<'a>,
     node: &'t Node<'a>,
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     scope: &Scope<'t, 'a>,
 ) -> Option<Rewrite> {
     let Node::StmtExpression(statement) = node else {

@@ -12,7 +12,7 @@ use rustor_base::rule::internal::downgrade::{expression, is_instance, node_id};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{self, clone, inspect, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 /// Wraps `$reflectionClass->isEnum()` in a `method_exists()` ternary.
 #[derive(Default)]
@@ -48,8 +48,8 @@ impl Rule for DowngradeIsEnum {
                 }
                 true
             });
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

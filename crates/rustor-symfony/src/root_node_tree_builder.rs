@@ -15,9 +15,10 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{is_instance_of_across_assignments, rename, statements};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const TREE_BUILDER: &str = "Symfony\\Component\\Config\\Definition\\Builder\\TreeBuilder";
 
@@ -49,9 +50,9 @@ impl Rule for RootNodeTreeBuilder {
         let mut moves: HashMap<usize, usize> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let mut filled: HashSet<usize> = HashSet::new();
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Some(statements) = statements(node) else {
                     return;
                 };
@@ -120,7 +121,7 @@ fn call_address(call: &ExprMethodCall<'_>) -> usize {
 /// Reads `$variable = new TreeBuilder()`, giving the address of the new expression and the variable name.
 fn tree_builder_assign<'t, 'a>(
     statement: &'t Node<'a>,
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     scope: &Scope<'t, 'a>,
     filled: &HashSet<usize>,
 ) -> Option<(usize, &'a str)> {

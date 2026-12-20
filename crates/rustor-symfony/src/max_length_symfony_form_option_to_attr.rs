@@ -10,7 +10,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::symfony::{
     find_item, is_instance_of, move_item_under, options_array, options_array_mut,
 };
@@ -41,7 +41,7 @@ impl Rule for MaxLengthSymfonyFormOptionToAttr {
         let mut moves: HashMap<usize, (usize, &'static str)> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;

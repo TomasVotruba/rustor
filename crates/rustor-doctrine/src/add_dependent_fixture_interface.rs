@@ -12,8 +12,8 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::nodeutil::fully_qualified_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const FIXTURE_CLASS: &str = "Doctrine\\Bundle\\FixturesBundle\\Fixture";
 const DEPENDENT_FIXTURE_INTERFACE: &str = "Doctrine\\Common\\DataFixtures\\DependentFixtureInterface";
@@ -46,7 +46,7 @@ impl Rule for AddDependentFixtureInterface {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut classes = Vec::new();
         {
-            let resolver = Resolver::with_class_registry(root, self.class_registry.as_deref());
+            let resolver = context.object_types(root, self.class_registry.as_deref());
             inspect(root, &mut |node| {
                 if let Node::StmtClass(class) = node
                     && needs_interface(class, &resolver)
@@ -71,7 +71,7 @@ impl Rule for AddDependentFixtureInterface {
     }
 }
 
-fn needs_interface(class: &StmtClass<'_>, resolver: &Resolver<'_, '_, '_>) -> bool {
+fn needs_interface(class: &StmtClass<'_>, resolver: &Types<'_>) -> bool {
     let Some(extends) = class.extends.as_ref() else {
         return false;
     };

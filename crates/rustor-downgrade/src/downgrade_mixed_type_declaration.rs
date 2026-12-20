@@ -13,7 +13,7 @@ use rustor_base::rule::internal::downgrade::{
     remove_param_type,
 };
 use rustor_base::rule::internal::nodeutil::{name_text, text};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 
 /// Moves `mixed` types into the docblock.
 #[derive(Default)]
@@ -39,8 +39,8 @@ impl Rule for DowngradeMixedTypeDeclaration {
         let mut will_change = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
                 };

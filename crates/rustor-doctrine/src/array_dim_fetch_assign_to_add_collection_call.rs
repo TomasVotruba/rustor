@@ -9,7 +9,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{CollectionTypes, method_call};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::walk;
+use rustor_base::rule::internal::scope::walk;
 
 /// Replaces `$collection[] = $item` statements with add() calls.
 #[derive(Default)]
@@ -38,7 +38,7 @@ impl Rule for ArrayDimFetchAssignToAddCollectionCall {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut statements = Vec::new();
         {
-            let detector = CollectionTypes::new(root, self.class_registry.as_deref());
+            let detector = CollectionTypes::new(context, root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::StmtExpression(statement) = node else {
                     return;

@@ -12,9 +12,10 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::scope::Scope;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{
-    arrayvariable, funccall, nativeclass, nativefunction, nodeutil, nodewalk, objecttype, sideeffect, tokens,
-    variablescope,
+    arrayvariable, funccall, nativeclass, nativefunction, nodeutil, nodewalk, sideeffect, tokens, variablescope,
 };
 
 /// Removes a non-empty array check before a foreach over it.
@@ -39,7 +40,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
         let mut unwraps = HashSet::new();
         let mut early_returns = HashSet::new();
         let shared: &Node<'a> = root;
-        let resolver = objecttype::Resolver::new(shared);
+        let resolver = context.file_object_types(shared);
         nodewalk::inspect(shared, &mut |node| {
             match node {
                 Node::StmtClass(class) => {
@@ -153,7 +154,7 @@ struct Function<'t, 'a> {
     class: Option<&'t StmtClass<'a>>,
     is_static: bool,
     collector: &'t Collector,
-    resolver: &'t objecttype::Resolver<'t, 'a, 't>,
+    resolver: &'t Types<'t>,
 }
 
 impl<'t, 'a> Function<'t, 'a> {
@@ -351,9 +352,9 @@ impl<'t, 'a> Function<'t, 'a> {
     fn object_class(&self, expr: &Node<'_>) -> Option<String> {
         match expr {
             Node::ExprVariable(_) => {
-                let scope = objecttype::Scope {
+                let scope = Scope {
                     function: Some(self.node),
-                    ..objecttype::Scope::default()
+                    ..Scope::default()
                 };
                 let [class_name] = self.resolver.object_types(expr, &scope)?.try_into().ok()?;
                 Some(class_name)

@@ -10,9 +10,10 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{lead_with_space, node_id, replace_with_parent, source, substitute};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::snippet::parse_expression;
+use rustor_base::rule::internal::types::Types;
 
 /// PHP's own classes implementing Reflector, lowercased.
 const REFLECTORS: &[&str] = &[
@@ -61,9 +62,9 @@ impl Rule for DowngradeReflectionGetAttributes {
         let mut calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.registry.as_deref());
+            let resolver = context.object_types(tree, self.registry.as_deref());
             let mut guarded = HashSet::new();
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 if let Node::ExprTernary(ternary) = node {
                     if ternary.cond.as_ref().is_some_and(is_method_exists_call)
                         && let Some(if_true) = &ternary.if_true
@@ -127,7 +128,7 @@ impl Rule for DowngradeReflectionGetAttributes {
 }
 
 /// Whether every class the value may be an instance of is a reflector.
-fn is_reflector<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, value: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_reflector<'t, 'a>(resolver: &Types<'_>, value: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     let Some(names) = resolver.object_types(value, scope) else {
         return false;
     };

@@ -22,8 +22,8 @@ use rustor_base::rule::internal::doctrine::{ARRAY_COLLECTION_CLASS, COLLECTION_C
 use rustor_base::rule::internal::localcallee::{each_class, is_this};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{indentation, inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::propertyinit::{has_modifier, variable_name};
+use rustor_base::rule::internal::types::Types;
 
 const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
 
@@ -87,7 +87,7 @@ impl InitializeCollectionInConstructor {
         &self,
         class_node: &Node<'_>,
         class: &StmtClass<'_>,
-        resolver: &Resolver<'_, '_, '_>,
+        resolver: &Types<'_>,
         imports: &Imports,
     ) -> Option<ClassEdit> {
         let class_name = resolved_name(class_node)?;
@@ -216,7 +216,7 @@ impl Rule for InitializeCollectionInConstructor {
         let mut edits: HashMap<usize, ClassEdit> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let imports = docclass::collect(tree);
             each_class(tree, &mut |class_node, class| {
                 if let Some(edit) = self.class_edit(class_node, class, &resolver, &imports) {

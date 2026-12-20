@@ -12,7 +12,6 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::doctrineannotation::{append_groups, parse_attribute};
 use rustor_base::rule::internal::nodeutil::attributes;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, token_text};
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::symfony::{AS_COMMAND_ATTRIBUTE, is_command, print_node};
 
 /// Turns `public static $defaultName = 'run';` into `#[AsCommand(name: 'run')]`, with $defaultDescription as
@@ -54,7 +53,7 @@ impl Rule for CommandPropertyToAttribute {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             inspect(tree, &mut |node| {
                 if let Node::StmtClass(class) = node
                     && is_command(class, &resolver)

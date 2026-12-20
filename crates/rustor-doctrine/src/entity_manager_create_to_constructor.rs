@@ -13,9 +13,10 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::doctrine::is_instance;
+use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::snippet;
 
 const ENTITY_MANAGER_CLASS: &str = "Doctrine\\ORM\\EntityManager";
@@ -53,8 +54,8 @@ impl Rule for EntityManagerCreateToConstructor {
         let mut replacements: HashMap<usize, String> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprStaticCall(call) = node else {
                     return;
                 };
@@ -80,7 +81,7 @@ impl Rule for EntityManagerCreateToConstructor {
                 let Some(first) = arguments[0].expr.as_ref() else {
                     return;
                 };
-                if is_array(&resolver, first, scope) {
+                if is_array(tree, first, scope) {
                     // mirrors EntityManager::createConnection()
                     printed[0] = format!(
                         "\\{DRIVER_MANAGER_CLASS}::getConnection({})",
@@ -115,7 +116,7 @@ impl Rule for EntityManagerCreateToConstructor {
 
 /// Whether expr is an array literal, or a local variable whose only definition
 /// is one or an `array` typed parameter.
-fn is_array<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+fn is_array<'t, 'a>(root: &'t Node<'a>, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
     if matches!(expr, Node::ExprArray(_)) {
         return true;
     }
@@ -128,7 +129,7 @@ fn is_array<'t, 'a>(resolver: &Resolver<'t, 'a, '_>, expr: &Node<'_>, scope: &Sc
     if name == "$this" {
         return false;
     }
-    let Some((value, parameter)) = resolver.sole_definition(name, scope) else {
+    let Some((value, parameter)) = sole_definition(root, name, scope) else {
         return false;
     };
     let Some(Node::Parameter(parameter)) = parameter else {

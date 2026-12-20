@@ -17,7 +17,8 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::methodreturn::{add_type, file_registry, public_protected_gate};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::Types;
 
 const SERIALIZER_CLASS: &str = "Symfony\\Component\\Serializer\\Serializer";
 
@@ -61,7 +62,7 @@ impl Rule for AddMethodSymfonySerializerReturnType {
         let mut types = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let file_wide;
             let class_registry = match self.class_registry.as_deref() {
                 Some(class_registry) => class_registry,
@@ -71,7 +72,7 @@ impl Rule for AddMethodSymfonySerializerReturnType {
                 }
             };
             let mut gate = None;
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
                 };
@@ -111,7 +112,7 @@ impl Rule for AddMethodSymfonySerializerReturnType {
 /// with three positional arguments on a Serializer.
 fn deserialized_class<'t, 'a>(
     method: &'t StmtClassMethod<'a>,
-    resolver: &Resolver<'t, 'a, '_>,
+    resolver: &Types<'_>,
     scope: &Scope<'t, 'a>,
 ) -> Option<String> {
     let Some(Node::StmtStmtList(statement_list)) = &method.stmt else {

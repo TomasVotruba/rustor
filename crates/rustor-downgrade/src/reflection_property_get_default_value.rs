@@ -10,7 +10,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{exact_class, node_id, replace_expression, replace_with_parent, source};
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::objecttype::{self, Resolver};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::sideeffect;
 
 /// Replaces `getDefaultValue()` on a ReflectionProperty.
@@ -40,8 +40,8 @@ impl Rule for ReflectionPropertyGetDefaultValue {
         let mut calls = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;
                 };

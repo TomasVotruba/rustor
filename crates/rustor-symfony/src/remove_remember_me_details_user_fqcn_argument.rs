@@ -12,9 +12,9 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::objecttype::{self, Resolver};
 use rustor_base::rule::internal::paramremove::remove_items;
 use rustor_base::rule::internal::samefile::find_method;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::{
     REMEMBER_ME_DETAILS_CLASS, is_name, plain_arguments, user_fqcn_parent_construct_call,
 };
@@ -59,7 +59,7 @@ impl Rule for RemoveRememberMeDetailsUserFqcnArgument {
                     &own_collector
                 }
             };
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             inspect(tree, &mut |node| {
                 let Node::ExprNew(new_expr) = node else {
                     return true;
@@ -139,7 +139,7 @@ fn subclass_takes_user_fqcn(root: &Node<'_>, collector: &Collector, class_name: 
 /// The constructor the class declares in the file.
 fn class_constructor<'t, 'a>(root: &'t Node<'a>, class_name: &str) -> Option<&'t StmtClassMethod<'a>> {
     let mut constructor = None;
-    objecttype::walk(root, &mut |node, scope| {
+    scope::walk(root, &mut |node, scope| {
         if let Node::StmtClass(class) = node
             && constructor.is_none()
             && scope.class_name.eq_ignore_ascii_case(class_name)

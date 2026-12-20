@@ -13,7 +13,7 @@ use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::doctrine::{ARRAY_COLLECTION_CLASS, CollectionTypes, drops_comment, node_address};
 use rustor_base::rule::internal::funccall::adopt_leading_trivia;
 use rustor_base::rule::internal::nodewalk::replace;
-use rustor_base::rule::internal::objecttype;
+use rustor_base::rule::internal::scope;
 
 /// Unwraps a Collection passed to new ArrayCollection().
 #[derive(Default)]
@@ -39,8 +39,8 @@ impl Rule for RemoveNewArrayCollectionWrap {
         let mut unwrapped = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let types = CollectionTypes::new(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let types = CollectionTypes::new(context, tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Node::ExprNew(new) = node else {
                     return;
                 };

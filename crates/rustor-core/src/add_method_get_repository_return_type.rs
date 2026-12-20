@@ -22,7 +22,8 @@ use rustor_base::rule::internal::methodreturn::{
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
+use rustor_base::rule::internal::types::Types;
 
 const ENTITY_MANAGER_INTERFACE: &str = "Doctrine\\ORM\\EntityManagerInterface";
 
@@ -77,7 +78,7 @@ impl Rule for AddMethodGetRepositoryReturnType {
         let mut types = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             let imports = docclass::collect(tree);
             let file_wide;
             let class_registry = match self.class_registry.as_deref() {
@@ -88,7 +89,7 @@ impl Rule for AddMethodGetRepositoryReturnType {
                 }
             };
             let mut gate = None;
-            objecttype::walk(tree, &mut |node, scope| {
+            scope::walk(tree, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
                     return;
                 };
@@ -139,11 +140,7 @@ impl Rule for AddMethodGetRepositoryReturnType {
 /// Whether the method's single return, its last statement, yields a
 /// `getRepository()` call on an entity manager, directly or through a variable
 /// assigned once by a top-level statement.
-fn returns_repository<'t, 'a>(
-    method: &'t StmtClassMethod<'a>,
-    resolver: &Resolver<'t, 'a, '_>,
-    scope: &Scope<'t, 'a>,
-) -> bool {
+fn returns_repository<'t, 'a>(method: &'t StmtClassMethod<'a>, resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> bool {
     let Some(body) = &method.stmt else {
         return false;
     };

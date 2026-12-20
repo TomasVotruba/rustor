@@ -16,7 +16,6 @@ use rustor_base::rule::internal::nodeutil::{has_modifier, text};
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments,
 };
-use rustor_base::rule::internal::objecttype::Resolver;
 use rustor_base::rule::internal::phpunit::{class_constant, extends_test_case, new_static_assert_call, new_this_call};
 
 const BEHAT_CONTEXT: &str = "Behat\\Behat\\Context\\Context";
@@ -30,7 +29,7 @@ impl Rule for AssertFuncCallToPhpunitAssert {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let static_calls = assert_calls(root);
+        let static_calls = assert_calls(root, context);
         if static_calls.is_empty() {
             return false;
         }
@@ -50,8 +49,8 @@ impl Rule for AssertFuncCallToPhpunitAssert {
 
 /// Each assert() call of a test case or Behat context, mapped to whether it
 /// must call Assert:: statically.
-fn assert_calls(root: &Node<'_>) -> HashMap<usize, bool> {
-    let resolver = Resolver::new(root);
+fn assert_calls(root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, bool> {
+    let resolver = context.file_object_types(root);
     let mut static_calls = HashMap::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {

@@ -20,8 +20,8 @@ use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{clone, set_leading_trivia};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
 use rustor_base::rule::internal::phpstring;
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{is_instance_of_across_assignments, local_assigned_values, new_short_array};
 use rustor_base::rule::internal::tokens;
 
@@ -61,8 +61,8 @@ impl Rule for StringToArrayArgumentProcess {
         let mut rewrites: HashMap<usize, Vec<Item>> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let (object, arguments) = match node {
                     Node::ExprNew(typed) => (node, typed.args.as_deref()),
                     Node::ExprMethodCall(typed) => {

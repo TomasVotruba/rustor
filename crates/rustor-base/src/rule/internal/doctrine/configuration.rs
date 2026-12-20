@@ -2,19 +2,20 @@
 
 use std::collections::HashSet;
 
-use php_parser::ast::{Arena, Node};
+use php_parser::ast::Node;
 
 use super::{CONFIGURATION_CLASS, arguments, is_instance, is_method, node_address};
 use crate::classresolver::Registry;
+use crate::rector::FileContext;
 use crate::rule::internal::nodewalk::{remove_statements, rewrite_statements};
-use crate::rule::internal::objecttype::{self, Resolver};
+use crate::rule::internal::scope;
 use crate::rule::internal::sideeffect::pure;
 
 /// Drops each statement that only calls one of methods on a proven ORM
 /// Configuration. A chained receiver, a used result or an argument that may
 /// run code keeps the call.
 pub fn remove_configuration_calls<'a>(
-    arena: &'a Arena,
+    context: &FileContext<'a>,
     root: &mut Node<'a>,
     class_registry: Option<&Registry>,
     methods: &[&str],
@@ -22,8 +23,8 @@ pub fn remove_configuration_calls<'a>(
     let mut removed = HashSet::new();
     {
         let tree: &Node<'a> = root;
-        let resolver = Resolver::with_class_registry(tree, class_registry);
-        objecttype::walk(tree, &mut |node, scope| {
+        let resolver = context.object_types(tree, class_registry);
+        scope::walk(tree, &mut |node, scope| {
             let Node::StmtExpression(statement) = node else {
                 return;
             };
@@ -52,7 +53,7 @@ pub fn remove_configuration_calls<'a>(
         return;
     }
     rewrite_statements(root, &mut |statements| {
-        remove_statements(arena, statements, &mut |statement| {
+        remove_statements(context.arena, statements, &mut |statement| {
             removed.contains(&node_address(statement))
         });
     });

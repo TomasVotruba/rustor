@@ -12,7 +12,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::objecttype::{Resolver, walk};
+use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::symfony::{
     append_argument, class_constant, is_instance_of_through_calls, new_short_array, plain_arguments,
     positional_argument_mut, replace_expr,
@@ -53,7 +53,7 @@ impl Rule for LintNullNamesToIgnoreUnknownVariablesFlag {
         let mut calls: HashSet<usize> = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
             walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {
                     return;

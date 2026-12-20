@@ -14,11 +14,12 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, remove_statements};
-use rustor_base::rule::internal::objecttype::{self, Resolver, Scope};
+use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::{
     is_instance_of_across_assignments, new_short_array, statements, statements_mut,
 };
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 const BUNDLE_LOADER: &str = "Symfony\\Bundle\\TwigBundle\\Loader\\FilesystemLoader";
 const TWIG_LOADER: &str = "Twig\\Loader\\FilesystemLoader";
@@ -58,8 +59,8 @@ impl Rule for TwigBundleFilesystemLoaderToTwig {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = Resolver::with_class_registry(tree, self.class_registry.as_deref());
-            objecttype::walk(tree, &mut |node, scope| {
+            let resolver = context.object_types(tree, self.class_registry.as_deref());
+            scope::walk(tree, &mut |node, scope| {
                 let Some(Some(list)) = statements(node) else {
                     return;
                 };
@@ -145,11 +146,7 @@ fn apply_plan<'a>(arena: &'a Arena, list: &mut Vec<'a, Node<'a>>, plan: &Plan) {
 }
 
 /// Reads `$variable = new FilesystemLoader(...)`, giving the variable name.
-fn loader_assign<'t, 'a>(
-    statement: &'t Node<'a>,
-    resolver: &Resolver<'t, 'a, '_>,
-    scope: &Scope<'t, 'a>,
-) -> Option<&'a str> {
+fn loader_assign<'t, 'a>(statement: &'t Node<'a>, resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> Option<&'a str> {
     let assign = assignment(statement)?;
     let new_expr = assign.expr.as_ref()?;
     if !matches!(new_expr, Node::ExprNew(_))
