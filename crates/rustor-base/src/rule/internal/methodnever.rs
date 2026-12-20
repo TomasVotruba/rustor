@@ -4,7 +4,8 @@
 //! A `@return` tag is ignored, as in Rector.
 //!
 //! A method already declaring `void` is narrowed to `never` too, but only in a
-//! final class, and never a public method of a test case.
+//! final class, and never a public method of a test case. A function's `void`
+//! is always narrowed, as nothing can override it.
 
 use std::collections::HashSet;
 
@@ -84,14 +85,18 @@ fn void_narrowable_methods<'a>(root: &Node<'a>) -> HashSet<*const StmtClassMetho
     methods
 }
 
-/// Adds `never` to every untyped function that throws on every path. A
+/// Adds `never` to every untyped or `void` function that throws on every path. A
 /// function cannot be overridden, so nothing else gates it.
 pub fn type_functions<'a>(arena: &'a Arena, root: &mut Node<'a>) {
     inspect_mut(root, &mut |node| {
         let Node::StmtFunction(function) = node else {
             return true;
         };
-        if function.return_type.is_some() {
+        let is_void = function
+            .return_type
+            .as_ref()
+            .is_some_and(|node| is_named_type(node, "void"));
+        if function.return_type.is_some() && !is_void {
             return true;
         }
         let statements = function.stmts.as_deref().unwrap_or_default();

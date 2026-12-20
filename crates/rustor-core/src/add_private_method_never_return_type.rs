@@ -7,7 +7,7 @@
 //! a child replaces, and, as Rector's
 //! ClassMethodReturnTypeOverrideGuard, when a parent or interface may declare
 //! the method, unless a collected parent declares it without a native return type. The function mode
-//! types functions, which cannot be overridden.
+//! types functions, which cannot be overridden, replacing a `void` too.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1215,6 +1215,61 @@ function fail()
                 r#"<?php
 /** @return void */
 function fail(): never
+{
+    throw new Exception('no');
+}"#,
+            ),
+            // replaces void on a function
+            (
+                r#"<?php
+function fail(): void
+{
+    throw new Exception('no');
+}"#,
+                r#"<?php
+function fail(): never
+{
+    throw new Exception('no');
+}"#,
+            ),
+            // keeps void on a method in a class that is not final
+            (
+                r#"<?php
+class Importer
+{
+    public function run(): void
+    {
+        throw new Exception();
+    }
+}
+
+function fail(): void
+{
+    throw new Exception('no');
+}"#,
+                r#"<?php
+class Importer
+{
+    public function run(): void
+    {
+        throw new Exception();
+    }
+}
+
+function fail(): never
+{
+    throw new Exception('no');
+}"#,
+            ),
+            // leaves a function typed other than void untouched
+            (
+                r#"<?php
+function fail(): int
+{
+    throw new Exception('no');
+}"#,
+                r#"<?php
+function fail(): int
 {
     throw new Exception('no');
 }"#,
