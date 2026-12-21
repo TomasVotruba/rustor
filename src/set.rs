@@ -666,7 +666,6 @@ const PHP74: &[&str] = &[
     "parenthesize-nested-ternary",
     "restore-include-path-to-ini-restore",
     "hebrevc-to-nl2br-hebrev",
-    "consistent-implode",
 ];
 
 /// Rector set `php80`.
@@ -686,6 +685,7 @@ const PHP80: &[&str] = &[
     "final-private-to-private",
     "add-param-from-parent-method",
     "this-class-to-static-class",
+    "consistent-implode",
     "optional-parameters-after-required",
     "version-compare-func-call-argument",
     "get-headers-argument-format",

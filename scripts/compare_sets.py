@@ -79,6 +79,21 @@ def set_rules(text, rector_src):
     return rules
 
 
+def php_version_sets(rector_src, known):
+    """Sets php52 to php86, emptied in Rector, read from the "// PHP X.Y" groups of php-version-based.php."""
+    path = os.path.join(rector_src, "config", "set", "php-version-based.php")
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    match = re.search(r"->rules\(\s*\[", text)
+    sets = []
+    for group in re.split(r"//\s*PHP\s+", bracket_body(text, match.end() - 1))[1:]:
+        version = re.match(r"(\d)\.(\d)", group)
+        name = f"php{version.group(1)}{version.group(2)}"
+        if name not in known:
+            sets.append((name, "src", classes(group)))
+    return sets
+
+
 def rector_sets(repositories):
     rector_src = repositories[0]
     found = []
@@ -96,6 +111,7 @@ def rector_sets(repositories):
                         parent = os.path.basename(path)
                         prefix = package if parent in ("set", "sets") else parent
                         found.append((file[: -len(".php")], prefix, rules))
+    found += php_version_sets(rector_src, [name for name, _, _ in found])
     names = [name for name, _, _ in found]
     sets = {}
     for name, prefix, rules in found:
