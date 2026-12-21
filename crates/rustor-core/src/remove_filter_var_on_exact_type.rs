@@ -9,7 +9,7 @@ use php_parser::ast::{Node, StmtClass};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia, single_name_part};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 
@@ -35,7 +35,7 @@ impl Rule for RemoveFilterVarOnExactType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwrapped = HashSet::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             let constant_kinds = self_constant_kinds(root, &resolver);
             inspect(root, &mut |node| {
                 if is_unwrappable(node, &resolver, &constant_kinds) {

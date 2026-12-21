@@ -19,7 +19,7 @@ use rustor_base::rule::internal::alwaysbool::{self, Value};
 use rustor_base::rule::internal::funccall::{adopt_leading_trivia, single_name_part};
 use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::methodreturn::is_written;
-use rustor_base::rule::internal::nativetype::Resolver;
+use rustor_base::rule::internal::nativetype::LazyResolver;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments};
 
@@ -39,7 +39,7 @@ impl Rule for ReduceAlwaysFalseIfOr {
         let mut reduced = HashSet::new();
         {
             let narrowed = narrowed_in_closures(root);
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && let Some(Node::ExprBinaryBooleanOr(boolean_or)) = &if_node.cond

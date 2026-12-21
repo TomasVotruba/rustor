@@ -12,7 +12,7 @@ use php_parser::token::TokenId;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::tokens;
 
@@ -57,7 +57,7 @@ impl Rule for ArrayExplicitBoolCompare {
 
 /// The variables, bare or negated in a condition, that hold an array.
 fn array_conditions(root: &Node<'_>, types: &TypeMap) -> HashSet<*const ()> {
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     let mut arrays = HashSet::new();
     inspect(root, &mut |node| {
         let condition = match node {

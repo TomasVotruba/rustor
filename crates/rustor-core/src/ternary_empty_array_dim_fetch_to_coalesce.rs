@@ -11,7 +11,7 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
 
@@ -80,7 +80,7 @@ fn address(node: &Node<'_>) -> usize {
 
 /// The ternaries, by address, that collapse to `??`.
 fn coalescible_ternaries(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     let array_fetches = collect_array_property_fetches(root);
     let is_array = |expr: &Node<'_>| match expr {
         Node::ExprPropertyFetch(_) => array_fetches.contains(&address(expr)),

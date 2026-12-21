@@ -10,7 +10,9 @@
 //! no by-reference passing, list or foreach target, unset, global/static,
 //! variable-variable, compact/extract, eval or include.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::ops::Deref;
 
 use php_parser::ast::{ExprClassConstFetch, ExprFunctionCall, ExprVariable, Node, Parameter, StmtClass};
 use php_parser::visitor::nsresolver::resolved_name;
@@ -156,6 +158,29 @@ pub struct Resolver<'t, 'a> {
     flow_values: HashMap<usize, &'t Node<'a>>,
     /// What the checks before a read prove about the local
     narrowed: narrowing::Narrowings,
+}
+
+/// A [`Resolver`] built on first use, for a rule that may find nothing to ask about.
+pub struct LazyResolver<'t, 'a> {
+    root: &'t Node<'a>,
+    resolver: OnceCell<Resolver<'t, 'a>>,
+}
+
+impl<'t, 'a> LazyResolver<'t, 'a> {
+    pub fn new(root: &'t Node<'a>) -> Self {
+        LazyResolver {
+            root,
+            resolver: OnceCell::new(),
+        }
+    }
+}
+
+impl<'t, 'a> Deref for LazyResolver<'t, 'a> {
+    type Target = Resolver<'t, 'a>;
+
+    fn deref(&self) -> &Self::Target {
+        self.resolver.get_or_init(|| Resolver::new(self.root))
+    }
 }
 
 #[derive(Default)]

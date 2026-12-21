@@ -8,7 +8,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::paramremove::remove_items;
 use rustor_base::rule::internal::phpunit::{
@@ -34,7 +34,7 @@ impl Rule for SpecificAssertContainsWithoutIdentity {
         }
         let mut renames: HashMap<usize, &'static str> = HashMap::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             inspect(root, &mut |node| {
                 if !calls.contains(node) {
                     return true;

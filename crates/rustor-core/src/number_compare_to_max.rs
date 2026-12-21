@@ -31,7 +31,7 @@ impl Rule for NumberCompareToMax {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut picked = HashSet::new();
         {
-            let resolver = nativetype::Resolver::new(root);
+            let resolver = nativetype::LazyResolver::new(root);
             inspect(root, &mut |node| {
                 if is_max_ternary(&resolver, node) {
                     picked.insert(address(node));

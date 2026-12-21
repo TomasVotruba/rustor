@@ -9,7 +9,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{cast, is_true};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia};
 
 /// Removes `&& true` and `true &&`.
@@ -85,7 +85,7 @@ fn is_all_true(expr: &Node<'_>) -> bool {
 
 /// The `&&` operands whose native type is bool.
 fn collect_bools(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     let mut bools = HashSet::new();
     inspect(root, &mut |node| {
         if let Node::ExprBinaryBooleanAnd(and) = node {

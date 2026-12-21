@@ -18,7 +18,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{node_id, replace_expression, replace_with_parent, uses_variable};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{clone, inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::sideeffect;
@@ -106,7 +106,7 @@ impl Rule for DowngradeArraySpread {
                 }
                 true
             });
-            let resolver = Resolver::new(tree);
+            let resolver = LazyResolver::new(tree);
             inspect(tree, &mut |node| {
                 let Node::ExprArray(array) = node else {
                     return true;

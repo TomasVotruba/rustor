@@ -159,7 +159,7 @@ mod tests {
     use php_parser::ast::Node;
 
     use super::{Value, evaluate};
-    use crate::rule::internal::nativetype::Resolver;
+    use crate::rule::internal::nativetype::LazyResolver;
     use crate::testing::with_root;
 
     #[test]
@@ -200,7 +200,7 @@ mod tests {
                 "<?php\nfunction run(int $number, string $name, $untyped, \\stdClass $object, ?Foo $maybe, iterable $items, integer $legacy, int $defaulted = null)\n{{\n    if ({condition}) {{\n    }}\n}}"
             );
             let actual = with_root(&source, |_, root| {
-                let resolver = Resolver::new(root);
+                let resolver = LazyResolver::new(root);
                 let Node::Root(file) = &*root else {
                     panic!("root node");
                 };

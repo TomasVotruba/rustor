@@ -8,7 +8,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{node_id, replace_expression, replace_with_parent, source};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::sideeffect;
 
@@ -68,7 +68,7 @@ fn typed_objects(root: &Node<'_>) -> HashMap<usize, bool> {
     if checks.is_empty() {
         return HashMap::new();
     }
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     checks
         .into_iter()
         .filter_map(|node| {

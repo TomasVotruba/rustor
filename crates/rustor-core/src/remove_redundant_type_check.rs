@@ -10,7 +10,7 @@ use php_parser::ast::{ExprBinaryBooleanAnd, ExprBinaryBooleanOr, ExprBinaryIdent
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{self, is_constant, single_name_part};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 
@@ -36,7 +36,7 @@ impl Rule for RemoveRedundantTypeCheck {
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut reduced = HashSet::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             inspect(root, &mut |node| {
                 let redundant = match node {
                     Node::ExprBinaryBooleanOr(expr) => is_redundant_or(&resolver, expr),

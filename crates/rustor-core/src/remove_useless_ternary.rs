@@ -5,7 +5,7 @@ use php_parser::ast::{ExprTernary, Node};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
-use rustor_base::rule::internal::nativetype::{Kind, Resolver, is_int_literal};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver, is_int_literal};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, replace, token_comments, token_text};
 use rustor_base::rule::internal::sideeffect;
 
@@ -20,7 +20,7 @@ impl Rule for RemoveUselessTernary {
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut useless = std::collections::HashSet::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             inspect(root, &mut |node| {
                 if let Node::ExprTernary(ternary) = node
                     && is_useless(ternary, &resolver)

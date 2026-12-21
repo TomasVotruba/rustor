@@ -15,7 +15,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
 use rustor_base::rule::internal::phpstring;
@@ -54,7 +54,7 @@ impl Rule for BinaryOpBetweenNumberAndString {
         }
         let mut zeros = HashMap::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             walk(root, &resolver, &HashSet::new(), &mut zeros);
         }
         if zeros.is_empty() {

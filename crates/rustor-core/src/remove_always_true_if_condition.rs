@@ -14,7 +14,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::alwaysbool::{self, Value};
 use rustor_base::rule::internal::funccall::adopt_leading_trivia;
 use rustor_base::rule::internal::ifunwrap::{self, Branch};
-use rustor_base::rule::internal::nativetype::Resolver;
+use rustor_base::rule::internal::nativetype::{LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments};
 use rustor_base::rule::internal::sideeffect::pure;
@@ -34,7 +34,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
         let mut changed = false;
         let mut reduced = HashSet::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && !in_trait.contains(&address(if_node))
@@ -62,7 +62,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
 
         let mut unwrapped = HashSet::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             let just_assigned = just_assigned_ifs(root);
             inspect(root, &mut |node| {
                 let Node::StmtIf(if_node) = node else {

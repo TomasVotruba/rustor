@@ -14,7 +14,7 @@ use php_parser::ast::{
 use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
 
@@ -60,7 +60,7 @@ fn address(node: &Node<'_>) -> usize {
 /// The switches to rewrite, by address, each with whether its case compares
 /// strictly; a lone default compares nothing.
 fn plan(root: &Node<'_>) -> HashMap<usize, bool> {
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     let mut plans = HashMap::new();
     nodewalk::inspect(root, &mut |node| {
         if let Some(strict) = decide(&resolver, node) {

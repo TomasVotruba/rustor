@@ -9,7 +9,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::localcallee::{self, is_this};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::phpunit::{call_name, call_positional_arguments, rename_call, test_case_calls};
 
@@ -56,7 +56,7 @@ fn collect_renames(root: &Node<'_>) -> HashMap<usize, &'static str> {
     if calls.is_empty() {
         return renames;
     }
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     classscope::walk(root, &mut |node, scope| {
         if !calls.contains(node) {
             return true;
