@@ -829,6 +829,7 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "ticket-annotation-to-attribute",
     "test-with-annotation-to-attribute",
     "data-provider-annotation-to-attribute",
+    "data-provider-annotation-to-codeception-attribute",
     "covers-annotation-to-attribute",
     "requires-annotation-to-attribute",
     "depends-annotation-to-attribute",
