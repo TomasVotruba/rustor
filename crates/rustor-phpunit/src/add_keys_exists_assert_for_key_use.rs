@@ -1,5 +1,5 @@
-//! Adds `$this->assertArrayHasKey()` ahead of a test's `assertSame(...,
-//! $data['key'])`, so a missing key fails with the keys that exist rather than
+//! Adds `assertArrayHasKey()` ahead of a test's `assertSame(...,
+//! $data['key'])`, called the same way as that assert, so a missing key fails with the keys that exist rather than
 //! an undefined index warning. Like Rector, the variable's type is not checked,
 //! and only a string key counts: a missing list item is clear from the assert.
 
@@ -140,7 +140,7 @@ fn key_asserts<'a>(arena: &'a Arena, statements: &[Node<'a>], types: &TypeMap) -
         if !known.insert((name.to_string(), key_text(dim))) {
             continue;
         }
-        let Some(mut has_key) = has_key_statement(arena, dim, name) else {
+        let Some(mut has_key) = has_key_statement(arena, &caller(expr), dim, name) else {
             continue;
         };
         set_leading_trivia(
@@ -248,6 +248,18 @@ fn assert_arguments<'t, 'a>(expr: &'t Node<'a>, name: &str) -> Option<Vec<&'t Ar
         .collect()
 }
 
+/// How the assert is called, as written: `$this->`, `self::`, `static::` or
+/// the Assert class with `::`.
+fn caller(expr: &Node<'_>) -> String {
+    match expr {
+        Node::ExprStaticCall(call) => call
+            .class
+            .as_ref()
+            .map_or_else(|| "$this->".to_string(), |class| format!("{}::", token_text(class))),
+        _ => "$this->".to_string(),
+    }
+}
+
 /// Reads `assertArrayHasKey('key', $variable)` as variable and key.
 fn has_key_arguments<'a>(arguments: &[&Argument<'a>]) -> Option<(&'a str, String)> {
     if arguments.len() < 2 {
@@ -295,14 +307,14 @@ fn plain_variable_name<'a>(variable: &Node<'a>) -> Option<&'a str> {
     Some(name.strip_prefix('$').unwrap_or(name))
 }
 
-/// Builds `$this->assertArrayHasKey(<dim>, $name, 'Existing keys are: ' .
+/// Builds `<caller>assertArrayHasKey(<dim>, $name, 'Existing keys are: ' .
 /// implode(', ', array_keys($name)));`.
-fn has_key_statement<'a>(arena: &'a Arena, dim: &Node<'_>, name: &str) -> Option<Node<'a>> {
+fn has_key_statement<'a>(arena: &'a Arena, caller: &str, dim: &Node<'_>, name: &str) -> Option<Node<'a>> {
     let mut printer = Printer::new(Vec::new()).with_state(PrinterState::Php);
     printer.print(dim).ok()?;
     let printed = String::from_utf8_lossy(&printer.into_inner()).into_owned();
     let code = format!(
-        "<?php $this->assertArrayHasKey({}, ${name}, 'Existing keys are: ' . implode(', ', array_keys(${name})));",
+        "<?php {caller}assertArrayHasKey({}, ${name}, 'Existing keys are: ' . implode(', ', array_keys(${name})));",
         printed.trim()
     );
     let source = arena.alloc_str(&code);
@@ -372,6 +384,47 @@ final class SomeArrayValueAssert extends TestCase
     private function getData(): array
     {
         return [];
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn matches_the_caller_of_the_asserted_item() {
+        assert_rule(
+            &AddKeysExistsAssertForKeyUse,
+            r#"<?php
+use PHPUnit\Framework\Assert;
+use PHPUnit\Framework\TestCase;
+
+final class MatchStaticCallStyle extends TestCase
+{
+    public function test(): void
+    {
+        $data = $this->getData();
+        self::assertSame(123, $data['first']);
+        static::assertSame(123, $data['second']);
+        $this->assertSame(123, $data['third']);
+        Assert::assertSame(123, $data['fourth']);
+    }
+}"#,
+            r#"<?php
+use PHPUnit\Framework\Assert;
+use PHPUnit\Framework\TestCase;
+
+final class MatchStaticCallStyle extends TestCase
+{
+    public function test(): void
+    {
+        $data = $this->getData();
+        self::assertArrayHasKey('first', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
+        self::assertSame(123, $data['first']);
+        static::assertArrayHasKey('second', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
+        static::assertSame(123, $data['second']);
+        $this->assertArrayHasKey('third', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
+        $this->assertSame(123, $data['third']);
+        Assert::assertArrayHasKey('fourth', $data, 'Existing keys are: ' . implode(', ', array_keys($data)));
+        Assert::assertSame(123, $data['fourth']);
     }
 }"#,
         );
