@@ -25,8 +25,9 @@ def levels(rector_src):
     for set_name, level in LEVELS.items():
         for rule in level_rules(rector_src, level):
             yield f"{set_name} {rule}"
-    with open(os.path.join(rector_src, "config", "set", "php-version-based.php"), encoding="utf-8") as handle:
-        for rule in set_rules(handle.read(), rector_src):
+    set_directory = os.path.join(rector_src, "config", "set")
+    with open(os.path.join(set_directory, "php-version-based.php"), encoding="utf-8") as handle:
+        for rule in set_rules(handle.read(), rector_src, set_directory):
             yield f"php-version-based {rule}"
 
 

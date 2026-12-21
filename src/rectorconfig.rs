@@ -1383,10 +1383,16 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
     #[test]
     fn warns_about_package_rules_without_vendor() {
         let config = configure("no-vendor", "->withComposerBased(phpunit: true)").expect("reads");
-        assert_eq!(config.rules, Vec::<String>::new());
+        // bound to no package version, as in Rector
+        assert_eq!(config.rules, ["data-provider-annotation-to-codeception-attribute"]);
         assert_eq!(
             config.warnings,
-            ["rules bound to a package version are not run, vendor/composer/installed.json is missing"]
+            [
+                "phpunit-composer-based configures rules that are not run, configuration is not supported: \
+                 AddParamTypeDeclarationRector, AddReturnTypeDeclarationRector, AnnotationToAttributeRector, \
+                 AnnotationWithValueToAttributeRector, RenameClassRector, RenameMethodRector",
+                "rules bound to a package version are not run, vendor/composer/installed.json is missing",
+            ]
         );
     }
 

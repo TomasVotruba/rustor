@@ -6,7 +6,8 @@ Usage: scripts/compare_sets.py <rector-src> [<rector-phpunit> <rector-symfony> .
 Reads the set configs of each Rector repository (config/set or config/sets) and compares them with
 the sets in src/set.rs. A set is named by its file name, e.g. php80.php -> php80,
 prefixed by its directory or package when the file name repeats, e.g. phpunit-composer-based. Only rules
-registered with ->rule(), ->rules() or ->withRules() count, configured rules and imported sets are skipped.
+registered with ->rule(), ->rules() or ->withRules() count, also in sets imported by ->withSets([__DIR__ . '/...']),
+configured rules and other imported sets are skipped.
 A Rector class maps to the rustor ids of scripts/rector-classes.txt (reco's parity/rules/ported.txt),
 otherwise to its name without "Rector", compared ignoring dashes and case.
 """
@@ -68,8 +69,12 @@ def level_rules(rector_src, level):
     return classes(bracket_body(text, match.end() - 1)) if match else []
 
 
-def set_rules(text, rector_src):
+def set_rules(text, rector_src, directory):
     rules = []
+    for match in re.finditer(r"->withSets\(\s*\[", text):
+        for file in re.findall(r"__DIR__\s*\.\s*'/([\w./-]+\.php)'", bracket_body(text, match.end() - 1)):
+            with open(os.path.join(directory, file), encoding="utf-8") as handle:
+                rules += set_rules(handle.read(), rector_src, os.path.dirname(os.path.join(directory, file)))
     for match in re.finditer(r"->(?:rules|withRules)\(\s*(\[|(\w+Level)::RULES)", text):
         if match.group(2):
             rules += level_rules(rector_src, match.group(2))
@@ -106,7 +111,7 @@ def rector_sets(repositories):
                     if not file.endswith(".php"):
                         continue
                     with open(os.path.join(path, file), encoding="utf-8") as handle:
-                        rules = set_rules(handle.read(), rector_src)
+                        rules = set_rules(handle.read(), rector_src, path)
                     if rules:
                         parent = os.path.basename(path)
                         prefix = package if parent in ("set", "sets") else parent
