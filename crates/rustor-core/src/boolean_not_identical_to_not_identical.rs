@@ -36,7 +36,7 @@ impl Rule for BooleanNotIdenticalToNotIdentical {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut actions = HashMap::new();
         {
-            let resolver = nativetype::Resolver::new(root);
+            let resolver = nativetype::LazyResolver::new(root);
             let tree: &Node<'a> = root;
             for_each_child(tree, &mut |child| decide(child, tree, &resolver, &mut actions));
         }

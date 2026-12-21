@@ -13,7 +13,7 @@ use php_parser::ast::{
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::{boolexpr, nodewalk, tokens};
 
 /// Removes a ternary whose branches are the true and false literals.
@@ -42,7 +42,7 @@ impl Rule for RemoveUnnecessaryTernary {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             nodewalk::inspect(root, &mut |node| {
                 if let Some(plan) = plan(&resolver, node) {
                     plans.insert(address(node), plan);

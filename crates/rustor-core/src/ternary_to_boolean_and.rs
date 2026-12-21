@@ -7,7 +7,7 @@ use php_parser::ast::{ExprBinaryBooleanAnd, IntoNode, Node};
 use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::{boolexpr, nodewalk, tokens};
 
 /// Turns false-else ternaries over a bool into `&&`.
@@ -75,7 +75,7 @@ impl Rule for TernaryToBooleanAnd {
 
 /// The ternaries, by address, whose middle operand is provably a bool.
 fn bool_ternaries(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprTernary(ternary) = node

@@ -16,7 +16,7 @@ use php_parser::visitor::walk_mut::for_each_child_mut;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, expression_statements, inspect, leading_token, remove_statements, rewrite_statements,
@@ -65,7 +65,7 @@ struct Analysis {
 
 impl Analysis {
     fn new(root: &Node<'_>, types: Rc<TypeMap>) -> Self {
-        let resolver = Resolver::new(root);
+        let resolver = LazyResolver::new(root);
         let mut objects = HashSet::new();
         inspect(root, &mut |node| {
             if let Node::ExprArrayDimFetch(dim_fetch) = node

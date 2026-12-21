@@ -88,7 +88,7 @@ impl Rule for SimplifyForeachToCoalescing {
 
 /// The foreach loops, by address, whose iterated expression natively holds an array.
 fn collect_native_arrays(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = nativetype::Resolver::new(root);
+    let resolver = nativetype::LazyResolver::new(root);
     let mut native_arrays = HashSet::new();
     classscope::walk(root, &mut |node, scope| {
         if let Node::StmtForeach(foreach) = node {

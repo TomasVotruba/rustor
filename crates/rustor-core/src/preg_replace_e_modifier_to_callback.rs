@@ -15,7 +15,7 @@ use php_parser::version::Version;
 use php_parser::{Config, parse};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::Resolver;
+use rustor_base::rule::internal::nativetype::{LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     self, indentation, inspect, inspect_mut, leading_token, set_leading_trivia,
@@ -93,7 +93,7 @@ impl Rule for PregReplaceEModifierToCallback {
         let mut conversions = HashMap::new();
         {
             let root: &Node<'a> = root;
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             self.walk(arena, root, "", &resolver, &mut conversions);
         }
         if conversions.is_empty() {

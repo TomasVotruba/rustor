@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use php_parser::ast::{ExprTernary, Node};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::{funccall, nodewalk};
 
 /// Replaces `$a !== $b ? $a : $b` with `$a`.
@@ -47,7 +47,7 @@ impl Rule for SimplifyTautologyTernary {
 
 /// The ternaries to simplify, by address, each with whether its if branch is kept.
 fn decide(root: &Node<'_>) -> HashMap<usize, bool> {
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     let mut decisions = HashMap::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprTernary(ternary) = node

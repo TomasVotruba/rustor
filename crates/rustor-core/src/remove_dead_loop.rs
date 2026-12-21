@@ -14,7 +14,7 @@ use php_parser::token::TokenId;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
@@ -108,7 +108,7 @@ fn mark(root: &Node<'_>) -> Marks {
         true
     });
     let array_reads = arrayvariable::defined_reads(root);
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     inspect(root, &mut |node| {
         if let Node::StmtForeach(foreach) = node
             && let Some(subject) = &foreach.expr

@@ -11,7 +11,7 @@ use php_parser::token::Token;
 use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver, is_int_literal};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver, is_int_literal};
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::tokens::{self, whitespace_only};
 
@@ -37,7 +37,7 @@ impl Rule for RemoveDeadZeroAndOneOperation {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans = HashMap::new();
         {
-            let resolver = Resolver::new(root);
+            let resolver = LazyResolver::new(root);
             plan_children(&resolver, root, &mut plans);
         }
         if plans.is_empty() {

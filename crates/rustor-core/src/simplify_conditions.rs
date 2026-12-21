@@ -14,7 +14,7 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::is_constant;
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::tokens;
@@ -61,7 +61,7 @@ fn address(node: &Node<'_>) -> usize {
 
 /// The negations, by address, of a bracketed ordering check between two provable ints.
 fn int_orderings(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = Resolver::new(root);
+    let resolver = LazyResolver::new(root);
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprBooleanNot(not) = node
