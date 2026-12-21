@@ -41,6 +41,10 @@ rector-phpunit/rules-tests/CodeQuality/Rector/ClassMethod/AddInstanceofAssertFor
 rector-phpunit/rules-tests/CodeQuality/Rector/ClassMethod/AddInstanceofAssertForNullableInstanceRector/Fixture/assert_once_per_assign.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/ClassMethod/AddInstanceofAssertForNullableInstanceRector/Fixture/in_trait.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/ClassMethod/AddInstanceofAssertForNullableInstanceRector/Fixture/reassign_between.php.inc
+rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture.php.inc
+rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture2_array.php.inc
+rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture3_different_values.php.inc
+rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture4_test_annotation.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/AssertCompareOnCountableWithMethodToAssertCountRector/Fixture/count.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/repeated_same.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/variable_arguments.php.inc
