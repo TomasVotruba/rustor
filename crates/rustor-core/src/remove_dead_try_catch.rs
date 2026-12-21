@@ -1,5 +1,5 @@
 //! Drops a try/catch that changes nothing: one whose try block is empty, and
-//! one whose only catch rethrows the caught exception as its first statement,
+//! one whose every catch rethrows the caught exception as its first statement,
 //! the try body then taking the place of the whole statement. Finally code, or
 //! a comment the removal would lose, keeps the statement.
 
@@ -92,14 +92,20 @@ fn is_empty(statements: Option<&[Node<'_>]>) -> bool {
     matches!(statements.unwrap_or_default(), [] | [Node::StmtNop(_)])
 }
 
-/// Whether the only catch starts by throwing the exception it caught,
-/// unchanged.
+/// Whether every catch starts by throwing the exception it caught,
+/// unchanged; one that handles it keeps the try, as the rethrows then keep
+/// their exceptions from that catch.
 fn is_rethrow_only(try_statement: &StmtTry<'_>) -> bool {
     let catches = try_statement.catches.as_deref().unwrap_or_default();
-    if catches.len() != 1 || has_comment(try_statement.close_curly_bracket_tkn) {
+    if catches.is_empty() || has_comment(try_statement.close_curly_bracket_tkn) {
         return false;
     }
-    let Node::StmtCatch(catch) = &catches[0] else {
+    catches.iter().all(rethrows_caught)
+}
+
+/// Whether the catch starts by throwing the exception it caught, unchanged.
+fn rethrows_caught(catch: &Node<'_>) -> bool {
+    let Node::StmtCatch(catch) = catch else {
         return false;
     };
     let Some(caught) = &catch.var else {
@@ -327,7 +333,7 @@ function run()
     }
 
     #[test]
-    fn keeps_a_try_with_an_empty_catch_or_several_catches() {
+    fn keeps_a_try_with_an_empty_catch() {
         let source = "<?php
 function run()
 {
@@ -335,12 +341,49 @@ function run()
         call();
     } catch (Throwable $throwable) {
     }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn unwraps_a_try_whose_several_catches_all_rethrow() {
+        check(
+            "<?php
+function run($name)
+{
+    try {
+        if (!exists($name)) {
+            throw new NotFoundException($name);
+        }
+        delete($name);
+    } catch (NotFoundException $e) {
+        throw $e;
+    } catch (NotPermittedException $e) {
+        throw $e;
+    }
+}",
+            "<?php
+function run($name)
+{
+    if (!exists($name)) {
+        throw new NotFoundException($name);
+    }
+    delete($name);
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_try_whose_rethrow_guards_a_broader_catch() {
+        let source = "<?php
+function run()
+{
     try {
         call();
     } catch (LogicException $exception) {
         throw $exception;
     } catch (Throwable $throwable) {
-        throw $throwable;
+        report($throwable);
     }
 }";
         check(source, source);
