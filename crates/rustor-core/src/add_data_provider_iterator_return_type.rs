@@ -57,6 +57,10 @@ impl Rule for AddDataProviderIteratorReturnType {
         "add-data-provider-iterator-return-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["dataprovider"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

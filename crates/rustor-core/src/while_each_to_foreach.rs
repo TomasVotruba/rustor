@@ -27,6 +27,10 @@ impl Rule for WhileEachToForeach {
         "while-each-to-foreach"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["while"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

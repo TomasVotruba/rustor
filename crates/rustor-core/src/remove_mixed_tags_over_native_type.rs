@@ -26,6 +26,10 @@ impl Rule for RemoveMixedTagsOverNativeType {
         "remove-mixed-tags-over-native-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["mixed"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

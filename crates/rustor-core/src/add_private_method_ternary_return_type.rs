@@ -204,6 +204,13 @@ impl Rule for AddPrivateMethodTernaryReturnType {
         }
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        match self.mode {
+            Mode::Private => &["private"],
+            Mode::Function | Mode::PublicProtected => &[],
+        }
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.below(7, 0) {
             return false;

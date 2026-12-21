@@ -37,6 +37,10 @@ impl Rule for RoundingModeEnum {
         "rounding-mode-enum"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["php_round_half_"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

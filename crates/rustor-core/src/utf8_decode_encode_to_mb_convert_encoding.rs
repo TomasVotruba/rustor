@@ -32,6 +32,10 @@ impl Rule for Utf8DecodeEncodeToMbConvertEncoding {
         "utf8-decode-encode-to-mb-convert-encoding"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["utf8_decode", "utf8_encode"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -22,6 +22,10 @@ impl Rule for WillReturnCallbackFallbackToReturnFalse {
         "will-return-callback-fallback-to-return-false"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["willreturncallback"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

@@ -27,6 +27,10 @@ impl Rule for ReduceMultipleDefaultSwitch {
         "reduce-multiple-default-switch"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["switch"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

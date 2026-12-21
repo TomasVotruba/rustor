@@ -17,6 +17,10 @@ impl Rule for UseSpecificWithMethod {
         "use-specific-with-method"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["equalto"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

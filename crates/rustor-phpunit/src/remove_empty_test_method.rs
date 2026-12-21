@@ -16,6 +16,10 @@ impl Rule for RemoveEmptyTestMethod {
         "remove-empty-test-method"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["test"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

@@ -14,6 +14,10 @@ impl Rule for UnwrapSprintfOneArgument {
         "unwrap-sprintf-one-argument"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["sprintf"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {

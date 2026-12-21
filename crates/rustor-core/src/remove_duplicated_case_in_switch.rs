@@ -19,6 +19,10 @@ impl Rule for RemoveDuplicatedCaseInSwitch {
         "remove-duplicated-case-in-switch"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["switch"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {

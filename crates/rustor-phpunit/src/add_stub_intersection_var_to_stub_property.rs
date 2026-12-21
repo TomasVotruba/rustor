@@ -17,6 +17,10 @@ impl Rule for AddStubIntersectionVarToStubProperty {
         "add-stub-intersection-var-to-stub-property"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["stub"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         mockpropertyvar::apply(
             context.arena,

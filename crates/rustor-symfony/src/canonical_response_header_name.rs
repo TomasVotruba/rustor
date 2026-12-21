@@ -84,6 +84,10 @@ impl Rule for CanonicalResponseHeaderName {
         "canonical-response-header-name"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["response", "add", "set"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut names: HashSet<usize> = HashSet::new();
         {

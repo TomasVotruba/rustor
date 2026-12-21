@@ -43,6 +43,10 @@ impl Rule for AddParamFromParentMethod {
         "add-param-from-parent-method"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["extends", "implements"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let file_collector;
         let collector = match self.collector.as_deref() {

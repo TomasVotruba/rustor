@@ -22,6 +22,10 @@ impl Rule for RemoveNullPropertyInitialization {
         "remove-null-property-initialization"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["null"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

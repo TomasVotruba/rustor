@@ -92,6 +92,10 @@ impl Rule for AddPrivatePropertySetupType {
         "add-private-property-setup-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        if self.mock_object { &["createmock"] } else { &["setup"] }
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

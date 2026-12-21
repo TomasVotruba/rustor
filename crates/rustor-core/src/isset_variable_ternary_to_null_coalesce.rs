@@ -36,6 +36,10 @@ impl Rule for IssetVariableTernaryToNullCoalesce {
         "isset-variable-ternary-to-null-coalesce"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["isset", "null"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

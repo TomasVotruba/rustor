@@ -51,6 +51,10 @@ impl Rule for StringsAssertNaked {
         "strings-assert-naked"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assert"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

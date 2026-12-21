@@ -37,6 +37,10 @@ impl Rule for JsonValidate {
         "json-validate"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["json_decode"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

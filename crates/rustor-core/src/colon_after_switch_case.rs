@@ -25,6 +25,10 @@ impl Rule for ColonAfterSwitchCase {
         "colon-after-switch-case"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["case", "default"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

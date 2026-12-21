@@ -22,6 +22,10 @@ impl Rule for AddParamTypeSplFixedArray {
         "add-param-type-spl-fixed-array"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["phpcsfixer"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

@@ -27,6 +27,10 @@ impl Rule for SetStateToStatic {
         "set-state-to-static"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__set_state"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

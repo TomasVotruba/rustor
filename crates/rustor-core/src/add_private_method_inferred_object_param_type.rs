@@ -58,6 +58,10 @@ impl Rule for AddPrivateMethodInferredObjectParamType {
         "add-private-method-inferred-object-param-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["private", "protected"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let allows_object = self
             .php_version

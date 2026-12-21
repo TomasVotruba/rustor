@@ -31,6 +31,10 @@ impl Rule for RemoveUnusedVariableInCatch {
         "remove-unused-variable-in-catch"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["catch"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         if self
             .php_version

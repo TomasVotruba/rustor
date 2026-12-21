@@ -25,6 +25,10 @@ impl Rule for ConsistentImplode {
         "consistent-implode"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["implode", "join"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

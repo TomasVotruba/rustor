@@ -37,6 +37,10 @@ impl Rule for AddCsvEscapeArgument {
         "add-csv-escape-argument"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["csv"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -27,6 +27,10 @@ impl Rule for RestoreIncludePathToIniRestore {
         "restore-include-path-to-ini-restore"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["restore_include_path"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

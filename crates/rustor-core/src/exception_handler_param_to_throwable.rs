@@ -28,6 +28,10 @@ impl Rule for ExceptionHandlerParamToThrowable {
         "exception-handler-param-to-throwable"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["handle"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

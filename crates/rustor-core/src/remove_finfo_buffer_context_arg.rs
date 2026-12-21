@@ -34,6 +34,10 @@ impl Rule for RemoveFinfoBufferContextArg {
         "remove-finfo-buffer-context-arg"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["finfo"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -28,6 +28,10 @@ impl Rule for ReduceAlwaysFalseIfOr {
         "reduce-always-false-if-or"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["||"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut reduced = HashSet::new();
         {

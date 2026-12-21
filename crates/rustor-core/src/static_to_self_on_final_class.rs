@@ -26,6 +26,10 @@ impl Rule for StaticToSelfOnFinalClass {
         "static-to-self-on-final-class"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["static"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

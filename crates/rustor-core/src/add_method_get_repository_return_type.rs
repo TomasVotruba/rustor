@@ -67,6 +67,10 @@ impl Rule for AddMethodGetRepositoryReturnType {
         "add-method-get-repository-return-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["getrepository"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

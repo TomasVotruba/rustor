@@ -64,6 +64,10 @@ impl Rule for AddDataProviderParamType {
         "add-data-provider-param-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["dataprovider"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let allows = |major, minor| {
             self.php_version

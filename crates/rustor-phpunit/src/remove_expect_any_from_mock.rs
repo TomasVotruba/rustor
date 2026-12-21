@@ -24,6 +24,10 @@ impl Rule for RemoveExpectAnyFromMock {
         "remove-expect-any-from-mock"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["expects"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::new(root, None);
         let mut removed = HashSet::new();

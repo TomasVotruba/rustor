@@ -80,6 +80,10 @@ impl Rule for AddPrivatePropertyConstructorType {
         "add-private-property-constructor-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__construct"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

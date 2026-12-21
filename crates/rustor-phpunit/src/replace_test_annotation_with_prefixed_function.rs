@@ -20,6 +20,10 @@ impl Rule for ReplaceTestAnnotationWithPrefixedFunction {
         "replace-test-annotation-with-prefixed-function"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@test"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let renamed = renamed_methods(root);
         if renamed.is_empty() {

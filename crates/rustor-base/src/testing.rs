@@ -7,7 +7,7 @@ use php_parser::{Config, parse};
 
 pub use rustor_types::testing::{print, with_expression, with_root};
 
-use crate::rector::{FileContext, Rule};
+use crate::rector::{FileContext, Rule, holds_needle};
 
 /// Parses the source as PHP 8.3, applies the rule and prints the tree back.
 pub fn apply_and_print(rule: &dyn Rule, source: &str) -> String {
@@ -30,6 +30,12 @@ pub fn apply_and_print_as(rule: &dyn Rule, source: &str, version: Version) -> St
         maybe_changed || after == before,
         "{} changed the tree but returned false",
         rule.name()
+    );
+    assert!(
+        after == before || holds_needle(&before.to_ascii_lowercase(), rule.needles()),
+        "{} changed a file holding none of its needles {:?}",
+        rule.name(),
+        rule.needles()
     );
     String::from_utf8(after).expect("utf-8")
 }

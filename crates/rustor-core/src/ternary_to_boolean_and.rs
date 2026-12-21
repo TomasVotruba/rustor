@@ -18,6 +18,10 @@ impl Rule for TernaryToBooleanAnd {
         "ternary-to-boolean-and"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["false"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let bool_ternaries = bool_ternaries(root);
         if bool_ternaries.is_empty() {

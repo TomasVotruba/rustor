@@ -53,6 +53,10 @@ impl Rule for AddPrivateMethodIntFloatReturnType {
         }
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        if self.public_protected { &[] } else { &["private"] }
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

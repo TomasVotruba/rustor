@@ -16,6 +16,10 @@ impl Rule for RemoveFinalFromConst {
         "remove-final-from-const"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["final"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

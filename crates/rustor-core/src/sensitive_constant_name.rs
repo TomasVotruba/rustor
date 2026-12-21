@@ -32,6 +32,10 @@ impl Rule for SensitiveConstantName {
         "sensitive-constant-name"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["define"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -29,6 +29,10 @@ impl Rule for CallUserMethodToCallUserFunc {
         "call-user-method-to-call-user-func"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["call_user_method"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

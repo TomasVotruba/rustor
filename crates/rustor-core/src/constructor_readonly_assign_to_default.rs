@@ -22,6 +22,10 @@ impl Rule for ConstructorReadonlyAssignToDefault {
         "constructor-readonly-assign-to-default"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["readonly"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

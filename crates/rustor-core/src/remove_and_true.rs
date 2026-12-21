@@ -27,6 +27,10 @@ impl Rule for RemoveAndTrue {
         "remove-and-true"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["true"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let conditions = collect_conditions(root);
         let bools = collect_bools(root);

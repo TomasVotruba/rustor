@@ -27,6 +27,10 @@ impl Rule for SensitiveDefine {
         "sensitive-define"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["define"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         if self
             .php_version

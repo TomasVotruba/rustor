@@ -26,6 +26,10 @@ impl Rule for GetHeadersArgumentFormat {
         "get-headers-argument-format"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["get_headers"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

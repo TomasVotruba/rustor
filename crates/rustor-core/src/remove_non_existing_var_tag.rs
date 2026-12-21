@@ -47,6 +47,10 @@ impl Rule for RemoveNonExistingVarTag {
         "remove-non-existing-var-tag"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@var"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut edits = Edits::default();
         prune_scope(root, &mut edits);

@@ -43,6 +43,10 @@ impl Rule for VersionCompareFuncCallArgument {
         "version-compare-func-call-argument"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["version_compare"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

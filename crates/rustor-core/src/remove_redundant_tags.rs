@@ -76,6 +76,14 @@ impl Rule for RemoveRedundantTags {
         }
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        match self.tags {
+            Tags::All => &[],
+            Tags::Param => &["@param"],
+            Tags::Return => &["@return"],
+        }
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let final_class_methods = final_class_methods(root);
         let method_classes = method_classes(root);

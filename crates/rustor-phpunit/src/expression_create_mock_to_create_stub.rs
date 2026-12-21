@@ -20,6 +20,10 @@ impl Rule for ExpressionCreateMockToCreateStub {
         "expression-create-mock-to-create-stub"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["createmock"]
+    }
+
     /// Renames a top-level `$mock = $this->createMock(...)` of a test method
     /// when the variable is never called on, never passed to a MockObject or
     /// unresolved method parameter, and never aliased while mocks are configured.

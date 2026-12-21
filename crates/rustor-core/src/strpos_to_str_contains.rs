@@ -33,6 +33,10 @@ impl Rule for StrposToStrContains {
         "strpos-to-str-contains"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["strpos", "strstr"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         apply_with(root, context, self.php_version, &FUNCTIONS)
     }

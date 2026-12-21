@@ -46,6 +46,10 @@ impl Rule for VoidMethodWithCallbackToWillReturnCallback {
         "void-method-with-callback-to-will-return-callback"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["callback"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local;
         let signatures = match &self.signatures {

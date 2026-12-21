@@ -152,6 +152,10 @@ impl Rule for CompleteReturnDocblockFromToMany {
         "doctrine-complete-return-docblock-from-to-many"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["tomany", "referencemany", "embedmany"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut types: HashMap<usize, String> = HashMap::new();
         {

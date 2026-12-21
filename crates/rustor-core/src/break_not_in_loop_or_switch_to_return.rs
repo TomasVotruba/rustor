@@ -31,6 +31,10 @@ impl Rule for BreakNotInLoopOrSwitchToReturn {
         "break-not-in-loop-or-switch-to-return"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["break"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -39,6 +39,10 @@ impl Rule for MergeWithCallableAndWillReturn {
         "merge-with-callable-and-will-return"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["willreturn"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let merges = plan(root);
         if merges.is_empty() {

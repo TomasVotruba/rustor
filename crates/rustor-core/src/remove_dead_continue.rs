@@ -16,6 +16,10 @@ impl Rule for RemoveDeadContinue {
         "remove-dead-continue"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["continue"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

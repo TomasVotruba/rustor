@@ -32,6 +32,10 @@ impl Rule for SubstrToStrEndsWith {
         "substr-to-str-ends-with"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["substr"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

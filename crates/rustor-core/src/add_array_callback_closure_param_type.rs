@@ -187,6 +187,22 @@ impl Rule for AddArrayCallbackClosureParamType {
         }
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        match self.mode {
+            Mode::Fill => &[
+                "array_map",
+                "array_filter",
+                "array_walk",
+                "array_reduce",
+                "array_any",
+                "array_all",
+                "usort",
+            ],
+            Mode::NarrowNullable => &["array_any", "array_all", "array_find"],
+            Mode::DimFetch => &["array_map", "array_filter", "array_walk", "usort"],
+        }
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let minimum = match self.mode {
             Mode::NarrowNullable => Version::new(8, 4),

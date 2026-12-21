@@ -46,6 +46,10 @@ impl Rule for AddPrivateMethodBoolParamType {
         "add-private-method-bool-param-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["private", "protected"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

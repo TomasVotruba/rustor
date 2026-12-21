@@ -48,6 +48,10 @@ impl Rule for RemoveDefaultValueFromAssignedProperty {
         "remove-default-value-from-assigned-property"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__construct"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

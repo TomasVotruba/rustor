@@ -27,6 +27,10 @@ impl Rule for DirnameFileConstantToDirConstant {
         "dirname-file-constant-to-dir-constant"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__file__"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

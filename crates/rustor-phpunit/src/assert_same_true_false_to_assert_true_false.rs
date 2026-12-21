@@ -16,6 +16,10 @@ impl Rule for AssertSameTrueFalseToAssertTrueFalse {
         "assert-same-true-false-to-assert-true-false"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assertsame"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_assert_calls(context.arena, root, &mut |call| {

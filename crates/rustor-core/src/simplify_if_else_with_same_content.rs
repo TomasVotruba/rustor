@@ -23,6 +23,10 @@ impl Rule for SimplifyIfElseWithSameContent {
         "simplify-if-else-with-same-content"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["else"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

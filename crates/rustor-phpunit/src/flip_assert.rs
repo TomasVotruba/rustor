@@ -34,6 +34,10 @@ impl Rule for FlipAssert {
         "flip-assert"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assert"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::new(root, None);
         let mut changed = false;

@@ -36,6 +36,10 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
         "remove-unused-non-empty-array-before-foreach"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["foreach"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwraps = HashSet::new();
         let mut early_returns = HashSet::new();

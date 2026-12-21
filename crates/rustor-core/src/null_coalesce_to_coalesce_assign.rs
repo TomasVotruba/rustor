@@ -30,6 +30,10 @@ impl Rule for NullCoalesceToCoalesceAssign {
         "null-coalesce-to-coalesce-assign"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["??", "isset", "null"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

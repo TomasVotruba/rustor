@@ -58,6 +58,10 @@ impl Rule for ClosureFromCallableToFirstClassCallable {
         "closure-from-callable-to-first-class-callable"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["fromcallable"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -46,6 +46,10 @@ impl Rule for ColumnTypeToTypesConstant {
         "doctrine-column-type-to-types-constant"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["column"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

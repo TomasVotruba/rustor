@@ -60,6 +60,10 @@ impl Rule for TypeWillReturnCallableArrowFunction {
         "type-will-return-callable-arrow-function"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["callback"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let local;
         let signatures = match &self.signatures {

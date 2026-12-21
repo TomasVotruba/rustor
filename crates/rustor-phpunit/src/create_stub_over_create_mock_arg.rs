@@ -44,6 +44,10 @@ impl Rule for CreateStubOverCreateMockArg {
         "create-stub-over-create-mock-arg"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["createmock"]
+    }
+
     /// Renames a createMock() argument when the callee is found and its
     /// parameter takes no MockObject - unless the callee is a method of the
     /// test itself while the class configures a mock with expects(); an array

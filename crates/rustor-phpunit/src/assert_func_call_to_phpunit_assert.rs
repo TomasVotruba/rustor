@@ -28,6 +28,10 @@ impl Rule for AssertFuncCallToPhpunitAssert {
         "assert-func-call-to-phpunit-assert"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assert"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let static_calls = assert_calls(root, context);
         if static_calls.is_empty() {

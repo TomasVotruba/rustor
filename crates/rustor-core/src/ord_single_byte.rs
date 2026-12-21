@@ -41,6 +41,10 @@ impl Rule for OrdSingleByte {
         "ord-single-byte"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["ord"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

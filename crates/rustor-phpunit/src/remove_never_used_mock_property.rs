@@ -26,6 +26,10 @@ impl Rule for RemoveNeverUsedMockProperty {
         "remove-never-used-mock-property"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["createmock"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let candidates = candidate_properties(root);
         if candidates.is_empty() {

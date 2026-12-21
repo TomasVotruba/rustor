@@ -50,6 +50,10 @@ impl Rule for AddReturnTypeFromParentMethod {
         "add-return-type-from-parent-method"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["extends", "implements", "__tostring"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

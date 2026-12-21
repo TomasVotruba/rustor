@@ -31,6 +31,10 @@ impl Rule for RemovePhpVersionCheck {
         "remove-php-version-check"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["php_version", "php_major_version"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(minimum) = &self.php_version else {
             return false;

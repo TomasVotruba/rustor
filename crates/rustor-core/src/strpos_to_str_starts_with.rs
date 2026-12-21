@@ -34,6 +34,10 @@ impl Rule for StrposToStrStartsWith {
         "strpos-to-str-starts-with"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["strpos", "strncmp", "substr"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

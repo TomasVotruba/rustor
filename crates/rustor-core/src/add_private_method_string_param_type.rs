@@ -46,6 +46,10 @@ impl Rule for AddPrivateMethodStringParamType {
         "add-private-method-string-param-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["private", "protected"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

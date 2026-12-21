@@ -65,6 +65,10 @@ impl Rule for AddBehatContextStaticPropertyType {
         "add-behat-context-static-property-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@var"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

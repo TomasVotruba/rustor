@@ -16,6 +16,10 @@ impl Rule for MockObjectVarToStub {
         "mock-object-var-to-stub"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["mockobject"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         each_test_case_mut(root, &mut |class_node| {

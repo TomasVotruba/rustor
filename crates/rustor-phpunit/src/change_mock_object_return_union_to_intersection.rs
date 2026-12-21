@@ -31,6 +31,10 @@ impl Rule for ChangeMockObjectReturnUnionToIntersection {
         "change-mock-object-return-union-to-intersection"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["mockobject", "stub"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

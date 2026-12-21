@@ -103,6 +103,10 @@ impl Rule for RemoveDeadInstanceOfAssert {
         "remove-dead-instance-of-assert"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assert"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut method_properties: HashMap<usize, HashMap<String, String>> = HashMap::new();
         let mut dead = HashSet::new();

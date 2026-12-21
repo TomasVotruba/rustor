@@ -46,6 +46,10 @@ impl Rule for TypedPropertyFromToOneRelationType {
         "doctrine-typed-property-from-to-one-relation-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["toone"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

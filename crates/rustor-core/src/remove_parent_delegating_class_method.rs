@@ -38,6 +38,10 @@ impl Rule for RemoveParentDelegatingClassMethod {
         "remove-parent-delegating-class-method"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["parent"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
