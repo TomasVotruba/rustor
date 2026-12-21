@@ -83,7 +83,6 @@ rector-phpunit/tests/AnnotationsToAttributes/Fixture/requires_fixture.php.inc
 rector-phpunit/tests/AnnotationsToAttributes/Fixture/small_fixture.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/backup_static_properties.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/remove_override_final_construct.php.inc
-rector-phpunit/tests/ComposerBased/Fixture/skip_run_class_in_separate_process.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/version_bound_method_renames.php.inc
 rector-phpunit/tests/Issues/AnnotationParsing/Fixture/some_test.php.inc
 rector-phpunit/tests/Issues/DoubleInstanceofAssert/Fixture/call_then_pass.php.inc
