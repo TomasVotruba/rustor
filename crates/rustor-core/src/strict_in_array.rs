@@ -2,8 +2,8 @@
 //! scalar type, so the strict search finds exactly what the loose one did.
 //!
 //! The needle must be a parameter of the enclosing function declared with scalar types only and never rebound
-//! or passed on, or any expression the flow pass proves an int, a float or a string - the string only against
-//! non-numeric ones, as `'1' == '01'`. The haystack must be an array literal of scalar literals - written
+//! or passed on, or any expression the flow pass proves an int, a float or a string. A string is matched only
+//! against non-numeric ones, as `'1' == '01'` and `'1e1' == '10'`. The haystack must be an array literal of scalar literals - written
 //! inline or held by a variable assigned it once.
 
 use std::collections::{HashMap, HashSet};
@@ -198,9 +198,14 @@ fn stricten_calls<'t, 'a>(
         let Some(haystack) = argument(arguments, 1) else {
             continue;
         };
-        let Some(values) = value_types(held(haystack, held_arrays)) else {
+        let held_array = held(haystack, held_arrays);
+        let Some(values) = value_types(held_array) else {
             continue;
         };
+        // == compares numeric strings as numbers, e.g. '1e1' == '10'
+        if has_numeric_string(held_array) {
+            continue;
+        }
         if values.iter().all(|value| accepted.contains(*value)) {
             strict.insert(address(call));
         }
@@ -325,6 +330,21 @@ fn value_types(expr: &Node<'_>) -> Option<Vec<&'static str>> {
     Some(types)
 }
 
+/// Whether an array literal holds a string value that may read as a number.
+fn has_numeric_string(expr: &Node<'_>) -> bool {
+    let Node::ExprArray(array) = expr else {
+        return false;
+    };
+    array.items.iter().flatten().any(|item| {
+        let Node::ExprArrayItem(item) = item else {
+            return false;
+        };
+        item.val
+            .as_ref()
+            .is_some_and(|value| literal_type(value) == Some("string") && !is_non_numeric_string(value))
+    })
+}
+
 fn literal_type(expr: &Node<'_>) -> Option<&'static str> {
     match expr {
         Node::ExprUnaryMinus(minus) => match &minus.expr {
@@ -416,6 +436,18 @@ mod tests {
             "<?php\nfunction run(int $value) { return in_array($value, ['10', '20']); }",
             "<?php\nfunction run(int $value) { return in_array($value, ['10', '20']); }",
         );
+    }
+
+    #[test]
+    fn keeps_a_string_parameter_against_numeric_string_values() {
+        let source = "<?php\nfunction run(string $code) { return in_array($code, ['10', '20']); }";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_union_parameter_against_a_numeric_string_value() {
+        let source = "<?php\nfunction run(int|string $value) { return in_array($value, [1, '10']); }";
+        check(source, source);
     }
 
     #[test]
