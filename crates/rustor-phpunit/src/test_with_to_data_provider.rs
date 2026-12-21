@@ -3,7 +3,6 @@
 //! static, as PHPUnit 10 deprecates and 11 rejects an instance one.
 
 use php_parser::ast::{Arena, Node, StmtClass};
-use php_parser::token::TokenId;
 use php_parser::version::Version;
 use php_parser::{Config, parse};
 
@@ -12,7 +11,7 @@ use rustor_base::rule::internal::docblock::{
     count_tags, doc_comment, method_leading_token, method_leading_token_mut, tidy, update,
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, leading_token, set_leading_trivia};
+use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, set_leading_trivia};
 use rustor_base::rule::internal::phpunit::extends_test_case;
 use rustor_base::rule::internal::tokens;
 
@@ -106,7 +105,7 @@ fn refactor_method<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, key: usize) 
     if let Some(carrier) = method_leading_token_mut(method) {
         update(arena, carrier, doc_index, &new_comment);
     }
-    insert_as_first_method(arena, class, provider);
+    insert_after_method(arena, class, index, provider);
     true
 }
 
@@ -409,36 +408,18 @@ fn build_provider<'a>(arena: &'a Arena, class: &StmtClass<'a>, name: &str, rows:
         .filter(|member| matches!(member, Node::StmtClassMethod(_)))
 }
 
-/// Puts the provider ahead of the class's first method, taking over that
-/// method's leading whitespace, as Rector does; the method moves to the line
-/// right below the provider.
-fn insert_as_first_method<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, mut provider: Node<'a>) {
+/// Puts the provider right below the test method, one blank line apart.
+fn insert_after_method<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, index: usize, mut provider: Node<'a>) {
     let Some(statements) = class.stmts.as_mut() else {
         return;
     };
-    let Some(index) = statements
-        .iter()
-        .position(|statement| matches!(statement, Node::StmtClassMethod(_)))
-    else {
-        return;
-    };
-    let method = &mut statements[index];
-    let indent = indentation(method);
-    if let Some(method_leading) = leading_token(method)
-        && leading_token(&provider).is_some()
-        && let Some(first) = method_leading.free_floating.and_then(<[_]>::first)
-        && first.id == TokenId::T_WHITESPACE
-    {
-        let first_value = String::from_utf8_lossy(first.bytes()).into_owned();
-        set_leading_trivia(arena, &mut provider, tokens::whitespace(arena, &first_value));
-        let mut trivia = method_leading.free_floating.unwrap_or_default().to_vec();
-        if let Some(Some(replacement)) = tokens::whitespace(arena, &format!("\n{indent}")).map(<[_]>::first) {
-            trivia[0] = *replacement;
-        }
-        let trivia: &'a [_] = arena.alloc_slice_copy(&trivia);
-        set_leading_trivia(arena, method, Some(trivia));
-    }
-    statements.insert(index, provider);
+    let indent = indentation(&statements[index]);
+    set_leading_trivia(
+        arena,
+        &mut provider,
+        tokens::whitespace(arena, &format!("\n\n{indent}")),
+    );
+    statements.insert(index + 1, provider);
 }
 
 fn declares_method(class: &StmtClass<'_>, name: &str) -> bool {
@@ -475,7 +456,7 @@ mod tests {
     fn moves_single_line_rows_into_a_provider() {
         check(
             "    /**\n     * @testWith    [0, 0, 0]\n     * @testWith    [1, 1, 3]\n     */\n    public function testFoo(int $a, int $b, int $expected)\n    {\n    }\n}",
-            "    public static function dataProviderFoo()\n    {\n        return [[0, 0, 0], [1, 1, 3]];\n    }\n    /**\n     * @dataProvider dataProviderFoo\n     */\n    public function testFoo(int $a, int $b, int $expected)\n    {\n    }\n}",
+            "    /**\n     * @dataProvider dataProviderFoo\n     */\n    public function testFoo(int $a, int $b, int $expected)\n    {\n    }\n\n    public static function dataProviderFoo()\n    {\n        return [[0, 0, 0], [1, 1, 3]];\n    }\n}",
         );
     }
 
@@ -483,7 +464,7 @@ mod tests {
     fn moves_the_continuation_rows_of_one_tag() {
         check(
             "    /**\n     * @test\n     * @testWith    [0, 0]\n     *              [0, 1]\n     */\n    public function sums(int $a, int $b)\n    {\n    }\n}",
-            "    public static function dataProviderSums()\n    {\n        return [[0, 0], [0, 1]];\n    }\n    /**\n     * @test\n     * @dataProvider dataProviderSums\n     */\n    public function sums(int $a, int $b)\n    {\n    }\n}",
+            "    /**\n     * @test\n     * @dataProvider dataProviderSums\n     */\n    public function sums(int $a, int $b)\n    {\n    }\n\n    public static function dataProviderSums()\n    {\n        return [[0, 0], [0, 1]];\n    }\n}",
         );
     }
 
@@ -491,7 +472,15 @@ mod tests {
     fn prints_objects_as_keyed_arrays_and_keeps_scalars() {
         check(
             "    /**\n     * @testWith    [{\"fieldA\":\"foo\", \"fieldC\":1}, 2.2, true, null, \"a$b\"]\n     */\n    public function testValues($value)\n    {\n    }\n}",
-            "    public static function dataProviderValues()\n    {\n        return [[['fieldA' => \"foo\", 'fieldC' => 1], 2.2, true, null, 'a$b']];\n    }\n    /**\n     * @dataProvider dataProviderValues\n     */\n    public function testValues($value)\n    {\n    }\n}",
+            "    /**\n     * @dataProvider dataProviderValues\n     */\n    public function testValues($value)\n    {\n    }\n\n    public static function dataProviderValues()\n    {\n        return [[['fieldA' => \"foo\", 'fieldC' => 1], 2.2, true, null, 'a$b']];\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn puts_the_provider_right_below_the_test_method() {
+        check(
+            "    public function testFirst()\n    {\n    }\n\n    /**\n     * @testWith [1]\n     */\n    public function testFoo($value)\n    {\n    }\n\n    public function testLast()\n    {\n    }\n}",
+            "    public function testFirst()\n    {\n    }\n\n    /**\n     * @dataProvider dataProviderFoo\n     */\n    public function testFoo($value)\n    {\n    }\n\n    public static function dataProviderFoo()\n    {\n        return [[1]];\n    }\n\n    public function testLast()\n    {\n    }\n}",
         );
     }
 
