@@ -92,6 +92,7 @@ rector-phpunit/tests/Issues/RectorOrder/Fixture/some_test.php.inc
 rector-src/rules-tests/Arguments/Rector/ClassMethod/ArgumentAdderRector/Fixture/keep_attribute_on_partial_param.php.inc
 rector-src/rules-tests/CodeQuality/Rector/Ternary/UnnecessaryTernaryExpressionRector/Fixture/skip_nan_unsafe_comparison.php.inc
 rector-src/rules-tests/CodingStyle/Rector/ArrowFunction/ArrowFunctionDelegatingCallToFirstClassCallableRector/Fixture/event_handler_named_call.php.inc
+rector-src/rules-tests/CodingStyle/Rector/FuncCall/StrictInArrayRector/Fixture/enum_cases.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/already_with_use.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/attribute_already_with_use.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/double_import.php.inc
