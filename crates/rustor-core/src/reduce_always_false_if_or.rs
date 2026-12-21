@@ -6,7 +6,9 @@
 //! property or array fetch, whose type is unreliable, keeps it. An operand
 //! carrying a comment is kept. Like PHPStan, a positive `is_*($var)` in an
 //! if condition's `&&` chain narrows `$var` in a closure of the if body that
-//! takes it by value in `use`, so `!is_*($var)` there never holds.
+//! takes it by value in `use`, so `!is_*($var)` there never holds. Like
+//! PHPStan's return type extension, `random_int()` with int literal bounds on
+//! one side of zero never returns 0, so `!random_int(1, 10)` never holds.
 
 use std::collections::HashSet;
 
@@ -15,6 +17,7 @@ use php_parser::ast::Node;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::alwaysbool::{self, Value};
 use rustor_base::rule::internal::funccall::{adopt_leading_trivia, single_name_part};
+use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::methodreturn::is_written;
 use rustor_base::rule::internal::nativetype::Resolver;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
@@ -43,6 +46,7 @@ impl Rule for ReduceAlwaysFalseIfOr {
                     && let Some(left) = &boolean_or.left
                     && boolean_or.right.is_some()
                     && (alwaysbool::evaluate(&resolver, left) == Value::False
+                        || negated_nonzero_random_int(left)
                         || narrowed.contains(&(std::ptr::from_ref(&if_node.attributes) as usize)))
                     && !reads_fetch(left)
                     && comment_text(left).is_empty()
@@ -188,6 +192,39 @@ fn for_each_in_scope<'t, 'a>(node: &'t Node<'a>, visit: &mut dyn FnMut(&'t Node<
     });
 }
 
+/// Whether an expression is `!random_int($min, $max)` with int literal bounds
+/// that leave out 0.
+fn negated_nonzero_random_int(expr: &Node<'_>) -> bool {
+    let Node::ExprBooleanNot(not) = expr else {
+        return false;
+    };
+    let Some(Node::ExprFunctionCall(call)) = &not.expr else {
+        return false;
+    };
+    if !single_name_part(call.function.as_ref()).is_some_and(|part| text(part.value).eq_ignore_ascii_case("random_int"))
+    {
+        return false;
+    }
+    let bounds: Vec<i64> = call
+        .args
+        .iter()
+        .flatten()
+        .filter_map(|argument| match argument {
+            Node::Argument(argument)
+                if argument.variadic_tkn.is_none() && argument.ampersand_tkn.is_none() && argument.name.is_none() =>
+            {
+                let value = literalvalue::from_expr(argument.expr.as_ref()?)?;
+                value.key.strip_prefix("i:")?.parse().ok()
+            }
+            _ => None,
+        })
+        .collect();
+    let [min, max] = bounds[..] else {
+        return false;
+    };
+    call.args.as_deref().unwrap_or_default().len() == 2 && min <= max && (min > 0 || max < 0)
+}
+
 /// Whether an expression reads a property, a static property or an array item.
 fn reads_fetch(expr: &Node<'_>) -> bool {
     let mut found = false;
@@ -261,6 +298,27 @@ mod tests {
             "<?php\nclass SomeClass\n{\n    public function run($number)\n    {\n        if (! $this->get() || $number > 50) {\n        }\n    }\n\n    private function get(): \\DateTime\n    {\n        return new \\DateTime();\n    }\n}",
             "<?php\nclass SomeClass\n{\n    public function run($number)\n    {\n        if ($number > 50) {\n        }\n    }\n\n    private function get(): \\DateTime\n    {\n        return new \\DateTime();\n    }\n}",
         );
+    }
+
+    #[test]
+    fn drops_a_negated_random_int_that_never_returns_zero() {
+        check(
+            "<?php\nfunction run(int $number)\n{\n    if (! random_int(1, 10) || $number > 50) {\n        return 'yes';\n    }\n\n    if (!\\random_int(-10, -1) || $number > 50) {\n    }\n}",
+            "<?php\nfunction run(int $number)\n{\n    if ($number > 50) {\n        return 'yes';\n    }\n\n    if ($number > 50) {\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_negated_random_int_that_may_return_zero() {
+        let sources = [
+            "<?php\nfunction run(int $number, int $max)\n{\n    if (! random_int(0, 10) || $number > 50) {\n    }\n}",
+            "<?php\nfunction run(int $number, int $max)\n{\n    if (! random_int(1, $max) || $number > 50) {\n    }\n}",
+            "<?php\nfunction run(int $number, int $max)\n{\n    if (! random_int(-1, 1) || $number > 50) {\n    }\n}",
+            "<?php\nfunction run(int $number, int $max)\n{\n    if (! random_int(10, 1) || $number > 50) {\n    }\n}",
+        ];
+        for source in sources {
+            check(source, source);
+        }
     }
 
     #[test]
