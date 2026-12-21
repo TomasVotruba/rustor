@@ -2,11 +2,11 @@
 //! and `substr_compare($haystack, $needle, -strlen($needle)) === 0` (or their
 //! negations) into the `str_ends_with()` call PHP 8.0 added for them.
 
-use php_parser::ast::{Arena, ExprFunctionCall, Node};
+use php_parser::ast::{Arena, Argument, ExprFunctionCall, Node};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::{funccall, nodewalk, sideeffect};
 
 /// Replaces the `substr()` tail comparison with `str_ends_with()`.
@@ -102,8 +102,9 @@ fn as_str_ends_with<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a
 /// `substr($haystack, -strlen($needle))` compared against `$needle`, loosely
 /// only when the needle is no literal holding a digit; and
 /// `substr_compare($haystack, $needle, -strlen($needle))` compared against `0`,
-/// optionally passing a `null` length and a `false` case-insensitivity flag.
-/// The offset may also be the negated byte length of a literal needle.
+/// optionally passing a length of the whole needle and a `false`
+/// case-insensitivity flag, by position or by name. The offset may also be the
+/// negated byte length of a literal needle.
 fn tail_rewrite(call_side: &Node<'_>, other_side: &Node<'_>, strict: bool) -> Option<Rewrite> {
     if let Some(call) = funccall::named(call_side, "substr", 2) {
         let arguments = argument_expressions(call);
@@ -118,8 +119,20 @@ fn tail_rewrite(call_side: &Node<'_>, other_side: &Node<'_>, strict: bool) -> Op
     if let Some(call) = substr_compare_call(call_side)
         && is_zero_literal(other_side)
     {
-        let arguments = argument_expressions(call);
-        if !measures_from_end(arguments[2], arguments[1]) || !droppable_tail(call) {
+        let arguments = call.args.as_deref().unwrap_or_default();
+        let needle = substr_compare_argument(arguments, "needle", 1)?;
+        let offset = substr_compare_argument(arguments, "offset", 2)?;
+        if !measures_from_end(offset, needle) || !droppable_tail(call) {
+            return None;
+        }
+        if substr_compare_argument(arguments, "length", 3)
+            .is_some_and(|length| !funccall::is_constant(length, "null") && !is_length_of(length, needle))
+        {
+            return None;
+        }
+        if substr_compare_argument(arguments, "case_insensitive", 4)
+            .is_some_and(|case_insensitive| !funccall::is_constant(case_insensitive, "false"))
+        {
             return None;
         }
         return Some(Rewrite::SubstrCompare);
@@ -154,18 +167,53 @@ fn rewrite_call<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, rewrite: 
     funccall::rename(arena, call, "str_ends_with");
 }
 
-/// A three-argument `substr_compare()`, or a five-argument one passing a
-/// `null` length and a `false` case-insensitivity flag, its defaults.
+/// A `substr_compare()` call of up to five arguments, none spread, passing
+/// the haystack and the needle by position, so the arguments after them can
+/// be dropped.
 fn substr_compare_call<'t, 'a>(node: &'t Node<'a>) -> Option<&'t ExprFunctionCall<'a>> {
-    if let Some(call) = funccall::named(node, "substr_compare", 3) {
-        return Some(call);
-    }
-    let call = funccall::named(node, "substr_compare", 5)?;
-    let arguments = argument_expressions(call);
-    if !funccall::is_constant(arguments[3], "null") || !funccall::is_constant(arguments[4], "false") {
+    let Node::ExprFunctionCall(call) = node else {
+        return None;
+    };
+    let part = funccall::single_name_part(call.function.as_ref())?;
+    if !text(part.value).eq_ignore_ascii_case("substr_compare") {
         return None;
     }
+    let arguments = call.args.as_deref().unwrap_or_default();
+    if !(3..=5).contains(&arguments.len()) {
+        return None;
+    }
+    for (position, argument) in arguments.iter().enumerate() {
+        let Node::Argument(argument) = argument else {
+            return None;
+        };
+        if argument.variadic_tkn.is_some() || argument.expr.is_none() || (position < 2 && argument.name.is_some()) {
+            return None;
+        }
+    }
     Some(call)
+}
+
+/// The `substr_compare()` argument passed by that name, or at that position
+/// when it is not named.
+fn substr_compare_argument<'t, 'a>(arguments: &'t [Node<'a>], name: &str, position: usize) -> Option<&'t Node<'a>> {
+    let as_argument = |argument: &'t Node<'a>| -> Option<&'t Argument<'a>> {
+        match argument {
+            Node::Argument(argument) => Some(argument),
+            _ => None,
+        }
+    };
+    if let Some(named) = arguments
+        .iter()
+        .filter_map(as_argument)
+        .find(|argument| identifier_name(argument.name.as_ref()) == Some(name))
+    {
+        return named.expr.as_ref();
+    }
+    let argument = as_argument(arguments.get(position)?)?;
+    if argument.name.is_some() {
+        return None;
+    }
+    argument.expr.as_ref()
 }
 
 /// The argument expressions of a call [`funccall::named`] accepted.
@@ -187,9 +235,16 @@ fn measures_from_end(offset: &Node<'_>, needle: &Node<'_>) -> bool {
     let Node::ExprUnaryMinus(unary_minus) = offset else {
         return false;
     };
-    let Some(length) = unary_minus.expr.as_ref() else {
-        return false;
-    };
+    unary_minus
+        .expr
+        .as_ref()
+        .is_some_and(|length| is_length_of(length, needle))
+}
+
+/// Whether a length counts the whole needle: `strlen()` of the same
+/// side-effect-free expression, or the byte length of a non-empty literal
+/// needle.
+fn is_length_of(length: &Node<'_>, needle: &Node<'_>) -> bool {
     if let Some(call) = funccall::named(length, "strlen", 1) {
         let measured = argument_expressions(call)[0];
         return sideeffect::free(needle) && nodewalk::token_text(measured) == nodewalk::token_text(needle);
@@ -362,6 +417,86 @@ mod tests {
         assert(
             r"<?php $ok = substr_compare($file, $suffix, -strlen($suffix), null, false) === 0;",
             r"<?php $ok = str_ends_with($file, $suffix);",
+        );
+    }
+
+    #[test]
+    fn drops_a_null_length() {
+        assert(
+            r"<?php $ok = substr_compare($file, $suffix, -strlen($suffix), null) === 0;",
+            r"<?php $ok = str_ends_with($file, $suffix);",
+        );
+    }
+
+    #[test]
+    fn drops_a_length_of_the_whole_needle() {
+        assert(
+            r"<?php $ok = substr_compare($file, $suffix, -strlen($suffix), strlen($suffix)) === 0;",
+            r"<?php $ok = str_ends_with($file, $suffix);",
+        );
+    }
+
+    #[test]
+    fn drops_a_literal_length_of_a_literal_needle() {
+        assert(
+            r"<?php $ok = substr_compare($file, '.md', -3, 3) === 0;",
+            r"<?php $ok = str_ends_with($file, '.md');",
+        );
+    }
+
+    #[test]
+    fn drops_a_named_case_sensitive_flag() {
+        assert(
+            r"<?php $ok = substr_compare($file, $suffix, -strlen($suffix), case_insensitive: false) === 0;",
+            r"<?php $ok = str_ends_with($file, $suffix);",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_named_offset() {
+        assert(
+            r"<?php $ok = substr_compare($file, $suffix, offset: -strlen($suffix)) === 0;",
+            r"<?php $ok = str_ends_with($file, $suffix);",
+        );
+    }
+
+    #[test]
+    fn leaves_a_case_insensitive_flag_that_may_be_true() {
+        assert(
+            r"<?php $ok = substr_compare($file, $suffix, -strlen($suffix), null, $this->ignoreCase) === 0;",
+            r"<?php $ok = substr_compare($file, $suffix, -strlen($suffix), null, $this->ignoreCase) === 0;",
+        );
+    }
+
+    #[test]
+    fn leaves_a_named_case_insensitive_flag_that_may_be_true() {
+        assert(
+            r"<?php $ok = substr_compare($file, $suffix, -strlen($suffix), case_insensitive: $ignoreCase) === 0;",
+            r"<?php $ok = substr_compare($file, $suffix, -strlen($suffix), case_insensitive: $ignoreCase) === 0;",
+        );
+    }
+
+    #[test]
+    fn leaves_a_literal_length_shorter_than_a_literal_needle() {
+        assert(
+            r"<?php $ok = substr_compare($file, '.md', -3, 2) === 0;",
+            r"<?php $ok = substr_compare($file, '.md', -3, 2) === 0;",
+        );
+    }
+
+    #[test]
+    fn leaves_spread_arguments() {
+        assert(
+            r"<?php $ok = substr_compare(...$args) === 0;",
+            r"<?php $ok = substr_compare(...$args) === 0;",
+        );
+    }
+
+    #[test]
+    fn leaves_a_substr_compare_without_an_offset() {
+        assert(
+            r"<?php $ok = substr_compare($file, $suffix) === 0;",
+            r"<?php $ok = substr_compare($file, $suffix) === 0;",
         );
     }
 
