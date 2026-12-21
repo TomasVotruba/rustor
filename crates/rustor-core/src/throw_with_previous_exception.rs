@@ -1,6 +1,8 @@
 //! Passes the caught exception on when a catch block throws a new one:
 //! `throw new RuntimeException('ups')` inside `catch (Throwable $e)` becomes
-//! `throw new RuntimeException('ups', $e->getCode(), $e)`. Only the native
+//! `throw new RuntimeException('ups', previous: $e)`, or positional
+//! `('ups', $e->getCode(), $e)` below PHP 8.0 that has no named arguments.
+//! The caught code is not copied on 8.0+, as it belongs to another class. Only the native
 //! exceptions constructed as `($message, $code, $previous)` are touched, and
 //! the project classes extending one without a constructor of their own.
 //! A catch without a variable gets `$e`, numbered when the name is taken.
@@ -9,6 +11,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprNew, Identifier, IntoNode, Node, Vec as ArenaVec};
 use php_parser::token::TokenId;
+use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
@@ -51,15 +54,30 @@ const NATIVE_EXCEPTIONS: [&str; 25] = [
 /// Adds the caught exception as the previous one of a rethrown exception.
 #[derive(Default)]
 pub struct ThrowWithPreviousException {
+    php_version: Option<Version>,
     collector: Option<Arc<Collector>>,
 }
 
 impl ThrowWithPreviousException {
-    /// The collector tells which project exceptions inherit a native constructor.
-    pub fn with_collector(collector: Arc<Collector>) -> Self {
+    pub fn new(php_version: Option<Version>) -> Self {
         ThrowWithPreviousException {
+            php_version,
+            collector: None,
+        }
+    }
+
+    /// The collector tells which project exceptions inherit a native constructor.
+    pub fn with_collector(php_version: Option<Version>, collector: Arc<Collector>) -> Self {
+        ThrowWithPreviousException {
+            php_version,
             collector: Some(collector),
         }
+    }
+
+    /// Named arguments let previous be passed without copying the caught code.
+    fn uses_named_previous(&self) -> bool {
+        self.php_version
+            .is_none_or(|version| !version.less(&Version::new(8, 0)))
     }
 
     fn is_native_constructed(&self, class: &Node<'_>) -> bool {
@@ -147,7 +165,7 @@ impl ThrowWithPreviousException {
                         .class
                         .as_ref()
                         .is_some_and(|class| self.is_native_constructed(class))
-                        && refactor_throw(arena, new, caught, name);
+                        && refactor_throw(arena, new, caught, name, self.uses_named_previous());
                 }
                 true
             });
@@ -156,7 +174,13 @@ impl ThrowWithPreviousException {
     }
 }
 
-fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>, caught_name: &str) -> bool {
+fn refactor_throw<'a>(
+    arena: &'a Arena,
+    new: &mut ExprNew<'a>,
+    caught: &Node<'a>,
+    caught_name: &str,
+    named_previous: bool,
+) -> bool {
     let argument_count = new.args.as_ref().map_or(0, |args| args.len());
     let separator_count = new.separator_tkns.as_ref().map_or(0, |separators| separators.len());
     if separator_count >= argument_count && argument_count > 0 {
@@ -205,6 +229,13 @@ fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>
         changed = true;
     }
 
+    if arguments.len() < 2 && named_previous && !has_named_argument(arguments, "previous") {
+        // the caught code belongs to another exception class, keep the new one's own code
+        arguments.push(new_argument(arena, variable(arena, caught, true), "previous", true));
+        finish(arena, new);
+        return true;
+    }
+
     if arguments.len() < 2 {
         arguments.push(new_argument(
             arena,
@@ -233,13 +264,18 @@ fn refactor_throw<'a>(arena: &'a Arena, new: &mut ExprNew<'a>, caught: &Node<'a>
         return false;
     }
 
-    let argument_count = arguments.len();
+    finish(arena, new);
+    true
+}
+
+/// Adds the missing commas and joins the arguments on one line.
+fn finish<'a>(arena: &'a Arena, new: &mut ExprNew<'a>) {
+    let argument_count = new.args.as_ref().map_or(0, |args| args.len());
     let separators = new.separator_tkns.get_or_insert_with(|| ArenaVec::new_in(arena));
     while separators.len() + 1 < argument_count {
         separators.push(tokens::char_token(arena, b','));
     }
     join_lines(arena, new);
-    true
 }
 
 /// Puts the arguments on one line, as Rector prints the whole `new` again.
@@ -369,6 +405,8 @@ fn new_argument<'a>(arena: &'a Arena, expr: Node<'a>, name: &str, named: bool) -
 mod tests {
     use std::sync::Arc;
 
+    use php_parser::version::Version;
+
     use super::ThrowWithPreviousException;
     use rustor_base::classsignature::Collector;
     use rustor_base::testing::{assert_rule, with_root};
@@ -377,19 +415,35 @@ mod tests {
         assert_rule(&ThrowWithPreviousException::default(), source, expected);
     }
 
+    fn assert_php74(source: &str, expected: &str) {
+        assert_rule(
+            &ThrowWithPreviousException::new(Some(Version::new(7, 4))),
+            source,
+            expected,
+        );
+    }
+
     #[test]
-    fn adds_code_and_previous_after_the_message() {
+    fn adds_named_previous_after_the_message() {
         assert(
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups');\n}",
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups', previous: $throwable);\n}",
+        );
+    }
+
+    #[test]
+    fn adds_code_and_previous_below_php_80() {
+        assert_php74(
             "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups');\n}",
             "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups', $throwable->getCode(), $throwable);\n}",
         );
     }
 
     #[test]
-    fn adds_message_code_and_previous_to_a_bare_new() {
+    fn adds_message_and_previous_to_a_bare_new() {
         assert(
             "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException;\n}",
-            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException($throwable->getMessage(), $throwable->getCode(), $throwable);\n}",
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException($throwable->getMessage(), previous: $throwable);\n}",
         );
     }
 
@@ -397,15 +451,15 @@ mod tests {
     fn follows_a_named_message() {
         assert(
             "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\LogicException(message: 'Some exception');\n}",
-            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\LogicException(message: 'Some exception', code: $throwable->getCode(), previous: $throwable);\n}",
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\LogicException(message: 'Some exception', previous: $throwable);\n}",
         );
     }
 
     #[test]
-    fn turns_a_lone_named_previous_into_the_full_set() {
+    fn adds_the_message_to_a_lone_named_previous() {
         assert(
             "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new \\RuntimeException(previous: $e);\n}",
-            "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new \\RuntimeException(message: $e->getMessage(), code: $e->getCode(), previous: $e);\n}",
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    throw new \\RuntimeException(message: $e->getMessage(), previous: $e);\n}",
         );
     }
 
@@ -469,7 +523,7 @@ mod tests {
     fn names_a_catch_without_a_variable() {
         assert(
             "<?php\ntry {\n} catch (\\LengthException) {\n    throw new \\LengthException('RSA modulus too short');\n}",
-            "<?php\ntry {\n} catch (\\LengthException $e) {\n    throw new \\LengthException('RSA modulus too short', $e->getCode(), $e);\n}",
+            "<?php\ntry {\n} catch (\\LengthException $e) {\n    throw new \\LengthException('RSA modulus too short', previous: $e);\n}",
         );
     }
 
@@ -477,7 +531,7 @@ mod tests {
     fn numbers_the_added_variable_when_the_name_is_taken() {
         assert(
             "<?php\nfunction run($e) {\n    try {\n    } catch (\\Exception) {\n        throw new \\RuntimeException(\"$e failed\");\n    }\n}",
-            "<?php\nfunction run($e) {\n    try {\n    } catch (\\Exception $e2) {\n        throw new \\RuntimeException(\"$e failed\", $e2->getCode(), $e2);\n    }\n}",
+            "<?php\nfunction run($e) {\n    try {\n    } catch (\\Exception $e2) {\n        throw new \\RuntimeException(\"$e failed\", previous: $e2);\n    }\n}",
         );
     }
 
@@ -485,7 +539,7 @@ mod tests {
     fn reads_taken_names_per_function() {
         assert(
             "<?php\nfunction a($e) {\n}\nfunction b() {\n    try {\n    } catch (\\Exception) {\n        throw new \\RuntimeException('ups');\n    }\n}",
-            "<?php\nfunction a($e) {\n}\nfunction b() {\n    try {\n    } catch (\\Exception $e) {\n        throw new \\RuntimeException('ups', $e->getCode(), $e);\n    }\n}",
+            "<?php\nfunction a($e) {\n}\nfunction b() {\n    try {\n    } catch (\\Exception $e) {\n        throw new \\RuntimeException('ups', previous: $e);\n    }\n}",
         );
     }
 
@@ -523,7 +577,7 @@ class UnknownException extends VendorException
         let mut collector = Collector::new();
         with_root(declarations, |_, root| collector.collect(root));
         assert_rule(
-            &ThrowWithPreviousException::with_collector(Arc::new(collector)),
+            &ThrowWithPreviousException::with_collector(None, Arc::new(collector)),
             r#"<?php
 try {
 } catch (Throwable $e) {
@@ -536,7 +590,7 @@ try {
             r#"<?php
 try {
 } catch (Throwable $e) {
-    throw new PlainException(sprintf('ups %s', $e->getMessage()), $e->getCode(), $e);
+    throw new PlainException(sprintf('ups %s', $e->getMessage()), previous: $e);
     throw new CustomException('ups');
     throw new UnknownException('ups');
 }"#,
