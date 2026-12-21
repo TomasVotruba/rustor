@@ -38,6 +38,21 @@ impl Rule for PreferPhpunitThisCall {
         "prefer-phpunit-this-call"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &[
+            "assert",
+            "createmock",
+            "atleast",
+            "once",
+            "never",
+            "any",
+            "exactly",
+            "atmost",
+            "throwexception",
+            "expectexception",
+        ]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

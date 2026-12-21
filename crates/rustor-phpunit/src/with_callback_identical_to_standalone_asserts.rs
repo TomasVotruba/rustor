@@ -32,6 +32,10 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
         "with-callback-identical-to-standalone-asserts"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["callback"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // the indentation of the line each arrow function starts on, read before any change

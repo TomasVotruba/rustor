@@ -29,6 +29,10 @@ impl Rule for RemoveRedundantTypeCheck {
         "remove-redundant-type-check"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["is_"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut reduced = HashSet::new();
         {

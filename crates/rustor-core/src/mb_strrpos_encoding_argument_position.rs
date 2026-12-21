@@ -34,6 +34,10 @@ impl Rule for MbStrrposEncodingArgumentPosition {
         "mb-strrpos-encoding-argument-position"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["mb_strrpos"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

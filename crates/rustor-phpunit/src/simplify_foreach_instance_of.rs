@@ -19,6 +19,10 @@ impl Rule for SimplifyForeachInstanceOf {
         "simplify-foreach-instance-of"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assertinstanceof"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut asserts = HashSet::new();

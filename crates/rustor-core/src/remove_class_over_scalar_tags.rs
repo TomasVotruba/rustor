@@ -43,6 +43,10 @@ impl Rule for RemoveClassOverScalarTags {
         "remove-class-over-scalar-tags"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@param", "@return"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut aliases = HashSet::new();
         nodewalk::inspect(root, &mut |node| {

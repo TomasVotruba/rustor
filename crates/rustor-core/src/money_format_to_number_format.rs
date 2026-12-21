@@ -32,6 +32,10 @@ impl Rule for MoneyFormatToNumberFormat {
         "money-format-to-number-format"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["money_format"]
+    }
+
     /// A file that sets a monetary locale is left untouched: its `%i` prints
     /// something the replacement cannot spell.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

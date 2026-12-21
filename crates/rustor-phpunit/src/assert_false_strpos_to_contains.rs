@@ -17,6 +17,10 @@ impl Rule for AssertFalseStrposToContains {
         "assert-false-strpos-to-contains"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["strpos", "stripos"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_assert_calls(context.arena, root, &mut |call| {

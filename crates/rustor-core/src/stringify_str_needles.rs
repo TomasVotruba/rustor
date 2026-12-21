@@ -38,6 +38,12 @@ impl Rule for StringifyStrNeedles {
         "stringify-str-needles"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &[
+            "strpos", "strrpos", "stripos", "strripos", "strstr", "strchr", "strrchr", "stristr",
+        ]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

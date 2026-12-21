@@ -24,6 +24,10 @@ impl Rule for RemoveMagicMethodVoidReturnTag {
         "remove-magic-method-void-return-tag"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@return"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

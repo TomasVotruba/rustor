@@ -37,6 +37,10 @@ impl Rule for ArrayKeysToKeyFirstLast {
         "array-keys-to-key-first-last"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_keys"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

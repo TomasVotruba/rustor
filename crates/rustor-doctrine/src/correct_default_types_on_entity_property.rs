@@ -25,6 +25,10 @@ impl Rule for CorrectDefaultTypesOnEntityProperty {
         "doctrine-correct-default-types-on-entity-property"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["column"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);

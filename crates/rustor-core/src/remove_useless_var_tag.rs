@@ -50,6 +50,10 @@ impl Rule for RemoveUselessVarTag {
         "remove-useless-var-tag"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@var"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let self_factories = collect_self_factories(root);

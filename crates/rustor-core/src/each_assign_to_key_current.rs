@@ -31,6 +31,10 @@ impl Rule for EachAssignToKeyCurrent {
         "each-assign-to-key-current"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["each"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

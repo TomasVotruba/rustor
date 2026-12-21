@@ -46,6 +46,10 @@ impl Rule for AddJmsObjectPropertyType {
         "add-jms-object-property-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["serializer"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         jmspropertytype::apply(
             context.arena,

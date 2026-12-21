@@ -81,6 +81,10 @@ impl Rule for LoadValidatorMetadataToAttribute {
         "load-validator-metadata-to-attribute"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["loadvalidatormetadata"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

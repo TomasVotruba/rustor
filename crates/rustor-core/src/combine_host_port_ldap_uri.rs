@@ -37,6 +37,10 @@ impl Rule for CombineHostPortLdapUri {
         "combine-host-port-ldap-uri"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["ldap_connect"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

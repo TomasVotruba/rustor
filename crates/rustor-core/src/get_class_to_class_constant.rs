@@ -32,6 +32,10 @@ impl Rule for GetClassToClassConstant {
         "get-class-to-class-constant"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["get_class"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

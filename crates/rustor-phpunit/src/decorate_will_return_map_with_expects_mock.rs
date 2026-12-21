@@ -22,6 +22,10 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
         "decorate-will-return-map-with-expects-mock"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["willreturnmap"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut counts: HashMap<*const ExprMethodCall<'_>, usize> = HashMap::new();

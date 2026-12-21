@@ -31,6 +31,10 @@ impl Rule for RemoveDeadCatch {
         "remove-dead-catch"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["catch"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

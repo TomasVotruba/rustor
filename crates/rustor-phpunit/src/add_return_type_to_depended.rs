@@ -62,6 +62,10 @@ impl Rule for AddReturnTypeToDepended {
         "add-return-type-to-depended"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["testcase"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let types = return_types(root, self.signatures.as_deref());
         if types.is_empty() {

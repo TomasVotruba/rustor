@@ -31,6 +31,10 @@ impl Rule for NullDebugInfoReturn {
         "null-debug-info-return"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__debuginfo"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

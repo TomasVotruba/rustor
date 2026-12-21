@@ -31,6 +31,10 @@ impl Rule for ArrayKeyExistsOnPropertyToPropertyExists {
         "array-key-exists-on-property-to-property-exists"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_key_exists"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

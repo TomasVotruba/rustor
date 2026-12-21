@@ -37,6 +37,10 @@ impl Rule for AddParamTypeFromDepends {
         "add-param-type-from-depends"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["depends"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let types = parameter_types(root);
         if types.is_empty() {

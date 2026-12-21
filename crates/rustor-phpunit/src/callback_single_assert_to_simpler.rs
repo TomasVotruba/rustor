@@ -26,6 +26,10 @@ impl Rule for CallbackSingleAssertToSimpler {
         "callback-single-assert-to-simpler"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["callback"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let test_classes = TestClasses::new(root, None);

@@ -188,6 +188,10 @@ impl Rule for RemoveDeadInstanceOf {
         "remove-dead-instance-of"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["instanceof"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut dead = Dead::default();
         inspect(root, &mut |node| {

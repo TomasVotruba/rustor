@@ -62,6 +62,10 @@ impl Rule for SimplifyBoolIdenticalTrue {
         "simplify-bool-identical-true"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["===", "!=="]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut simplified = HashSet::new();
         {

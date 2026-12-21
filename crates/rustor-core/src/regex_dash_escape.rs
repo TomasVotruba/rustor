@@ -30,6 +30,10 @@ impl Rule for RegexDashEscape {
         "regex-dash-escape"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["\\w", "\\s", "\\d"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

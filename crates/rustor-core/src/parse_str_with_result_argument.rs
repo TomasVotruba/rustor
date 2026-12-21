@@ -35,6 +35,10 @@ impl Rule for ParseStrWithResultArgument {
         "parse-str-with-result-argument"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["parse_str"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

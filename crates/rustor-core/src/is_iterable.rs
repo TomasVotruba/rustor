@@ -23,6 +23,10 @@ impl Rule for IsIterable {
         "is-iterable"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["traversable"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

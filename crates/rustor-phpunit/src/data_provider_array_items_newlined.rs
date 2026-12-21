@@ -23,6 +23,10 @@ impl Rule for DataProviderArrayItemsNewlined {
         "data-provider-array-items-newlined"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["testcase"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

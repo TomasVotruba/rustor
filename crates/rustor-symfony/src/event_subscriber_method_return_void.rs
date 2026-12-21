@@ -63,6 +63,10 @@ impl Rule for EventSubscriberMethodReturnVoid {
         "event-subscriber-method-return-void"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["getsubscribedevents"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut plans: HashMap<usize, Plan> = HashMap::new();

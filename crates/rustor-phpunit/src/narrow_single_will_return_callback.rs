@@ -30,6 +30,10 @@ impl Rule for NarrowSingleWillReturnCallback {
         "narrow-single-will-return-callback"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["willreturncallback"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut narrowed = HashSet::new();
         {

@@ -24,6 +24,10 @@ impl Rule for TestWithToDataProvider {
         "test-with-to-data-provider"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@testwith"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

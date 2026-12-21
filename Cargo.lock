@@ -343,6 +343,7 @@ name = "rustor-base"
 version = "0.1.0"
 dependencies = [
  "elsa",
+ "memchr",
  "php_parser",
  "rustor-types",
  "serde_json",

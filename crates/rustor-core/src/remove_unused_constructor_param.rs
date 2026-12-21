@@ -23,6 +23,10 @@ impl Rule for RemoveUnusedConstructorParam {
         "remove-unused-constructor-param"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__construct"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let named_news = collect_named_argument_news(root);

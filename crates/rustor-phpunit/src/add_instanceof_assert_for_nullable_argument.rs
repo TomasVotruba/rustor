@@ -46,6 +46,10 @@ impl Rule for AddInstanceofAssertForNullableArgument {
         "add-instanceof-assert-for-nullable-argument"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["testcase"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let classes = class_methods(root);
         if classes.is_empty() {

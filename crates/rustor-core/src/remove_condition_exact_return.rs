@@ -31,6 +31,10 @@ impl Rule for RemoveConditionExactReturn {
         "remove-condition-exact-return"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["=="]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         // the native kind of each variable a loose `==` compares, by the if's address
         let mut loose_kinds = HashMap::new();

@@ -34,6 +34,10 @@ impl Rule for NullToStrictIntPregSplitLimitArg {
         "null-to-strict-int-preg-split-limit-arg"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["preg_split"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -22,6 +22,10 @@ impl Rule for AssertSameBoolNullToSpecificMethod {
         "assert-same-bool-null-to-specific-method"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assertsame", "assertnotsame"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_assert_calls(context.arena, root, &mut |call| {

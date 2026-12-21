@@ -24,6 +24,10 @@ impl Rule for GetCalledClassToSelfClass {
         "get-called-class-to-self-class"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["get_called_class"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -26,6 +26,10 @@ impl Rule for NarrowIdenticalWithConsecutive {
         "narrow-identical-with-consecutive"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["consecutive"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let test_classes = TestClasses::new(root, None);

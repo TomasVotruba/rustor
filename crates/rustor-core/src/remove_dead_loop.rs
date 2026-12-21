@@ -62,6 +62,10 @@ impl Rule for RemoveDeadLoop {
         "remove-dead-loop"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["for", "while"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let marks = mark(root);
         let arena = context.arena;

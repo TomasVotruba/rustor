@@ -53,6 +53,14 @@ impl Rule for AddPrivateMethodBoolReturnType {
         }
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        if self.public_protected {
+            &["true", "false"]
+        } else {
+            &["private"]
+        }
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

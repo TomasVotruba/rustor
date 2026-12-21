@@ -26,6 +26,10 @@ impl Rule for AddProtectedMethodVoidReturnType {
         "add-protected-method-void-return-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["protected"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -17,6 +17,10 @@ impl Rule for RemoveStandaloneCreateMock {
         "remove-standalone-create-mock"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["createmock"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

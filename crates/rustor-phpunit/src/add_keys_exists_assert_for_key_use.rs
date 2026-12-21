@@ -32,6 +32,10 @@ impl Rule for AddKeysExistsAssertForKeyUse {
         "add-keys-exists-assert-for-key-use"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assertsame"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let types = context.types(root, None);

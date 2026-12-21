@@ -48,6 +48,10 @@ impl Rule for FilesystemIteratorSkipDots {
         "filesystem-iterator-skip-dots"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["filesystemiterator"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

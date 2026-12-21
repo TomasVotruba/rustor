@@ -29,6 +29,10 @@ impl Rule for BackticksToShellExec {
         "backticks-to-shell-exec"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["`"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -19,6 +19,10 @@ impl Rule for RemoveUselessUnionReturnTag {
         "remove-useless-union-return-tag"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@return"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

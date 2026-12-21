@@ -24,6 +24,10 @@ impl Rule for SimplerWithIsInstanceOf {
         "simpler-with-is-instance-of"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["instanceof"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

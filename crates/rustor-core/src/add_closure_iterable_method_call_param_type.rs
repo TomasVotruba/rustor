@@ -59,6 +59,10 @@ impl Rule for AddClosureIterableMethodCallParamType {
         "add-closure-iterable-method-call-param-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["@param"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let Some(collector) = &self.collector else {
             return false;

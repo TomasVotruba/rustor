@@ -29,6 +29,10 @@ impl Rule for SleepToSerialize {
         "sleep-to-serialize"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__sleep"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

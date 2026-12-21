@@ -27,6 +27,10 @@ impl Rule for HebrevcToNl2brHebrev {
         "hebrevc-to-nl2br-hebrev"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["hebrevc"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

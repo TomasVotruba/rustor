@@ -47,6 +47,10 @@ impl Rule for AssertSameResponseCodeWithDebugContents {
         "assert-same-response-code-with-debug-contents"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["getstatuscode"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut contents: HashMap<usize, String> = HashMap::new();
         {

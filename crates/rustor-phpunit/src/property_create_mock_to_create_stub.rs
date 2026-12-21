@@ -24,6 +24,10 @@ impl Rule for PropertyCreateMockToCreateStub {
         "property-create-mock-to-create-stub"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["createmock"]
+    }
+
     /// Renames `$this->property = $this->createMock(...)` in setUp() and turns
     /// the property's MockObject type into Stub, when the property is typed
     /// MockObject (alone, nullable or in an intersection), is the only one in

@@ -42,6 +42,10 @@ impl Rule for ParamTypeFromRouteRequiredRegex {
         "param-type-from-route-required-regex"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["route"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         // the type of each typed parameter, by node address

@@ -24,6 +24,10 @@ impl Rule for ReplaceAtMethodWithDesiredMatcher {
         "replace-at-method-with-desired-matcher"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["expects"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

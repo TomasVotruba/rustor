@@ -43,6 +43,10 @@ impl Rule for GetClassOnNull {
         "get-class-on-null"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["get_class"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

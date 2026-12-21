@@ -29,6 +29,10 @@ impl Rule for ForeachToArrayAny {
         "foreach-to-array-any"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["foreach"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

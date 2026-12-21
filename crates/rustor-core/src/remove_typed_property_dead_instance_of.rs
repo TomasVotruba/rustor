@@ -101,6 +101,10 @@ impl Rule for RemoveTypedPropertyDeadInstanceOf {
         "remove-typed-property-dead-instance-of"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["instanceof"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut dead = HashMap::new();
         inspect(root, &mut |node| {

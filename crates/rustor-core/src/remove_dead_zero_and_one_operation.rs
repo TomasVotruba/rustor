@@ -30,6 +30,10 @@ impl Rule for RemoveDeadZeroAndOneOperation {
         "remove-dead-zero-and-one-operation"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["0", "1"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans = HashMap::new();
         {

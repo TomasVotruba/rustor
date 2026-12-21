@@ -45,6 +45,10 @@ impl Rule for AssertCompareOnCountableWithMethodToAssertCount {
         "assert-compare-on-countable-with-method-to-assert-count"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assertsame", "assertequals", "assertnotsame", "assertnotequals"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let decisions = decide(root, context);
         if decisions.is_empty() {

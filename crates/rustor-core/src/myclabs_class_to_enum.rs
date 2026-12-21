@@ -50,6 +50,10 @@ impl Rule for MyCLabsClassToEnum {
         "myclabs-class-to-enum"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["myclabs"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

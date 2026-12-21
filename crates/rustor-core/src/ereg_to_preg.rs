@@ -50,6 +50,10 @@ impl Rule for EregToPreg {
         "ereg-to-preg"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["ereg", "split"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

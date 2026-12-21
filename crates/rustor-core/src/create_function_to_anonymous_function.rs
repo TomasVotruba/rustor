@@ -64,6 +64,10 @@ impl Rule for CreateFunctionToAnonymousFunction {
         "create-function-to-anonymous-function"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["create_function"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

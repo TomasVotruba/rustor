@@ -51,6 +51,10 @@ impl Rule for AddPrivateMethodExactClassParamType {
         "add-private-method-exact-class-param-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["private", "protected"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let union_allowed = self

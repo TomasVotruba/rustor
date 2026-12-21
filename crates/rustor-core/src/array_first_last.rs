@@ -30,6 +30,10 @@ impl Rule for ArrayFirstLast {
         "array-first-last"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_key_first", "array_key_last", "array_values"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

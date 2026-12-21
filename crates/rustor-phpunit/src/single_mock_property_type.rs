@@ -25,6 +25,10 @@ impl Rule for SingleMockPropertyType {
         "single-mock-property-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["mockobject"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let narrowed = narrowed_properties(root);
         if narrowed.is_empty() {

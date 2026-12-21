@@ -24,6 +24,10 @@ impl Rule for GetMockBuilderToCreateMock {
         "get-mock-builder-to-create-mock"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["getmockbuilder"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

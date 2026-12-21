@@ -17,6 +17,12 @@ pub trait Rule: Send + Sync {
     /// Identifies the rule on the command line and in reports.
     fn name(&self) -> &'static str;
 
+    /// Lowercase words the printed file holds whenever the rule may change it, any one of them, matched
+    /// case-insensitively. A file holding none is skipped. Empty runs the rule on every file.
+    fn needles(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Runs the refactoring over the root, mutating it in place.
     /// Returns false only when the tree surely stayed unchanged, true when it may have changed.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool;
@@ -146,18 +152,89 @@ impl Rector {
     ) -> Vec<&'static str> {
         let context = FileContext::for_path(arena, root, path);
         let mut previous = source.to_vec();
+        let mut lowercase = source.to_ascii_lowercase();
         let mut current = Vec::with_capacity(source.len());
         let mut changed_by_rules = Vec::new();
         for rule in &self.rules {
-            if skipped(rule.name()) || !context.apply(rule.as_ref(), root) {
+            if skipped(rule.name()) || !holds_needle(&lowercase, rule.needles()) || !context.apply(rule.as_ref(), root)
+            {
                 continue;
             }
             print_into(root, &mut current);
             if current != previous {
                 changed_by_rules.push(rule.name());
                 std::mem::swap(&mut previous, &mut current);
+                lowercase.clone_from(&previous);
+                lowercase.make_ascii_lowercase();
             }
         }
         changed_by_rules
+    }
+}
+
+/// Whether the lowercase source holds one of the needles, true for none.
+pub fn holds_needle(lowercase: &[u8], needles: &[&str]) -> bool {
+    needles.is_empty()
+        || needles
+            .iter()
+            .any(|needle| memchr::memmem::find(lowercase, needle.as_bytes()).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use php_parser::{Config, parse};
+
+    use super::*;
+
+    struct Counting(Arc<AtomicUsize>);
+
+    impl Rule for Counting {
+        fn name(&self) -> &'static str {
+            "counting"
+        }
+
+        fn needles(&self) -> &'static [&'static str] {
+            &["strlen"]
+        }
+
+        fn apply<'a>(&self, _root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            false
+        }
+    }
+
+    fn calls(source: &str) -> usize {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let rector = Rector::new(vec![Box::new(Counting(Arc::clone(&calls)))]);
+        let arena = Arena::new();
+        let mut root = parse(&arena, source.as_bytes(), Config::default())
+            .expect("parse")
+            .root
+            .expect("root");
+        rector.process_tracked(
+            &arena,
+            &mut root,
+            Path::new("a.php"),
+            source.as_bytes(),
+            &|_, _| {},
+            &|_| false,
+        );
+        calls.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn skips_rule_when_file_holds_none_of_its_needles() {
+        assert_eq!(calls("<?php echo count($a);\n"), 0);
+        assert_eq!(calls("<?php echo STRLEN($a);\n"), 1);
+    }
+
+    #[test]
+    fn holds_needle_of_none_or_any() {
+        assert!(holds_needle(b"<?php", &[]));
+        assert!(holds_needle(b"<?php strlen($a);", &["count", "strlen"]));
+        assert!(!holds_needle(b"<?php count($a);", &["strlen"]));
     }
 }

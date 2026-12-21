@@ -23,6 +23,10 @@ impl Rule for RemoveUnusedPrivateMethod {
         "remove-unused-private-method"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["private"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);

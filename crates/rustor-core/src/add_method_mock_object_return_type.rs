@@ -53,6 +53,10 @@ impl Rule for AddMethodMockObjectReturnType {
         "add-method-mock-object-return-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["createmock"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

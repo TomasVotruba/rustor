@@ -29,6 +29,10 @@ impl Rule for ArrayKeyExistsNullToEmptyString {
         "array-key-exists-null-to-empty-string"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_key_exists"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -33,6 +33,10 @@ impl Rule for RemoveZeroBreakContinue {
         "remove-zero-break-continue"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["break", "continue"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

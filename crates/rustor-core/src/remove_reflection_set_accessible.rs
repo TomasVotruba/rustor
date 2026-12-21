@@ -49,6 +49,10 @@ impl Rule for RemoveReflectionSetAccessible {
         "remove-reflection-set-accessible"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["setaccessible"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -28,6 +28,10 @@ impl Rule for RemoveFilterVarOnExactType {
         "remove-filter-var-on-exact-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["filter_var"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwrapped = HashSet::new();
         {

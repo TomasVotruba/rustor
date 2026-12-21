@@ -32,6 +32,10 @@ impl Rule for RemoveOverriddenAssignBeforeIfElse {
         "remove-overridden-assign-before-if-else"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["else"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let bound = bound_names(root);
         let arena = context.arena;

@@ -28,6 +28,10 @@ impl Rule for FinalPrivateToPrivate {
         "final-private-to-private"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["final"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self
             .php_version

@@ -29,6 +29,10 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
         "assert-array-casted-object-to-assert-same"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["assertsame"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut splits: HashMap<usize, std::vec::Vec<Node<'a>>> = HashMap::new();

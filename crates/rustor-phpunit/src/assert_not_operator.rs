@@ -15,6 +15,10 @@ impl Rule for AssertNotOperator {
         "assert-not-operator"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["asserttrue", "assertfalse"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_assert_calls(context.arena, root, &mut |call| {

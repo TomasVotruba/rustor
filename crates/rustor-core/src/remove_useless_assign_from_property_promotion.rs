@@ -21,6 +21,10 @@ impl Rule for RemoveUselessAssignFromPropertyPromotion {
         "remove-useless-assign-from-property-promotion"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__construct"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {
