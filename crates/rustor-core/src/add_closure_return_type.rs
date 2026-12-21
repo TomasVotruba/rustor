@@ -88,6 +88,9 @@ struct ClosureScopes {
     this_properties: HashMap<usize, Rc<PropertyTypes>>,
     in_test_case: HashSet<usize>,
     in_trait: HashSet<usize>,
+    /// Closures inside a mixin method, one returning only closures, with the
+    /// lowercased names of the mixin methods of the same class-like.
+    mixin_methods: HashMap<usize, Rc<HashSet<String>>>,
 }
 
 fn closure_address(closure: &ExprClosure<'_>) -> usize {
@@ -145,6 +148,14 @@ impl Rule for AddClosureReturnType {
                 .iter()
                 .filter_map(|node| node.expr.as_ref())
                 .any(|expr| by_ref_variables.mentioned_outside_isset(expr))
+            {
+                return true;
+            }
+            // a closure of a mixin is bound to another object, where `$this->method()` is a macro of that object
+            if scopes
+                .mixin_methods
+                .get(&address)
+                .is_some_and(|methods| calls_mixin_method(&returns, methods))
             {
                 return true;
             }
@@ -1659,6 +1670,7 @@ fn closure_scopes(root: &Node<'_>) -> ClosureScopes {
             _ => return true,
         };
         let in_trait = matches!(node, Node::StmtTrait(_));
+        collect_mixin_methods(statements.unwrap_or_default(), &mut scopes.mixin_methods);
         for statement in statements.unwrap_or_default() {
             inspect(statement, &mut |inner| {
                 if let Node::ExprClosure(closure) = inner {
@@ -1685,6 +1697,57 @@ fn closure_scopes(root: &Node<'_>) -> ClosureScopes {
         true
     });
     scopes
+}
+
+/// Maps each closure inside a method returning only closures, e.g. a mixin
+/// for Builder::mixin() of Laravel, to the names of such methods of the class-like.
+fn collect_mixin_methods(statements: &[Node<'_>], mixin_methods: &mut HashMap<usize, Rc<HashSet<String>>>) {
+    let methods: Vec<_> = statements
+        .iter()
+        .filter_map(|statement| match statement {
+            Node::StmtClassMethod(method) if returns_only_closures(method.stmt.as_ref()) => Some(method),
+            _ => None,
+        })
+        .collect();
+    if methods.is_empty() {
+        return;
+    }
+    let names: Rc<HashSet<String>> = Rc::new(
+        methods
+            .iter()
+            .filter_map(|method| identifier_name(method.name.as_ref()))
+            .map(str::to_lowercase)
+            .collect(),
+    );
+    for method in methods {
+        if let Some(statement) = &method.stmt {
+            inspect(statement, &mut |inner| {
+                if let Node::ExprClosure(closure) = inner {
+                    mixin_methods.insert(closure_address(closure), Rc::clone(&names));
+                }
+                !matches!(inner, Node::StmtClass(_))
+            });
+        }
+    }
+}
+
+/// Whether every return of the body, at least one, hands back a closure or an arrow function.
+fn returns_only_closures(body: Option<&Node<'_>>) -> bool {
+    let returns: Vec<_> = body.into_iter().flat_map(methodreturn::collect_returns).collect();
+    !returns.is_empty()
+        && returns
+            .iter()
+            .all(|node| matches!(node.expr, Some(Node::ExprClosure(_) | Node::ExprArrowFunction(_))))
+}
+
+/// Whether a return hands back `$this->method()` of a mixin method.
+fn calls_mixin_method(returns: &[&StmtReturn<'_>], methods: &HashSet<String>) -> bool {
+    returns.iter().any(|node| {
+        matches!(&node.expr, Some(Node::ExprMethodCall(call))
+            if is_variable_named(call.var.as_ref(), "$this")
+                && identifier_name(call.method.as_ref())
+                    .is_some_and(|name| methods.contains(&name.to_lowercase())))
+    })
 }
 
 /// Maps each closure bound to an instance of the class, one declared
@@ -3582,5 +3645,69 @@ final class CRLTest
     }
 }"#;
         check(source, expected);
+    }
+
+    #[test]
+    fn skips_a_mixin_closure_returning_another_mixin_method() {
+        let source = r#"<?php
+final class QueryMixin
+{
+    public function leftJoin(): \Closure
+    {
+        return function (string $table) {
+            return $this->join($table, 'left');
+        };
+    }
+
+    public function join(): \Closure
+    {
+        return function (string $table, string $type = 'inner'): object {
+            return $this;
+        };
+    }
+}"#;
+        check(source, source);
+
+        // a method returning more than closures is no mixin
+        let plain = r#"<?php
+final class QueryMixin
+{
+    public function leftJoin()
+    {
+        if (rand()) {
+            return null;
+        }
+
+        return function (string $table) {
+            return $this->join($table, 'left');
+        };
+    }
+
+    public function join(): \Closure
+    {
+        return function (string $table, string $type = 'inner'): object {
+            return $this;
+        };
+    }
+}"#;
+        let expected = plain.replace("function (string $table) {", "function (string $table): \\Closure {");
+        check(plain, &expected);
+
+        // without a `$this->method()` call the closure is typed
+        let without_this = r#"<?php
+final class QueryMixin
+{
+    public function newClause(): \Closure
+    {
+        return function (string $table) {
+            return new \ArrayObject([$table]);
+        };
+    }
+}"#;
+        let expected = without_this.replace(
+            "function (string $table) {",
+            "function (string $table): \\ArrayObject {",
+        );
+        check(without_this, &expected);
     }
 }
