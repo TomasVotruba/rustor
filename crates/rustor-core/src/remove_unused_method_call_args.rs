@@ -4,21 +4,22 @@
 //! method. Variadic methods, named arguments and first-class callables are
 //! skipped. An unqualified call to a function declared at the top level of the
 //! same file is trimmed the same way, and so is a call to a native function.
+//! In a closure, a call to a method returning a closure is kept: it may call a mixin's closure.
 
 mod native;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Node, Vec as ArenaVec};
+use php_parser::ast::{Arena, Node, StmtClass, Vec as ArenaVec};
 use php_parser::token::Token;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodreturn::file_registry;
-use rustor_base::rule::internal::{funcname, nodeutil, nodewalk, samefile, sideeffect};
+use rustor_base::rule::internal::methodreturn::{collect_returns, file_registry};
+use rustor_base::rule::internal::{funcname, localcallee, nodeutil, nodewalk, samefile, sideeffect};
 
 /// Functions that read the arguments a function was called with, past its
 /// declared parameters.
@@ -136,6 +137,10 @@ impl Trimmer<'_> {
         let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
             return plans;
         };
+        let in_closures = calls_in_anonymous_functions(class_node);
+        let is_mixin_closure_call = |node: &Node<'_>, method_name: &str| {
+            in_closures.contains(&address(node)) && self.returns_closure(class, class_fqn, method_name)
+        };
 
         for node in collect_this_calls(class_node) {
             let Node::ExprMethodCall(call) = node else {
@@ -144,6 +149,9 @@ impl Trimmer<'_> {
             let Some(method_name) = nodeutil::identifier_name(call.method.as_ref()) else {
                 continue;
             };
+            if is_mixin_closure_call(node, method_name) {
+                continue;
+            }
             let Some(parameter_names) = self
                 .class_registry
                 .lookup_method_parameter_names(class_fqn, method_name)
@@ -175,6 +183,9 @@ impl Trimmer<'_> {
             let Some(method_name) = nodeutil::identifier_name(call.call.as_ref()) else {
                 continue;
             };
+            if is_mixin_closure_call(node, method_name) {
+                continue;
+            }
             let arguments = call.args.as_deref().unwrap_or_default();
             let Some(parameter_names) = self
                 .class_registry
@@ -216,6 +227,29 @@ impl Trimmer<'_> {
             }
         }
         plans
+    }
+
+    /// Whether the method returns a closure: its declared or documented return type is Closure, or
+    /// each of its returns, at least one, hands back a closure or an arrow function. The closures
+    /// of a mixin are bound to another object, e.g. with Builder::mixin() of Laravel, where
+    /// `$this->method()` calls the closure method() returns, with the parameters of that closure.
+    fn returns_closure(&self, class: &StmtClass<'_>, class_fqn: &str, method_name: &str) -> bool {
+        let is_closure = |type_name: &str| type_name.trim_start_matches('\\').eq_ignore_ascii_case("Closure");
+        if self
+            .signatures
+            .method(class_fqn, method_name)
+            .is_some_and(|method| is_closure(&method.return_type.text) || is_closure(&method.doc_return_type))
+        {
+            return true;
+        }
+        let Some(method) = localcallee::method(class, method_name) else {
+            return false;
+        };
+        let returns: Vec<_> = method.stmt.iter().flat_map(collect_returns).collect();
+        !returns.is_empty()
+            && returns
+                .iter()
+                .all(|statement| matches!(statement.expr, Some(Node::ExprClosure(_) | Node::ExprArrowFunction(_))))
     }
 
     /// The parameter names to trim a call against whose method resolves on the
@@ -554,12 +588,28 @@ fn collect_method_calls<'t, 'a>(node: &'t Node<'a>) -> Vec<&'t Node<'a>> {
     calls
 }
 
-/// The `$this->method()` calls under a node, leaving out closures and arrow
-/// functions, whose `$this` can be rebound to another object.
+/// Addresses of the calls inside closures and arrow functions under a node.
+fn calls_in_anonymous_functions(node: &Node<'_>) -> HashSet<usize> {
+    let mut calls = HashSet::new();
+    nodewalk::inspect(node, &mut |node| {
+        if !matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_)) {
+            return true;
+        }
+        nodewalk::inspect(node, &mut |inner| {
+            if matches!(inner, Node::ExprMethodCall(_) | Node::ExprStaticCall(_)) {
+                calls.insert(address(inner));
+            }
+            true
+        });
+        false
+    });
+    calls
+}
+
+/// The `$this->method()` calls under a node.
 fn collect_this_calls<'t, 'a>(node: &'t Node<'a>) -> Vec<&'t Node<'a>> {
     let mut calls = Vec::new();
     nodewalk::inspect(node, &mut |node| match node {
-        Node::ExprClosure(_) | Node::ExprArrowFunction(_) => false,
         Node::ExprMethodCall(call) => {
             if call.var.as_ref().is_some_and(is_this_variable) {
                 calls.push(node);
@@ -1520,6 +1570,64 @@ class TestsColumns
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn trims_a_this_call_inside_a_closure_to_a_method_returning_no_closure() {
+        check(
+            r#"<?php
+final class RemoveExtraArgumentInClosure
+{
+    public function run(array $items): array
+    {
+        return array_map(function ($item) {
+            return $this->format($item, 'extra');
+        }, $items);
+    }
+
+    private function format($item): string
+    {
+        return (string) $item;
+    }
+}"#,
+            r#"<?php
+final class RemoveExtraArgumentInClosure
+{
+    public function run(array $items): array
+    {
+        return array_map(function ($item) {
+            return $this->format($item);
+        }, $items);
+    }
+
+    private function format($item): string
+    {
+        return (string) $item;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_self_call_inside_a_closure_to_a_method_returning_a_closure() {
+        let source = r#"<?php
+final class SkipMixinClosureStaticCall
+{
+    public static function rightJoin()
+    {
+        return function (string $table) {
+            return self::newJoinClause($table, 'right');
+        };
+    }
+
+    public static function newJoinClause()
+    {
+        return function (string $table, string $type) {
+            return $type . ' join ' . $table;
+        };
+    }
+}"#;
+        check(source, source);
     }
 
     #[test]

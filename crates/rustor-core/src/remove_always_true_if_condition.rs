@@ -228,6 +228,14 @@ mod tests {
     }
 
     #[test]
+    fn drops_a_not_null_comparison_of_a_typed_parameter_in_a_boolean_and() {
+        check(
+            "<?php\n/**\n * @param string[] $items\n */\nfunction run(array $items, int $number)\n{\n    if ($items !== null && $number > 50) {\n        return 'yes';\n    }\n}",
+            "<?php\n/**\n * @param string[] $items\n */\nfunction run(array $items, int $number)\n{\n    if ($number > 50) {\n        return 'yes';\n    }\n}",
+        );
+    }
+
+    #[test]
     fn unwraps_a_type_check_on_a_typed_parameter() {
         check(
             "<?php\nfunction run(array $items)\n{\n    if (is_array($items)) {\n        return $items;\n    }\n}",

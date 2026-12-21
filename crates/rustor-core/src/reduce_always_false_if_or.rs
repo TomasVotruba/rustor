@@ -228,6 +228,22 @@ mod tests {
     }
 
     #[test]
+    fn drops_a_null_comparison_of_a_typed_parameter() {
+        check(
+            "<?php\n/**\n * @param int<2, 36> $base\n */\nfunction run(int $base, int $number)\n{\n    if ($base === null || $number > 50) {\n        return 'yes';\n    }\n}",
+            "<?php\n/**\n * @param int<2, 36> $base\n */\nfunction run(int $base, int $number)\n{\n    if ($number > 50) {\n        return 'yes';\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_null_comparison_of_a_nullable_parameter() {
+        check(
+            "<?php\nfunction run(?int $base, int $number)\n{\n    if ($base === null || $number > 50) {\n        return 'yes';\n    }\n}",
+            "<?php\nfunction run(?int $base, int $number)\n{\n    if ($base === null || $number > 50) {\n        return 'yes';\n    }\n}",
+        );
+    }
+
+    #[test]
     fn keeps_a_check_on_an_untyped_parameter() {
         check(
             "<?php\nfunction run($number)\n{\n    if (! is_int($number) || $number > 50) {\n        return 'yes';\n    }\n}",

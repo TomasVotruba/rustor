@@ -56,14 +56,38 @@ pub fn evaluate(resolver: &Resolver<'_, '_>, condition: &Node<'_>) -> Value {
                 return Value::False;
             }
         }
-        Node::ExprBinaryIdentical(node) => return identical(node.left.as_ref(), node.right.as_ref()),
-        Node::ExprBinaryNotIdentical(node) => return identical(node.left.as_ref(), node.right.as_ref()).negate(),
+        Node::ExprBinaryIdentical(node) => return compared(resolver, node.left.as_ref(), node.right.as_ref()),
+        Node::ExprBinaryNotIdentical(node) => {
+            return compared(resolver, node.left.as_ref(), node.right.as_ref()).negate();
+        }
         Node::ExprFunctionCall(call) => return type_check(resolver, call),
         _ => {}
     }
     // an object is always truthy
     if resolver.kind(condition) == Kind::Object {
         return Value::True;
+    }
+    Value::Unknown
+}
+
+/// Compares two literals, or null with a variable of proven kind, which is never null.
+fn compared<'a>(resolver: &Resolver<'_, '_>, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Value {
+    let value = identical(left, right);
+    if value != Value::Unknown {
+        return value;
+    }
+    let (Some(left), Some(right)) = (left, right) else {
+        return Value::Unknown;
+    };
+    let variable = if is_constant(left, "null") {
+        right
+    } else if is_constant(right, "null") {
+        left
+    } else {
+        return Value::Unknown;
+    };
+    if matches!(variable, Node::ExprVariable(_)) && resolver.kind(variable) != Kind::Unknown {
+        return Value::False;
     }
     Value::Unknown
 }
@@ -164,10 +188,16 @@ mod tests {
             ("is_object($maybe)", Value::Unknown),
             ("is_object($items)", Value::Unknown),
             ("is_object($legacy)", Value::Unknown),
+            ("$number === null", Value::False),
+            ("null !== $name", Value::True),
+            ("$object !== null", Value::True),
+            ("$maybe === null", Value::Unknown),
+            ("$untyped === null", Value::Unknown),
+            ("$defaulted === null", Value::Unknown),
         ];
         for (condition, expected) in cases {
             let source = format!(
-                "<?php\nfunction run(int $number, string $name, $untyped, \\stdClass $object, ?Foo $maybe, iterable $items, integer $legacy)\n{{\n    if ({condition}) {{\n    }}\n}}"
+                "<?php\nfunction run(int $number, string $name, $untyped, \\stdClass $object, ?Foo $maybe, iterable $items, integer $legacy, int $defaulted = null)\n{{\n    if ({condition}) {{\n    }}\n}}"
             );
             let actual = with_root(&source, |_, root| {
                 let resolver = Resolver::new(root);

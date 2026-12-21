@@ -11,7 +11,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::tokens::{self, Trivia};
-use rustor_base::rule::internal::{funccall, issetcoalesce, nodewalk};
+use rustor_base::rule::internal::{funccall, issetcoalesce, localcallee, nodewalk};
 
 /// Replaces the variable or property `isset()` ternary with `??`.
 #[derive(Default)]
@@ -135,9 +135,10 @@ fn is_statement(node: &Node<'_>) -> bool {
     )
 }
 
-/// Whether the tested expression is outermost a variable or a property fetch.
+/// Whether the tested expression is outermost a variable or a property fetch. `isset($this)` is false
+/// in a closure called without an object, where `$this ?? ...` throws an Error.
 fn is_variable_or_property(tested: &Node<'_>) -> bool {
-    matches!(tested, Node::ExprVariable(_) | Node::ExprPropertyFetch(_))
+    matches!(tested, Node::ExprVariable(_) | Node::ExprPropertyFetch(_)) && !localcallee::is_this(Some(tested))
 }
 
 /// The `$x ?? fallback` a null-check ternary collapses to: `$x === null ?
@@ -382,6 +383,18 @@ mod tests {
         assert(
             r#"<?php run(isset($value) ? $value : 'fallback');"#,
             r#"<?php run($value ?? 'fallback');"#,
+        );
+    }
+
+    #[test]
+    fn leaves_an_isset_this_ternary_untouched() {
+        assert(
+            r#"<?php $fn = function () { return isset($this) ? $this : new self(); };"#,
+            r#"<?php $fn = function () { return isset($this) ? $this : new self(); };"#,
+        );
+        assert(
+            r#"<?php $fn = function () { return isset($this) ? ($this) : new self(); };"#,
+            r#"<?php $fn = function () { return isset($this) ? ($this) : new self(); };"#,
         );
     }
 
