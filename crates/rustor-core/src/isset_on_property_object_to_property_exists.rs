@@ -18,7 +18,10 @@ use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::arraydoc;
 use rustor_base::rule::internal::classscope::Kind;
+use rustor_base::rule::internal::docblock;
+use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil::{self, identifier_name, name_text, text};
@@ -67,6 +70,7 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
         let mut replacements = {
             let tree: &Node<'a> = root;
             let resolver = context.file_object_types(tree);
+            let imports = docclass::collect(tree);
             let mut classes = HashMap::new();
             let mut unset_properties = HashSet::new();
             nodewalk::inspect(tree, &mut |node| {
@@ -90,7 +94,7 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
                     let check = if property_name(variable).is_some_and(|name| unset_properties.contains(name)) {
                         None
                     } else {
-                        self.resolve_check(variable, scope, &resolver, &classes)
+                        self.resolve_check(variable, scope, &resolver, &imports, &classes)
                     };
                     match (check, parts.last_mut()) {
                         (Some(check), _) => parts.push(Part::Check(check)),
@@ -126,6 +130,7 @@ impl IssetOnPropertyObjectToPropertyExists {
         variable: &'t Node<'a>,
         scope: &Scope<'t, 'a>,
         resolver: &Types<'_>,
+        imports: &Imports,
         classes: &HashMap<String, &'t StmtClass<'a>>,
     ) -> Option<Check<'t, 'a>> {
         let Node::ExprPropertyFetch(fetch) = variable else {
@@ -139,6 +144,8 @@ impl IssetOnPropertyObjectToPropertyExists {
         let Some(class) = object_class(object, scope, resolver, classes) else {
             return self.resolve_scanned_check(variable, fetch, property, scope, resolver);
         };
+        // the @param class narrows the native type, as PHPStan reads it
+        let class = doc_param_class(object, scope, imports, classes).unwrap_or(class);
         let inherits = class.extends.is_some() || uses_trait(class);
         if declares_isset(class) || (inherits && self.inherits_isset(class, scope)) {
             return None;
@@ -335,6 +342,27 @@ fn is_plain_object(object: &Node<'_>, scope: &Scope<'_, '_>) -> bool {
         });
     }
     assignments == 1 && all_new
+}
+
+/// The class this file declares that the `@param` tag of the enclosing method or function gives the parameter.
+fn doc_param_class<'t, 'a>(
+    object: &Node<'_>,
+    scope: &Scope<'t, 'a>,
+    imports: &Imports,
+    classes: &HashMap<String, &'t StmtClass<'a>>,
+) -> Option<&'t StmtClass<'a>> {
+    let name = variable_name(Some(object));
+    if name.is_empty() || name == "$this" {
+        return None;
+    }
+    let carrier = match scope.function? {
+        Node::StmtClassMethod(method) => docblock::method_leading_token(method),
+        Node::StmtFunction(function) => docblock::function_leading_token(function),
+        _ => None,
+    };
+    let doc_type = arraydoc::tag_type(carrier, "@param", name)?;
+    let class_name = imports.resolve(&doc_type)?;
+    classes.get(&class_name.to_lowercase()).copied()
 }
 
 /// Whether the flow pass proves the object is an instance of a class, not null.
@@ -822,6 +850,12 @@ mod tests {
             "<?php class C { public $x; public function run() { return isset($this->y); } }",
             "<?php class C { public $x; public function run() { return property_exists($this, 'y') && $this->y !== null; } }",
         );
+    }
+
+    #[test]
+    fn skips_a_typed_property_of_the_param_tag_subclass() {
+        let source = "<?php abstract class Base {} final class Child extends Base { public string $name; } final class A { /** @param Child $base */ public function run(Base $base) { return isset($base->name); } }";
+        check(source, source);
     }
 
     #[test]

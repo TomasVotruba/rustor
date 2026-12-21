@@ -1707,7 +1707,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             data.php_version,
         )),
         Box::new(strict_array_search::StrictArraySearch),
-        Box::new(strict_in_array::StrictInArray::new(signatures())),
+        Box::new(strict_in_array::StrictInArray::new(
+            signatures(),
+            Arc::clone(&data.enums),
+        )),
         Box::new(
             string_callable_to_first_class_callable::StringCallableToFirstClassCallable::with_version(data.php_version),
         ),

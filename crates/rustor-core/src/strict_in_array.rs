@@ -4,15 +4,18 @@
 //! The needle must be a parameter of the enclosing function declared with scalar types only and never rebound
 //! or passed on, or any expression the flow pass proves an int, a float or a string. A string is matched only
 //! against non-numeric ones, as `'1' == '01'` and `'1e1' == '10'`. The haystack must be an array literal of scalar literals - written
-//! inline or held by a variable assigned it once.
+//! inline or held by a variable assigned it once. A parameter typed with a known enum takes a haystack of
+//! its cases, as `==` compares enum cases by identity.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{ExprFunctionCall, Node};
+use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::enumcollector::EnumCollector;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
@@ -24,12 +27,14 @@ use crate::use_identical_over_equal_with_same_type::is_non_numeric_string;
 #[derive(Default)]
 pub struct StrictInArray {
     signatures: Option<Arc<Collector>>,
+    enums: Option<Arc<EnumCollector>>,
 }
 
 impl StrictInArray {
-    pub fn new(signatures: Arc<Collector>) -> Self {
+    pub fn new(signatures: Arc<Collector>, enums: Arc<EnumCollector>) -> Self {
         StrictInArray {
             signatures: Some(signatures),
+            enums: Some(enums),
         }
     }
 }
@@ -46,6 +51,7 @@ impl Rule for StrictInArray {
             let held_arrays =
                 literalvariable::arguments(tree, "in_array", 2, 1, &|literal| value_types(literal).is_some());
             let types = context.types(tree, self.signatures.as_deref());
+            let enums = self.enums.as_deref();
             inspect(tree, &mut |node| {
                 if let Some(call) = funccall::named(node, "in_array", 2)
                     && has_proven_needle(call, &held_arrays, &types)
@@ -55,21 +61,21 @@ impl Rule for StrictInArray {
                 match node {
                     Node::StmtFunction(function) => {
                         let body: Vec<_> = function.stmts.iter().flatten().collect();
-                        stricten_calls(function.params.as_deref(), &body, &held_arrays, &mut strict);
+                        stricten_calls(function.params.as_deref(), &body, &held_arrays, enums, &mut strict);
                     }
                     Node::StmtClassMethod(method) => {
                         if let Some(Node::StmtStmtList(list)) = &method.stmt {
                             let body: Vec<_> = list.stmts.iter().flatten().collect();
-                            stricten_calls(method.params.as_deref(), &body, &held_arrays, &mut strict);
+                            stricten_calls(method.params.as_deref(), &body, &held_arrays, enums, &mut strict);
                         }
                     }
                     Node::ExprClosure(closure) => {
                         let body: Vec<_> = closure.stmts.iter().flatten().collect();
-                        stricten_calls(closure.params.as_deref(), &body, &held_arrays, &mut strict);
+                        stricten_calls(closure.params.as_deref(), &body, &held_arrays, enums, &mut strict);
                     }
                     Node::ExprArrowFunction(function) => {
                         let body: Vec<_> = function.expr.iter().collect();
-                        stricten_calls(function.params.as_deref(), &body, &held_arrays, &mut strict);
+                        stricten_calls(function.params.as_deref(), &body, &held_arrays, enums, &mut strict);
                     }
                     _ => {}
                 }
@@ -148,13 +154,17 @@ fn stricten_calls<'t, 'a>(
     params: Option<&[Node<'a>]>,
     body: &[&'t Node<'a>],
     held_arrays: &HashMap<usize, &'t Node<'a>>,
+    enums: Option<&EnumCollector>,
     strict: &mut HashSet<usize>,
 ) {
     if body.iter().any(|statement| variablescope::has_hidden_access(statement)) {
         return;
     }
     let parameter_types = scalar_parameter_types(params.unwrap_or_default());
-    if parameter_types.is_empty() {
+    let enum_types = enums
+        .map(|enums| enum_parameter_types(params.unwrap_or_default(), enums))
+        .unwrap_or_default();
+    if parameter_types.is_empty() && enum_types.is_empty() {
         return;
     }
 
@@ -189,21 +199,30 @@ fn stricten_calls<'t, 'a>(
         if passed_on.contains(name) {
             continue;
         }
-        let Some(accepted) = parameter_types.get(name) else {
+        if !parameter_types.contains_key(name) && !enum_types.contains_key(name) {
             continue;
-        };
+        }
         if body.iter().any(|statement| methodreturn::is_written(statement, name)) {
             continue;
         }
         let Some(haystack) = argument(arguments, 1) else {
             continue;
         };
-        let held_array = held(haystack, held_arrays);
-        let Some(values) = value_types(held_array) else {
+        let haystack = held(haystack, held_arrays);
+        if let (Some(enum_name), Some(enums)) = (enum_types.get(name), enums) {
+            if are_cases_of(haystack, enum_name, enums) {
+                strict.insert(address(call));
+            }
+            continue;
+        }
+        let Some(accepted) = parameter_types.get(name) else {
+            continue;
+        };
+        let Some(values) = value_types(haystack) else {
             continue;
         };
         // == compares numeric strings as numbers, e.g. '1e1' == '10'
-        if has_numeric_string(held_array) {
+        if has_numeric_string(haystack) {
             continue;
         }
         if values.iter().all(|value| accepted.contains(*value)) {
@@ -271,6 +290,55 @@ fn scalar_parameter_types<'a>(params: &[Node<'a>]) -> HashMap<&'a str, HashSet<S
         types.insert(name, accepted);
     }
     types
+}
+
+/// Maps each parameter declared with a known enum, and nothing else, to the enum name.
+fn enum_parameter_types<'a>(params: &[Node<'a>], enums: &EnumCollector) -> HashMap<&'a str, String> {
+    let mut types = HashMap::new();
+    for param in params {
+        let Node::Parameter(param) = param else {
+            continue;
+        };
+        if param.ampersand_tkn.is_some() || param.variadic_tkn.is_some() || param.default_value.is_some() {
+            continue;
+        }
+        let (Some(Node::ExprVariable(variable)), Some(type_node @ Node::Name(_))) = (&param.var, &param.r#type) else {
+            continue;
+        };
+        let (Some(name), Some(enum_name)) = (identifier_name(variable.name.as_ref()), resolved_name(type_node)) else {
+            continue;
+        };
+        if enums.scalar_type(enum_name).is_some() {
+            types.insert(name, enum_name.to_string());
+        }
+    }
+    types
+}
+
+/// Whether the haystack is an array literal of `Enum::CASE` fetches of the enum only.
+fn are_cases_of(haystack: &Node<'_>, enum_name: &str, enums: &EnumCollector) -> bool {
+    let Node::ExprArray(array) = haystack else {
+        return false;
+    };
+    let mut items = array.items.iter().flatten().peekable();
+    items.peek().is_some()
+        && items.all(|item| {
+            let Node::ExprArrayItem(item) = item else {
+                return false;
+            };
+            let Some(Node::ExprClassConstFetch(fetch)) = &item.val else {
+                return false;
+            };
+            item.ellipsis_tkn.is_none()
+                && item.ampersand_tkn.is_none()
+                && fetch.class.as_ref().and_then(resolved_name).is_some_and(|class| {
+                    class
+                        .strip_prefix('\\')
+                        .unwrap_or(class)
+                        .eq_ignore_ascii_case(enum_name.strip_prefix('\\').unwrap_or(enum_name))
+                })
+                && identifier_name(fetch.r#const.as_ref()).is_some_and(|case| enums.has_case(enum_name, case))
+        })
 }
 
 /// Reads a scalar type declaration - single, nullable or a union.
@@ -384,10 +452,37 @@ fn fits_int(literal: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&StrictInArray::default(), source, expected);
+    }
+
+    fn check_with_enums(source: &str, expected: &str) {
+        let mut enums = EnumCollector::new();
+        with_root(source, |_, root| enums.collect(root));
+        let rule = StrictInArray::new(Arc::new(Collector::new()), Arc::new(enums));
+        assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn adds_true_for_an_enum_parameter_and_its_cases() {
+        check_with_enums(
+            "<?php\nenum Status { case Active; case Inactive; }\nfunction run(Status $status) { return in_array($status, [Status::Active, Status::Inactive]); }",
+            "<?php\nenum Status { case Active; case Inactive; }\nfunction run(Status $status) { return in_array($status, [Status::Active, Status::Inactive], true); }",
+        );
+    }
+
+    #[test]
+    fn keeps_an_enum_parameter_against_a_constant() {
+        let source = "<?php\nenum Status { case Active; const DEFAULT = 'a'; }\nfunction run(Status $status) { return in_array($status, [Status::Active, Status::DEFAULT]); }";
+        check_with_enums(source, source);
+    }
+
+    #[test]
+    fn keeps_a_class_parameter_against_its_constants() {
+        let source = "<?php\nclass Status { const Active = 1; }\nfunction run(Status $status) { return in_array($status, [Status::Active]); }";
+        check_with_enums(source, source);
     }
 
     #[test]

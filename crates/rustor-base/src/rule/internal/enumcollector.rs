@@ -1,18 +1,19 @@
 //! Records every enum declared across the project, by fully qualified name,
 //! with the scalar type its case values share.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Node, StmtEnum};
 use php_parser::visitor::nsresolver::resolved_name;
 
-use super::nodeutil::text;
+use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
 
 #[derive(Clone, Default)]
 struct EnumDeclaration {
     scalar_type: String,
+    cases: HashSet<String>,
     ambiguous: bool,
 }
 
@@ -50,6 +51,7 @@ impl EnumCollector {
             };
             declared.insert(EnumDeclaration {
                 scalar_type: enum_scalar_type(declaration),
+                cases: enum_cases(declaration),
                 ambiguous: false,
             });
             false
@@ -82,6 +84,25 @@ impl EnumCollector {
             .get(&class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase())?;
         (!declared.ambiguous).then_some(declared.scalar_type.as_str())
     }
+
+    /// Whether the class is a known enum declaring the case.
+    pub fn has_case(&self, class_name: &str, case_name: &str) -> bool {
+        self.enums
+            .get(&class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase())
+            .is_some_and(|declared| !declared.ambiguous && declared.cases.contains(case_name))
+    }
+}
+
+fn enum_cases(declaration: &StmtEnum<'_>) -> HashSet<String> {
+    declaration
+        .stmts
+        .iter()
+        .flatten()
+        .filter_map(|statement| match statement {
+            Node::StmtEnumCase(enum_case) => identifier_name(enum_case.name.as_ref()).map(str::to_string),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The scalar type an enum's cases share: its backing type, else the type of
