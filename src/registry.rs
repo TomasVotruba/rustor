@@ -396,11 +396,7 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_double_self_assign::RemoveDoubleSelfAssign),
         Box::new(remove_dead_instance_of::RemoveDeadInstanceOf::with_registry(registry())),
         Box::new(remove_typed_property_dead_instance_of::RemoveTypedPropertyDeadInstanceOf::with_registry(registry())),
-        Box::new(
-            remove_default_value_from_assigned_property::RemoveDefaultValueFromAssignedProperty::with_registry(
-                registry(),
-            ),
-        ),
+        Box::new(remove_default_value_from_assigned_property::RemoveDefaultValueFromAssignedProperty::new()),
         Box::new(remove_useless_assign_from_property_promotion::RemoveUselessAssignFromPropertyPromotion),
         Box::new(
             remove_argument_from_default_parent_call::RemoveArgumentFromDefaultParentCall::with_collector(signatures()),

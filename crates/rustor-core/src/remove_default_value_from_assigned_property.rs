@@ -1,39 +1,25 @@
 //! Drops the default of a typed property the constructor always overwrites
-//! before anything can read it. The property must be non-static and either
-//! sit in a final class, or be private in a concrete class nothing scanned
-//! extends. A class with property hooks, a Doctrine-style mapping or a
+//! before anything can read it. The property must be non-static and sit in a
+//! final class, as a child can skip `parent::__construct()`. A class with
+//! property hooks, a Doctrine-style mapping or a
 //! `newInstanceWithoutConstructor()` call is left alone.
-
-use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 
-use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments};
-use rustor_base::rule::internal::propertyinit::{
-    assigned_first, has_hooks, has_modifier, is_mapped, is_unextended_concrete, variable_name,
-};
+use rustor_base::rule::internal::propertyinit::{assigned_first, has_hooks, has_modifier, is_mapped, variable_name};
 
 /// Removes defaults of properties the constructor assigns first.
 #[derive(Default)]
 pub struct RemoveDefaultValueFromAssignedProperty {
-    class_registry: Option<Arc<Registry>>,
     treat_classes_as_final: bool,
 }
 
 impl RemoveDefaultValueFromAssignedProperty {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Judges whether a class is extended against project-wide data.
-    pub fn with_registry(class_registry: Arc<Registry>) -> Self {
-        RemoveDefaultValueFromAssignedProperty {
-            class_registry: Some(class_registry),
-            treat_classes_as_final: false,
-        }
     }
 
     /// Treats every non-abstract class as final, like Rector's
@@ -69,12 +55,10 @@ impl Rule for RemoveDefaultValueFromAssignedProperty {
 
 impl RemoveDefaultValueFromAssignedProperty {
     fn refactor(&self, class: &mut StmtClass<'_>) -> bool {
-        if has_hooks(class) {
-            return false;
-        }
+        // a child can skip parent::__construct(), so the default is still needed
         let is_final = has_modifier(class.modifiers.as_deref(), "final")
             || (self.treat_classes_as_final && !has_modifier(class.modifiers.as_deref(), "abstract"));
-        if !is_final && !is_unextended_concrete(class, self.class_registry.as_deref()) {
+        if !is_final || has_hooks(class) {
             return false;
         }
         let assigned = assigned_first(class);
@@ -88,9 +72,6 @@ impl RemoveDefaultValueFromAssignedProperty {
                 continue;
             };
             if property_list.r#type.is_none() || has_modifier(property_list.modifiers.as_deref(), "static") {
-                continue;
-            }
-            if !is_final && !has_modifier(property_list.modifiers.as_deref(), "private") {
                 continue;
             }
             for property in property_list.props.iter_mut().flatten() {
@@ -132,14 +113,11 @@ fn skips_constructor(class: &Node<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use php_parser::ast::Arena;
     use php_parser::version::Version;
     use php_parser::{Config, parse};
 
     use super::RemoveDefaultValueFromAssignedProperty;
-    use rustor_base::classresolver::Registry;
     use rustor_base::rector::{FileContext, Rule};
     use rustor_base::testing::print;
 
@@ -151,9 +129,7 @@ mod tests {
         let result = parse(&arena, source.as_bytes(), config).expect("supported version");
         let mut root = result.root.expect("root node");
         let context = FileContext::new(&arena, &mut root);
-        let mut registry = Registry::new();
-        registry.collect(&root);
-        let mut rule = RemoveDefaultValueFromAssignedProperty::with_registry(Arc::new(registry));
+        let mut rule = RemoveDefaultValueFromAssignedProperty::new();
         set_up(&mut rule);
         let before = print(&root);
         let changed = rule.apply(&mut root, &context);
@@ -198,11 +174,15 @@ final class SomeClass
     }
 
     #[test]
-    fn removes_a_private_default_in_a_class_nothing_extends() {
-        check(
-            "<?php\nclass SomeClass\n{\n    private int $count = 0;\n    public function __construct(int $count)\n    {\n        $this->count = $count;\n    }\n}",
-            "<?php\nclass SomeClass\n{\n    private int $count;\n    public function __construct(int $count)\n    {\n        $this->count = $count;\n    }\n}",
-        );
+    fn keeps_a_private_default_in_a_class_nothing_extends() {
+        let source = "<?php\nclass SomeClass\n{\n    private int $count = 0;\n    public function __construct(int $count)\n    {\n        $this->count = $count;\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_private_default_in_an_abstract_class() {
+        let source = "<?php\nabstract class SomeClass\n{\n    private array $tags = [];\n    public function __construct(array $tags = [])\n    {\n        $this->tags = $tags;\n    }\n}\nfinal class ChildClass extends SomeClass\n{\n    public function __construct()\n    {\n    }\n}";
+        check(source, source);
     }
 
     #[test]
