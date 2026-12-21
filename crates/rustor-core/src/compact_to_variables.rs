@@ -2,13 +2,14 @@
 //! becomes `['one' => $one, 'two' => $two]`. The names are read from string
 //! literals, or from a variable assigned a list of them once before the call
 //! and used for nothing else. Every named variable must be certainly defined
-//! at the call: a parameter of the function, or assigned by a top-level
-//! statement of its body before the call, and never unset.
+//! at the call: a parameter of the function, or assigned before the call by a
+//! statement of its body or of an enclosing `if` branch, or in every branch
+//! of an earlier `if` with `else`, and never unset.
 
 use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{
-    Arena, ExprArray, ExprArrayItem, ExprFunctionCall, ExprVariable, IntoNode, Node, ScalarString, Vec,
+    Arena, ExprArray, ExprArrayItem, ExprFunctionCall, ExprVariable, IntoNode, Node, ScalarString, StmtIf, Vec,
 };
 use php_parser::token::TokenId;
 use php_parser::version::Version;
@@ -103,23 +104,174 @@ fn collect_function(
     }
 
     let mut name_lists: HashMap<String, std::vec::Vec<String>> = HashMap::new();
-    for statement in statements {
-        for call in compact_calls(statement) {
-            let Some(names) = compact_names(call, &name_lists, statements) else {
-                continue;
-            };
-            if names.iter().all(|name| defined.contains(&format!("${name}"))) {
-                replacements.insert(node_id(call), names);
-            }
-        }
+    walk_block(statements, &mut defined, &mut name_lists, statements, replacements);
+}
 
-        let Some((assigned_name, value)) = top_level_assignment(statement) else {
+/// Walks the statements of one block in order, collecting the compact()
+/// calls whose names are certainly defined at the call. Nested `if` and `{}`
+/// blocks are walked too, other statements stay opaque.
+fn walk_block(
+    statements: &[Node<'_>],
+    defined: &mut HashSet<String>,
+    name_lists: &mut HashMap<String, std::vec::Vec<String>>,
+    body: &[Node<'_>],
+    replacements: &mut HashMap<usize, std::vec::Vec<String>>,
+) {
+    for statement in statements {
+        match statement {
+            Node::StmtIf(if_statement) => {
+                walk_if(if_statement, defined, name_lists, body, replacements);
+                continue;
+            }
+            Node::StmtStmtList(list) => {
+                walk_block(slice(&list.stmts), defined, name_lists, body, replacements);
+                continue;
+            }
+            _ => {}
+        }
+        collect_calls(statement, defined, name_lists, body, replacements);
+
+        let mut assigned = std::vec::Vec::new();
+        if let Node::StmtExpression(expression) = statement
+            && let Some(expr) = expression.expr.as_ref()
+        {
+            assignment_targets(expr, &mut assigned);
+        }
+        for name in assigned {
+            defined.insert(name.to_string());
+            name_lists.remove(name);
+        }
+        if let Some((assigned_name, Some(value))) = top_level_assignment(statement)
+            && let Some(names) = literal_names(value)
+        {
+            name_lists.insert(assigned_name.to_string(), names);
+        }
+    }
+}
+
+/// Walks every branch of an `if` on its own. A variable is defined after the
+/// `if` when each branch that does not return or throw defines it, and there
+/// is an `else`.
+fn walk_if(
+    if_statement: &StmtIf<'_>,
+    defined: &mut HashSet<String>,
+    name_lists: &mut HashMap<String, std::vec::Vec<String>>,
+    body: &[Node<'_>],
+    replacements: &mut HashMap<usize, std::vec::Vec<String>>,
+) {
+    let mut branches = std::vec::Vec::new();
+    if let Some(condition) = if_statement.cond.as_ref() {
+        collect_calls(condition, defined, name_lists, body, replacements);
+    }
+    branches.extend(if_statement.stmt.as_ref());
+    for else_if in slice(&if_statement.else_if) {
+        if let Node::StmtElseIf(else_if) = else_if {
+            if let Some(condition) = else_if.cond.as_ref() {
+                collect_calls(condition, defined, name_lists, body, replacements);
+            }
+            branches.extend(else_if.stmt.as_ref());
+        }
+    }
+    let else_branch = match &if_statement.r#else {
+        Some(Node::StmtElse(else_statement)) => else_statement.stmt.as_ref(),
+        _ => None,
+    };
+    branches.extend(else_branch);
+
+    let mut ends = std::vec::Vec::new();
+    for branch in branches {
+        let statements = branch_statements(branch);
+        let mut branch_defined = defined.clone();
+        let mut branch_name_lists = name_lists.clone();
+        walk_block(
+            statements,
+            &mut branch_defined,
+            &mut branch_name_lists,
+            body,
+            replacements,
+        );
+        if !statements.last().is_some_and(terminates) {
+            ends.push(branch_defined);
+        }
+    }
+    if else_branch.is_none() {
+        return;
+    }
+    if let Some((first, rest)) = ends.split_first() {
+        *defined = first
+            .iter()
+            .filter(|name| rest.iter().all(|end| end.contains(*name)))
+            .cloned()
+            .collect();
+    }
+}
+
+/// The statements of an `if` branch, with or without braces.
+fn branch_statements<'t, 'a>(branch: &'t Node<'a>) -> &'t [Node<'a>] {
+    match branch {
+        Node::StmtStmtList(list) => slice(&list.stmts),
+        other => std::slice::from_ref(other),
+    }
+}
+
+/// Whether a statement leaves the function, so the code after it never runs.
+fn terminates(statement: &Node<'_>) -> bool {
+    match statement {
+        Node::StmtReturn(_) | Node::StmtThrow(_) => true,
+        Node::StmtExpression(expression) => matches!(expression.expr, Some(Node::ExprThrow(_))),
+        _ => false,
+    }
+}
+
+/// Records the compact() calls of a statement whose names are all defined.
+fn collect_calls(
+    statement: &Node<'_>,
+    defined: &HashSet<String>,
+    name_lists: &HashMap<String, std::vec::Vec<String>>,
+    body: &[Node<'_>],
+    replacements: &mut HashMap<usize, std::vec::Vec<String>>,
+) {
+    for call in compact_calls(statement) {
+        let Some(names) = compact_names(call, name_lists, body) else {
             continue;
         };
-        defined.insert(assigned_name.to_string());
-        name_lists.remove(assigned_name);
-        if let Some(names) = value.and_then(literal_names) {
-            name_lists.insert(assigned_name.to_string(), names);
+        if names.iter().all(|name| defined.contains(&format!("${name}"))) {
+            replacements.insert(node_id(call), names);
+        }
+    }
+}
+
+/// The plain variables an assignment expression defines: `$one = ...`,
+/// `[$one, $two] = ...`, `list($one) = ...` and each `$one = $two = ...`.
+fn assignment_targets<'a>(expr: &Node<'a>, names: &mut std::vec::Vec<&'a str>) {
+    let (var, value) = match expr {
+        Node::ExprAssign(assign) => (assign.var.as_ref(), assign.expr.as_ref()),
+        Node::ExprAssignReference(assign) => (assign.var.as_ref(), assign.expr.as_ref()),
+        _ => return,
+    };
+    if let Some(var) = var {
+        destructured_variables(var, names);
+    }
+    if let Some(value) = value {
+        assignment_targets(value, names);
+    }
+}
+
+fn destructured_variables<'a>(target: &Node<'a>, names: &mut std::vec::Vec<&'a str>) {
+    let items = match target {
+        Node::ExprVariable(_) => {
+            names.extend(plain_variable_name(Some(target)));
+            return;
+        }
+        Node::ExprArray(array) => slice(&array.items),
+        Node::ExprList(list) => slice(&list.items),
+        _ => return,
+    };
+    for item in items {
+        if let Node::ExprArrayItem(item) = item
+            && let Some(value) = item.val.as_ref()
+        {
+            destructured_variables(value, names);
         }
     }
 }
@@ -387,6 +539,78 @@ mod tests {
             "<?php\nfunction run($one, $two) {\n    $names = ['one', 'two'];\n    $misc = compact($names);\n    return compact($names) + $misc;\n}",
             "<?php\nfunction run($one, $two) {\n    $names = ['one', 'two'];\n    $misc = ['one' => $one, 'two' => $two];\n    return ['one' => $one, 'two' => $two] + $misc;\n}",
         );
+    }
+
+    #[test]
+    fn builds_the_array_from_destructured_variables() {
+        assert_default(
+            "<?php\nfunction run($parsed) {\n    [$p, $q] = unpack('ii', $parsed['publicKey']);\n    list($g) = unpack('i', $parsed['g']);\n    $comment = $parsed['comment'];\n    return compact('p', 'q', 'g', 'comment');\n}",
+            "<?php\nfunction run($parsed) {\n    [$p, $q] = unpack('ii', $parsed['publicKey']);\n    list($g) = unpack('i', $parsed['g']);\n    $comment = $parsed['comment'];\n    return ['p' => $p, 'q' => $q, 'g' => $g, 'comment' => $comment];\n}",
+        );
+    }
+
+    #[test]
+    fn builds_the_array_from_keyed_destructuring() {
+        assert_default(
+            "<?php\nfunction run($components) {\n    [\n        'comment' => $comment,\n        'public' => $public,\n    ] = $components;\n    unset($components['public']);\n    [$p, $q] = unpack('ii', $public);\n    return compact('p', 'q', 'comment');\n}",
+            "<?php\nfunction run($components) {\n    [\n        'comment' => $comment,\n        'public' => $public,\n    ] = $components;\n    unset($components['public']);\n    [$p, $q] = unpack('ii', $public);\n    return ['p' => $p, 'q' => $q, 'comment' => $comment];\n}",
+        );
+    }
+
+    #[test]
+    fn builds_the_array_inside_an_if_branch() {
+        assert_default(
+            "<?php\nfunction run($parsed) {\n    if (isset($parsed['paddedKey'])) {\n        [$p, $q, $comment] = unpack('i2s', $parsed['paddedKey']);\n        return compact('p', 'q', 'comment');\n    }\n    return [];\n}",
+            "<?php\nfunction run($parsed) {\n    if (isset($parsed['paddedKey'])) {\n        [$p, $q, $comment] = unpack('i2s', $parsed['paddedKey']);\n        return ['p' => $p, 'q' => $q, 'comment' => $comment];\n    }\n    return [];\n}",
+        );
+    }
+
+    #[test]
+    fn builds_the_array_in_a_nested_if() {
+        assert_default(
+            "<?php\nfunction run($key) {\n    $curve = new Curve();\n    if ($curve instanceof EdwardsCurve) {\n        $QA = extract_point($key->x);\n        if (!isset($key->d)) {\n            return compact('curve', 'QA');\n        }\n        return compact('curve', 'QA') + secret($key->d);\n    }\n    return [];\n}",
+            "<?php\nfunction run($key) {\n    $curve = new Curve();\n    if ($curve instanceof EdwardsCurve) {\n        $QA = extract_point($key->x);\n        if (!isset($key->d)) {\n            return ['curve' => $curve, 'QA' => $QA];\n        }\n        return ['curve' => $curve, 'QA' => $QA] + secret($key->d);\n    }\n    return [];\n}",
+        );
+    }
+
+    #[test]
+    fn builds_the_array_from_chained_and_destructured_assignments() {
+        assert_default(
+            "<?php\nfunction run($private) {\n    $primes = $coefficients = [];\n    [$exponent, $primes[1], $coefficients[2]] = unpack('iii', $private);\n    return compact('exponent', 'primes', 'coefficients');\n}",
+            "<?php\nfunction run($private) {\n    $primes = $coefficients = [];\n    [$exponent, $primes[1], $coefficients[2]] = unpack('iii', $private);\n    return ['exponent' => $exponent, 'primes' => $primes, 'coefficients' => $coefficients];\n}",
+        );
+    }
+
+    #[test]
+    fn builds_the_array_from_a_variable_assigned_in_every_branch() {
+        assert_default(
+            "<?php\nfunction run($parts) {\n    if (!isset($parts[1])) {\n        $key = decode($parts[0]);\n        $comment = null;\n    } elseif ($parts[0] === '') {\n        throw new Exception('Empty type');\n    } else {\n        $asciiType = $parts[0];\n        $key = decode($parts[1]);\n        $comment = $parts[2] ?? null;\n    }\n    [$type] = unpack('s', $key);\n    $publicKey = $key;\n    return compact('type', 'publicKey', 'comment');\n}",
+            "<?php\nfunction run($parts) {\n    if (!isset($parts[1])) {\n        $key = decode($parts[0]);\n        $comment = null;\n    } elseif ($parts[0] === '') {\n        throw new Exception('Empty type');\n    } else {\n        $asciiType = $parts[0];\n        $key = decode($parts[1]);\n        $comment = $parts[2] ?? null;\n    }\n    [$type] = unpack('s', $key);\n    $publicKey = $key;\n    return ['type' => $type, 'publicKey' => $publicKey, 'comment' => $comment];\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_assigned_in_only_some_branches() {
+        let source = "<?php\nfunction run($parts) {\n    if (!isset($parts[1])) {\n        $key = $parts[0];\n    } else {\n        $asciiType = $parts[0];\n        $key = $parts[1];\n    }\n    return compact('key', 'asciiType');\n}";
+        assert_default(source, source);
+    }
+
+    #[test]
+    fn keeps_a_variable_assigned_in_branches_without_else() {
+        let source = "<?php\nfunction run($flag) {\n    if ($flag) {\n        $one = 1;\n    } elseif (!$flag) {\n        $one = 2;\n    }\n    return compact('one');\n}";
+        assert_default(source, source);
+    }
+
+    #[test]
+    fn keeps_a_variable_assigned_in_a_sibling_branch() {
+        let source = "<?php\nfunction run($flag) {\n    if ($flag) {\n        $one = 1;\n    } else {\n        return compact('one');\n    }\n    return [];\n}";
+        assert_default(source, source);
+    }
+
+    #[test]
+    fn keeps_a_variable_from_extract() {
+        let source = "<?php\nfunction run($components) {\n    extract($components);\n    [$p, $q] = unpack('ii', $public);\n    return compact('p', 'q', 'comment');\n}";
+        assert_default(source, source);
     }
 
     #[test]
