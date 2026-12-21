@@ -1048,7 +1048,10 @@ fn has_non_array_member(type_text: &str) -> bool {
         }
     }
     members.push(&type_text[start..]);
-    let members: Vec<String> = members.iter().map(|member| member.trim().to_lowercase()).collect();
+    let members: Vec<String> = members
+        .iter()
+        .map(|member| member.trim().trim_start_matches('?').to_lowercase())
+        .collect();
     // a union with mixed is mixed, its items are typed as before
     if members.iter().any(|member| member == "mixed") {
         return false;
@@ -2340,6 +2343,11 @@ class Command
                     "types items of a documented array or false",
                     typed("/**\n * @param list<array>|false|null $parts\n */\n", "", read),
                     typed("/**\n * @param list<array>|false|null $parts\n */\n", "", typed_read),
+                ),
+                (
+                    "types items of a nullable documented array",
+                    typed("/**\n * @param ?array $parts\n */\n", "", read),
+                    typed("/**\n * @param ?array $parts\n */\n", "", typed_read),
                 ),
                 (
                     "types items of an iterable documented as array",
