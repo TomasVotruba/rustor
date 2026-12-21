@@ -3,6 +3,7 @@
 //! `throw new RuntimeException('ups', $e->getCode(), $e)`. Only the native
 //! exceptions constructed as `($message, $code, $previous)` are touched, and
 //! the project classes extending one without a constructor of their own.
+//! A catch without a variable gets `$e`, numbered when the name is taken.
 
 use std::sync::Arc;
 
@@ -12,8 +13,9 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::downgrade::{counted_name, safe_scope, variable as new_variable, variable_names};
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodewalk;
+use rustor_base::rule::internal::nodewalk::{self, inspect_mut, set_leading_trivia};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
 /// The native classes, lowercased, constructed as
@@ -77,49 +79,79 @@ impl Rule for ThrowWithPreviousException {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let arena = context.arena;
+        self.refactor_scope(context.arena, root)
+    }
+}
+
+impl ThrowWithPreviousException {
+    /// Refactors the catches of scope, a function-like or the file, leaving nested functions to their own pass.
+    fn refactor_scope<'a>(&self, arena: &'a Arena, scope: &mut Node<'a>) -> bool {
+        let original = variable_names(scope);
+        let safe = safe_scope(scope);
         let mut changed = false;
-        nodewalk::inspect_mut(root, &mut |node| {
-            let Node::StmtCatch(catch) = node else {
-                return true;
-            };
-            let Some(caught @ Node::ExprVariable(variable)) = &catch.var else {
-                return true;
-            };
-            let Some(name) = identifier_name(variable.name.as_ref()) else {
-                return true;
-            };
-            if writes_variable(catch.stmts.as_deref().unwrap_or_default(), name) {
+        let mut is_scope = true;
+        inspect_mut(scope, &mut |node| {
+            if std::mem::take(&mut is_scope) {
                 return true;
             }
-            for statement in catch.stmts.iter_mut().flatten() {
-                nodewalk::inspect_mut(statement, &mut |child| match child {
-                    Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_) | Node::StmtCatch(_) => false,
-                    Node::StmtThrow(throw) => {
-                        if let Some(Node::ExprNew(new)) = throw.expr.as_mut() {
-                            changed |= new
-                                .class
-                                .as_ref()
-                                .is_some_and(|class| self.is_native_constructed(class))
-                                && refactor_throw(arena, new, caught, name);
+            match node {
+                Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_) => {
+                    changed |= self.refactor_scope(arena, node);
+                    false
+                }
+                Node::StmtCatch(catch) => {
+                    let statements = catch.stmts.as_deref_mut().unwrap_or_default();
+                    match &catch.var {
+                        Some(caught @ Node::ExprVariable(variable)) => {
+                            let Some(name) = identifier_name(variable.name.as_ref()) else {
+                                return true;
+                            };
+                            if !writes_variable(statements, name) {
+                                changed |= self.refactor_catch(arena, statements, caught, name);
+                            }
                         }
-                        true
-                    }
-                    Node::ExprThrow(throw) => {
-                        if let Some(Node::ExprNew(new)) = throw.expr.as_mut() {
-                            changed |= new
-                                .class
-                                .as_ref()
-                                .is_some_and(|class| self.is_native_constructed(class))
-                                && refactor_throw(arena, new, caught, name);
+                        None if safe => {
+                            let name = counted_name("e", &original);
+                            let mut caught = new_variable(arena, &name);
+                            set_leading_trivia(arena, &mut caught, tokens::whitespace(arena, " "));
+                            if self.refactor_catch(arena, statements, &caught, &name) {
+                                catch.var = Some(caught);
+                                changed = true;
+                            }
                         }
-                        true
+                        _ => {}
                     }
-                    _ => true,
-                });
+                    true
+                }
+                _ => true,
             }
-            true
         });
+        changed
+    }
+
+    /// Passes the caught exception on to every throw of a catch body.
+    fn refactor_catch<'a>(&self, arena: &'a Arena, statements: &mut [Node<'a>], caught: &Node<'a>, name: &str) -> bool {
+        let mut changed = false;
+        for statement in statements {
+            nodewalk::inspect_mut(statement, &mut |child| {
+                let new = match child {
+                    Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_) | Node::StmtCatch(_) => {
+                        return false;
+                    }
+                    Node::StmtThrow(throw) => throw.expr.as_mut(),
+                    Node::ExprThrow(throw) => throw.expr.as_mut(),
+                    _ => None,
+                };
+                if let Some(Node::ExprNew(new)) = new {
+                    changed |= new
+                        .class
+                        .as_ref()
+                        .is_some_and(|class| self.is_native_constructed(class))
+                        && refactor_throw(arena, new, caught, name);
+                }
+                true
+            });
+        }
         changed
     }
 }
@@ -434,10 +466,42 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_catch_without_a_variable() {
+    fn names_a_catch_without_a_variable() {
         assert(
-            "<?php\ntry {\n} catch (\\Throwable) {\n    throw new \\RuntimeException('ups');\n}",
-            "<?php\ntry {\n} catch (\\Throwable) {\n    throw new \\RuntimeException('ups');\n}",
+            "<?php\ntry {\n} catch (\\LengthException) {\n    throw new \\LengthException('RSA modulus too short');\n}",
+            "<?php\ntry {\n} catch (\\LengthException $e) {\n    throw new \\LengthException('RSA modulus too short', $e->getCode(), $e);\n}",
+        );
+    }
+
+    #[test]
+    fn numbers_the_added_variable_when_the_name_is_taken() {
+        assert(
+            "<?php\nfunction run($e) {\n    try {\n    } catch (\\Exception) {\n        throw new \\RuntimeException(\"$e failed\");\n    }\n}",
+            "<?php\nfunction run($e) {\n    try {\n    } catch (\\Exception $e2) {\n        throw new \\RuntimeException(\"$e failed\", $e2->getCode(), $e2);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn reads_taken_names_per_function() {
+        assert(
+            "<?php\nfunction a($e) {\n}\nfunction b() {\n    try {\n    } catch (\\Exception) {\n        throw new \\RuntimeException('ups');\n    }\n}",
+            "<?php\nfunction a($e) {\n}\nfunction b() {\n    try {\n    } catch (\\Exception $e) {\n        throw new \\RuntimeException('ups', $e->getCode(), $e);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_catch_without_a_variable_when_nothing_is_rethrown() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable) {\n    throw new CustomException('ups');\n}",
+            "<?php\ntry {\n} catch (\\Throwable) {\n    throw new CustomException('ups');\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_catch_without_a_variable_in_a_scope_with_hidden_variables() {
+        assert(
+            "<?php\nfunction run(array $data) {\n    extract($data);\n    try {\n    } catch (\\Throwable) {\n        throw new \\RuntimeException('ups');\n    }\n}",
+            "<?php\nfunction run(array $data) {\n    extract($data);\n    try {\n    } catch (\\Throwable) {\n        throw new \\RuntimeException('ups');\n    }\n}",
         );
     }
 
