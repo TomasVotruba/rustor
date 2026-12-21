@@ -17,7 +17,8 @@
 //! callback to `T` when the items are all `T`; requires PHP 8.4+.
 //! [`AddArrayCallbackClosureParamType::dim_fetch`] types a callback parameter
 //! `array` when the callback reads an offset of it, unless the items are known
-//! to be something other than arrays.
+//! to be something other than arrays, or the array is maybe not one, e.g. an
+//! `iterable` or `list<string>|string` parameter.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -458,7 +459,9 @@ impl ClosureTyper {
                 // Rector trusts the offset read unless the items are known to be
                 // something other than arrays
                 Mode::DimFetch => {
-                    if self.holds_documented_objects(arguments[definition.array_index]) {
+                    if self.holds_documented_objects(arguments[definition.array_index])
+                        || self.may_hold_non_arrays(arguments[definition.array_index], current)
+                    {
                         continue;
                     }
                     if matches!(state, Resolution::Unknown | Resolution::Mixed)
@@ -629,6 +632,64 @@ impl ClosureTyper {
         }
         let (item, state) = self.item_text(array_type.item.as_deref());
         state == Resolution::Opaque || (state == Resolution::Typed && item != "array")
+    }
+
+    /// Whether the array is maybe not an array of arrays, as Rector reads it once
+    /// null and false are removed: a local assigned a list of strings once, e.g.
+    /// from preg_split(), or a parameter an `iterable` type or a `@param` union
+    /// with a non-array member, e.g. `list<string>|string`, describes.
+    fn may_hold_non_arrays<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a, '_>) -> bool {
+        let Node::ExprVariable(variable) = array_expr else {
+            return false;
+        };
+        let (Some(name), Some(function_like)) = (identifier_name(variable.name.as_ref()), current.function_like) else {
+            return false;
+        };
+        if !current.resolves_variables {
+            return false;
+        }
+        if !current.parameter_names.contains(name) {
+            if count_writes_in(current.body, name) != 1 {
+                return false;
+            }
+            let Some(Node::StmtExpression(statement)) = assignment_statement(current.body, name) else {
+                return false;
+            };
+            let Some(Node::ExprAssign(assign)) = &statement.expr else {
+                return false;
+            };
+            let Some(Node::ExprFunctionCall(call)) = &assign.expr else {
+                return false;
+            };
+            return single_name_part(call.function.as_ref()).is_some_and(|part| {
+                let function_name = text(part.value).to_lowercase();
+                STRING_LIST_FUNCTIONS.contains(&function_name.as_str())
+                    && !self.declared_functions.contains(&function_name)
+            });
+        }
+        if current.body.iter().any(|statement| is_written(statement, name)) {
+            return false;
+        }
+        let Some(parameter) = parameter_named(function_like, name) else {
+            return false;
+        };
+        if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+            return false;
+        }
+        let native = match &parameter.r#type {
+            Some(Node::Nullable(nullable)) => nullable.expr.as_ref(),
+            native => native.as_ref(),
+        };
+        let is_iterable = match native {
+            None => false,
+            Some(type_node @ Node::Name(_)) if name_text(type_node).eq_ignore_ascii_case("iterable") => true,
+            // other native types are read as before
+            Some(_) => return false,
+        };
+        match doc_tag(leading_token(function_like), "@param", name, &mut HashSet::new()) {
+            Some(type_text) => has_non_array_member(&type_text),
+            None => is_iterable,
+        }
     }
 
     /// Whether the rule's mode may change the item parameter.
@@ -968,6 +1029,37 @@ impl ClosureTyper {
         let lowered = name.to_lowercase();
         READING_FUNCTIONS.contains(&lowered.as_str()) && !self.declared_functions.contains(&lowered)
     }
+}
+
+/// Whether a docblock type has a member other than an array, null, false or
+/// mixed, e.g. `string` in `list<string>|string` or `iterable<string>`.
+fn has_non_array_member(type_text: &str) -> bool {
+    let mut members = Vec::new();
+    let (mut depth, mut start) = (0usize, 0);
+    for (index, character) in type_text.char_indices() {
+        match character {
+            '<' | '{' | '(' => depth += 1,
+            '>' | '}' | ')' => depth = depth.saturating_sub(1),
+            '|' if depth == 0 => {
+                members.push(&type_text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    members.push(&type_text[start..]);
+    let members: Vec<String> = members.iter().map(|member| member.trim().to_lowercase()).collect();
+    // a union with mixed is mixed, its items are typed as before
+    if members.iter().any(|member| member == "mixed") {
+        return false;
+    }
+    members.iter().any(|member| {
+        let generic = member.split(['<', '{']).next().unwrap_or_default();
+        !(member == "null"
+            || member == "false"
+            || member.ends_with("[]")
+            || matches!(generic, "array" | "list" | "non-empty-array" | "non-empty-list"))
+    })
 }
 
 /// Whether `?T` narrows to the item type: T is it and has a token to carry the
@@ -2216,6 +2308,50 @@ class Command
                 class("array[]", ""),
                 class("array[]", "array "),
             )],
+        );
+    }
+
+    /// rector-src#9364: array_map() over strings, or over what may be no array at all.
+    #[test]
+    fn dim_fetch_skips_items_maybe_not_arrays() {
+        let rule = AddArrayCallbackClosureParamType::dim_fetch(None);
+        let read = "return array_map(fn ($part) => $part[0], $parts);";
+        let unchanged = [
+            function(&format!("$parts = preg_split('/,/', $value);\n    {read}")),
+            format!("<?php\nfunction run(iterable $parts)\n{{\n    {read}\n}}"),
+            format!("<?php\nfunction run(?iterable $parts)\n{{\n    {read}\n}}"),
+            format!(
+                "<?php\n/**\n * @param iterable<string> $parts\n */\nfunction run(iterable $parts)\n{{\n    {read}\n}}"
+            ),
+            format!("<?php\n/**\n * @param list<string>|string $parts\n */\nfunction run($parts)\n{{\n    {read}\n}}"),
+        ];
+        for source in unchanged {
+            assert_eq!(rustor_base::testing::apply_and_print(&rule, &source), source);
+        }
+        let typed = |doc: &str, parameter: &str, read: &str| {
+            format!("<?php\n{doc}function run({parameter}$parts)\n{{\n    {read}\n}}")
+        };
+        let typed_read = "return array_map(fn (array $part) => $part[0], $parts);";
+        check_all(
+            &rule,
+            &[
+                ("types unknown items", typed("", "", read), typed("", "", typed_read)),
+                (
+                    "types items of a documented array or false",
+                    typed("/**\n * @param list<array>|false|null $parts\n */\n", "", read),
+                    typed("/**\n * @param list<array>|false|null $parts\n */\n", "", typed_read),
+                ),
+                (
+                    "types items of an iterable documented as array",
+                    typed("/**\n * @param array[] $parts\n */\n", "iterable ", read),
+                    typed("/**\n * @param array[] $parts\n */\n", "iterable ", typed_read),
+                ),
+                (
+                    "types items of a mixed union",
+                    typed("/**\n * @param string|mixed $parts\n */\n", "", read),
+                    typed("/**\n * @param string|mixed $parts\n */\n", "", typed_read),
+                ),
+            ],
         );
     }
 
