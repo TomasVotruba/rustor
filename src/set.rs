@@ -286,7 +286,6 @@ const DOWNGRADE_PHP74: &[&str] = &[
     "downgrade-null-coalescing-operator",
     "downgrade-numeric-literal-separator",
     "downgrade-strip-tags-call-with-array",
-    "downgrade-array-spread",
     "downgrade-array-merge-call-without-arguments",
     "downgrade-fread-fwrite-falsy-to-negation",
     "downgrade-previously-implemented-interface",
