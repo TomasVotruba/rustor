@@ -4,7 +4,8 @@
 //! an expression leaves the value in its place unless a scalar property type
 //! could coerce it. Classes that may reach a property by a computed name,
 //! through reflection-like helpers, from a used trait or through Doctrine's
-//! static PHP mapping are left alone.
+//! static PHP mapping are left alone, and so is a property whose write is the
+//! only use of a constructor parameter, which would be left unused.
 
 mod foreign;
 
@@ -145,6 +146,7 @@ fn plan(class_node: &Node<'_>) -> Option<Plan> {
     if usage.dynamic {
         return None;
     }
+    let sole_parameter_uses = sole_constructor_parameter_uses(statements);
 
     let mut plan = Plan::default();
     for statement in statements {
@@ -164,6 +166,11 @@ fn plan(class_node: &Node<'_>) -> Option<Plan> {
         else {
             continue;
         };
+        if writes.assignments.iter().any(|statement| {
+            assigned_value(statement).is_some_and(|value| sole_parameter_uses.contains(&address(value)))
+        }) {
+            continue;
+        }
         for statement in writes.kept_values {
             // a value pure once its inert casts are gone has no effect to keep
             let value = match statement {
@@ -190,6 +197,61 @@ fn plan(class_node: &Node<'_>) -> Option<Plan> {
         plan.properties.insert(address(statement));
     }
     (!plan.properties.is_empty()).then_some(plan)
+}
+
+/// The value of a `$this->name = <value>;` statement.
+fn assigned_value<'t, 'a>(statement: &'t Node<'a>) -> Option<&'t Node<'a>> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(assign)) = expression.expr.as_ref() else {
+        return None;
+    };
+    assign.expr.as_ref()
+}
+
+/// Each variable in the constructor that is the only use of one of its
+/// parameters, by address.
+fn sole_constructor_parameter_uses(statements: &[Node<'_>]) -> HashSet<usize> {
+    let mut sole_uses = HashSet::new();
+    let constructor = statements.iter().find_map(|statement| match statement {
+        Node::StmtClassMethod(method)
+            if nodeutil::identifier_name(method.name.as_ref())
+                .is_some_and(|name| name.eq_ignore_ascii_case("__construct")) =>
+        {
+            Some(method)
+        }
+        _ => None,
+    });
+    let Some(constructor) = constructor else {
+        return sole_uses;
+    };
+    let mut uses: HashMap<&str, Vec<usize>> = HashMap::new();
+    for parameter in constructor.params.iter().flatten() {
+        if let Node::Parameter(parameter) = parameter
+            && let Some(Node::ExprVariable(variable)) = parameter.var.as_ref()
+            && let Some(name) = nodeutil::identifier_name(variable.name.as_ref())
+        {
+            uses.insert(name, Vec::new());
+        }
+    }
+    if let Some(body) = constructor.stmt.as_ref() {
+        nodewalk::inspect(body, &mut |node| {
+            if let Node::ExprVariable(variable) = node
+                && let Some(name) = nodeutil::identifier_name(variable.name.as_ref())
+                && let Some(addresses) = uses.get_mut(name)
+            {
+                addresses.push(address(node));
+            }
+            true
+        });
+    }
+    for addresses in uses.into_values() {
+        if let [only] = addresses[..] {
+            sole_uses.insert(only);
+        }
+    }
+    sole_uses
 }
 
 /// Turns a `$this->name = <value>;` statement into `<value>;`, without the
@@ -569,9 +631,8 @@ mod tests {
     }
 
     #[test]
-    fn removes_a_constructor_only_property_together_with_its_assignment() {
-        check(
-            r#"<?php
+    fn keeps_a_property_whose_write_is_the_only_use_of_a_constructor_parameter() {
+        let source = r#"<?php
 class SomeClass
 {
     /**
@@ -579,16 +640,38 @@ class SomeClass
      */
     private $contentFinder;
 
-    public function __construct(int $contentFinder)
+    private string $configFile;
+
+    public function __construct(int $contentFinder, string $configFile)
     {
         $this->contentFinder = $contentFinder;
+        $this->configFile = $configFile;
+        $this->load($this->configFile);
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_constructor_only_property_whose_parameter_is_used_elsewhere() {
+        check(
+            r#"<?php
+class SomeClass extends \Exception
+{
+    private $previous;
+
+    public function __construct(\Throwable $previous)
+    {
+        parent::__construct("Message", 0, $previous);
+        $this->previous = $previous;
     }
 }"#,
             r#"<?php
-class SomeClass
+class SomeClass extends \Exception
 {
-    public function __construct(int $contentFinder)
+    public function __construct(\Throwable $previous)
     {
+        parent::__construct("Message", 0, $previous);
     }
 }"#,
         );
