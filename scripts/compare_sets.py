@@ -58,7 +58,8 @@ def bracket_body(text, start):
 
 
 def classes(text):
-    return re.findall(r"\\?(\w+Rector)::class", text)
+    """Rule classes, without commented-out ones."""
+    return re.findall(r"\\?(\w+Rector)::class", re.sub(r"(?m)^\s*//.*$", "", text))
 
 
 def level_rules(rector_src, level):
