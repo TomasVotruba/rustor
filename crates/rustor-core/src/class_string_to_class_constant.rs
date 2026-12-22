@@ -9,10 +9,9 @@
 //! An enum declared in another file counts as known when the project's enums
 //! are given.
 //!
-//! In test expectations - the message of `expectExceptionMessage()` and
-//! similar calls, `#[TestWith]` values and data provider bodies - a known
-//! class named inside a longer string is cut out too, so `'Call
-//! "App\Order::run()"'` becomes `'Call "' . \App\Order::class . '::run()"'`.
+//! A known class named inside a longer string is cut out too, so `'Call
+//! "App\Order::run()"'` becomes `'Call "' . \App\Order::class . '::run()"'`,
+//! wherever a concatenation reads the same as the string.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -32,21 +31,7 @@ use rustor_base::rule::internal::enumcollector::EnumCollector;
 use rustor_base::rule::internal::fnmatch::fnmatch;
 use rustor_base::rule::internal::nodeutil::{identifier, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
-use rustor_base::rule::internal::phpunit::{call_arguments, data_provider_methods};
 use rustor_base::rule::internal::tokens::{self, Trivia};
-
-/// The PHPUnit methods whose argument is an expected message, compared as
-/// plain text; the `*Matches()` ones take a pattern and are left out.
-const EXPECT_MESSAGE_METHODS: [&str; 6] = [
-    "expectExceptionMessage",
-    "expectUserDeprecationMessage",
-    "expectDeprecationMessage",
-    "expectErrorMessage",
-    "expectWarningMessage",
-    "expectNoticeMessage",
-];
-
-const TEST_WITH_ATTRIBUTE: &str = "phpunit\\framework\\attributes\\testwith";
 
 /// Answers whether a fully qualified name is an enum the project declares,
 /// with the scalar type its cases share.
@@ -156,8 +141,7 @@ impl ClassStringToClassConstant {
                         let class = (class_name != enclosing).then_some(class_name);
                         plans.insert(key, Plan::Class { class, member: None });
                     }
-                } else if facts.message_strings.contains(&key)
-                    && is_concatenable_slot(node, parent)
+                } else if is_concatenable_slot(parent)
                     && let Some(pieces) = self.embedded_pieces(string, enclosing, &facts.known_names)
                 {
                     plans.insert(key, Plan::Embedded(pieces));
@@ -292,7 +276,6 @@ impl Rule for ClassStringToClassConstant {
                 known_names: collect_known_names(root),
                 is_a_arguments: collect_is_a_arguments(root),
                 enclosing_classes: collect_enclosing_classes(root),
-                message_strings: collect_message_strings(root),
             };
             let mut plans = HashMap::new();
             for_each_child(root, &mut |child| self.plan(child, Some(root), &facts, &mut plans));
@@ -343,7 +326,6 @@ struct Facts<'n> {
     known_names: HashSet<String>,
     is_a_arguments: HashSet<usize>,
     enclosing_classes: HashMap<usize, &'n str>,
-    message_strings: HashSet<usize>,
 }
 
 /// The rewrite of one string.
@@ -402,66 +384,36 @@ fn concat<'a>(arena: &'a Arena, left: Node<'a>, right: Node<'a>) -> Node<'a> {
     .node(arena)
 }
 
-/// The strings test expectations compare as text: the direct arguments of
-/// [`EXPECT_MESSAGE_METHODS`] calls, and every string in `#[TestWith]`
-/// arguments and data provider bodies.
-fn collect_message_strings(root: &Node<'_>) -> HashSet<usize> {
-    let mut strings = HashSet::new();
-    inspect(root, &mut |node| {
-        if let Some(arguments) = call_arguments(node, &EXPECT_MESSAGE_METHODS) {
-            for argument in arguments {
-                if let Node::Argument(argument) = argument
-                    && let Some(string @ Node::ScalarString(_)) = &argument.expr
-                {
-                    strings.insert(address(string));
-                }
-            }
-        }
-        match node {
-            Node::Attribute(attribute) => {
-                let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
-                if resolved
-                    .strip_prefix('\\')
-                    .unwrap_or(resolved)
-                    .eq_ignore_ascii_case(TEST_WITH_ATTRIBUTE)
-                {
-                    for argument in attribute.args.iter().flatten() {
-                        add_strings(argument, &mut strings);
-                    }
-                }
-            }
-            Node::StmtClass(class) => {
-                for method in data_provider_methods(class) {
-                    if let Some(body) = &method.stmt {
-                        add_strings(body, &mut strings);
-                    }
-                }
-            }
-            _ => {}
-        }
-        true
-    });
-    strings
-}
-
-fn add_strings(node: &Node<'_>, strings: &mut HashSet<usize>) {
-    inspect(node, &mut |inner| {
-        if let Node::ScalarString(_) = inner {
-            strings.insert(address(inner));
-        }
-        true
-    });
-}
-
-/// Whether a string can be replaced by a concatenation and read the same: as
-/// an argument, an array value, or an operand of another concatenation,
-/// which is associative.
-fn is_concatenable_slot(node: &Node<'_>, parent: &Node<'_>) -> bool {
-    match parent {
-        Node::Argument(_) | Node::ExprBinaryConcat(_) => true,
-        Node::ExprArrayItem(item) => item.val.as_ref().map(address) == Some(address(node)),
-        _ => false,
-    }
+/// Whether a string can be replaced by a concatenation and read the same:
+/// where its parent binds looser than `.` - an argument, an array item, an
+/// assigned, returned, echoed or default value, a comparison, `??`, ternary or
+/// match operand - or as an operand of another concatenation, which is
+/// associative.
+fn is_concatenable_slot(parent: &Node<'_>) -> bool {
+    matches!(
+        parent,
+        Node::Argument(_)
+            | Node::ExprBinaryConcat(_)
+            | Node::ExprArrayItem(_)
+            | Node::ExprAssign(_)
+            | Node::ExprAssignConcat(_)
+            | Node::ExprAssignCoalesce(_)
+            | Node::StmtReturn(_)
+            | Node::StmtEcho(_)
+            | Node::ExprPrint(_)
+            | Node::StmtConstant(_)
+            | Node::StmtProperty(_)
+            | Node::StmtStaticVar(_)
+            | Node::ExprBinaryEqual(_)
+            | Node::ExprBinaryNotEqual(_)
+            | Node::ExprBinaryIdentical(_)
+            | Node::ExprBinaryNotIdentical(_)
+            | Node::ExprBinaryCoalesce(_)
+            | Node::ExprTernary(_)
+            | Node::MatchArm(_)
+            | Node::ExprYield(_)
+            | Node::ExprArrowFunction(_)
+    )
 }
 
 /// The units of a literal's body: each byte it stands for, with the span of
@@ -935,10 +887,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_method_reference_compared_with_another_operator() {
-        let source =
-            "<?php namespace App; class Order { function run($name) { return 'App\\Order::index' === $name; } }";
-        check(source, source);
+    fn cuts_a_method_reference_compared_with_another_operator() {
+        check(
+            "<?php namespace App; class Order { function run($name) { return 'App\\Order::index' === $name; } }",
+            "<?php namespace App; class Order { function run($name) { return self::class . '::index' === $name; } }",
+        );
     }
 
     #[test]
@@ -1006,8 +959,16 @@ mod tests {
     }
 
     #[test]
-    fn leaves_messages_outside_test_expectations() {
-        let source = r#"<?php use App\Order; class OrderTest { function test($logger) { $logger->info('App\Order fails'); $this->expectExceptionMessageMatches('#App\\\\Order#'); $this->expectExceptionMessage('Unknown App\Basket fails'); $message = 'App\Order fails'; } function other() { return ['App\Order fails']; } }"#;
+    fn cuts_classes_out_of_any_string() {
+        check(
+            r#"<?php use App\Order; class Logger { const NOTE = 'Uses App\Order'; function log($logger, $message) { $logger->info('App\Order fails'); $text = 'Is App\Order'; echo 'In App\Order'; if ($message === 'App\Order fails') {} return ['App\Order fails']; } }"#,
+            r#"<?php use App\Order; class Logger { const NOTE = 'Uses ' . \App\Order::class; function log($logger, $message) { $logger->info(\App\Order::class . ' fails'); $text = 'Is ' . \App\Order::class; echo 'In ' . \App\Order::class; if ($message === \App\Order::class . ' fails') {} return [\App\Order::class . ' fails']; } }"#,
+        );
+    }
+
+    #[test]
+    fn leaves_unknown_classes_patterns_and_tight_operators() {
+        let source = r#"<?php use App\Order; class OrderTest { function test($count) { $this->expectExceptionMessageMatches('#App\\\\Order#'); $this->expectExceptionMessage('Unknown App\Basket fails'); $first = 'App\Order fails'[0]; $sum = $count + 'App\Order fails'; } }"#;
         check(source, source);
     }
 
@@ -1090,9 +1051,11 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_string_that_is_not_a_name() {
-        let source = "<?php use App\\Order; $path = 'App\\Order file';";
-        check(source, source);
+    fn cuts_a_class_out_of_a_string_that_is_not_a_name() {
+        check(
+            "<?php use App\\Order; $path = 'App\\Order file';",
+            "<?php use App\\Order; $path = \\App\\Order::class . ' file';",
+        );
     }
 
     #[test]
