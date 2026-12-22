@@ -8,6 +8,11 @@
 //! trait, where self is the using class - the class is spelled `self::class`.
 //! An enum declared in another file counts as known when the project's enums
 //! are given.
+//!
+//! In test expectations - the message of `expectExceptionMessage()` and
+//! similar calls, `#[TestWith]` values and data provider bodies - a known
+//! class named inside a longer string is cut out too, so `'Call
+//! "App\Order::run()"'` becomes `'Call "' . \App\Order::class . '::run()"'`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -27,7 +32,21 @@ use rustor_base::rule::internal::enumcollector::EnumCollector;
 use rustor_base::rule::internal::fnmatch::fnmatch;
 use rustor_base::rule::internal::nodeutil::{identifier, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
+use rustor_base::rule::internal::phpunit::{call_arguments, data_provider_methods};
 use rustor_base::rule::internal::tokens::{self, Trivia};
+
+/// The PHPUnit methods whose argument is an expected message, compared as
+/// plain text; the `*Matches()` ones take a pattern and are left out.
+const EXPECT_MESSAGE_METHODS: [&str; 6] = [
+    "expectExceptionMessage",
+    "expectUserDeprecationMessage",
+    "expectDeprecationMessage",
+    "expectErrorMessage",
+    "expectWarningMessage",
+    "expectNoticeMessage",
+];
+
+const TEST_WITH_ATTRIBUTE: &str = "phpunit\\framework\\attributes\\testwith";
 
 /// Answers whether a fully qualified name is an enum the project declares,
 /// with the scalar type its cases share.
@@ -132,12 +151,16 @@ impl ClassStringToClassConstant {
                 let enclosing = facts.enclosing_classes.get(&key).copied().unwrap_or_default();
                 if let Some(plan) = self.member_reference(node, string, parent, enclosing, &facts.known_names) {
                     plans.insert(key, plan);
-                } else if let Some(class_name) = qualified_class_name(string)
-                    && !self.is_skipped(&class_name)
-                    && self.is_known(&class_name, &facts.known_names)
+                } else if let Some(class_name) = qualified_class_name(string) {
+                    if !self.is_skipped(&class_name) && self.is_known(&class_name, &facts.known_names) {
+                        let class = (class_name != enclosing).then_some(class_name);
+                        plans.insert(key, Plan::Class { class, member: None });
+                    }
+                } else if facts.message_strings.contains(&key)
+                    && is_concatenable_slot(node, parent)
+                    && let Some(pieces) = self.embedded_pieces(string, enclosing, &facts.known_names)
                 {
-                    let class = (class_name != enclosing).then_some(class_name);
-                    plans.insert(key, Plan { class, member: None });
+                    plans.insert(key, Plan::Embedded(pieces));
                 }
             }
         }
@@ -187,10 +210,68 @@ impl ClassStringToClassConstant {
         if !member.is_empty() && !is_identifier(member) {
             return None;
         }
-        Some(Plan {
+        Some(Plan::Class {
             class: (!is_self).then(|| class_name.to_string()),
             member: Some(member.to_string()),
         })
+    }
+
+    /// Cuts each known class named inside a longer literal out of it, keeping
+    /// the rest as literals spelled exactly as before; none when the literal
+    /// names no known class or holds an escape other than `\\` and `\'`.
+    fn embedded_pieces(
+        &self,
+        string: &ScalarString<'_>,
+        enclosing_class: &str,
+        known_names: &HashSet<String>,
+    ) -> Option<std::vec::Vec<Piece>> {
+        if string.minus_tkn.is_some() {
+            return None;
+        }
+        let raw = std::str::from_utf8(string.string_tkn?.bytes()).ok()?;
+        let bytes = raw.as_bytes();
+        if bytes.len() < 2 || bytes[0] != bytes[bytes.len() - 1] {
+            return None;
+        }
+        let quote = bytes[0];
+        let body = &raw[1..raw.len() - 1];
+        let units = literal_units(body, quote)?;
+        let decoded: std::vec::Vec<u8> = units.iter().map(|unit| unit.0).collect();
+        let literal = |from: usize, to: usize| -> Piece {
+            let mut text = body[units[from].1..units[to - 1].2].to_string();
+            // a lone backslash before the closing quote would escape it
+            if quote == b'\'' && text.ends_with('\\') && units[to - 1].2 - units[to - 1].1 == 1 {
+                text.push('\\');
+            }
+            let quote = quote as char;
+            Piece::Literal(format!("{quote}{text}{quote}"))
+        };
+        let mut pieces = std::vec::Vec::new();
+        let mut literal_start = 0;
+        let mut index = 0;
+        while index < decoded.len() {
+            let Some(end) = embedded_name_end(&decoded, index) else {
+                index += 1;
+                continue;
+            };
+            let class_name = std::str::from_utf8(&decoded[index..end]).ok()?;
+            let is_self = !enclosing_class.is_empty() && class_name == enclosing_class;
+            if !self.is_skipped(class_name) && (is_self || self.is_known(class_name, known_names)) {
+                if literal_start < index {
+                    pieces.push(literal(literal_start, index));
+                }
+                pieces.push(Piece::Class((!is_self).then(|| class_name.to_string())));
+                literal_start = end;
+            }
+            index = end;
+        }
+        if !pieces.iter().any(|piece| matches!(piece, Piece::Class(_))) {
+            return None;
+        }
+        if literal_start < decoded.len() {
+            pieces.push(literal(literal_start, decoded.len()));
+        }
+        Some(pieces)
     }
 }
 
@@ -211,6 +292,7 @@ impl Rule for ClassStringToClassConstant {
                 known_names: collect_known_names(root),
                 is_a_arguments: collect_is_a_arguments(root),
                 enclosing_classes: collect_enclosing_classes(root),
+                message_strings: collect_message_strings(root),
             };
             let mut plans = HashMap::new();
             for_each_child(root, &mut |child| self.plan(child, Some(root), &facts, &mut plans));
@@ -226,39 +308,31 @@ impl Rule for ClassStringToClassConstant {
                 return None;
             };
             let trivia = string.string_tkn.and_then(|token| token.free_floating);
-            let constant = match &plan.class {
-                Some(class_name) => class_const_fetch(arena, class_name, trivia),
-                None => self_class_const_fetch(arena, trivia),
-            };
-            let Some(member) = &plan.member else {
-                return Some(constant);
-            };
-            let suffix = format!("'::{member}'");
-            let suffix_token = tokens::with_trivia(
-                arena,
-                tokens::token(arena, TokenId::T_CONSTANT_ENCAPSED_STRING, &suffix),
-                tokens::whitespace(arena, " "),
-            );
-            Some(
-                ExprBinaryConcat {
-                    left: Some(constant),
-                    op_tkn: Some(tokens::with_trivia(
-                        arena,
-                        tokens::char_token(arena, b'.'),
-                        tokens::whitespace(arena, " "),
-                    )),
-                    right: Some(
-                        ScalarString {
-                            string_tkn: Some(suffix_token),
-                            value: suffix_token.value,
-                            ..Default::default()
-                        }
-                        .node(arena),
-                    ),
-                    ..Default::default()
+            match plan {
+                Plan::Class { class, member } => {
+                    let constant = class_piece(arena, class.as_deref(), trivia);
+                    let Some(member) = member else {
+                        return Some(constant);
+                    };
+                    let suffix = string_literal(arena, &format!("'::{member}'"), tokens::whitespace(arena, " "));
+                    Some(concat(arena, constant, suffix))
                 }
-                .node(arena),
-            )
+                Plan::Embedded(pieces) => {
+                    let mut nodes = pieces.iter().enumerate().map(|(position, piece)| {
+                        let trivia = if position == 0 {
+                            trivia
+                        } else {
+                            tokens::whitespace(arena, " ")
+                        };
+                        match piece {
+                            Piece::Literal(literal) => string_literal(arena, literal, trivia),
+                            Piece::Class(class) => class_piece(arena, class.as_deref(), trivia),
+                        }
+                    });
+                    let first = nodes.next()?;
+                    Some(nodes.fold(first, |left, right| concat(arena, left, right)))
+                }
+            }
         });
         true
     }
@@ -269,13 +343,198 @@ struct Facts<'n> {
     known_names: HashSet<String>,
     is_a_arguments: HashSet<usize>,
     enclosing_classes: HashMap<usize, &'n str>,
+    message_strings: HashSet<usize>,
 }
 
-/// The rewrite of one string: the class to name, none for `self`, and the
-/// member a reference appends.
-struct Plan {
-    class: Option<String>,
-    member: Option<String>,
+/// The rewrite of one string.
+enum Plan {
+    /// The class to name, none for `self`, and the member a reference appends.
+    Class {
+        class: Option<String>,
+        member: Option<String>,
+    },
+    /// A longer literal cut around the classes it names.
+    Embedded(std::vec::Vec<Piece>),
+}
+
+/// A part of a cut literal: its own text, quotes included, or a class, none
+/// for `self`.
+enum Piece {
+    Literal(String),
+    Class(Option<String>),
+}
+
+/// The `\Foo\Bar::class` or, for none, `self::class` node.
+fn class_piece<'a>(arena: &'a Arena, class_name: Option<&str>, trivia: Trivia<'a>) -> Node<'a> {
+    match class_name {
+        Some(class_name) => class_const_fetch(arena, class_name, trivia),
+        None => self_class_const_fetch(arena, trivia),
+    }
+}
+
+/// A string node printing text, quotes included, as it is.
+fn string_literal<'a>(arena: &'a Arena, text: &str, trivia: Trivia<'a>) -> Node<'a> {
+    let token = tokens::with_trivia(
+        arena,
+        tokens::token(arena, TokenId::T_CONSTANT_ENCAPSED_STRING, text),
+        trivia,
+    );
+    ScalarString {
+        string_tkn: Some(token),
+        value: token.value,
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// The `left . right` node.
+fn concat<'a>(arena: &'a Arena, left: Node<'a>, right: Node<'a>) -> Node<'a> {
+    ExprBinaryConcat {
+        left: Some(left),
+        op_tkn: Some(tokens::with_trivia(
+            arena,
+            tokens::char_token(arena, b'.'),
+            tokens::whitespace(arena, " "),
+        )),
+        right: Some(right),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// The strings test expectations compare as text: the direct arguments of
+/// [`EXPECT_MESSAGE_METHODS`] calls, and every string in `#[TestWith]`
+/// arguments and data provider bodies.
+fn collect_message_strings(root: &Node<'_>) -> HashSet<usize> {
+    let mut strings = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Some(arguments) = call_arguments(node, &EXPECT_MESSAGE_METHODS) {
+            for argument in arguments {
+                if let Node::Argument(argument) = argument
+                    && let Some(string @ Node::ScalarString(_)) = &argument.expr
+                {
+                    strings.insert(address(string));
+                }
+            }
+        }
+        match node {
+            Node::Attribute(attribute) => {
+                let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
+                if resolved
+                    .strip_prefix('\\')
+                    .unwrap_or(resolved)
+                    .eq_ignore_ascii_case(TEST_WITH_ATTRIBUTE)
+                {
+                    for argument in attribute.args.iter().flatten() {
+                        add_strings(argument, &mut strings);
+                    }
+                }
+            }
+            Node::StmtClass(class) => {
+                for method in data_provider_methods(class) {
+                    if let Some(body) = &method.stmt {
+                        add_strings(body, &mut strings);
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    strings
+}
+
+fn add_strings(node: &Node<'_>, strings: &mut HashSet<usize>) {
+    inspect(node, &mut |inner| {
+        if let Node::ScalarString(_) = inner {
+            strings.insert(address(inner));
+        }
+        true
+    });
+}
+
+/// Whether a string can be replaced by a concatenation and read the same: as
+/// an argument, an array value, or an operand of another concatenation,
+/// which is associative.
+fn is_concatenable_slot(node: &Node<'_>, parent: &Node<'_>) -> bool {
+    match parent {
+        Node::Argument(_) | Node::ExprBinaryConcat(_) => true,
+        Node::ExprArrayItem(item) => item.val.as_ref().map(address) == Some(address(node)),
+        _ => false,
+    }
+}
+
+/// The units of a literal's body: each byte it stands for, with the span of
+/// its spelling; none for a double-quoted body holding an escape other than
+/// `\\` or a `$`.
+fn literal_units(body: &str, quote: u8) -> Option<std::vec::Vec<(u8, usize, usize)>> {
+    let bytes = body.as_bytes();
+    let mut units = std::vec::Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'\\' {
+            let next = bytes.get(index + 1).copied();
+            let escaped = match quote {
+                b'\'' => matches!(next, Some(b'\\' | b'\'')),
+                _ if next == Some(b'\\') => true,
+                _ => return None,
+            };
+            if escaped {
+                units.push((next?, index, index + 2));
+                index += 2;
+                continue;
+            }
+        } else if byte == b'$' && quote == b'"' {
+            return None;
+        }
+        units.push((byte, index, index + 1));
+        index += 1;
+    }
+    Some(units)
+}
+
+/// The end of a qualified class name starting at index of decoded text,
+/// standing on its own: not inside a longer name, a namespace prefix with a
+/// trailing separator, or after a doubled separator.
+fn embedded_name_end(decoded: &[u8], index: usize) -> Option<usize> {
+    if !is_label_start(decoded[index]) {
+        return None;
+    }
+    if index > 0 {
+        let previous = decoded[index - 1];
+        if is_label_byte(previous) {
+            return None;
+        }
+        if previous == b'\\' && index > 1 && (is_label_byte(decoded[index - 2]) || decoded[index - 2] == b'\\') {
+            return None;
+        }
+    }
+    let mut end = index;
+    let mut qualified = false;
+    loop {
+        while end < decoded.len() && is_label_byte(decoded[end]) {
+            end += 1;
+        }
+        if end + 1 < decoded.len() && decoded[end] == b'\\' && is_label_start(decoded[end + 1]) {
+            qualified = true;
+            end += 1;
+            continue;
+        }
+        break;
+    }
+    if !qualified || decoded.get(end) == Some(&b'\\') {
+        return None;
+    }
+    Some(end)
+}
+
+fn is_label_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80
+}
+
+fn is_label_byte(byte: u8) -> bool {
+    is_label_start(byte) || byte.is_ascii_digit()
 }
 
 /// Identifies a node by its payload, which stays put while slots move.
@@ -679,6 +938,82 @@ mod tests {
     fn keeps_a_method_reference_compared_with_another_operator() {
         let source =
             "<?php namespace App; class Order { function run($name) { return 'App\\Order::index' === $name; } }";
+        check(source, source);
+    }
+
+    #[test]
+    fn cuts_a_class_out_of_an_expected_exception_message() {
+        check(
+            r#"<?php use App\Crud; class CrudTest { function test() { $this->expectExceptionMessage('The "App\\Crud::setFormat()" method fails.'); } }"#,
+            r#"<?php use App\Crud; class CrudTest { function test() { $this->expectExceptionMessage('The "' . \App\Crud::class . '::setFormat()" method fails.'); } }"#,
+        );
+    }
+
+    #[test]
+    fn cuts_every_known_class_out_of_a_deprecation_message() {
+        check(
+            r#"<?php use App\Resolver; use App\Filter; class FilterTest { function test() { $this->expectUserDeprecationMessage('Not passing "App\\Resolver" to "App\\Filter::__construct()" is deprecated.'); } }"#,
+            r#"<?php use App\Resolver; use App\Filter; class FilterTest { function test() { $this->expectUserDeprecationMessage('Not passing "' . \App\Resolver::class . '" to "' . \App\Filter::class . '::__construct()" is deprecated.'); } }"#,
+        );
+    }
+
+    #[test]
+    fn cuts_a_class_at_the_edges_of_a_message() {
+        check(
+            r#"<?php use App\Order; class OrderTest { function test() { self::expectExceptionMessage('App\Order fails in App\Order'); } }"#,
+            r#"<?php use App\Order; class OrderTest { function test() { self::expectExceptionMessage(\App\Order::class . ' fails in ' . \App\Order::class); } }"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_separator_before_the_class_in_the_literal() {
+        check(
+            r#"<?php use App\Order; class OrderTest { function test() { $this->expectExceptionMessage('Class "\App\Order" fails'); } }"#,
+            r#"<?php use App\Order; class OrderTest { function test() { $this->expectExceptionMessage('Class "\\' . \App\Order::class . '" fails'); } }"#,
+        );
+    }
+
+    #[test]
+    fn cuts_a_class_out_of_a_double_quoted_message() {
+        check(
+            r#"<?php use App\Order; class OrderTest { function test() { $this->expectExceptionMessage("Class 'App\\Order' fails"); } }"#,
+            r#"<?php use App\Order; class OrderTest { function test() { $this->expectExceptionMessage("Class '" . \App\Order::class . "' fails"); } }"#,
+        );
+    }
+
+    #[test]
+    fn cuts_classes_out_of_test_with_values() {
+        check(
+            r#"<?php use App\Order; use PHPUnit\Framework\Attributes\TestWith; class OrderTest { #[TestWith(['x', 'App\Order fails'])] function test($value, $message) {} }"#,
+            r#"<?php use App\Order; use PHPUnit\Framework\Attributes\TestWith; class OrderTest { #[TestWith(['x', \App\Order::class . ' fails'])] function test($value, $message) {} }"#,
+        );
+    }
+
+    #[test]
+    fn cuts_classes_out_of_data_provider_values() {
+        check(
+            r#"<?php use App\Order; use PHPUnit\Framework\Attributes\DataProvider; class OrderTest { #[DataProvider('provide')] function test($message) {} static function provide() { yield ['App\Order fails']; return ['first' => ['Is App\Order']]; } }"#,
+            r#"<?php use App\Order; use PHPUnit\Framework\Attributes\DataProvider; class OrderTest { #[DataProvider('provide')] function test($message) {} static function provide() { yield [\App\Order::class . ' fails']; return ['first' => ['Is ' . \App\Order::class]]; } }"#,
+        );
+    }
+
+    #[test]
+    fn cuts_the_enclosing_class_as_self() {
+        check(
+            r#"<?php namespace App; class Order { function test() { $this->expectExceptionMessage('App\Order fails'); } }"#,
+            r#"<?php namespace App; class Order { function test() { $this->expectExceptionMessage(self::class . ' fails'); } }"#,
+        );
+    }
+
+    #[test]
+    fn leaves_messages_outside_test_expectations() {
+        let source = r#"<?php use App\Order; class OrderTest { function test($logger) { $logger->info('App\Order fails'); $this->expectExceptionMessageMatches('#App\\\\Order#'); $this->expectExceptionMessage('Unknown App\Basket fails'); $message = 'App\Order fails'; } function other() { return ['App\Order fails']; } }"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_namespaces_longer_names_and_other_escapes() {
+        let source = r#"<?php use App\Order; class OrderTest { function test() { $this->expectExceptionMessage('In App\Order\ or App\OrderLine or My\App\Order'); $this->expectExceptionMessage("App\\Order\n"); $this->expectExceptionMessage("App\\Order {$x}"); } }"#;
         check(source, source);
     }
 
