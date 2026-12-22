@@ -64,8 +64,8 @@ pub fn required_packages(root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The versions of vendor/composer/installed.json, none without one. As in Rector, a library - any declared type but
-/// "project" - counts with the lowest version its composer.json allows.
+/// The versions of vendor/composer/installed.json, none without one. As in Rector, a library - any type but "project",
+/// a missing one too, as Composer defaults to "library" - counts with the lowest version its composer.json allows.
 pub fn installed_packages(root: &Path) -> Option<HashMap<String, Release>> {
     let installed = read_json(&root.join("vendor/composer/installed.json"))?;
     let mut packages: HashMap<String, Release> = installed
@@ -81,7 +81,7 @@ pub fn installed_packages(root: &Path) -> Option<HashMap<String, Release>> {
     if composer
         .get("type")
         .and_then(|kind| kind.as_str())
-        .is_none_or(|kind| kind == "project")
+        .is_some_and(|kind| kind == "project")
     {
         return Some(packages);
     }

@@ -77,8 +77,8 @@ lowest version, e.g. `8.2` for `>=8.2` or `7.4` for `^7.4 || ^8.0`. A rule that 
 
 Rules bound to a package version, e.g. `symfony/uid >=8.1`, run only when the project has it, also with `--set` and
 `--rule`. An application counts with the versions of `vendor/composer/installed.json`, a library (any `type` but
-`project`) with the lowest ones its `composer.json` allows. Without `installed.json`, `--set` and `--rule` are not
-restricted.
+`project`, a missing one too) with the lowest ones its `composer.json` allows. Without `installed.json`, `--set` and
+`--rule` are not restricted.
 
 `dead-code` removes docblock tags the native types already say: `remove-useless-param-tag`,
 `remove-useless-return-tag` and `remove-useless-var-tag`, as Rector's rules do. `--rule remove-redundant-tags` is reco's
