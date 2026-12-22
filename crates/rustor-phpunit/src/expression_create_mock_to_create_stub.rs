@@ -2,9 +2,11 @@
 //! when the mock is never configured (PHPUnit 12).
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClassMethod};
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::methods;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
@@ -13,7 +15,23 @@ use rustor_base::rule::internal::phpunit::{
 };
 
 /// Renames unconfigured createMock() variables in test methods.
-pub struct ExpressionCreateMockToCreateStub;
+#[derive(Default)]
+pub struct ExpressionCreateMockToCreateStub {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl ExpressionCreateMockToCreateStub {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Also resolves callees other files declare.
+    pub fn with_collector(signatures: Arc<Collector>) -> Self {
+        Self {
+            signatures: Some(signatures),
+        }
+    }
+}
 
 impl Rule for ExpressionCreateMockToCreateStub {
     fn name(&self) -> &'static str {
@@ -31,7 +49,7 @@ impl Rule for ExpressionCreateMockToCreateStub {
         let mut renamed = HashSet::new();
         let tree: &Node<'a> = root;
         each_test_case(tree, &mut |class| {
-            let usage = MockUsage::new(class, tree);
+            let usage = MockUsage::new(class, tree).with_signatures(self.signatures.as_deref());
             for method in methods(class) {
                 if !is_test_method(method) {
                     continue;
@@ -91,13 +109,13 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn assert_unchanged(source: &str) {
-        assert_rule(&ExpressionCreateMockToCreateStub, source, source);
+        assert_rule(&ExpressionCreateMockToCreateStub::new(), source, source);
     }
 
     #[test]
     fn renames_a_mock_only_passed_on_as_a_value() {
         assert_rule(
-            &ExpressionCreateMockToCreateStub,
+            &ExpressionCreateMockToCreateStub::new(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 
@@ -130,7 +148,7 @@ final class SomeTest extends TestCase
     #[test]
     fn renames_a_mock_put_in_an_array_argument() {
         assert_rule(
-            &ExpressionCreateMockToCreateStub,
+            &ExpressionCreateMockToCreateStub::new(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 
@@ -291,6 +309,52 @@ final class SkipPropertyForExternalScope extends TestCase
         $this->assertSame($this->mock, $other);
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn renames_a_mock_passed_to_a_method_other_files_declare() {
+        let callees = r#"<?php
+namespace App;
+final class Runner
+{
+    public function run(\stdClass $value) {}
+    public function mocked(\PHPUnit\Framework\MockObject\MockObject $mock) {}
+}"#;
+        let source = r#"<?php
+use App\Runner;
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $runner = new Runner();
+        $value = $this->createMock(\stdClass::class);
+        $runner->run($value);
+        $mock = $this->createMock(\stdClass::class);
+        $runner->mocked($mock);
+    }
+}"#;
+        let expected = r#"<?php
+use App\Runner;
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $runner = new Runner();
+        $value = $this->createStub(\stdClass::class);
+        $runner->run($value);
+        $mock = $this->createMock(\stdClass::class);
+        $runner->mocked($mock);
+    }
+}"#;
+        let mut signatures = Collector::new();
+        for code in [callees, source] {
+            rustor_base::testing::with_root(code, |_, root| signatures.collect(root));
+        }
+        assert_rule(
+            &ExpressionCreateMockToCreateStub::with_collector(Arc::new(signatures)),
+            source,
+            expected,
         );
     }
 }
