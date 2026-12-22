@@ -175,10 +175,13 @@ fn sets_and_rules_need_the_package_version() {
     let installed = r#"{"packages": [{"name": "symfony/uid", "version_normalized": "8.2.0.0"}]}"#;
     let library = r#"{"type": "symfony-bundle", "require": {"symfony/uid": "^6.4|^7.0|^8.0"}}"#;
     let new_library = r#"{"type": "symfony-bundle", "require": {"symfony/uid": "^8.1"}}"#;
+    // Composer defaults a missing type to "library"
+    let no_type = r#"{"require": {"symfony/uid": "^6.4|^7.0|^8.0"}}"#;
     let application = r#"{"type": "project", "require": {"symfony/uid": "^8.0"}}"#;
     for (name, composer, installed, expected) in [
         ("low-library", library, Some(installed), source),
         ("new-library", new_library, Some(installed), changed.as_str()),
+        ("no-type", no_type, Some(installed), source),
         ("application", application, Some(installed), changed.as_str()),
         ("no-vendor", library, None, changed.as_str()),
     ] {
