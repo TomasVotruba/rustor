@@ -838,7 +838,6 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "mock-object-var-to-stub",
     "add-intersection-var-to-mock-object-property",
     "add-stub-intersection-var-to-stub-property",
-    "bare-create-mock-assign-to-direct-use",
     "remove-expect-any-from-mock",
     "mock-object-arg-create-stub-to-create-mock",
     "expects-param-to-mock-object",
@@ -882,7 +881,6 @@ const PHPUNIT_MOCK_TO_STUB: &[&str] = &[
     "mock-object-var-to-stub",
     "add-intersection-var-to-mock-object-property",
     "add-stub-intersection-var-to-stub-property",
-    "bare-create-mock-assign-to-direct-use",
     "mock-object-arg-create-stub-to-create-mock",
     "add-intersection-param-to-mock-object-param",
 ];
