@@ -129,6 +129,13 @@ mod tests {
     }
 
     #[test]
+    fn keeps_static_in_a_class_that_can_be_extended() {
+        assert_kept(
+            r"<?php class Foo { const A = 1; public static function create(): static { return new static(); } public function run($a) { return $a instanceof static && static::A === 1; } }",
+        );
+    }
+
+    #[test]
     fn keeps_closures() {
         assert_kept(
             r"<?php class Foo { public function run() { return [function () { return Foo::class; }, fn () => new Foo()]; } }",

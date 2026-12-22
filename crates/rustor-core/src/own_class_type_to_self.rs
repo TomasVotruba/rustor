@@ -144,6 +144,11 @@ mod tests {
     }
 
     #[test]
+    fn keeps_static_in_a_class_that_can_be_extended() {
+        assert_kept(r"<?php class Foo { public function with(string $a): static { return clone $this; } }");
+    }
+
+    #[test]
     fn keeps_an_anonymous_class() {
         assert_kept(
             r"<?php class Foo { public function run(): object { return new class { public function create(Foo $a): Foo { return $a; } }; } }",
