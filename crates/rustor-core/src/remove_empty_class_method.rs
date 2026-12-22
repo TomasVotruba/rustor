@@ -2,7 +2,7 @@
 //! caller needs it. A private method, a protected one of a final class, and the
 //! public parameterless constructor, destructor, `__isset` or `__clone` of a final class
 //! qualify when nothing in the class references them by name. A public method
-//! of a final class qualifies only when no call by its name appears anywhere in
+//! of a named final class qualifies only when no call by its name appears anywhere in
 //! the scanned project. Ancestors must be scanned and prove none declares it.
 
 use std::collections::HashSet;
@@ -113,6 +113,7 @@ impl RemoveEmptyClassMethod {
         let is_final = has_class_modifier(class, "final") || class.name.is_none() || self.treat_classes_as_final;
         let candidate = Candidate {
             is_final,
+            is_anonymous: class.name.is_none(),
             is_attribute_class: has_attribute(class, "attribute"),
             is_controller: extends_controller(class),
             references: References::collect(statements),
@@ -245,6 +246,7 @@ fn leading_whitespace<'a>(arena: &'a Arena, own: &php_parser::token::Token<'a>) 
 /// What decides whether an empty method of one class can go.
 struct Candidate<'c> {
     is_final: bool,
+    is_anonymous: bool,
     is_attribute_class: bool,
     is_controller: bool,
     references: References,
@@ -306,6 +308,11 @@ impl Candidate<'_> {
         }
         if is_protected {
             return true;
+        }
+        // an anonymous class instance escapes as an argument, return value or
+        // callable, so its public methods are called from outside
+        if self.is_anonymous {
+            return false;
         }
         // a controller action documented by an annotation is routed to by it
         if self.is_controller && has_generic_tag(&doc_comment) {
@@ -592,6 +599,56 @@ $object = new class {
             r#"<?php
 $object = new class
 {
+};"#,
+        );
+    }
+
+    #[test]
+    fn keeps_an_empty_public_method_of_an_anonymous_class_used_as_a_callable() {
+        let source = r#"<?php
+final class ControllerFactoryTest
+{
+    public function test(): void
+    {
+        $nonCrudController = new class {
+            public function index(): void
+            {
+            }
+        };
+
+        $this->controllerResolver
+            ->expects($this->once())
+            ->method('getController')
+            ->willReturn([$nonCrudController, 'index']);
+    }
+}"#;
+        assert_with_collectors(source, source);
+    }
+
+    #[test]
+    fn drops_empty_private_and_protected_methods_of_an_anonymous_class() {
+        assert(
+            r#"<?php
+$object = new class {
+    public function run()
+    {
+        return 1;
+    }
+
+    protected function prepare()
+    {
+    }
+
+    private function reset()
+    {
+    }
+};"#,
+            r#"<?php
+$object = new class {
+    public function run()
+    {
+        return 1;
+    }
 };"#,
         );
     }
