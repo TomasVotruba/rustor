@@ -797,7 +797,6 @@ const PHPUNIT_CODE_QUALITY: &[&str] = &[
     "assert-empty-nullable-object-to-assert-instanceof",
     "add-instanceof-assert-for-nullable-instance",
     "add-instanceof-assert-for-nullable-argument",
-    "add-keys-exists-assert-for-key-use",
     "assert-array-casted-object-to-assert-same",
     "remove-expect-any-from-mock",
     "single-mock-property-type",
