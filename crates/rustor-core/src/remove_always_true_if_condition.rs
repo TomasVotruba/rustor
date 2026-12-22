@@ -316,6 +316,12 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_version_constant_check() {
+        let source = "<?php\nif (Symfony\\Component\\HttpKernel\\Kernel::VERSION_ID >= 70300) {\n    $configuration['property_info'] = ['with_constructor_extractor' => true];\n}\nif (Kernel::MAJOR_VERSION >= 6 && $isCli) {\n    echo 1;\n}\nif (PHP_VERSION_ID >= 80100) {\n    echo 2;\n}";
+        check(source, source);
+    }
+
+    #[test]
     fn keeps_an_if_inside_a_trait() {
         check(
             "<?php\ntrait SomeTrait\n{\n    public function run()\n    {\n        if (true) {\n            echo 1;\n        }\n    }\n}",
