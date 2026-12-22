@@ -12,6 +12,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{
@@ -312,18 +313,24 @@ fn string_methods(class: &StmtClass<'_>) -> HashSet<String> {
         .iter()
         .flatten()
         .filter_map(|statement| match statement {
-            Node::StmtClassMethod(method)
-                if method
-                    .return_type
-                    .as_ref()
-                    .and_then(methodreturn::type_text)
-                    .is_some_and(|type_text| type_text.eq_ignore_ascii_case("string")) =>
-            {
+            Node::StmtClassMethod(method) if returns_string(method) => {
                 identifier_name(method.name.as_ref()).map(str::to_ascii_lowercase)
             }
             _ => None,
         })
         .collect()
+}
+
+/// Whether the method declares `: string`, or, without a native type, documents `@return string` - PHPStan
+/// reads that tag, so Rector leaves calls to such a method uncast.
+fn returns_string(method: &StmtClassMethod<'_>) -> bool {
+    let return_type = match method.return_type.as_ref() {
+        Some(return_type) => methodreturn::type_text(return_type),
+        None => doc_comment(method_leading_token(method))
+            .and_then(|(_, comment)| parse(comment).return_tag)
+            .map(|tag| tag.r#type),
+    };
+    return_type.is_some_and(|type_text| type_text.eq_ignore_ascii_case("string"))
 }
 
 fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
@@ -687,6 +694,22 @@ mod tests {
         check(
             r"<?php class A extends B { public function __toString(): string { return parent::__toString(); } }",
             r"<?php class A extends B { public function __toString(): string { return parent::__toString(); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_to_an_own_method_documenting_string_uncast() {
+        check(
+            "<?php class A implements \\Stringable { /**\n * @return string\n */\npublic function getName() { return $this->name; } public function __toString(): string { return $this->getName(); } }",
+            "<?php class A implements \\Stringable { /**\n * @return string\n */\npublic function getName() { return $this->name; } public function __toString(): string { return $this->getName(); } }",
+        );
+    }
+
+    #[test]
+    fn casts_a_call_to_an_own_method_documenting_nullable_string() {
+        check(
+            "<?php class A implements \\Stringable { /**\n * @return string|null\n */\npublic function getName() { return $this->name; } public function __toString(): string { return $this->getName(); } }",
+            "<?php class A implements \\Stringable { /**\n * @return string|null\n */\npublic function getName() { return $this->name; } public function __toString(): string { return (string) $this->getName(); } }",
         );
     }
 
