@@ -3,6 +3,9 @@
 //! version_compare() orders it apart from 8.1.2, PHP_VERSION_ID does not. So only a version below the
 //! project's minimum PHP version is rewritten - every runtime is then past it in full, and both spellings
 //! answer the same.
+//!
+//! As in Rector, a short or suffixed version, e.g. "7.4" or "8.0.0-dev", is lower than "7.4.0" in version_compare(),
+//! so it is rewritten only where that makes no difference: PHP_VERSION `<` or `>=` it.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -120,13 +123,24 @@ fn plan(node: &Node<'_>, php_version: &Version) -> Option<Plan> {
         return None;
     };
     let operator = comparison(literal(operator)?)?;
-    let (version_id, version_first) = if is_php_version(first) {
-        (version_id(second, php_version)?, true)
+    let (version, version_first) = if is_php_version(first) {
+        (second, true)
     } else if is_php_version(second) {
-        (version_id(first, php_version)?, false)
+        (first, false)
     } else {
         return None;
     };
+    let (version_id, full) = version_id(version, php_version)?;
+    // PHP_VERSION on the left, or the version on the left of the flipped operator
+    let php_version_operator = match (version_first, operator.1) {
+        (true, operator) => operator,
+        (false, ">") => "<",
+        (false, "<=") => ">=",
+        (false, _) => "",
+    };
+    if !full && !matches!(php_version_operator, "<" | ">=") {
+        return None;
+    }
     Some(Plan {
         operator,
         version_id,
@@ -202,20 +216,28 @@ fn build<'a>(arena: &'a Arena, plan: &Plan, trivia: Trivia<'a>) -> Node<'a> {
     }
 }
 
-/// The PHP_VERSION_ID number of a version literal the project has fully left behind: 1 to 3 numeric parts,
-/// below the minimum major.minor.
-fn version_id(node: &Node<'_>, php_version: &Version) -> Option<String> {
+/// The PHP_VERSION_ID number of a version literal the project has fully left behind: 1 to 3 numeric parts, the last
+/// one may carry a suffix such as `-dev`, below the minimum major.minor; with whether it is a full `X.Y.Z` version.
+fn version_id(node: &Node<'_>, php_version: &Version) -> Option<(String, bool)> {
     let text = literal(node)?;
     let parts: std::vec::Vec<&str> = text.split('.').collect();
     if parts.len() > 3 {
         return None;
     }
     let mut numbers = [0u64; 3];
+    let mut suffixed = false;
     for (index, part) in parts.iter().enumerate() {
-        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) || part.len() > 4 {
+        let digits = part.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || digits > 4 {
             return None;
         }
-        let number: u64 = part.parse().ok()?;
+        if digits < part.len() {
+            if index + 1 < parts.len() {
+                return None;
+            }
+            suffixed = true;
+        }
+        let number: u64 = part[..digits].parse().ok()?;
         if index > 0 && number >= 100 {
             return None;
         }
@@ -225,7 +247,8 @@ fn version_id(node: &Node<'_>, php_version: &Version) -> Option<String> {
     if major > php_version.major || (major == php_version.major && minor >= php_version.minor) {
         return None;
     }
-    Some((major * 10000 + minor * 100 + numbers[2]).to_string())
+    let full = parts.len() == 3 && !suffixed;
+    Some(((major * 10000 + minor * 100 + numbers[2]).to_string(), full))
 }
 
 /// The content of a plain quoted string without escapes or interpolation.
@@ -324,10 +347,24 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_version_with_a_suffix() {
+    fn replaces_a_suffixed_version_on_less_than_and_greater_or_equal() {
         check(
-            "<?php\n$old = version_compare(PHP_VERSION, '5.3.0-dev', '<');",
-            "<?php\n$old = version_compare(PHP_VERSION, '5.3.0-dev', '<');",
+            "<?php\n$old = version_compare(PHP_VERSION, '5.3.0-dev', '<');\n$new = version_compare(PHP_VERSION, '8.0.0-dev', '>=');\n$flipped = version_compare('7.4', PHP_VERSION, 'gt');",
+            "<?php\n$old = PHP_VERSION_ID < 50300;\n$new = PHP_VERSION_ID >= 80000;\n$flipped = 70400 > PHP_VERSION_ID;",
+        );
+    }
+
+    #[test]
+    fn keeps_a_short_or_suffixed_version_on_other_operators() {
+        let source = "<?php\nversion_compare(PHP_VERSION, '5.3', '>');\nversion_compare(PHP_VERSION, '5.3', '<=');\nversion_compare(PHP_VERSION, '5.3', '=');\nversion_compare(PHP_VERSION, '8.0.0-dev', '!=');\nversion_compare('5.3', PHP_VERSION, 'lt');\nversion_compare('5.3', PHP_VERSION, 'ge');\nversion_compare('5.3', PHP_VERSION, 'eq');\nversion_compare(PHP_VERSION, '7.4.33.1', '>=');";
+        check(source, source);
+    }
+
+    #[test]
+    fn replaces_a_full_version_on_any_operator() {
+        check(
+            "<?php\n$old = version_compare(PHP_VERSION, '5.3.7', '>');\n$same = version_compare('5.3.0', PHP_VERSION, 'ne');",
+            "<?php\n$old = PHP_VERSION_ID > 50307;\n$same = 50300 !== PHP_VERSION_ID;",
         );
     }
 

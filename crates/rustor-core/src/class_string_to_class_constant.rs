@@ -715,8 +715,9 @@ fn unescape_single_quoted(body: &str) -> String {
     String::from_utf8_lossy(&result).into_owned()
 }
 
-/// Resolves `\\` and rejects every other escape. A name spelled with `\n` or
-/// `\x5c` may still denote a class, but reading those back correctly is not
+/// Resolves `\\`, keeps a backslash before a label that starts no escape, as
+/// in `"App\Order"`, and rejects every other escape. A name spelled with `\n`
+/// or `\x5c` may still denote a class, but reading those back correctly is not
 /// worth the risk of reading one of them wrong.
 fn unescape_double_quoted(body: &str) -> Option<String> {
     let bytes = body.as_bytes();
@@ -728,11 +729,16 @@ fn unescape_double_quoted(body: &str) -> Option<String> {
             index += 1;
             continue;
         }
-        if bytes.get(index + 1) != Some(&b'\\') {
-            return None;
+        match bytes.get(index + 1) {
+            Some(b'\\') => index += 2,
+            Some(&next)
+                if (next.is_ascii_alphabetic() || next == b'_' || next >= 0x80) && !b"ntrvefxu".contains(&next) =>
+            {
+                index += 1;
+            }
+            _ => return None,
         }
         result.push(b'\\');
-        index += 2;
     }
     Some(String::from_utf8_lossy(&result).into_owned())
 }
@@ -984,6 +990,20 @@ mod tests {
             "<?php use App\\Order; $class = \"App\\\\Order\";",
             "<?php use App\\Order; $class = \\App\\Order::class;",
         );
+    }
+
+    #[test]
+    fn rewrites_a_double_quoted_name_with_single_separators() {
+        check(
+            r#"<?php use App\Tests\Order; $class = "App\Tests\Order";"#,
+            r#"<?php use App\Tests\Order; $class = \App\Tests\Order::class;"#,
+        );
+    }
+
+    #[test]
+    fn leaves_a_double_quoted_name_with_an_escape() {
+        let source = r#"<?php use App\tests\Order; $class = "App\tests\Order";"#;
+        check(source, source);
     }
 
     #[test]
