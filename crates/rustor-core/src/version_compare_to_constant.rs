@@ -202,8 +202,8 @@ fn build<'a>(arena: &'a Arena, plan: &Plan, trivia: Trivia<'a>) -> Node<'a> {
     }
 }
 
-/// The PHP_VERSION_ID number of a version literal the project has fully left behind: 1 to 3 numeric parts,
-/// below the minimum major.minor.
+/// The PHP_VERSION_ID number of a version literal the project has fully left behind: 1 to 3 numeric parts, the
+/// last one may carry a `-` suffix, below the minimum major.minor.
 fn version_id(node: &Node<'_>, php_version: &Version) -> Option<String> {
     let text = literal(node)?;
     let parts: std::vec::Vec<&str> = text.split('.').collect();
@@ -212,6 +212,11 @@ fn version_id(node: &Node<'_>, php_version: &Version) -> Option<String> {
     }
     let mut numbers = [0u64; 3];
     for (index, part) in parts.iter().enumerate() {
+        // a pre-release suffix, e.g. "8.0.0-dev", counts as its release, as in Rector: the version is past anyway
+        let part = match part.split_once('-') {
+            Some((number, suffix)) if index == parts.len() - 1 && !suffix.is_empty() => number,
+            _ => part,
+        };
         if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) || part.len() > 4 {
             return None;
         }
@@ -324,10 +329,18 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_version_with_a_suffix() {
+    fn replaces_a_past_version_with_a_suffix() {
         check(
             "<?php\n$old = version_compare(PHP_VERSION, '5.3.0-dev', '<');",
-            "<?php\n$old = version_compare(PHP_VERSION, '5.3.0-dev', '<');",
+            "<?php\n$old = PHP_VERSION_ID < 50300;",
+        );
+    }
+
+    #[test]
+    fn keeps_a_version_with_a_suffix_not_on_its_last_part() {
+        check(
+            "<?php\n$old = version_compare(PHP_VERSION, '5.3-dev.1', '<');",
+            "<?php\n$old = version_compare(PHP_VERSION, '5.3-dev.1', '<');",
         );
     }
 
