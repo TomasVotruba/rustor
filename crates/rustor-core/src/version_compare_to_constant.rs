@@ -120,13 +120,22 @@ fn plan(node: &Node<'_>, php_version: &Version) -> Option<Plan> {
         return None;
     };
     let operator = comparison(literal(operator)?)?;
-    let (version_id, version_first) = if is_php_version(first) {
-        (version_id(second, php_version)?, true)
+    let (version, version_first) = if is_php_version(first) {
+        (second, true)
     } else if is_php_version(second) {
-        (version_id(first, php_version)?, false)
+        (first, false)
     } else {
         return None;
     };
+    // As in Rector: a short or suffixed version, e.g. "7.4" or "8.0.0-dev", sorts below "7.4.0" in
+    // version_compare(), so only the operators that answer the same either way are replaced
+    if !is_full_version(literal(version)?) {
+        let safe = if version_first { ["<", ">="] } else { [">", "<="] };
+        if !safe.contains(&operator.1) {
+            return None;
+        }
+    }
+    let version_id = version_id(version, php_version)?;
     Some(Plan {
         operator,
         version_id,
@@ -233,6 +242,15 @@ fn version_id(node: &Node<'_>, php_version: &Version) -> Option<String> {
     Some((major * 10000 + minor * 100 + numbers[2]).to_string())
 }
 
+/// Whether the version has exactly three numeric parts, e.g. "7.4.0".
+fn is_full_version(version: &str) -> bool {
+    let parts: std::vec::Vec<&str> = version.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// The content of a plain quoted string without escapes or interpolation.
 fn literal<'a>(node: &Node<'a>) -> Option<&'a str> {
     let Node::ScalarString(scalar) = node else {
@@ -334,6 +352,12 @@ mod tests {
             "<?php\n$old = version_compare(PHP_VERSION, '5.3.0-dev', '<');",
             "<?php\n$old = PHP_VERSION_ID < 50300;",
         );
+    }
+
+    #[test]
+    fn keeps_a_short_version_under_an_operator_it_answers_differently() {
+        let source = "<?php\n$a = version_compare(PHP_VERSION, '5.3', '>');\n$b = version_compare('5.3', PHP_VERSION, 'eq');\n$c = version_compare(PHP_VERSION, '8.0.0-dev', '!=');";
+        check(source, source);
     }
 
     #[test]
