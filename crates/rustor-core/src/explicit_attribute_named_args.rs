@@ -1,7 +1,7 @@
 //! Names the positional arguments of an attribute after its constructor parameters:
 //! `#[Middleware(Token::class, null)]` becomes `#[Middleware(middleware: Token::class, only: null)]`. The attribute
 //! class must be declared in the scanned files. With a variadic constructor only the arguments before the variadic
-//! are named, and none when one reaches it.
+//! are named, and none when one reaches it. A constructor or class tagged `@no-named-arguments` is skipped.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -60,6 +60,21 @@ impl ExplicitAttributeNamedArgs {
         None
     }
 
+    /// Whether the attribute constructor or its class is tagged `@no-named-arguments`, as PHPUnit attributes are.
+    fn rejects_named_arguments(&self, attribute: &Attribute<'_>) -> bool {
+        let Some(signatures) = self.signatures.as_deref() else {
+            return false;
+        };
+        attribute
+            .name
+            .as_ref()
+            .and_then(resolved_name)
+            .and_then(|class_fqn| {
+                signatures.declared_method(class_fqn.strip_prefix('\\').unwrap_or(class_fqn), "__construct")
+            })
+            .is_some_and(|constructor| constructor.no_named_arguments)
+    }
+
     /// The parameter names to name each attribute's arguments after, by attribute address.
     fn plan(&self, root: &Node<'_>) -> HashMap<usize, Vec<String>> {
         let mut resolver = None;
@@ -68,7 +83,9 @@ impl ExplicitAttributeNamedArgs {
             let Node::Attribute(attribute) = node else {
                 return true;
             };
-            if !has_positional_argument(attribute.args.as_deref().unwrap_or_default()) {
+            if !has_positional_argument(attribute.args.as_deref().unwrap_or_default())
+                || self.rejects_named_arguments(attribute)
+            {
                 return true;
             }
             let resolver = resolver
@@ -228,6 +245,18 @@ mod tests {
             "<?php\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(\n    Token::class,\n    ['export'],\n)]\nclass Controller {}",
             "<?php\n#[\\Attribute]\nclass Middleware {\n    public function __construct($middleware = null, $only = null, $except = null) {}\n}\n#[Middleware(\n    middleware: Token::class,\n    only: ['export'],\n)]\nclass Controller {}",
         );
+    }
+
+    #[test]
+    fn keeps_an_attribute_of_a_class_tagged_no_named_arguments() {
+        let source = "<?php\n/**\n * @no-named-arguments\n */\n#[\\Attribute]\nclass DataProvider {\n    public function __construct($methodName) {}\n}\n#[DataProvider('provideData')]\nclass Controller {}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_an_attribute_of_a_constructor_tagged_no_named_arguments() {
+        let source = "<?php\n#[\\Attribute]\nclass DataProvider {\n    /**\n     * @no-named-arguments\n     */\n    public function __construct($methodName) {}\n}\n#[DataProvider('provideData')]\nclass Controller {}";
+        check(source, source);
     }
 
     #[test]
