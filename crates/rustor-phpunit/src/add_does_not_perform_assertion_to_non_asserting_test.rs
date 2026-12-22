@@ -992,6 +992,51 @@ class KeepAssertInStaticCall extends \PHPUnit\Framework\TestCase
     }
 
     #[test]
+    fn skip_dynamic_method_call() {
+        let source = r#"<?php
+
+class SkipDynamicMethodCall extends \PHPUnit\Framework\TestCase
+{
+    public function testFormatTime(?string $expectedResult, ?\DateTimeInterface $date, string $assertMethod = 'assertSame'): void
+    {
+        $this->{$assertMethod}($expectedResult, $date);
+    }
+
+    public function testVariableName(string $assertMethod = 'assertSame'): void
+    {
+        $this->$assertMethod(1, 1);
+    }
+
+    public function testStaticVariableName(string $assertMethod = 'assertSame'): void
+    {
+        static::$assertMethod(1, 1);
+    }
+
+    public function testSelfVariableName(string $assertMethod = 'assertSame'): void
+    {
+        self::{$assertMethod}(1, 1);
+    }
+
+    public function testCallUserFunc(string $assertMethod = 'assertSame'): void
+    {
+        call_user_func([$this, $assertMethod], 1, 1);
+    }
+
+    public function testCallUserFuncArray(string $assertMethod = 'assertSame'): void
+    {
+        call_user_func_array([$this, $assertMethod], [1, 1]);
+    }
+
+    public function testFirstClassCallable(string $assertMethod = 'assertSame'): void
+    {
+        $assert = $this->$assertMethod(...);
+        $assert(1, 1);
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
     fn keep_assert() {
         check(
             r#"<?php
