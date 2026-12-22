@@ -768,4 +768,51 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
             expected,
         );
     }
+
+    #[test]
+    fn renames_a_constructor_argument_with_signatures() {
+        let callees = r#"<?php
+namespace App;
+final class Validator
+{
+    public function __construct(Config $config, Repository $repository) {}
+}
+final class MockedValidator
+{
+    public function __construct(\PHPUnit\Framework\MockObject\MockObject $repository) {}
+}"#;
+        let source = r#"<?php
+use App\MockedValidator;
+use App\Validator;
+final class ValidatorTest extends \PHPUnit\Framework\TestCase
+{
+    protected function createValidator(): Validator
+    {
+        new MockedValidator($this->createMock(Repository::class));
+
+        return new Validator($this->createStub(Config::class), $this->createMock(Repository::class));
+    }
+}"#;
+        let expected = r#"<?php
+use App\MockedValidator;
+use App\Validator;
+final class ValidatorTest extends \PHPUnit\Framework\TestCase
+{
+    protected function createValidator(): Validator
+    {
+        new MockedValidator($this->createMock(Repository::class));
+
+        return new Validator($this->createStub(Config::class), $this->createStub(Repository::class));
+    }
+}"#;
+        let mut signatures = Collector::new();
+        for code in [callees, source] {
+            rustor_base::testing::with_root(code, |_, root| signatures.collect(root));
+        }
+        assert_rule(
+            &CreateStubOverCreateMockArg::with_collector(Arc::new(signatures)),
+            source,
+            expected,
+        );
+    }
 }

@@ -34,9 +34,9 @@ impl<'t, 'a> MockUsage<'t, 'a> {
         }
     }
 
-    /// Also resolves a callee another file declares: a static method of a named
-    /// class, or a method of a local the method assigns a `new` of a named class
-    /// and only calls or fetches on.
+    /// Also resolves a callee another file declares: a static method or the
+    /// constructor of a named class, or a method of a local the method assigns
+    /// a `new` of a named class and only calls or fetches on.
     pub fn with_signatures(mut self, signatures: Option<&'t Collector>) -> Self {
         self.signatures = signatures;
         self
@@ -270,7 +270,10 @@ impl<'t, 'a> MockUsage<'t, 'a> {
     fn signature_needs_mock(&self, call: &Node<'_>, argument: &Argument<'_>, argument_index: usize) -> Option<bool> {
         let signatures = self.signatures?;
         let class_name = self.callee_class(call)?;
-        let name = call_name(call)?;
+        let name = match call {
+            Node::ExprNew(_) => "__construct",
+            _ => call_name(call)?,
+        };
         let method = signatures.method(&class_name, name)?;
         let Some(parameter) = match_signature_param(&method.params, argument, argument_index) else {
             return Some(false);
@@ -284,12 +287,16 @@ impl<'t, 'a> MockUsage<'t, 'a> {
         )
     }
 
-    /// The class a call's method belongs to: a named class of a static call, or
-    /// the class a local receiver is proven to hold.
+    /// The class a call's method belongs to: a named class of a static call or
+    /// a `new`, or the class a local receiver is proven to hold.
     fn callee_class(&self, call: &Node<'_>) -> Option<String> {
         match call {
-            Node::ExprStaticCall(typed) => {
-                let class = typed.class.as_ref()?;
+            Node::ExprStaticCall(_) | Node::ExprNew(_) => {
+                let class = match call {
+                    Node::ExprStaticCall(typed) => typed.class.as_ref()?,
+                    Node::ExprNew(typed) => typed.class.as_ref()?,
+                    _ => return None,
+                };
                 if matches!(
                     name_text(class).to_lowercase().as_str(),
                     "" | "self" | "static" | "parent"
