@@ -67,10 +67,12 @@ pub fn set_tag_type<'a>(
         if tag.r#type == type_text {
             return false;
         }
-        let Some(line) = replace_tag_type(&lines[line_index], tag_name, &tag, type_text) else {
-            return false;
-        };
-        lines[line_index] = line;
+        if replace_aligned_type(&mut lines, line_index, tag_name, &tag.r#type, type_text).is_none() {
+            let Some(line) = replace_tag_type(&lines[line_index], tag_name, &tag, type_text) else {
+                return false;
+            };
+            lines[line_index] = line;
+        }
         write_comment(arena, carrier, doc_index, &lines.join("\n"));
         return true;
     }
@@ -133,6 +135,88 @@ fn replace_tag_type(line: &str, tag_name: &str, tag: &TagLine, type_text: &str) 
         return None;
     }
     Some(format!("{head} {type_text}"))
+}
+
+/// Replaces the type of a typed tag followed by text, keeping that text in its column: the padding after the
+/// old type takes up a longer type, else the column moves right, together with the same tags aligned to it
+/// and their continuation lines. None when the line has no such layout.
+fn replace_aligned_type(
+    lines: &mut [String],
+    line_index: usize,
+    tag_name: &str,
+    old_type: &str,
+    type_text: &str,
+) -> Option<()> {
+    let line = &lines[line_index];
+    let (type_start, column) = type_and_text_columns(line, tag_name, old_type)?;
+    let type_end = type_start + type_text.len();
+    let new_column = column.max(type_end + 1);
+    lines[line_index] = format!(
+        "{}{type_text}{}{}",
+        &line[..type_start],
+        " ".repeat(new_column - type_end),
+        &line[column..]
+    );
+    let shift = new_column - column;
+    if shift == 0 {
+        return Some(());
+    }
+
+    let padding = " ".repeat(shift);
+    let mut continues = false;
+    for (index, line) in lines.iter_mut().enumerate() {
+        if index == line_index {
+            continues = true;
+            continue;
+        }
+        if let Some(tag) = docblock::parse_tag_line(line) {
+            continues = tag.name == tag_name
+                && type_and_text_columns(line, tag_name, &tag.r#type).is_some_and(|(_, text)| text == column);
+            if continues {
+                line.insert_str(column, &padding);
+            }
+            continue;
+        }
+        match continuation_start(line) {
+            Some(start) if continues => {
+                if start >= column {
+                    line.insert_str(start, &padding);
+                }
+            }
+            _ => continues = false,
+        }
+    }
+    Some(())
+}
+
+/// Where the type of a tag line starts, and where the text after its spaces does.
+fn type_and_text_columns(line: &str, tag_name: &str, type_text: &str) -> Option<(usize, usize)> {
+    if type_text.is_empty() {
+        return None;
+    }
+    let tag_end = line.find(tag_name)? + tag_name.len();
+    let type_start = tag_end + line[tag_end..].find(type_text)?;
+    let type_end = type_start + type_text.len();
+    let after = &line[type_end..];
+    let text = after.trim_start_matches(' ');
+    if text.is_empty() || text.starts_with(['\t', '*']) || text.len() == after.len() {
+        return None;
+    }
+    Some((type_start, line.len() - text.len()))
+}
+
+/// Where the text of a docblock line that is not a tag starts; None for a blank line or the closer.
+fn continuation_start(line: &str) -> Option<usize> {
+    let star = line.len() - line.trim_start().len();
+    let rest = line[star..].strip_prefix('*')?;
+    if rest.starts_with('/') {
+        return None;
+    }
+    let text = rest.trim_start_matches(' ');
+    if text.is_empty() || text.starts_with(['\t', '@']) || text.trim_end().ends_with("*/") {
+        return None;
+    }
+    Some(line.len() - text.len())
 }
 
 /// Puts a one-tag docblock ahead of the carrier, on its own line at the carrier's indentation.
@@ -1660,6 +1744,27 @@ mod tests {
             actual,
             source("/**\n     * @param string[] $items the items\n     */\n    ")
         );
+    }
+
+    #[test]
+    fn set_tag_type_keeps_aligned_columns() {
+        let cases = [
+            (
+                "moves the column of aligned tags and continuation lines",
+                "/**\n     * @param string $name  The name\n     * @param array  $items The items,\n     *                      one per line\n     * @param int $count\n     */\n    ",
+                "/**\n     * @param string   $name  The name\n     * @param string[] $items The items,\n     *                        one per line\n     * @param int $count\n     */\n    ",
+            ),
+            (
+                "fills the padding",
+                "/**\n     * @param array      $items The items\n     * @param Collection $other\n     */\n    ",
+                "/**\n     * @param string[]   $items The items\n     * @param Collection $other\n     */\n    ",
+            ),
+        ];
+        for (name, before, expected) in cases {
+            let (written, actual) = set_on_method(before, "@param", "$items", "string[]");
+            assert!(written, "{name}: expected the tag to be written");
+            assert_eq!(actual, source(expected), "{name}");
+        }
     }
 
     #[test]
