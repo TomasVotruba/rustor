@@ -5,20 +5,25 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, ExprCastString, IntoNode, Node, ScalarString, StmtClass, StmtClassMethod, StmtReturn};
+use php_parser::ast::{
+    Arena, ExprCastString, ExprMethodCall, IntoNode, Node, ScalarString, StmtClass, StmtClassMethod, StmtReturn,
+};
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse};
+use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse, property_leading_token};
+use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, leading_token, set_leading_trivia, token_comments,
 };
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::tokens::{self, Trivia};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{methodreturn, nativefunction, precedence};
 
 /// Adds `\Stringable` and the `: string` return type to `__toString()` classes.
@@ -87,6 +92,8 @@ impl Rule for StringableForToString {
                 ..Default::default()
             };
             let kinds = nativetype::Resolver::with_options(tree, &|_| false, options);
+            let members = member_strings(tree, &context.object_types(tree, Some(signatures)), signatures);
+            let imports = docclass::collect(tree);
             inspect(tree, &mut |node| {
                 if let Node::StmtClass(class) = node
                     && class.name.is_some()
@@ -99,6 +106,9 @@ impl Rule for StringableForToString {
                             &Context {
                                 kinds: &kinds,
                                 string_methods: string_methods(class),
+                                members: &members,
+                                signatures,
+                                doc_classes: doc_classes(class, &imports),
                             },
                         ),
                         method_indent: indentation(method_node),
@@ -304,6 +314,158 @@ fn cast_to_string<'a>(arena: &'a Arena, statement: &mut StmtReturn<'a>) {
 struct Context<'k, 'r, 't> {
     kinds: &'k nativetype::Resolver<'r, 't>,
     string_methods: HashSet<String>,
+    members: &'k HashMap<usize, Member>,
+    signatures: &'k Collector,
+    /// The class named by the `@var` of each natively typed property, PHPStan reads it as the narrower type.
+    doc_classes: HashMap<String, String>,
+}
+
+/// The class each property of the class, a promoted one included, documents in its `@var`, by property name.
+fn doc_classes(class: &StmtClass<'_>, imports: &Imports) -> HashMap<String, String> {
+    let mut classes = HashMap::new();
+    let mut record = |carrier, names: Vec<&str>| {
+        let Some((_, comment)) = doc_comment(carrier) else {
+            return;
+        };
+        let Some(class_name) = imports.resolve(parse(comment).var_type.trim()) else {
+            return;
+        };
+        for name in names {
+            classes.insert(name.trim_start_matches('$').to_string(), class_name.clone());
+        }
+    };
+    for statement in class.stmts.iter().flatten() {
+        match statement {
+            Node::StmtPropertyList(list) if list.r#type.is_some() => {
+                let names = list
+                    .props
+                    .iter()
+                    .flatten()
+                    .filter_map(|property| match property {
+                        Node::StmtProperty(property) => match property.var.as_ref() {
+                            Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .collect();
+                record(property_leading_token(list), names);
+            }
+            Node::StmtClassMethod(method)
+                if identifier_name(method.name.as_ref())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("__construct")) =>
+            {
+                for parameter_node in method.params.iter().flatten() {
+                    if let Node::Parameter(parameter) = parameter_node
+                        && parameter
+                            .modifiers
+                            .as_ref()
+                            .is_some_and(|modifiers| !modifiers.is_empty())
+                        && parameter.r#type.is_some()
+                        && let Some(Node::ExprVariable(variable)) = parameter.var.as_ref()
+                        && let Some(name) = identifier_name(variable.name.as_ref())
+                    {
+                        record(leading_token(parameter_node), vec![name]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    classes
+}
+
+/// Whether the call is a `$this->property->method()` whose property documents a class declaring `: string`.
+fn is_doc_class_string_call(call: &ExprMethodCall<'_>, context: &Context<'_, '_, '_>) -> bool {
+    let Some(Node::ExprPropertyFetch(fetch)) = call.var.as_ref() else {
+        return false;
+    };
+    let (Some(property_name), Some(method_name)) = (
+        identifier_name(fetch.prop.as_ref()),
+        identifier_name(call.method.as_ref()),
+    ) else {
+        return false;
+    };
+    if !is_this(fetch.var.as_ref()) {
+        return false;
+    }
+    let Some(class_name) = context.doc_classes.get(property_name) else {
+        return false;
+    };
+    let member = match context.signatures.declared_method(class_name, method_name) {
+        Some(method) if !method.by_reference_return => member_of(&method.return_type.source),
+        Some(_) => None,
+        None => nativefunction::method_return_type(class_name, method_name).and_then(member_of),
+    };
+    member == Some(Member::String)
+}
+
+/// What a method call or property fetch on a proven object returns, as all its classes declare it.
+#[derive(Clone, Copy, PartialEq)]
+enum Member {
+    String,
+    NullableString,
+}
+
+/// The member a declared type tells, or none for any other type.
+fn member_of(type_text: &str) -> Option<Member> {
+    match type_text.trim().to_ascii_lowercase().as_str() {
+        "string" => Some(Member::String),
+        "?string" | "string|null" | "null|string" => Some(Member::NullableString),
+        _ => None,
+    }
+}
+
+/// The method calls and property fetches, by address, whose object is proven to be of classes that all declare
+/// the same string or nullable string type, as PHPStan reads them for Rector. An override declares that type too,
+/// and property types are invariant, so it holds for any subclass.
+fn member_strings(root: &Node<'_>, objects: &Types<'_>, signatures: &Collector) -> HashMap<usize, Member> {
+    let mut members = HashMap::new();
+    scope::walk(root, &mut |node, scope| {
+        let (object, name, is_call) = match node {
+            Node::ExprMethodCall(call) => (call.var.as_ref(), identifier_name(call.method.as_ref()), true),
+            Node::ExprPropertyFetch(fetch) => (fetch.var.as_ref(), identifier_name(fetch.prop.as_ref()), false),
+            _ => return,
+        };
+        let (Some(object), Some(name)) = (object, name) else {
+            return;
+        };
+        let Some(class_names) = objects.object_types(object, scope) else {
+            return;
+        };
+        let mut found = None;
+        for class_name in &class_names {
+            let member = if is_call {
+                match signatures.declared_method(class_name, name) {
+                    Some(method) if !method.by_reference_return => member_of(&method.return_type.source),
+                    Some(_) => None,
+                    None => nativefunction::method_return_type(class_name, name).and_then(member_of),
+                }
+            } else {
+                signatures
+                    .property_type(class_name, name, false)
+                    .and_then(|declared| member_of(&declared.source))
+            };
+            match (member, found) {
+                (Some(member), None) => found = Some(member),
+                (Some(member), Some(previous)) if member == previous => {}
+                _ => return,
+            }
+        }
+        if let Some(member) = found {
+            members.insert(node_address(node), member);
+        }
+    });
+    members
+}
+
+fn node_address(node: &Node<'_>) -> usize {
+    std::ptr::from_ref(node.attributes()) as usize
+}
+
+/// Whether a value is known to be a string or null.
+fn is_nullable_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
+    is_string(expr, context) || context.members.get(&node_address(expr)) == Some(&Member::NullableString)
 }
 
 /// Lowercased names of the class's methods that declare a plain `: string` return type.
@@ -337,6 +499,9 @@ fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
     if context.kinds.kind(expr) == Kind::String {
         return true;
     }
+    if context.members.get(&node_address(expr)) == Some(&Member::String) {
+        return true;
+    }
     if nativefunction::return_type(expr) == Some("string") {
         return true;
     }
@@ -350,6 +515,14 @@ fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
                     .as_ref()
                     .is_some_and(|branch| is_string(branch, context))
         }
+        // `$a ?? $b` is `$a` without null, or `$b`
+        Node::ExprBinaryCoalesce(coalesce) => {
+            coalesce
+                .left
+                .as_ref()
+                .is_some_and(|left| is_nullable_string(left, context))
+                && coalesce.right.as_ref().is_some_and(|right| is_string(right, context))
+        }
         Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(|inner| is_string(inner, context)),
         Node::ExprClassConstFetch(fetch) => {
             identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
@@ -360,6 +533,7 @@ fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
             };
             method_name.eq_ignore_ascii_case("__toString")
                 || (is_this(call.var.as_ref()) && context.string_methods.contains(&method_name.to_ascii_lowercase()))
+                || is_doc_class_string_call(call, context)
         }
         Node::ExprStaticCall(call) => {
             let Some(method_name) = identifier_name(call.call.as_ref()) else {
@@ -798,6 +972,61 @@ mod tests {
         check(
             r"<?php class A implements \Stringable { public function name(): ?string { return null; } public function __toString(): string { return $this->name(); } }",
             r"<?php class A implements \Stringable { public function name(): ?string { return null; } public function __toString(): string { return (string) $this->name(); } }",
+        );
+    }
+
+    const DTO: &str = "<?php\nnamespace App;\n\nfinal class ActionDto\n{\n    public function getName(): string\n    {\n        return '';\n    }\n\n    public function getLabel(): ?string\n    {\n        return null;\n    }\n}";
+
+    fn check_with_signatures(source: &str, expected: &str) {
+        let mut signatures = Collector::new();
+        rustor_base::testing::with_root(DTO, |_, root| signatures.collect(root));
+        rustor_base::testing::with_root(source, |_, root| signatures.collect(root));
+        let rule = StringableForToString::with_collector(None, Arc::new(signatures));
+        assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_call_to_another_class_string_method() {
+        let source = "<?php\nnamespace App;\n\nfinal class Action implements \\Stringable\n{\n    public function __construct(private ActionDto $dto)\n    {\n    }\n\n    public function __toString(): string\n    {\n        return $this->dto->getName();\n    }\n}";
+        check_with_signatures(source, source);
+    }
+
+    #[test]
+    fn casts_a_call_to_another_class_nullable_string_method() {
+        let source = "<?php\nnamespace App;\n\nfinal class Action implements \\Stringable\n{\n    public function __construct(private ActionDto $dto)\n    {\n    }\n\n    public function __toString(): string\n    {\n        return $this->dto->getLabel();\n    }\n}";
+        check_with_signatures(
+            source,
+            &source.replace("return $this->dto", "return (string) $this->dto"),
+        );
+    }
+
+    #[test]
+    fn keeps_a_nullable_string_property_coalesced_to_a_string() {
+        let source = "<?php\nnamespace App;\n\nclass Entity implements \\Stringable\n{\n    private ?string $name = null;\n\n    public function __toString(): string\n    {\n        return $this->name ?? '';\n    }\n}";
+        check_with_signatures(source, source);
+    }
+
+    #[test]
+    fn casts_a_nullable_string_property_coalesced_to_an_int() {
+        let source = "<?php\nnamespace App;\n\nclass Entity implements \\Stringable\n{\n    private ?string $name = null;\n\n    public function __toString(): string\n    {\n        return $this->name ?? 1;\n    }\n}";
+        check_with_signatures(
+            source,
+            &source.replace("return $this->name ?? 1", "return (string) ($this->name ?? 1)"),
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_on_a_property_documented_as_a_string_class() {
+        let source = "<?php\nnamespace App;\n\nfinal class Message implements \\Stringable\n{\n    public function __construct(\n        /**\n         * @var ActionDto\n         */\n        private \\Countable $dto,\n    ) {\n    }\n\n    public function __toString(): string\n    {\n        return $this->dto->getName();\n    }\n}";
+        check_with_signatures(source, source);
+    }
+
+    #[test]
+    fn casts_a_call_on_a_property_documented_as_a_nullable_string_class() {
+        let source = "<?php\nnamespace App;\n\nfinal class Message implements \\Stringable\n{\n    /**\n     * @var ActionDto\n     */\n    private \\Countable $dto;\n\n    public function __toString(): string\n    {\n        return $this->dto->getLabel();\n    }\n}";
+        check_with_signatures(
+            source,
+            &source.replace("return $this->dto", "return (string) $this->dto"),
         );
     }
 }
