@@ -347,7 +347,6 @@ rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed.php
 rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed_parenthesized.php.inc
 rector-src/tests/Issues/PrintStringNowDocUnderAttributeTarget/Fixture/fixture.php.inc
 rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
-rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachToArrayAllInCase/narrow_switch_true_case.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
 rector-src/tests/Issues/SplitMultiAssignRemovePrivate/Fixture/multi_assign_extract.php.inc
 rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowed_call_in_ternary.php.inc

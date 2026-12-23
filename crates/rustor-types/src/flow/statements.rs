@@ -270,6 +270,8 @@ impl<'a> Flow<'a, '_> {
         if let Some(subject) = &switch.cond {
             self.forget_union(subject);
         }
+        // `switch (true)` checks each case condition like an `if`
+        let on_bool = switch.cond.as_ref().and_then(bool_literal);
         let cases = switch.cases.as_deref().unwrap_or_default();
         let mut unmatched = self.env.take();
         let mut has_default = false;
@@ -279,9 +281,21 @@ impl<'a> Flow<'a, '_> {
             let statements = match case {
                 Node::StmtCase(case) => {
                     self.env = unmatched.take();
-                    if let Some(condition) = &case.cond {
-                        self.expression(condition);
-                        self.forget_unions_in(condition);
+                    match (&case.cond, on_bool) {
+                        (Some(condition), Some(on_bool)) => {
+                            let (holds, fails) = self.condition(condition);
+                            let (matched, rest) = if on_bool { (holds, fails) } else { (fails, holds) };
+                            unmatched = rest;
+                            self.env = join(matched, fallthrough.take());
+                            self.statements(case.stmts.iter().flatten());
+                            fallthrough = self.env.take();
+                            continue;
+                        }
+                        (Some(condition), None) => {
+                            self.expression(condition);
+                            self.forget_unions_in(condition);
+                        }
+                        (None, _) => {}
                     }
                     unmatched = self.env.take();
                     &case.stmts
