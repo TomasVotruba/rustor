@@ -268,6 +268,8 @@ pub struct RectorConfig {
     pub paths: Vec<PathBuf>,
     /// Rustor rules in run order.
     pub rules: Vec<String>,
+    /// The Rector rules, short class names, a rustor rule only `withRules()` picks, so it runs only their parts.
+    pub rector_rules: Vec<(String, Vec<String>)>,
     /// The rules of those that run at another PHP version, as a polyfill package or `withPhpSets()` lets them.
     pub polyfilled_rules: Vec<String>,
     pub polyfilled_php_version: Option<Version>,
@@ -707,6 +709,7 @@ impl Selection {
             .map(|rule| rule.name())
             .collect();
         let ported = rectorskip::ported_ids();
+        let mut rector_rules: Vec<(String, Vec<String>)> = Vec::new();
         for class_name in std::mem::take(&mut self.rules) {
             let names = if class_name.starts_with(r"Rector\") {
                 rectorskip::rule_names(&class_name, &known_rules, &ported)
@@ -715,6 +718,17 @@ impl Selection {
             };
             if names.is_empty() {
                 self.warn(format!("rule {class_name} is not run, rustor has no port of it"));
+            }
+            for name in &names {
+                // a rule of a set runs whole
+                if rules.contains(name) && !rector_rules.iter().any(|(rule, _)| rule == name) {
+                    continue;
+                }
+                let short = rectorskip::short_name(&class_name).to_string();
+                match rector_rules.iter_mut().find(|(rule, _)| rule == name) {
+                    Some((_, classes)) => classes.push(short),
+                    None => rector_rules.push((name.to_string(), vec![short])),
+                }
             }
             rules.extend(names);
         }
@@ -741,6 +755,7 @@ impl Selection {
             file: PathBuf::new(),
             paths: self.paths.iter().flat_map(|path| expand_glob(path)).collect(),
             rules: rules.into_iter().map(str::to_string).collect(),
+            rector_rules,
             polyfilled_rules,
             polyfilled_php_version: ceiling,
             php_version,
@@ -1023,6 +1038,32 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
             config.warnings,
             [r"rule App\Rector\RemoveDeadLoopRector is not run, rustor has no port of it"]
         );
+    }
+
+    #[test]
+    fn keeps_the_rector_rules_a_rule_is_picked_for() {
+        let config = configure(
+            "rector-rules",
+            r"->withRules([\Rector\TypeDeclaration\Rector\Class_\PropertyTypeFromStrictSetterGetterRector::class])",
+        )
+        .expect("reads");
+        assert_eq!(config.rules, ["add-private-property-type"]);
+        assert_eq!(
+            config.rector_rules,
+            [(
+                "add-private-property-type".to_string(),
+                vec!["PropertyTypeFromStrictSetterGetterRector".to_string()]
+            )]
+        );
+
+        let config = configure(
+            "rector-rules-of-set",
+            r"->withPreparedSets(typeDeclarations: true)
+            ->withRules([\Rector\TypeDeclaration\Rector\Class_\PropertyTypeFromStrictSetterGetterRector::class])",
+        )
+        .expect("reads");
+        assert!(config.rules.iter().any(|rule| rule == "add-private-property-type"));
+        assert_eq!(config.rector_rules, Vec::<(String, Vec<String>)>::new());
     }
 
     #[test]

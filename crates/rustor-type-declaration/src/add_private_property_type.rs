@@ -82,6 +82,10 @@ pub struct AddPrivatePropertyType {
     signatures: Option<Arc<Collector>>,
     /// Rector's `inline_public` option: type protected and public properties too.
     inline_public: bool,
+    /// Only PropertyTypeFromStrictSetterGetterRector is picked: no type from the writes.
+    only_setter_getter: bool,
+    /// Only TypedPropertyFromAssignsRector is picked: no type from a setter and getter.
+    only_assigns: bool,
 }
 
 impl AddPrivatePropertyType {
@@ -103,7 +107,7 @@ impl AddPrivatePropertyType {
             php_version,
             class_registry,
             signatures: Some(signatures),
-            inline_public: false,
+            ..Default::default()
         }
     }
 
@@ -147,6 +151,8 @@ impl Rule for AddPrivatePropertyType {
                 .php_version
                 .is_none_or(|version| !version.less(&Version::new(8, 0))),
             php_version: self.php_version,
+            only_setter_getter: self.only_setter_getter,
+            only_assigns: self.only_assigns,
         };
         let arena = context.arena;
         let mut changed = false;
@@ -160,6 +166,11 @@ impl Rule for AddPrivatePropertyType {
         });
         changed
     }
+
+    fn only_rector_rules(&mut self, rector_rules: &[String]) {
+        self.only_setter_getter = rector_rules == ["PropertyTypeFromStrictSetterGetterRector"];
+        self.only_assigns = rector_rules == ["TypedPropertyFromAssignsRector"];
+    }
 }
 
 struct Typer<'r> {
@@ -170,6 +181,8 @@ struct Typer<'r> {
     inline_public: bool,
     union_allowed: bool,
     php_version: Option<Version>,
+    only_setter_getter: bool,
+    only_assigns: bool,
 }
 
 /// How a typed property's default changes.
@@ -250,6 +263,7 @@ impl Typer<'_> {
                 continue;
             };
             if !is_static
+                && !self.only_assigns
                 && has_modifier(list.modifiers.as_deref(), "private")
                 && let Some(type_name) = setter_getter_type(class, name, property)
             {
@@ -261,6 +275,9 @@ impl Typer<'_> {
                         .get_or_insert_with(|| Arc::new(class_name_spellings(class_node)))
                         .clone(),
                 });
+                continue;
+            }
+            if self.only_setter_getter {
                 continue;
             }
 
@@ -1975,6 +1992,97 @@ final class Counter
     #[test]
     fn replaces_a_null_default_of_a_strict_string_setter_and_getter_with_an_empty_string() {
         check(
+            r#"<?php
+final class Person
+{
+    private $name = null;
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}"#,
+            r#"<?php
+final class Person
+{
+    private string $name = '';
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}"#,
+        );
+    }
+
+    fn check_for(rector_rule: &str, source: &str, expected: &str) {
+        let mut rule = AddPrivatePropertyType::new(None);
+        rule.only_rector_rules(&[rector_rule.to_string()]);
+        assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn types_from_the_writes_only_for_typed_property_from_assigns() {
+        check_for(
+            "TypedPropertyFromAssignsRector",
+            r#"<?php
+final class Person
+{
+    private $name = null;
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}"#,
+            r#"<?php
+final class Person
+{
+    private ?string $name = null;
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_from_a_setter_and_getter_only_for_property_type_from_strict_setter_getter() {
+        let source = r#"<?php
+final class Lister
+{
+    private $listPath;
+
+    public function __construct(string $listPath)
+    {
+        $this->listPath = $listPath;
+    }
+}"#;
+        check_for("PropertyTypeFromStrictSetterGetterRector", source, source);
+        check_for(
+            "PropertyTypeFromStrictSetterGetterRector",
             r#"<?php
 final class Person
 {

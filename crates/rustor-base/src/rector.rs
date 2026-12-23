@@ -27,6 +27,10 @@ pub trait Rule: Send + Sync {
     /// Runs the refactoring over the root, mutating it in place.
     /// Returns false only when the tree surely stayed unchanged, true when it may have changed.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool;
+
+    /// Runs only the parts ported from these Rector rules, short class names, when rector.php picks some of the
+    /// Rector rules the rule ports.
+    fn only_rector_rules(&mut self, _rector_rules: &[String]) {}
 }
 
 /// What every rule applied to one file shares: the arena new nodes and tokens

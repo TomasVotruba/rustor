@@ -27,13 +27,16 @@ use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 pub struct AddMethodNativeBoolCallReturnType {
     php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
+    /// Whether a true/false literal must be among the returns, or must not be, when only one of the Rector
+    /// rules is picked.
+    literal_return: Option<bool>,
 }
 
 impl AddMethodNativeBoolCallReturnType {
     pub fn new(php_version: Option<Version>) -> Self {
         AddMethodNativeBoolCallReturnType {
             php_version,
-            class_registry: None,
+            ..Default::default()
         }
     }
 
@@ -43,6 +46,7 @@ impl AddMethodNativeBoolCallReturnType {
         AddMethodNativeBoolCallReturnType {
             php_version,
             class_registry,
+            literal_return: None,
         }
     }
 }
@@ -69,8 +73,8 @@ impl Rule for AddMethodNativeBoolCallReturnType {
         };
         let untyped_methods = collect_untyped_methods(root);
         let mut changed = false;
-        methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
-            let type_name = resolve_bool_return(returns, body);
+        methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, _| {
+            let type_name = self.are_typed_returns(returns).then(|| "bool".to_string());
             changed |= type_name.is_some();
             type_name
         });
@@ -83,7 +87,7 @@ impl Rule for AddMethodNativeBoolCallReturnType {
             }
             if let Node::StmtFunction(function) = node
                 && function.return_type.is_none()
-                && is_bool_function(function)
+                && self.is_bool_function(function)
             {
                 function.return_type = Some(methodreturn::type_identifier(context.arena, "bool"));
                 changed = true;
@@ -92,19 +96,39 @@ impl Rule for AddMethodNativeBoolCallReturnType {
         });
         changed
     }
+
+    fn only_rector_rules(&mut self, rector_rules: &[String]) {
+        let with_literal = rector_rules.iter().any(|rule| rule == CONST_AND_STRICT_RECTOR);
+        let without_literal = rector_rules.iter().any(|rule| rule == STRICT_RECTOR);
+        self.literal_return = (with_literal != without_literal).then_some(with_literal);
+    }
 }
 
-/// Whether every return of a function yields bool, at least one not as a
-/// literal, and it never falls off the end, as for a method.
-fn is_bool_function(function: &StmtFunction<'_>) -> bool {
-    let Some(statements) = function.stmts.as_deref() else {
-        return false;
-    };
-    if !statements.last().is_some_and(methodreturn::always_returns) {
-        return false;
+const CONST_AND_STRICT_RECTOR: &str = "BoolReturnTypeFromBooleanConstAndStrictReturnsRector";
+const STRICT_RECTOR: &str = "BoolReturnTypeFromBooleanStrictReturnsRector";
+
+impl AddMethodNativeBoolCallReturnType {
+    /// Whether every return of a function yields bool, at least one not as a
+    /// literal, and it never falls off the end, as for a method.
+    fn is_bool_function(&self, function: &StmtFunction<'_>) -> bool {
+        let Some(statements) = function.stmts.as_deref() else {
+            return false;
+        };
+        if !statements.last().is_some_and(methodreturn::always_returns) {
+            return false;
+        }
+        let returns: Vec<_> = statements.iter().flat_map(methodreturn::collect_returns).collect();
+        self.are_typed_returns(&returns)
     }
-    let returns: Vec<_> = statements.iter().flat_map(methodreturn::collect_returns).collect();
-    are_bool_returns(&returns)
+
+    /// Requires every return to be bool and at least one not to be a literal;
+    /// literal-only methods are left to add-private-method-bool-return-type.
+    fn are_typed_returns(&self, returns: &[&StmtReturn<'_>]) -> bool {
+        are_bool_returns(returns)
+            && self.literal_return.is_none_or(|literal_return| {
+                returns.iter().any(|return_node| is_literal(return_node)) == literal_return
+            })
+    }
 }
 
 /// Every method without a return type, so the ones this rule types can be
@@ -153,21 +177,16 @@ fn is_bool_type(type_text: &str) -> bool {
     type_text.eq_ignore_ascii_case("bool") || type_text.eq_ignore_ascii_case("boolean")
 }
 
-/// Requires every return to be bool and at least one not to be a literal;
-/// literal-only methods are left to add-private-method-bool-return-type.
-fn resolve_bool_return(returns: &[&StmtReturn<'_>], _body: &Node<'_>) -> Option<String> {
-    are_bool_returns(returns).then(|| "bool".to_string())
-}
-
 fn are_bool_returns(returns: &[&StmtReturn<'_>]) -> bool {
     let is_bool = |return_node: &&StmtReturn<'_>| return_node.expr.as_ref().and_then(classify_bool_return).is_some();
-    let is_literal = |return_node: &&StmtReturn<'_>| {
-        return_node
-            .expr
-            .as_ref()
-            .is_some_and(|expr| boolexpr::is_true(expr) || boolexpr::is_false(expr))
-    };
-    !returns.is_empty() && returns.iter().all(is_bool) && !returns.iter().all(is_literal)
+    !returns.is_empty() && returns.iter().all(is_bool) && !returns.iter().all(|return_node| is_literal(return_node))
+}
+
+fn is_literal(return_node: &StmtReturn<'_>) -> bool {
+    return_node
+        .expr
+        .as_ref()
+        .is_some_and(|expr| boolexpr::is_true(expr) || boolexpr::is_false(expr))
 }
 
 /// Maps a native bool function call, a syntactically bool expression or a
@@ -812,6 +831,44 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&AddMethodNativeBoolCallReturnType::default(), source, expected);
+    }
+
+    fn check_for(rector_rule: &str, source: &str, expected: &str) {
+        let mut rule = AddMethodNativeBoolCallReturnType::default();
+        rule.only_rector_rules(&[rector_rule.to_string()]);
+        assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn types_only_returns_mixed_with_a_literal_for_bool_from_const_and_strict_returns() {
+        let strict = "if ($field) {\n            return true;\n        }\n        return is_string($field);";
+        check_for(
+            "BoolReturnTypeFromBooleanConstAndStrictReturnsRector",
+            &method("public ", "", strict),
+            &method("public ", ": bool", strict),
+        );
+        let only_strict = "return is_string($field);";
+        check_for(
+            "BoolReturnTypeFromBooleanConstAndStrictReturnsRector",
+            &method("public ", "", only_strict),
+            &method("public ", "", only_strict),
+        );
+    }
+
+    #[test]
+    fn types_only_returns_without_a_literal_for_bool_from_strict_returns() {
+        let mixed = "if ($field) {\n            return true;\n        }\n        return is_string($field);";
+        check_for(
+            "BoolReturnTypeFromBooleanStrictReturnsRector",
+            &method("public ", "", mixed),
+            &method("public ", "", mixed),
+        );
+        let only_strict = "return is_string($field);";
+        check_for(
+            "BoolReturnTypeFromBooleanStrictReturnsRector",
+            &method("public ", "", only_strict),
+            &method("public ", ": bool", only_strict),
+        );
     }
 
     #[test]

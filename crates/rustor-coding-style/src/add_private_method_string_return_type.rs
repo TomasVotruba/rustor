@@ -21,6 +21,8 @@ pub struct AddPrivateMethodStringReturnType {
     pub php_version: Option<Version>,
     public_protected: bool,
     class_registry: Option<Arc<Registry>>,
+    /// Only AddReturnTypeFromTryCatchTypeRector is picked: type only a body with a try and a catch.
+    only_try_catch: bool,
 }
 
 impl AddPrivateMethodStringReturnType {
@@ -28,7 +30,7 @@ impl AddPrivateMethodStringReturnType {
         AddPrivateMethodStringReturnType {
             php_version,
             public_protected: false,
-            class_registry: None,
+            ..Self::default()
         }
     }
 
@@ -39,6 +41,7 @@ impl AddPrivateMethodStringReturnType {
             php_version,
             public_protected: true,
             class_registry,
+            only_try_catch: false,
         }
     }
 }
@@ -66,7 +69,11 @@ impl Rule for AddPrivateMethodStringReturnType {
         let mut every = every_return(classify_string_return);
         let mut changed = false;
         let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
-            let type_name = every(returns, body);
+            let type_name = if self.only_try_catch && !methodreturn::has_try_catch(body) {
+                None
+            } else {
+                every(returns, body)
+            };
             changed |= type_name.is_some();
             type_name
         };
@@ -83,6 +90,10 @@ impl Rule for AddPrivateMethodStringReturnType {
             }
         };
         methodreturn::type_public_protected_methods(context.arena, root, class_registry, &mut resolve)
+    }
+
+    fn only_rector_rules(&mut self, rector_rules: &[String]) {
+        self.only_try_catch = rector_rules == [methodreturn::TRY_CATCH_RECTOR];
     }
 }
 
@@ -107,6 +118,16 @@ mod tests {
         format!(
             "<?php\nclass Repository\n{{\n    private function handle($x){return_type}\n    {{\n        {body}\n    }}\n}}"
         )
+    }
+
+    #[test]
+    fn types_only_a_body_with_a_try_and_a_catch_for_add_return_type_from_try_catch_type() {
+        let mut rule = AddPrivateMethodStringReturnType::default();
+        rule.only_rector_rules(&["AddReturnTypeFromTryCatchTypeRector".to_string()]);
+        let catch =
+            "try {\n            return 'a';\n        } catch (\\Exception $e) {\n            return 'b';\n        }";
+        assert_rule(&rule, &returns(catch), &returns_typed(catch, ": string"));
+        assert_rule(&rule, &returns("return 'a';"), &returns("return 'a';"));
     }
 
     fn check(source: &str, expected: &str) {

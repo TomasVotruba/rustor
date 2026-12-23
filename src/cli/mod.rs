@@ -377,6 +377,7 @@ fn select_rules(
             rules
         }
     };
+    let configured_names: Vec<String> = configured.iter().map(|rule| rule.name().to_string()).collect();
     let mut rules = set::rules(set_names, &rule_names, configured, data)?;
     if config.is_none()
         && let Some(constraints) =
@@ -407,6 +408,16 @@ fn select_rules(
         for polyfilled in set::rules(&[], &config.polyfilled_rules, Vec::new(), data)? {
             if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == polyfilled.name()) {
                 *rule = polyfilled;
+            }
+        }
+    }
+    if let Some(config) = config {
+        for (name, rector_rules) in &config.rector_rules {
+            if configured_names.contains(name) {
+                continue;
+            }
+            if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == name) {
+                rule.only_rector_rules(rector_rules);
             }
         }
     }
