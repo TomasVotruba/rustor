@@ -33,6 +33,7 @@ use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, inspect, inspect_mut, leading_token, reindent, rewrite_statements, set_leading_trivia,
     token_comments,
 };
+use rustor_base::rule::internal::scope::is_anonymous_class;
 use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -397,7 +398,7 @@ fn is_assign_of_checked_class(types: &Types<'_>, instance_of: &ExprInstanceOf<'_
         return false;
     };
     match known.atoms() {
-        [Atom::Class(name)] => !name.contains('@') && types.is_subtype(name, &checked),
+        [Atom::Class(name)] => !is_anonymous_class(name) && types.is_subtype(name, &checked),
         _ => false,
     }
 }

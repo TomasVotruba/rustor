@@ -104,13 +104,22 @@ fn class_like_scope<'t, 'a>(node: &'t Node<'a>) -> Scope<'t, 'a> {
     scope
 }
 
-/// The declaration's fully qualified name, or a name unique to the node for an
-/// anonymous class.
+/// The declaration's fully qualified name, or for an anonymous class `AnonymousClass` and an id unique to the node, as
+/// PHPStan names it `AnonymousClass` and a hash.
 pub fn class_like_name(node: &Node<'_>) -> String {
     match resolved_name(node) {
         Some(name) => normalize(name).to_string(),
-        None => format!("class@anonymous{:p}", node.attributes()),
+        None => format!("{ANONYMOUS_CLASS}{:p}", node.attributes()),
     }
+}
+
+const ANONYMOUS_CLASS: &str = "AnonymousClass";
+
+/// Whether a class name is one [`class_like_name`] gives an anonymous class, a leading backslash allowed.
+pub fn is_anonymous_class(name: &str) -> bool {
+    normalize(name)
+        .strip_prefix(ANONYMOUS_CLASS)
+        .is_some_and(|id| id.starts_with("0x"))
 }
 
 /// A class name without its leading backslash.

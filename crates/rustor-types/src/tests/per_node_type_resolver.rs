@@ -5,7 +5,7 @@ use php_parser::ast::Node;
 
 use crate::classsignature::Collector;
 use crate::nodeutil::identifier_name;
-use crate::scope::{Scope, class_like_name, walk};
+use crate::scope::{Scope, class_like_name, is_anonymous_class, walk};
 use crate::testing::with_root;
 use crate::types::{FileTypes, Types};
 
@@ -62,7 +62,6 @@ fn class_type() {
 }
 
 #[test]
-#[ignore = "an anonymous class is named class@anonymous, PHPStan names it AnonymousClass and a hash"]
 fn anonymous_class_type() {
     let file = format!(
         "<?php\nnamespace {CLASS_AND_INTERFACE};\n\
@@ -164,7 +163,7 @@ fn anonymous_new_type() {
     let [(Some(classes), is_some_real_type)] = found.as_slice() else {
         panic!("{found:?}");
     };
-    assert!(classes[0].starts_with("class@anonymous"), "{classes:?}");
+    assert!(is_anonymous_class(&classes[0]), "{classes:?}");
     assert!(is_some_real_type);
 }
 
@@ -267,7 +266,6 @@ fn property_type() {
 }
 
 #[test]
-#[ignore = "a `self::*` docblock type is not read: PHPStan expands it to the class constants"]
 fn property_type_of_constant_wildcard() {
     let enum_class = r"final class Enum
 {
@@ -323,7 +321,7 @@ final class DocBlockProperties
     public $arrayOfAbcs;
 }";
 
-/// The flow type of the first property fetch of `$props->{property}->xxx()` on the class, as PHPStan describes
+/// The documented flow type of the first property fetch of `$props->{property}->xxx()` on the class, as PHPStan describes
 /// it; `-` for one the pass does not prove, mixed and an error type included.
 fn fetch_type(class: &str, property: &str) -> String {
     let source = format!("<?php\nnamespace {FETCH_SOURCE};\n{FETCH_CLASSES}");
@@ -338,11 +336,14 @@ fn fetch_type(class: &str, property: &str) -> String {
         };
         Some(
             types
-                .get(node)
+                .documented(node)
                 .map_or("-".to_string(), |known| known.members().join("|")),
         )
     });
-    found[0].trim_start_matches('\\').replace("|\\", "|")
+    found[0]
+        .trim_start_matches('\\')
+        .replace("|\\", "|")
+        .replace("<\\", "<")
 }
 
 #[test]
@@ -378,14 +379,12 @@ fn property_fetch_type() {
 }
 
 #[test]
-#[ignore = "the flow pass drops the item type of an array"]
 fn property_fetch_type_of_typed_array_with_docblock() {
     let expected = format!("array<{FETCH_SOURCE}\\Abc>");
     assert_eq!(fetch_type("ClassWithTypedPropertyTypes", "arrayOfAbcs"), expected);
 }
 
 #[test]
-#[ignore = "the flow pass reads no `@var` of a property, though `Collector::property_doc_type` has it"]
 fn property_fetch_type_of_docblock() {
     let found = ["arrayOfAbcs", "numberNullable", "text"].map(|property| fetch_type("DocBlockProperties", property));
     let expected = [

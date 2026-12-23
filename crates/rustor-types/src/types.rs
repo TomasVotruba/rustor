@@ -14,7 +14,7 @@ use crate::docclass::{ClassHierarchy, Imports};
 use crate::flow::{Atom, Type, TypeMap};
 use crate::nodeutil::{identifier_name, name_text, node_id, text};
 use crate::nodewalk::inspect;
-use crate::scope::{Scope, class_like_name, normalize};
+use crate::scope::{Scope, class_like_name, is_anonymous_class, normalize};
 use crate::variablescope::has_hidden_access_in_scope;
 
 /// The flow pass and the declarations of one tree, each walked on first use and shared by the rules until one changes
@@ -122,6 +122,11 @@ impl<'r> Types<'r> {
         self.file.flow().get(expr)
     }
 
+    /// The type of an expression with the `@var` of the properties it reads, as PHPStan's `getType` reads it.
+    pub fn documented(&self, expr: &Node<'_>) -> Option<&Type> {
+        self.file.flow().documented(expr)
+    }
+
     /// The type of an expression, or the widest one it may hold; the pass looks through the brackets of a condition.
     fn bound(&self, expr: &Node<'_>) -> Option<&Type> {
         self.file.flow().bound(expr).or_else(|| match expr {
@@ -193,7 +198,7 @@ impl<'r> Types<'r> {
     pub fn nullable_object_type(&self, expr: &Node<'_>, scope: &Scope<'_, '_>) -> Option<(String, bool)> {
         let known = self.bound(expr)?;
         let [name] = <[String; 1]>::try_from(class_names(known, scope)?).ok()?;
-        (!name.contains('@')).then(|| (name, known.atoms().contains(&Atom::Null)))
+        (!is_anonymous_class(&name)).then(|| (name, known.atoms().contains(&Atom::Null)))
     }
 }
 
@@ -537,7 +542,7 @@ mod tests {
     fn names_an_anonymous_class() {
         let names =
             classes("function run() { $value = new class { function own() { return $this; } }; return $value; }");
-        assert!(names[0].starts_with("class@anonymous"), "{names:?}");
+        assert!(is_anonymous_class(&names[0]), "{names:?}");
         assert_eq!(names[0], names[1]);
     }
 

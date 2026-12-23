@@ -385,7 +385,7 @@ impl Analysis {
             Some(known) => known
                 .atoms()
                 .iter()
-                .any(|atom| atom.is_object() || matches!(atom, Atom::Iterable | Atom::Callable)),
+                .any(|atom| atom.is_object() || matches!(atom, Atom::Iterable(_) | Atom::Callable)),
             None => !is_scalar(expr),
         }
     }

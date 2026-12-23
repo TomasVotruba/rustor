@@ -158,7 +158,7 @@ impl<'t, 'a> ClosureTyper<'t, 'a> {
         }
         let names = self.resolver.object_types(argument, scope)?;
         match names.as_slice() {
-            [name] if !name.starts_with("class@anonymous") => Some(name.clone()),
+            [name] if !scope::is_anonymous_class(name) => Some(name.clone()),
             _ => None,
         }
     }

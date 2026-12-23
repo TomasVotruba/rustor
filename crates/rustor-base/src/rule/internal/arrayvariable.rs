@@ -922,7 +922,7 @@ pub fn resolve_from_flow(returns: &[&StmtReturn<'_>], method_body: &Node<'_>, ty
     let is_array = |expr: &Node<'_>| {
         types
             .get(expr)
-            .is_some_and(|found| !found.atoms().is_empty() && found.atoms().iter().all(|atom| *atom == Atom::Array))
+            .is_some_and(|found| !found.atoms().is_empty() && found.atoms().iter().all(Atom::is_array))
     };
     let mut names: Vec<&str> = Vec::new();
     for statement in super::methodnever::body_statements(method_body) {

@@ -523,7 +523,7 @@ impl<'a> Flow<'a, '_> {
                 declared = declared.map(|declared| declared.union(&Atom::Null.into()));
             }
             if parameter.variadic_tkn.is_some() {
-                declared = Some(Atom::Array.into());
+                declared = Some(Atom::ARRAY.into());
             }
             env.maybe_undefined.remove(name);
             if let Some(target) = &parameter.var {
