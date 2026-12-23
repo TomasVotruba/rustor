@@ -118,6 +118,10 @@ fn explicit_if<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<(Node<'a>, *
         _ => return None,
     };
 
+    // the if brings its own parentheses, like Rector's printer
+    while let Node::ExprBrackets(brackets) = left {
+        left = brackets.expr.take()?;
+    }
     set_leading_trivia(arena, &mut left, None);
     let condition = if negate { boolexpr::negate(arena, left) } else { left };
 
@@ -346,6 +350,14 @@ mod tests {
         check(
             "<?php\ndefined('DEBUG') || define('DEBUG', true);\n!defined('DEBUG') && define('DEBUG', true);",
             "<?php\nif (!defined('DEBUG')) {\n    define('DEBUG', true);\n}\nif (!defined('DEBUG')) {\n    define('DEBUG', true);\n}",
+        );
+    }
+
+    #[test]
+    fn drops_the_parentheses_around_the_left_side() {
+        check(
+            "<?php\nfunction run($property) {\n    (\\PHP_VERSION_ID < 80100) && $property->setAccessible(true);\n    ($a === null) || execute();\n}",
+            "<?php\nfunction run($property) {\n    if (\\PHP_VERSION_ID < 80100) {\n        $property->setAccessible(true);\n    }\n    if ($a !== null) {\n        execute();\n    }\n}",
         );
     }
 
