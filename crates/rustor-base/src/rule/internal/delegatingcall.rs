@@ -7,7 +7,7 @@
 //! or a native function with no by-reference parameter - taking the arguments
 //! exactly as the closure passes them. As in Rector, a closure handed to a call
 //! stays, unless the callee is a native function with no plain callable
-//! parameter.
+//! parameter, and one kept as a value never forwards to a native function.
 
 use std::collections::{HashMap, HashSet};
 
@@ -49,6 +49,9 @@ struct Converter<'t, 'a> {
     rebinds: bool,
     functions: HashMap<String, &'t StmtFunction<'a>>,
     skipped: HashSet<usize>,
+    /// Closures kept as a value, whose caller may pass more arguments than
+    /// they declare.
+    unknown_caller: HashSet<usize>,
     replacements: HashSet<usize>,
 }
 
@@ -73,6 +76,7 @@ pub fn convert<'a>(
             rebinds: rebinds_closure(root),
             functions: file_functions(root),
             skipped: rebound(root),
+            unknown_caller: unknown_caller(root),
             replacements: HashSet::new(),
         };
         converter.skip_call_arguments(root);
@@ -158,8 +162,12 @@ impl<'t, 'a> Converter<'t, 'a> {
             return;
         };
         if let Some(native) = self.native_function(call) {
-            // a native function takes the forwarded arguments in any count
-            if native.takes_by_reference || !forwards_parameters(params, call_arguments(call)) {
+            // a native function takes the forwarded arguments in any count, so
+            // extra arguments the closure drops would reach it
+            if native.takes_by_reference
+                || !forwards_parameters(params, call_arguments(call))
+                || self.unknown_caller.contains(&node_id(node))
+            {
                 return;
             }
         } else if let Some((arguments, signature)) = self.resolve(call, current) {
@@ -595,6 +603,39 @@ fn rebound(root: &Node<'_>) -> HashSet<usize> {
         true
     });
     skipped
+}
+
+/// The closures kept as a value - an array item, a ternary or `??` branch, a
+/// `??=` value, a match arm, a returned or yielded value or an arrow function
+/// body - as Rector's ClosureWithUnknownCallerNodeVisitor marks them.
+fn unknown_caller(root: &Node<'_>) -> HashSet<usize> {
+    let mut marked = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        let values: [Option<&Node<'_>>; 2] = match node {
+            Node::ExprArrayItem(item) => [item.val.as_ref(), None],
+            Node::ExprTernary(ternary) => [ternary.if_true.as_ref(), ternary.if_false.as_ref()],
+            Node::ExprBinaryCoalesce(coalesce) => [coalesce.left.as_ref(), coalesce.right.as_ref()],
+            Node::ExprAssignCoalesce(assign) => [assign.expr.as_ref(), None],
+            Node::StmtReturn(stmt) => [stmt.expr.as_ref(), None],
+            Node::ExprArrowFunction(arrow) => [arrow.expr.as_ref(), None],
+            Node::ExprYield(stmt) => [stmt.val.as_ref(), None],
+            Node::MatchArm(arm) => [arm.return_expr.as_ref(), None],
+            _ => [None, None],
+        };
+        for mut value in values.into_iter().flatten() {
+            while let Node::ExprBrackets(brackets) = value {
+                let Some(inner) = &brackets.expr else {
+                    break;
+                };
+                value = inner;
+            }
+            if matches!(value, Node::ExprClosure(_) | Node::ExprArrowFunction(_)) {
+                marked.insert(node_id(value));
+            }
+        }
+        true
+    });
+    marked
 }
 
 /// Whether the file makes any rebinding call, which may reach a closure handed
