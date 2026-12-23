@@ -1753,7 +1753,8 @@ impl Collector {
 
     /// The declared type a read of a non-static property of a class or its parents sees, a property with hooks
     /// included. None for a private one of a parent, when a class on the way is unknown, declared twice or an
-    /// interface, or when no class declares it. A trait on the way must repeat the type of the parent.
+    /// interface, or when no class declares it. A trait on the way must repeat the type of the parent; one of the class
+    /// itself counts as its own declaration.
     pub fn read_property_type(&self, class_fqn: &str, property_name: &str) -> Option<&Type> {
         let mut seen = HashSet::new();
         let mut name = normalize(class_fqn);
@@ -1770,9 +1771,24 @@ impl Collector {
                 let is_inherited = seen.len() > 1;
                 return (!is_inherited || !current.private_properties.contains(property_name)).then_some(declared_type);
             }
+            // a trait property is the class's own, its visibility is not recorded, so only the class reads it
+            if seen.len() == 1
+                && let Some(declared_type) = self.trait_property_type(current, property_name)
+            {
+                return Some(declared_type);
+            }
             name = current.parent.clone();
         }
         None
+    }
+
+    /// The type a known trait of the class declares the property with. PHP rejects another trait or the class
+    /// declaring it differently, so the first one found tells.
+    fn trait_property_type(&self, class: &Class, property_name: &str) -> Option<&Type> {
+        class
+            .traits
+            .iter()
+            .find_map(|trait_name| self.trait_property_types.get(trait_name)?.as_ref()?.get(property_name))
     }
 
     /// Whether a class or its parents surely declare the non-static property without hooks, so a read gives back
