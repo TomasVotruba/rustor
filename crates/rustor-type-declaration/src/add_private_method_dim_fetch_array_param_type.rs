@@ -633,12 +633,28 @@ fn is_integer_expression(expr: &Node<'_>, statements: &[Node<'_>]) -> bool {
     }
 }
 
+/// The type checks that tell the parameter is not always an array.
+const TYPE_CHECK_FUNCTIONS: [&str; 12] = [
+    "is_array",
+    "is_string",
+    "is_int",
+    "is_bool",
+    "is_float",
+    "is_null",
+    "is_object",
+    "is_callable",
+    "is_iterable",
+    "is_countable",
+    "is_scalar",
+    "is_numeric",
+];
+
 /// Mirrors Rector's StrictArrayParamDimFetchRector::shouldStop.
 fn should_stop(node: &Node<'_>, name: &str) -> bool {
     let node_to_check = match node {
         Node::ExprFunctionCall(call) => function_name(call)
             .filter(|function| {
-                ["is_array", "is_string", "is_int", "is_bool", "is_float"]
+                TYPE_CHECK_FUNCTIONS
                     .iter()
                     .any(|check| function.eq_ignore_ascii_case(check))
             })
@@ -664,11 +680,37 @@ fn should_stop(node: &Node<'_>, name: &str) -> bool {
         Node::ExprPropertyFetch(fetch) => is_fetch_on(fetch.var.as_ref(), name),
         Node::ExprStaticPropertyFetch(fetch) => is_fetch_on(fetch.class.as_ref(), name),
         Node::ExprInstanceOf(instance_of) => is_variable(instance_of.expr.as_ref(), name),
+        Node::ExprBinaryIdentical(n) => is_compared_with_non_array(n.left.as_ref(), n.right.as_ref(), name),
+        Node::ExprBinaryNotIdentical(n) => is_compared_with_non_array(n.left.as_ref(), n.right.as_ref(), name),
+        Node::ExprBinaryEqual(n) => is_compared_with_non_array(n.left.as_ref(), n.right.as_ref(), name),
+        Node::ExprBinaryNotEqual(n) => is_compared_with_non_array(n.left.as_ref(), n.right.as_ref(), name),
+        Node::ExprIsset(isset) => isset.vars.iter().flatten().any(|var| is_variable(Some(var), name)),
         Node::ExprAssign(assign) => is_reassign_and_use_as_arg(assign, name),
         // an array cannot be an array key
         Node::ExprArrayDimFetch(fetch) => is_variable(fetch.dim.as_ref(), name),
         _ => false,
     }
+}
+
+/// Whether one side of a comparison is the parameter and the other a constant or a scalar, e.g. `$param === null`,
+/// which tells the parameter is not always an array.
+fn is_compared_with_non_array(left: Option<&Node<'_>>, right: Option<&Node<'_>>, name: &str) -> bool {
+    let is_constant_or_scalar = |node: Option<&Node<'_>>| {
+        matches!(
+            node,
+            Some(
+                Node::ExprConstFetch(_)
+                    | Node::ScalarString(_)
+                    | Node::ScalarLnumber(_)
+                    | Node::ScalarDnumber(_)
+                    | Node::ScalarEncapsed(_)
+                    | Node::ScalarHeredoc(_)
+                    | Node::ScalarMagicConstant(_)
+            )
+        )
+    };
+    (is_variable(left, name) && is_constant_or_scalar(right))
+        || (is_variable(right, name) && is_constant_or_scalar(left))
 }
 
 fn is_fetch_on(fetched_on: Option<&Node<'_>>, name: &str) -> bool {
@@ -1055,6 +1097,60 @@ final class SkipParamUsedAsArrayKey
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn skips_a_parameter_compared_with_null_isset_or_checked_with_is_callable() {
+        let source = r"<?php
+final class SkipNotAlwaysArray
+{
+    private function earlyReturn($data)
+    {
+        if ($data === null) {
+            return 'nothing';
+        }
+
+        return $data['name'];
+    }
+
+    private function yoda($data)
+    {
+        return false != $data ? $data['name'] : 'nothing';
+    }
+
+    private function issetParam($data)
+    {
+        return isset($data) ? $data['name'] : 'nothing';
+    }
+
+    private function callable($choice, $attr)
+    {
+        return is_callable($attr) ? $attr($choice) : ($attr[$choice] ?? []);
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn types_a_parameter_compared_with_an_empty_array() {
+        check(
+            r"<?php
+final class ComparedWithEmptyArray
+{
+    private function run($data)
+    {
+        return $data === [] ? 'nothing' : $data['name'];
+    }
+}",
+            r"<?php
+final class ComparedWithEmptyArray
+{
+    private function run(array $data)
+    {
+        return $data === [] ? 'nothing' : $data['name'];
+    }
+}",
+        );
     }
 
     #[test]
