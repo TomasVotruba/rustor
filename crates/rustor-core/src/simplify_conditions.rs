@@ -29,7 +29,7 @@ impl Rule for SimplifyConditions {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let int_orderings = int_orderings(root);
+        let int_orderings = int_orderings(root, context);
         let arena = context.arena;
         // whether each picked node, by address, needs parentheses in its slot
         let wrapped: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());
@@ -57,8 +57,8 @@ impl Rule for SimplifyConditions {
 }
 
 /// The negations, by address, of a bracketed ordering check between two provable ints.
-fn int_orderings(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = LazyResolver::new(root);
+fn int_orderings<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = LazyResolver::cached(root, context);
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprBooleanNot(not) = node

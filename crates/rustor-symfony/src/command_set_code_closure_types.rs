@@ -72,7 +72,7 @@ impl Rule for CommandSetCodeClosureTypes {
         {
             let tree: &Node<'a> = root;
             let resolver = context.object_types(tree, self.class_registry.as_deref());
-            let kinds = nativetype::LazyResolver::new(tree);
+            let kinds = nativetype::LazyResolver::cached(tree, context);
             let is_int = |expr: &Node<'_>| kinds.kind(expr) == Kind::Int || is_status_constant(expr);
             scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {

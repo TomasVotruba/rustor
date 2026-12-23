@@ -40,7 +40,7 @@ impl Rule for RemoveConditionExactReturn {
         // the native kind of each variable a loose `==` compares, by the if's address
         let mut loose_kinds = HashMap::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && let Some((variable, _, true)) = if_node.cond.as_ref().and_then(compared_operands)

@@ -40,7 +40,7 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
         {
             return false;
         }
-        let ternaries = coalescible_ternaries(root);
+        let ternaries = coalescible_ternaries(root, context);
         if ternaries.is_empty() {
             return false;
         }
@@ -76,8 +76,8 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
 }
 
 /// The ternaries, by address, that collapse to `??`.
-fn coalescible_ternaries(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = LazyResolver::new(root);
+fn coalescible_ternaries<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = LazyResolver::cached(root, context);
     let array_fetches = collect_array_property_fetches(root);
     let is_array = |expr: &Node<'_>| match expr {
         Node::ExprPropertyFetch(_) => array_fetches.contains(&node_id(expr)),

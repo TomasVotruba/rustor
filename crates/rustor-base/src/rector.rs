@@ -10,6 +10,7 @@ use php_parser::visitor::nsresolver::resolve_names;
 use crate::classsignature::Collector;
 use crate::rule::internal::docclass::ClassHierarchy;
 use crate::rule::internal::flow::TypeMap;
+use crate::rule::internal::nativetype::{Facts, FactsKey, Narrowings};
 use crate::rule::internal::types::{FileTypes, TypeCache, Types};
 
 /// A single AST refactoring. Rules mutate the tree in place.
@@ -36,6 +37,10 @@ pub struct FileContext<'a> {
     pub path: Option<&'a Path>,
     /// The types of the tree as it is, by the signatures they were read with.
     types: RefCell<Vec<(Source, TypeCache)>>,
+    /// The facts of the native type resolvers of the tree as it is.
+    native_facts: RefCell<Vec<(FactsKey, Rc<Facts>)>>,
+    /// The narrowings of the native type resolvers of the tree as it is, by root address.
+    native_narrowings: RefCell<Vec<(usize, Rc<Narrowings>)>>,
 }
 
 /// The signatures the types of a file are read with.
@@ -61,6 +66,8 @@ impl<'a> FileContext<'a> {
             arena,
             path: None,
             types: RefCell::default(),
+            native_facts: RefCell::default(),
+            native_narrowings: RefCell::default(),
         }
     }
 
@@ -105,11 +112,33 @@ impl<'a> FileContext<'a> {
         types
     }
 
+    /// The facts of a native type resolver, built by build unless cached.
+    pub(crate) fn native_facts(&self, key: FactsKey, build: impl FnOnce() -> Rc<Facts>) -> Rc<Facts> {
+        if let Some((_, facts)) = self.native_facts.borrow().iter().find(|(known, _)| *known == key) {
+            return Rc::clone(facts);
+        }
+        let facts = build();
+        self.native_facts.borrow_mut().push((key, Rc::clone(&facts)));
+        facts
+    }
+
+    /// The narrowings of a native type resolver, built by build unless cached.
+    pub(crate) fn native_narrowings(&self, root: usize, build: impl FnOnce() -> Narrowings) -> Rc<Narrowings> {
+        if let Some((_, narrowings)) = self.native_narrowings.borrow().iter().find(|(known, _)| *known == root) {
+            return Rc::clone(narrowings);
+        }
+        let narrowings = Rc::new(build());
+        self.native_narrowings.borrow_mut().push((root, Rc::clone(&narrowings)));
+        narrowings
+    }
+
     /// Applies a rule and forgets the types once it may have changed the tree.
     fn apply(&self, rule: &dyn Rule, root: &mut Node<'a>) -> bool {
         let maybe_changed = rule.apply(root, self);
         if maybe_changed {
             self.types.borrow_mut().clear();
+            self.native_facts.borrow_mut().clear();
+            self.native_narrowings.borrow_mut().clear();
         }
         maybe_changed
     }

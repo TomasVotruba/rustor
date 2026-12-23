@@ -93,7 +93,7 @@ impl Rule for PregReplaceEModifierToCallback {
         let mut conversions = HashMap::new();
         {
             let root: &Node<'a> = root;
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             self.walk(arena, root, "", &resolver, &mut conversions);
         }
         if conversions.is_empty() {

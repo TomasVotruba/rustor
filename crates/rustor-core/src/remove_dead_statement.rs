@@ -49,7 +49,7 @@ impl Rule for RemoveDeadStatement {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let analysis = Analysis::new(root, context.types(root, self.signatures.as_deref()));
+        let analysis = Analysis::new(root, context, context.types(root, self.signatures.as_deref()));
         let arena = context.arena;
         let mut changed = false;
         rewrite_statements(root, &mut |statements| changed |= analysis.clean(arena, statements));
@@ -65,8 +65,8 @@ struct Analysis {
 }
 
 impl Analysis {
-    fn new(root: &Node<'_>, types: Rc<TypeMap>) -> Self {
-        let resolver = LazyResolver::new(root);
+    fn new<'a>(root: &Node<'a>, context: &FileContext<'a>, types: Rc<TypeMap>) -> Self {
+        let resolver = LazyResolver::cached(root, context);
         let mut objects = HashSet::new();
         inspect(root, &mut |node| {
             if let Node::ExprArrayDimFetch(dim_fetch) = node

@@ -34,7 +34,7 @@ impl Rule for ReturnArrayToNewArrayCollection {
                 if !is_name(method.return_type.as_ref(), COLLECTION_CLASS) {
                     return;
                 }
-                let resolver = resolver.get_or_insert_with(|| nativetype::Resolver::new(tree));
+                let resolver = resolver.get_or_insert_with(|| nativetype::Resolver::cached(tree, context));
                 inspect(body, &mut |node| match node {
                     Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
                         false

@@ -6,7 +6,7 @@
 //! `is_string()` check that nothing in between may undo is a string. A class
 //! constant another file declares is typed by its literal value. A method
 //! call on a parameter typed with a class or interface takes the native return
-//! type the project declares for it. Any other operand is typed by the flow pass.
+//! type the project declares for it. The flow pass types an operand first; these cover what it leaves open.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -86,6 +86,7 @@ impl Rule for UseIdenticalOverEqualWithSameType {
         let flow = native_functions.then(|| context.types(root, self.collector.as_deref()));
         let same_typed = same_typed_comparisons(
             root,
+            context,
             native_functions,
             flow.as_deref(),
             self.project_constants.as_ref(),
@@ -145,15 +146,16 @@ fn has_loose_comparison(root: &Node<'_>) -> bool {
 }
 
 /// The loose comparisons, by address, whose operands share one scalar type.
-fn same_typed_comparisons(
-    root: &Node<'_>,
+fn same_typed_comparisons<'a>(
+    root: &Node<'a>,
+    context: &FileContext<'a>,
     native_functions: bool,
     flow: Option<&TypeMap>,
     project_constants: Option<&ConstantLookup>,
     collector: Option<&Collector>,
 ) -> HashSet<usize> {
     let types = Types {
-        resolver: Resolver::new(root),
+        resolver: Resolver::cached(root, context),
         native_functions,
         flow,
         narrowed_strings: narrowed_strings(root),
@@ -205,11 +207,13 @@ struct Types<'t, 'a, 'l> {
 }
 
 impl Types<'_, '_, '_> {
+    /// The flow pass first, then what this rule proves where flow knows no scalar.
     fn kind(&self, expr: Option<&Node<'_>>) -> Kind {
-        match self.proven_kind(expr) {
-            Kind::Unknown => expr
-                .and_then(|expr| self.flow?.get(expr))
-                .map_or(Kind::Unknown, flow_kind),
+        match expr
+            .and_then(|expr| self.flow?.get(expr))
+            .map_or(Kind::Unknown, flow_kind)
+        {
+            Kind::Unknown => self.proven_kind(expr),
             known => known,
         }
     }

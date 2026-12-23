@@ -80,7 +80,7 @@ impl Rule for SimplifyBoolIdenticalTrue {
                 }
                 // the resolver walks the whole file, so build it only once a variable needs it
                 resolver
-                    .get_or_insert_with(|| nativetype::Resolver::new(tree))
+                    .get_or_insert_with(|| nativetype::Resolver::cached(tree, context))
                     .kind(expr)
                     == Kind::Bool
             };

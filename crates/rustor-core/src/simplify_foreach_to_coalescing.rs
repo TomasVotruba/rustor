@@ -47,7 +47,7 @@ impl Rule for SimplifyForeachToCoalescing {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let native_arrays = collect_native_arrays(root);
+        let native_arrays = collect_native_arrays(root, context);
         let arena = context.arena;
         let mut changed = false;
         rewrite_statements(root, &mut |statements| {
@@ -87,8 +87,8 @@ impl Rule for SimplifyForeachToCoalescing {
 }
 
 /// The foreach loops, by address, whose iterated expression natively holds an array.
-fn collect_native_arrays(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = nativetype::LazyResolver::new(root);
+fn collect_native_arrays<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = nativetype::LazyResolver::cached(root, context);
     let mut native_arrays = HashSet::new();
     classscope::walk(root, &mut |node, scope| {
         if let Node::StmtForeach(foreach) = node {

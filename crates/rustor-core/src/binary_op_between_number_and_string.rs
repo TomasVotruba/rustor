@@ -54,7 +54,7 @@ impl Rule for BinaryOpBetweenNumberAndString {
         }
         let mut zeros = HashMap::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             walk(root, &resolver, &HashSet::new(), &mut zeros);
         }
         if zeros.is_empty() {

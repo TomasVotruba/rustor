@@ -85,7 +85,7 @@ impl Rule for AddMethodNativeCallReturnType {
         let method_call_types = native_method_call_types(root);
         let signatures = self.signatures.as_deref();
         let flow = context.types(root, signatures);
-        let mut replacement_types = returned_replacement_types(root, signatures, Some(&flow));
+        let mut replacement_types = returned_replacement_types(root, context, signatures, Some(&flow));
         replacement_types.extend(getenv_types(root, &flow));
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {

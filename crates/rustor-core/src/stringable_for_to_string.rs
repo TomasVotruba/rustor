@@ -92,7 +92,8 @@ impl Rule for StringableForToString {
                 typed_properties: true,
                 ..Default::default()
             };
-            let kinds = nativetype::Resolver::with_options(tree, &|_| false, options).with_narrowing(tree);
+            let kinds = nativetype::Resolver::cached_with(tree, context, nativetype::ByValue::None, options)
+                .with_cached_narrowing(tree, context);
             let members = member_strings(tree, &context.object_types(tree, Some(signatures)), signatures);
             let flow = context.types(tree, Some(signatures));
             let imports = docclass::collect(tree);

@@ -34,7 +34,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
         let mut changed = false;
         let mut reduced = HashSet::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && !in_trait.contains(&address(if_node))

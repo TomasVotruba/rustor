@@ -15,7 +15,7 @@ impl Rule for NegatedAndsToPositiveOrs {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        demorgan::apply(context.arena, root, true);
+        demorgan::apply(context, root, true);
         true
     }
 }

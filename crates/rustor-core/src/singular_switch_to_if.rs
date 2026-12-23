@@ -28,7 +28,7 @@ impl Rule for SingularSwitchToIf {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let plans = plan(root);
+        let plans = plan(root, context);
         if plans.is_empty() {
             return false;
         }
@@ -56,8 +56,8 @@ impl Rule for SingularSwitchToIf {
 
 /// The switches to rewrite, by address, each with whether its case compares
 /// strictly; a lone default compares nothing.
-fn plan(root: &Node<'_>) -> HashMap<usize, bool> {
-    let resolver = LazyResolver::new(root);
+fn plan<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, bool> {
+    let resolver = LazyResolver::cached(root, context);
     let mut plans = HashMap::new();
     nodewalk::inspect(root, &mut |node| {
         if let Some(strict) = decide(&resolver, node) {

@@ -34,7 +34,7 @@ impl Rule for RemoveAndTrue {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let conditions = collect_conditions(root);
-        let bools = collect_bools(root);
+        let bools = collect_bools(root, context);
         let arena = context.arena;
         let mut changed = false;
         replace(root, &mut |node| {
@@ -81,8 +81,8 @@ fn is_all_true(expr: &Node<'_>) -> bool {
 }
 
 /// The `&&` operands whose native type is bool.
-fn collect_bools(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = LazyResolver::new(root);
+fn collect_bools<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = LazyResolver::cached(root, context);
     let mut bools = HashSet::new();
     inspect(root, &mut |node| {
         if let Node::ExprBinaryBooleanAnd(and) = node {

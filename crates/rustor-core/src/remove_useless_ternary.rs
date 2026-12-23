@@ -17,10 +17,10 @@ impl Rule for RemoveUselessTernary {
         "remove-useless-ternary"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut useless = std::collections::HashSet::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             inspect(root, &mut |node| {
                 if let Node::ExprTernary(ternary) = node
                     && is_useless(ternary, &resolver)

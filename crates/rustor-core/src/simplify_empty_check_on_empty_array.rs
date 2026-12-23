@@ -78,7 +78,7 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
         let rewrites = {
             let root: &Node<'a> = root;
             let collected = Collected {
-                resolver: nativetype::Resolver::new(root),
+                resolver: nativetype::Resolver::cached(root, context),
                 defined_reads: arrayvariable::defined_reads(root),
                 array_properties: self.collect_array_properties(root, context),
                 guarded_checks,

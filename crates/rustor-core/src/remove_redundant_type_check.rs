@@ -34,10 +34,10 @@ impl Rule for RemoveRedundantTypeCheck {
         &["is_"]
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut reduced = HashSet::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             inspect(root, &mut |node| {
                 let redundant = match node {
                     Node::ExprBinaryBooleanOr(expr) => is_redundant_or(&resolver, expr),

@@ -61,7 +61,7 @@ impl Rule for NarrowNullableReturnType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
-            let resolver = nativetype::LazyResolver::new(root);
+            let resolver = nativetype::LazyResolver::cached(root, context);
             let narrower = Narrower {
                 resolver: &resolver,
                 by_ref_variables: ByRefVariables::collect(root),

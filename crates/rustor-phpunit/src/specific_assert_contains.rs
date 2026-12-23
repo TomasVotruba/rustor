@@ -32,7 +32,7 @@ impl Rule for SpecificAssertContains {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let renames = collect_renames(root);
+        let renames = collect_renames(root, context);
         if renames.is_empty() {
             return false;
         }
@@ -50,13 +50,13 @@ impl Rule for SpecificAssertContains {
 }
 
 /// The calls to rename, by the address of their slot, with their new names.
-fn collect_renames(root: &Node<'_>) -> HashMap<usize, &'static str> {
+fn collect_renames<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, &'static str> {
     let mut renames = HashMap::new();
     let calls = test_case_calls(root);
     if calls.is_empty() {
         return renames;
     }
-    let resolver = LazyResolver::new(root);
+    let resolver = LazyResolver::cached(root, context);
     classscope::walk(root, &mut |node, scope| {
         if !calls.contains(node) {
             return true;

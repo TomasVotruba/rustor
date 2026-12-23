@@ -24,7 +24,7 @@ impl Rule for TernaryToBooleanAnd {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let bool_ternaries = bool_ternaries(root);
+        let bool_ternaries = bool_ternaries(root, context);
         if bool_ternaries.is_empty() {
             return false;
         }
@@ -75,8 +75,8 @@ impl Rule for TernaryToBooleanAnd {
 }
 
 /// The ternaries, by address, whose middle operand is provably a bool.
-fn bool_ternaries(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = LazyResolver::new(root);
+fn bool_ternaries<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = LazyResolver::cached(root, context);
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprTernary(ternary) = node

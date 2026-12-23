@@ -43,7 +43,7 @@ impl Rule for RemoveUnnecessaryTernary {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             nodewalk::inspect(root, &mut |node| {
                 if let Some(plan) = plan(&resolver, node) {
                     plans.insert(node_id(node), plan);

@@ -58,7 +58,7 @@ impl Rule for SetCookieOptions {
         let mut foldable = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = nativetype::LazyResolver::new(tree);
+            let resolver = nativetype::LazyResolver::cached(tree, context);
             inspect(tree, &mut |node| {
                 if let Some(call) = cookie_call(node)
                     && can_fold(call, &resolver)

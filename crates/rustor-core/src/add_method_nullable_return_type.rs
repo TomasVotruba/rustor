@@ -79,7 +79,7 @@ impl Rule for AddMethodNullableReturnType {
                 typed_properties: true,
                 ..nativetype::Options::default()
             };
-            let resolver = nativetype::Resolver::with_options(root, &|_| false, options);
+            let resolver = nativetype::Resolver::cached_with(root, context, nativetype::ByValue::None, options);
             inspect(root, &mut |node| {
                 let Node::StmtClassMethod(method) = node else {
                     return true;

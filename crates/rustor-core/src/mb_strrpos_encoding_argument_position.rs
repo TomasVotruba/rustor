@@ -48,7 +48,7 @@ impl Rule for MbStrrposEncodingArgumentPosition {
         }
         let mut picked = HashSet::new();
         {
-            let resolver = nativetype::LazyResolver::new(root);
+            let resolver = nativetype::LazyResolver::cached(root, context);
             inspect(root, &mut |node| {
                 if carries_encoding_third(node, &resolver) {
                     picked.insert(node_id(node));

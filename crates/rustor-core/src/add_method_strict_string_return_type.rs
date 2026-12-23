@@ -82,9 +82,9 @@ impl Rule for AddMethodStrictStringReturnType {
         }
         let parameter_types = method_parameter_types(root);
         let types = context.types(root, self.signatures.as_deref());
-        let (mut native_strings, array_concats) = native_strings(root, &types);
+        let (mut native_strings, array_concats) = native_strings(root, context, &types);
         native_strings.extend(
-            returned_replacement_types(root, self.signatures.as_deref(), Some(&types))
+            returned_replacement_types(root, context, self.signatures.as_deref(), Some(&types))
                 .into_iter()
                 .filter_map(|(address, type_name)| (type_name == "string").then_some(address)),
         );
@@ -145,8 +145,13 @@ const STRING_OR_ARRAY_FUNCTIONS: &[&str] = &[
 /// PHPStan reads it with the PHP 8 signatures of native functions; and the
 /// returned concatenations of a value that may be an array, which PHPStan
 /// does not type as string.
-fn native_strings(root: &Node<'_>, types: &TypeMap) -> (HashSet<usize>, HashSet<usize>) {
-    let resolver = Resolver::with_options(root, &|_| false, nativetype::Options::STRICT_RETURNS);
+fn native_strings<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMap) -> (HashSet<usize>, HashSet<usize>) {
+    let resolver = Resolver::cached_with(
+        root,
+        context,
+        nativetype::ByValue::None,
+        nativetype::Options::STRICT_RETURNS,
+    );
     let mut strings = HashSet::new();
     let mut array_concats = HashSet::new();
     inspect(root, &mut |node| {

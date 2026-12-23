@@ -38,7 +38,7 @@ impl Rule for RemoveDeadZeroAndOneOperation {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans = HashMap::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             plan_children(&resolver, root, &mut plans);
         }
         if plans.is_empty() {

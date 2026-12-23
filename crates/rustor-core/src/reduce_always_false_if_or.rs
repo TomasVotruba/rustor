@@ -39,7 +39,7 @@ impl Rule for ReduceAlwaysFalseIfOr {
         let mut reduced = HashSet::new();
         {
             let narrowed = narrowed_in_closures(root);
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && let Some(Node::ExprBinaryBooleanOr(boolean_or)) = &if_node.cond

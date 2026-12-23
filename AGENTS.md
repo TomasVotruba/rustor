@@ -37,6 +37,8 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 - Tokens are immutable: edits swap in new tokens allocated in the `Arena` from `FileContext`.
 - Helpers that read the tree (`nativetype::Resolver`, `MockUsage`) borrow it: collect the
   decisions first, then mutate in a second pass, identifying nodes by address.
+- `nativetype::Resolver::cached(root, context)` (and `LazyResolver::cached`) shares the facts it proves with the other
+  rules until one changes the tree, like `context.types`: ask it with the file root, before the rule's own changes.
 - For the type of an expression, read `context.types(root, signatures)` first: the flow pass (`flow.rs`) walks the file
   once for all rules, until one changes the tree. It leaves out what it cannot prove.
 - `php_parser`'s class registry borrows its parsed file, so rules build one from the current file only.

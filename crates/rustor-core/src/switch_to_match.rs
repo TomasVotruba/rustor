@@ -16,7 +16,7 @@ use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind as NativeKind, Resolver};
+use rustor_base::rule::internal::nativetype::{ByValue, Kind as NativeKind, Options, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_part, text};
 use rustor_base::rule::internal::nodewalk::{
     clone, indentation, inspect, leading_token, reindent, rewrite_statements, set_leading_trivia, token_text,
@@ -56,7 +56,7 @@ impl Rule for SwitchToMatch {
         {
             return false;
         }
-        let plans = plan(root);
+        let plans = plan(root, context);
         if plans.is_empty() {
             return false;
         }
@@ -122,8 +122,8 @@ fn address(switch: &StmtSwitch<'_>) -> usize {
 }
 
 /// Decides every switch sitting in a statement list, keyed by address.
-fn plan<'a>(root: &Node<'a>) -> HashMap<usize, Plan<'a>> {
-    let types = TypeResolver::new(root);
+fn plan<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, Plan<'a>> {
+    let types = TypeResolver::new(root, context);
     let by_reference = by_reference_switches(root);
     let mut plans = HashMap::new();
     inspect(root, &mut |node| {
@@ -983,7 +983,7 @@ struct NativeArm {
 }
 
 impl<'t, 'a> TypeResolver<'t, 'a> {
-    fn new(root: &'t Node<'a>) -> Self {
+    fn new(root: &'t Node<'a>, context: &FileContext<'a>) -> Self {
         let mut class_of = HashMap::new();
         let mut function_of = HashMap::new();
         inspect(root, &mut |node| {
@@ -1010,7 +1010,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
             true
         });
         TypeResolver {
-            native: Resolver::with_by_value_calls(root, &|_| true),
+            native: Resolver::cached_with(root, context, ByValue::All, Options::default()),
             class_of,
             function_of,
         }

@@ -35,7 +35,7 @@ impl Rule for DowngradeArrayFilterNullableCallback {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let changes = changes(root);
+        let changes = changes(root, context);
         if changes.is_empty() {
             return false;
         }
@@ -63,7 +63,7 @@ impl Rule for DowngradeArrayFilterNullableCallback {
 
 /// Decides, by call identity, what to do with every `array_filter()` call
 /// whose callback may be null.
-fn changes(root: &Node<'_>) -> HashMap<usize, Change> {
+fn changes<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, Change> {
     let mut changes = HashMap::new();
     let mut resolver: Option<Resolver<'_, '_>> = None;
     inspect(root, &mut |node| {
@@ -77,7 +77,7 @@ fn changes(root: &Node<'_>) -> HashMap<usize, Change> {
             changes.insert(node_id(node), Change::DropCallback);
             return true;
         }
-        let resolver = resolver.get_or_insert_with(|| Resolver::new(root));
+        let resolver = resolver.get_or_insert_with(|| Resolver::cached(root, context));
         if !may_be_null(callback, resolver) {
             return true;
         }

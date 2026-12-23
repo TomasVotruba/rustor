@@ -21,7 +21,7 @@ impl Rule for SimplifyTautologyTernary {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let decisions = decide(root);
+        let decisions = decide(root, context);
         if decisions.is_empty() {
             return false;
         }
@@ -47,8 +47,8 @@ impl Rule for SimplifyTautologyTernary {
 }
 
 /// The ternaries to simplify, by address, each with whether its if branch is kept.
-fn decide(root: &Node<'_>) -> HashMap<usize, bool> {
-    let resolver = LazyResolver::new(root);
+fn decide<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, bool> {
+    let resolver = LazyResolver::cached(root, context);
     let mut decisions = HashMap::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprTernary(ternary) = node

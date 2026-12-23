@@ -67,7 +67,7 @@ impl Rule for AddReturnTypeToDepended {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let types = return_types(root, self.signatures.as_deref());
+        let types = return_types(root, context, self.signatures.as_deref());
         if types.is_empty() {
             return false;
         }
@@ -88,7 +88,11 @@ fn method_id(method: &StmtClassMethod<'_>) -> usize {
 }
 
 /// The type to declare per method, keyed by [`method_id`].
-fn return_types(root: &Node<'_>, signatures: Option<&Collector>) -> HashMap<usize, String> {
+fn return_types<'a>(
+    root: &Node<'a>,
+    context: &FileContext<'a>,
+    signatures: Option<&Collector>,
+) -> HashMap<usize, String> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut resolver = None;
@@ -120,7 +124,7 @@ fn return_types(root: &Node<'_>, signatures: Option<&Collector>) -> HashMap<usiz
             let Some(expr) = &only.expr else {
                 continue;
             };
-            let resolver = resolver.get_or_insert_with(|| nativetype::Resolver::new(root));
+            let resolver = resolver.get_or_insert_with(|| nativetype::Resolver::cached(root, context));
             let returned = Returned {
                 method,
                 body,

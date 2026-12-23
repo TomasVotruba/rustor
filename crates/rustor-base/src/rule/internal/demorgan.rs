@@ -18,11 +18,13 @@ use super::nodeutil::node_id;
 use super::nodewalk;
 use super::precedence;
 use super::tokens;
+use crate::rector::FileContext;
 
 /// Rewrites every negated `||` (or `&&`, when from_and is set) of two operands
 /// that sits where its unbracketed replacement parses the same.
-pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, from_and: bool) {
-    let int_orderings = int_orderings(root);
+pub fn apply<'a>(context: &FileContext<'a>, root: &mut Node<'a>, from_and: bool) {
+    let arena = context.arena;
+    let int_orderings = int_orderings(root, context);
     // brackets are added where Rector prints them, around a nested `||` and on the right of the same operator
     let bracketed = RefCell::new(HashSet::new());
     nodewalk::replace_with_parent(
@@ -272,8 +274,8 @@ fn invert_int_ordering<'a>(arena: &'a Arena, node: Node<'a>) -> Node<'a> {
 }
 
 /// The ordering comparisons of the tree whose operands are both proven int, by address.
-fn int_orderings(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = LazyResolver::new(root);
+fn int_orderings<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = LazyResolver::cached(root, context);
     let both_int = |left: &Option<Node<'_>>, right: &Option<Node<'_>>| {
         left.as_ref().is_some_and(|left| resolver.kind(left) == Kind::Int)
             && right.as_ref().is_some_and(|right| resolver.kind(right) == Kind::Int)

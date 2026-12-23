@@ -36,7 +36,7 @@ impl Rule for RemoveFilterVarOnExactType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwrapped = HashSet::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             let constant_kinds = self_constant_kinds(root, &resolver);
             inspect(root, &mut |node| {
                 if is_unwrappable(node, &resolver, &constant_kinds) {

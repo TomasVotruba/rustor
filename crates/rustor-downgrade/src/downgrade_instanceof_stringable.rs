@@ -29,7 +29,7 @@ impl Rule for DowngradeInstanceofStringable {
     /// `is_object($value) && method_exists($value, '__toString')`, dropping the
     /// is_object() check when the value is a typed object.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let objects = typed_objects(root);
+        let objects = typed_objects(root, context);
         if objects.is_empty() {
             return false;
         }
@@ -59,7 +59,7 @@ impl Rule for DowngradeInstanceofStringable {
 
 /// Per `instanceof \Stringable` of the tree, by node id, whether its value is
 /// a typed object.
-fn typed_objects(root: &Node<'_>) -> HashMap<usize, bool> {
+fn typed_objects<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, bool> {
     let mut checks = std::vec::Vec::new();
     inspect(root, &mut |node| {
         if let Node::ExprInstanceOf(instance_of) = node
@@ -72,7 +72,7 @@ fn typed_objects(root: &Node<'_>) -> HashMap<usize, bool> {
     if checks.is_empty() {
         return HashMap::new();
     }
-    let resolver = LazyResolver::new(root);
+    let resolver = LazyResolver::cached(root, context);
     checks
         .into_iter()
         .filter_map(|node| {

@@ -68,7 +68,7 @@ impl Rule for RemoveDeadLoop {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let marks = mark(root);
+        let marks = mark(root, context);
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -93,7 +93,7 @@ impl Rule for RemoveDeadLoop {
 
 /// Marks the loops whose written variables are dead in their function, and
 /// the foreach subjects proven arrays.
-fn mark(root: &Node<'_>) -> Marks {
+fn mark<'a>(root: &Node<'a>, context: &FileContext<'a>) -> Marks {
     let mut marks = Marks::default();
     inspect(root, &mut |node| {
         if matches!(
@@ -105,7 +105,7 @@ fn mark(root: &Node<'_>) -> Marks {
         true
     });
     let array_reads = arrayvariable::defined_reads(root);
-    let resolver = LazyResolver::new(root);
+    let resolver = LazyResolver::cached(root, context);
     inspect(root, &mut |node| {
         if let Node::StmtForeach(foreach) = node
             && let Some(subject) = &foreach.expr

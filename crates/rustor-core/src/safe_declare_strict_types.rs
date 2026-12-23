@@ -119,7 +119,7 @@ impl Rule for SafeDeclareStrictTypes {
             let types = context.types(tree, self.collector.as_deref());
             let mut checker = Checker {
                 types: &types,
-                resolver: nativetype::Resolver::new(tree),
+                resolver: nativetype::Resolver::cached(tree, context),
                 functions: local_functions(file),
                 collector: self.collector.as_deref(),
                 namespace,
