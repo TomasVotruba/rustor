@@ -16,6 +16,10 @@ impl Rule for DowngradeReadonlyAnonymousClass {
         "downgrade-readonly-anonymous-class"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["readonly"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

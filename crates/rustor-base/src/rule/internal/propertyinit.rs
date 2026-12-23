@@ -12,6 +12,8 @@ use crate::rule::internal::funccall::single_name_part;
 use crate::rule::internal::nodeutil::text;
 use crate::rule::internal::nodewalk::{inspect, token_text};
 
+pub use super::nodeutil::has_modifier_in as has_modifier;
+
 /// The class's own `__construct` with a body.
 pub fn constructor<'t, 'a>(class: &'t StmtClass<'a>) -> Option<&'t StmtClassMethod<'a>> {
     for statement in class.stmts.iter().flatten() {
@@ -105,13 +107,6 @@ pub fn is_unextended_concrete(class: &StmtClass<'_>, class_registry: Option<&Reg
         return false;
     };
     attributes_resolved_name(&class.attributes).is_some_and(|class_name| !class_registry.is_extended(class_name))
-}
-
-/// Whether a modifier list holds the given keyword.
-pub fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(
-        |modifier| matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name)),
-    )
 }
 
 /// The names, without `$`, of the properties a class declares, promoted ones

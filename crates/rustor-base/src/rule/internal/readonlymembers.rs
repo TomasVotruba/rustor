@@ -10,6 +10,8 @@ use super::nodeutil::text;
 use super::nodewalk;
 use super::tokens;
 
+pub use super::nodeutil::has_modifier_in as has_modifier;
+
 /// Whether the class may become readonly. Like Rector it requires every
 /// property and promoted parameter to be readonly already, every constructor
 /// parameter to be typed, and at least one property somewhere. Beyond Rector it
@@ -110,13 +112,6 @@ pub fn make_readonly<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
             _ => {}
         }
     }
-}
-
-/// Whether the modifier list carries the named keyword.
-pub fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 /// Whether the method is a constructor.

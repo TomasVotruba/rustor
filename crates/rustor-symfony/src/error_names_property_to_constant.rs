@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Node, StmtClass, StmtPropertyList};
+use php_parser::ast::{Arena, Node, StmtClass};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::parse_members;
-use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, replace, set_leading_trivia};
 use rustor_base::rule::internal::symfony::{class_constant, print_node};
 
@@ -127,7 +127,7 @@ fn replace_property<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
             continue;
         };
         let properties = property_list.props.as_deref().unwrap_or_default();
-        if properties.len() != 1 || !has_modifier(property_list, "static") {
+        if properties.len() != 1 || !has_modifier_in(property_list.modifiers.as_deref(), "static") {
             continue;
         }
         let Node::StmtProperty(property) = &properties[0] else {
@@ -170,13 +170,6 @@ fn replace_property<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         return true;
     }
     false
-}
-
-fn has_modifier(property_list: &StmtPropertyList<'_>, name: &str) -> bool {
-    property_list.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(_))
-            && identifier_name(Some(modifier)).is_some_and(|modifier| modifier.eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

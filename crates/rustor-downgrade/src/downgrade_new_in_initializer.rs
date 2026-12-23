@@ -37,6 +37,10 @@ impl Rule for DowngradeNewInInitializer {
         "downgrade-new-in-initializer"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["new"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut indents = HashMap::new();

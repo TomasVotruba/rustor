@@ -2,7 +2,7 @@
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtFunction};
 
-use super::nodeutil::{identifier_name, text};
+use super::nodeutil::{has_modifier_in, identifier_name, text};
 use super::nodewalk::inspect;
 
 /// Whether the node is the `$this` variable.
@@ -50,9 +50,7 @@ pub fn sealed(class: &StmtClass<'_>, method: &StmtClassMethod<'_>) -> bool {
     if super::nodeutil::has_modifier(method, "private") || super::nodeutil::has_modifier(method, "final") {
         return true;
     }
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
-    })
+    has_modifier_in(class.modifiers.as_deref(), "final")
 }
 
 /// Calls visit for every named or anonymous class of the tree, with its node.

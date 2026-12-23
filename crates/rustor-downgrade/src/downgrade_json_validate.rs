@@ -50,6 +50,10 @@ impl Rule for DowngradeJsonValidate {
         "downgrade-json-validate"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["json_validate"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let plans = plans(root);
         if plans.is_empty() {

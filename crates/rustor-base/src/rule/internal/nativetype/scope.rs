@@ -1,6 +1,7 @@
 //! Tracks the writes of one function body to keep the kinds they preserve.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use php_parser::ast::{ExprAssign, ExprFunctionCall, ExprVariable, Node, ScalarString};
 
@@ -80,8 +81,8 @@ impl<'t, 'a> Resolver<'t, 'a> {
             return;
         }
 
-        let index = self.scopes.len();
-        self.scopes.push(Scope {
+        let index = self.facts.scopes.len();
+        self.facts_mut().scopes.push(Scope {
             kinds,
             ..Scope::default()
         });
@@ -90,7 +91,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
         let mut opaque = false;
 
         for statement in body {
-            let variable_scopes = &mut self.variable_scopes;
+            let variable_scopes = &mut self.facts_mut().variable_scopes;
             inspect(statement, &mut |node| {
                 match node {
                     Node::ExprVariable(variable) => {
@@ -198,23 +199,25 @@ impl<'t, 'a> Resolver<'t, 'a> {
             });
         }
         if opaque {
-            self.scopes[index].kinds.clear();
+            self.facts_mut().scopes[index].kinds.clear();
             return;
         }
         if self.options.native_functions {
-            self.scopes[index].callees = callees(&writes, &parameter_names);
+            self.facts_mut().scopes[index].callees = callees(&writes, &parameter_names);
         }
 
         // a local holds its seed value only once the seed statement has run
         for seed in &seeds {
-            self.scopes[index].defined_from.insert(seed.name.to_string(), seed.end);
+            self.facts_mut().scopes[index]
+                .defined_from
+                .insert(seed.name.to_string(), seed.end);
         }
         // the seed values come first: the kind of a seed may read an earlier one
         self.analyse_sole_writes(nullable, &seeds, &writes, index);
         for seed in &seeds {
             let kind = self.kind(seed.value);
             if kind != Kind::Unknown {
-                self.scopes[index].kinds.insert(seed.name.to_string(), kind);
+                self.facts_mut().scopes[index].kinds.insert(seed.name.to_string(), kind);
             }
         }
 
@@ -224,13 +227,13 @@ impl<'t, 'a> Resolver<'t, 'a> {
         while changed {
             changed = false;
             for write in &writes {
-                let Some(&kind) = self.scopes[index].kinds.get(&write.name) else {
+                let Some(&kind) = self.facts.scopes[index].kinds.get(&write.name) else {
                     continue;
                 };
                 if self.keeps(write, kind) {
                     continue;
                 }
-                self.scopes[index].kinds.remove(&write.name);
+                self.facts_mut().scopes[index].kinds.remove(&write.name);
                 changed = true;
             }
         }
@@ -252,7 +255,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
         by_name.retain(|name, writes| {
             !parameter_names.contains(name)
                 && *name != "$this"
-                && !self.scopes[index].kinds.contains_key(*name)
+                && !self.facts.scopes[index].kinds.contains_key(*name)
                 && writes.iter().all(|write| {
                     write.position.is_some() && matches!(write.kind, WriteKind::Assign | WriteKind::Concat)
                 })
@@ -262,7 +265,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
         while changed {
             changed = false;
             for (name, writes) in &by_name {
-                if self.scopes[index].merged.contains_key(*name) {
+                if self.facts.scopes[index].merged.contains_key(*name) {
                     continue;
                 }
                 let mut kinds = writes.iter().map(|write| match write.kind {
@@ -278,7 +281,9 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     .filter_map(|write| write.position)
                     .min()
                     .unwrap_or_default();
-                self.scopes[index].merged.insert(name.to_string(), (first, from));
+                self.facts_mut().scopes[index]
+                    .merged
+                    .insert(name.to_string(), (first, from));
                 changed = true;
             }
         }
@@ -302,14 +307,20 @@ impl<'t, 'a> Resolver<'t, 'a> {
             if write_counts.get(seed.name).copied() != Some(1) {
                 continue;
             }
-            self.scopes[index].values.insert(seed.name.to_string(), seed.value);
+            if let Some(values) = self.values.get_mut() {
+                values
+                    .seeds
+                    .entry(index)
+                    .or_default()
+                    .insert(seed.name.to_string(), seed.value);
+            }
             if let Node::ExprMethodCall(call) = seed.value
-                && let Some(&kind) = self.nullable_method_calls.get(&address(&**call))
+                && let Some(&kind) = self.facts.nullable_method_calls.get(&address(&**call))
             {
                 nullable.insert(seed.name.to_string(), kind);
             }
         }
-        self.scopes[index].nullable = nullable;
+        self.facts_mut().scopes[index].nullable = nullable;
     }
 
     /// Types the reads of a local that is reassigned, in the body or in any
@@ -391,9 +402,10 @@ impl<'t, 'a> Resolver<'t, 'a> {
                     Some(Node::ExprVariable(variable)) => Some(address(&**variable)),
                     _ => None,
                 };
-                let variable_scopes = &self.variable_scopes;
-                let flow_kinds = &mut self.flow_kinds;
-                let flow_values = &mut self.flow_values;
+                let facts = Rc::make_mut(&mut self.facts);
+                let variable_scopes = &facts.variable_scopes;
+                let flow_kinds = &mut facts.flow_kinds;
+                let mut flow_values = self.values.get_mut().map(|values| &mut values.flow);
                 inspect(statement, &mut |node| match node {
                     Node::StmtFunction(_) | Node::ExprArrowFunction(_) | Node::ExprClosure(_) | Node::StmtClass(_) => {
                         false
@@ -408,7 +420,9 @@ impl<'t, 'a> Resolver<'t, 'a> {
                             if let Some(&kind) = kinds.get(read_name) {
                                 flow_kinds.insert(id, kind);
                             }
-                            if let Some(&value) = values.get(read_name) {
+                            if let Some(&value) = values.get(read_name)
+                                && let Some(flow_values) = flow_values.as_mut()
+                            {
                                 flow_values.insert(id, value);
                             }
                         }

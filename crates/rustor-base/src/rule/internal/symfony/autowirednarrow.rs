@@ -6,7 +6,7 @@ use php_parser::ast::{Arena, Node, Parameter, StmtClass, StmtClassMethod};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use crate::rule::internal::doctrine::node_address;
-use crate::rule::internal::nodeutil::{fully_qualified_name, identifier_name, name_text, text};
+use crate::rule::internal::nodeutil::{fully_qualified_name, has_modifier_in, identifier_name, name_text};
 use crate::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
 
 /// The type an autowired constructor parameter of a deprecated type narrows to, when method is the only method
@@ -141,7 +141,7 @@ fn is_only_called_with(
     }
 
     // child classes or traits could use the promoted property in other ways
-    if !has_modifier(parameter.modifiers.as_deref().unwrap_or_default(), "private") || uses_trait(class) {
+    if !has_modifier_in(parameter.modifiers.as_deref(), "private") || uses_trait(class) {
         return false;
     }
     let property_name = parameter_name.strip_prefix('$').unwrap_or(parameter_name);
@@ -200,12 +200,6 @@ pub(super) fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
 
 fn is_this_variable(node: Option<&Node<'_>>) -> bool {
     variable_name(node) == Some("$this")
-}
-
-fn has_modifier(modifiers: &[Node<'_>], name: &str) -> bool {
-    modifiers
-        .iter()
-        .any(|modifier| matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name)))
 }
 
 fn uses_trait(class: &StmtClass<'_>) -> bool {

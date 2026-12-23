@@ -11,6 +11,7 @@ use php_parser::visitor::walk::for_each_child;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::variable;
 use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia};
 use rustor_base::rule::internal::samefile::{self, Declarations};
@@ -24,6 +25,10 @@ impl Rule for DowngradePartialFunctionApplication {
         "downgrade-partial-function-application"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["?", "..."]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans = plans(root);
         if plans.is_empty() {
@@ -33,7 +38,7 @@ impl Rule for DowngradePartialFunctionApplication {
         let mut changed = false;
         replace(root, &mut |node| {
             // the call stays inside its arrow function, where the walk meets it again
-            let plan = plans.remove(&address(node))?;
+            let plan = plans.remove(&node_id(node))?;
             changed = true;
             Some(arrow_function(arena, node, &plan))
         });
@@ -62,10 +67,6 @@ struct Plan {
     wrap: bool,
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// The rewrites of the partial function applications in a file, by call address.
 fn plans(root: &Node<'_>) -> HashMap<usize, Plan> {
     let mut assigned = HashSet::new();
@@ -73,7 +74,7 @@ fn plans(root: &Node<'_>) -> HashMap<usize, Plan> {
         if let Node::ExprAssign(assign) = node
             && let Some(expr) = assign.expr.as_ref()
         {
-            assigned.insert(address(expr));
+            assigned.insert(node_id(expr));
         }
         true
     });
@@ -99,10 +100,10 @@ fn collect<'t, 'a>(
     {
         let parameters = callee_parameters(node, class, declarations).unwrap_or_default();
         plans.insert(
-            address(node),
+            node_id(node),
             Plan {
                 placeholders: placeholders(node, arguments, &parameters),
-                wrap: assigned.contains(&address(node)),
+                wrap: assigned.contains(&node_id(node)),
             },
         );
     }

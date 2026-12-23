@@ -10,23 +10,25 @@ use super::classscope;
 use super::flow::{Atom, TypeMap};
 use super::funccall::single_name_part;
 use super::methodreturn::{collect_returns, is_written, type_text};
-use super::nativetype::{Kind, Options, Resolver};
+use super::nativetype::{ByValue, Kind, Options, Resolver};
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
 use super::variablescope::has_hidden_access;
 use super::{docblock, nativefunction};
 use crate::classsignature::Collector;
+use crate::rector::FileContext;
 
 /// The type each method return of a replacing call has, when PHPStan reads its subject, docblocks included, as a
 /// string or as `mixed`: `string`, or `?string` for the `preg_*()` functions, for a string; the declared union, as
 /// `array|string`, for `mixed`. Keyed by the address of the returned expression.
-pub fn returned_replacement_types(
-    root: &Node<'_>,
+pub fn returned_replacement_types<'a>(
+    root: &Node<'a>,
+    context: &FileContext<'a>,
     signatures: Option<&Collector>,
     types: Option<&TypeMap>,
 ) -> HashMap<usize, &'static str> {
     let mut found = HashMap::new();
-    let resolver = Resolver::with_options(root, &|_| false, Options::STRICT_RETURNS);
+    let resolver = Resolver::cached_with(root, context, ByValue::None, Options::STRICT_RETURNS);
     scope::walk(root, &mut |node, scope| {
         let Node::StmtClassMethod(method) = node else {
             return;
@@ -303,6 +305,7 @@ mod tests {
 
     use super::returned_replacement_types;
     use crate::classsignature::Collector;
+    use crate::rector::FileContext;
     use crate::rule::internal::nodewalk::inspect;
     use crate::testing::with_root;
 
@@ -311,8 +314,11 @@ mod tests {
             "<?php\nclass A\n{{\n    {docblock}\n    public function run({parameter})\n    {{\n        {body}\n    }}\n}}"
         );
         let mut found = None;
-        with_root(&source, |_, root| {
-            found = returned_replacement_types(root, None, None).into_values().next()
+        with_root(&source, |arena, root| {
+            let context = FileContext::new(arena, root);
+            found = returned_replacement_types(root, &context, None, None)
+                .into_values()
+                .next()
         });
         found
     }
@@ -366,10 +372,11 @@ mod tests {
         let source = format!(
             "<?php\nclass Base\n{{\n    /** @return string */\n    protected function docString() {{ return $this->x; }}\n    protected function undoc() {{ return $this->x; }}\n    /** @return array */\n    protected function docArray() {{ return $this->x; }}\n    /** @param string $value */\n    public function inherited($value) {{ return $value; }}\n}}\nfinal class A extends Base\n{{\n{methods}\n}}"
         );
-        with_root(&source, |_, root| {
+        with_root(&source, |arena, root| {
+            let context = FileContext::new(arena, root);
             let mut signatures = Collector::new();
             signatures.collect(root);
-            let types = returned_replacement_types(root, Some(&signatures), None);
+            let types = returned_replacement_types(root, &context, Some(&signatures), None);
             let mut found = Vec::new();
             inspect(root, &mut |node| {
                 if let Node::StmtReturn(statement) = node

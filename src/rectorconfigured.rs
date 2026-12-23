@@ -1,8 +1,7 @@
 //! Builds the configured rules of the project's rector.php - `withConfiguredRule()` and `ruleWithConfiguration()`.
-//! The configuration is read by [`rectorskip`] and handed to each rule in the JSON of Rector's `dump-config`.
+//! The configuration is read by [`rectorphp`] and handed to each rule in the JSON of Rector's `dump-config`.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,7 +9,9 @@ use rustor_base::rule::internal::configtype;
 use serde_json::{Map, Value as Json, json};
 
 use crate::rector::Rule;
-use crate::rectorskip::{self, Value};
+use crate::rectorconfig::RectorConfig;
+use crate::rectorphp::{ConfiguredCall, RectorPhp, Value};
+use crate::rectorskip;
 use crate::registry::ProjectData;
 use crate::rule::core::*;
 use crate::rule::downgrade::downgrade_attribute_to_annotation::DowngradeAttributeToAnnotation;
@@ -262,32 +263,32 @@ pub struct Unrunnable {
     pub reason: String,
 }
 
-/// The configured rules of the rector.php file in the order Rector registers them, ready to run.
-pub fn configured_rules(file: &Path, data: &ProjectData) -> Vec<Result<Box<dyn Rule>, Unrunnable>> {
-    match read(file) {
-        Ok(configurations) => configurations
-            .iter()
-            .map(|configuration| {
-                configuration
-                    .build(renamed_classes(&configurations), data)
-                    .map_err(|reason| Unrunnable {
-                        rule: CONFIGURABLE_RULES
-                            .iter()
-                            .find(|(class, ..)| *class == configuration.class)
-                            .map(|(_, rule, _)| *rule),
-                        reason,
-                    })
-            })
-            .collect(),
-        Err(reason) => vec![Err(Unrunnable { rule: None, reason })],
-    }
+/// The configured rules of the rector.php in the order Rector registers them, ready to run.
+pub fn configured_rules(config: &RectorConfig, data: &ProjectData) -> Vec<Result<Box<dyn Rule>, Unrunnable>> {
+    let configurations = read(&config.file, &config.configured);
+    configurations
+        .iter()
+        .map(|configuration| {
+            configuration
+                .build(renamed_classes(&configurations), data)
+                .map_err(|reason| Unrunnable {
+                    rule: CONFIGURABLE_RULES
+                        .iter()
+                        .find(|(class, ..)| *class == configuration.class)
+                        .map(|(_, rule, _)| *rule),
+                    reason,
+                })
+        })
+        .collect()
 }
 
-/// The configurable rules among rule_names, with their configuration from root/rector.php.
-pub fn named_rules(
-    root: Option<&Path>,
+/// The configurable rules among rule_names, with their configuration from the rector.php. What it does not read
+/// goes to warnings.
+pub(crate) fn named_rules(
+    rector_php: Option<&RectorPhp>,
     rule_names: &[String],
     data: &ProjectData,
+    warnings: &mut Vec<String>,
 ) -> Result<Vec<Box<dyn Rule>>, String> {
     let known_rules: Vec<&'static str> = CONFIGURABLE_RULES.iter().map(|(_, rule, _)| *rule).collect();
     let mut named: Vec<&(&str, &str, bool)> = Vec::new();
@@ -303,10 +304,16 @@ pub fn named_rules(
         return Ok(Vec::new());
     }
 
-    let mut configurations = root
-        .map(|root| read(&root.join("rector.php")))
-        .transpose()?
-        .unwrap_or_default();
+    let mut configurations = match rector_php {
+        Some(rector_php) if rector_php.has_errors => {
+            return Err(format!("{}: parse error", rector_php.file.display()));
+        }
+        Some(rector_php) => {
+            warnings.extend(rector_php.loading_warning());
+            read(&rector_php.file, &rector_php.configured)
+        }
+        None => Vec::new(),
+    };
     // a rule of unknown class may be any of the named ones
     if let Some(unknown) = configurations
         .iter()
@@ -347,25 +354,15 @@ struct Configuration {
     entries: Result<Entries, String>,
 }
 
-/// Reads the rector.php file. The configurations of one rule are merged as by `array_merge()` in
-/// `RectorConfig::ruleWithConfiguration()`.
-fn read(file: &Path) -> Result<Vec<Configuration>, String> {
-    let root = file.parent().unwrap_or(file);
-    if !file.is_file() {
-        return Ok(Vec::new());
-    }
-    let source = fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-    let (calls, loading_lines) =
-        rectorskip::configured_calls(&source, root).ok_or_else(|| format!("{}: parse error", file.display()))?;
-    if let Some(warning) = loading_warning(file, &loading_lines) {
-        eprintln!("{warning}");
-    }
-
+/// The configurations of the calls of the rector.php file. The configurations of one rule are merged as by
+/// `array_merge()` in `RectorConfig::ruleWithConfiguration()`.
+fn read(file: &Path, calls: &[ConfiguredCall]) -> Vec<Configuration> {
     let mut configurations: Vec<Configuration> = Vec::new();
     for call in calls {
-        let class = call.class.unwrap_or_default();
+        let class = call.class.clone().unwrap_or_default();
         let entries = call
             .configuration
+            .clone()
             .map_err(str::to_string)
             .and_then(|configuration| entries(&configuration))
             .map_err(|reason| {
@@ -403,20 +400,7 @@ fn read(file: &Path) -> Result<Vec<Configuration>, String> {
             (Err(_), _) => {}
         }
     }
-    Ok(configurations)
-}
-
-/// One line on the other config files rector.php loads, as rules may be configured there.
-fn loading_warning(file: &Path, loading_lines: &[i32]) -> Option<String> {
-    if loading_lines.is_empty() {
-        return None;
-    }
-    let lines: Vec<String> = loading_lines.iter().map(i32::to_string).collect();
-    Some(format!(
-        "warning: {} loads other config files with import() or sets on line {}, rules configured there are not read",
-        file.display(),
-        lines.join(", ")
-    ))
+    configurations
 }
 
 /// The old to new classes of RenameClassRector, which RenameMethodRector also matches by.
@@ -450,8 +434,8 @@ fn build_rule(
     data: &ProjectData,
 ) -> Result<Box<dyn Rule>, String> {
     let php_version = data.php_version;
-    let registry = || Arc::clone(&data.registry);
-    let signatures = || Arc::clone(&data.signatures);
+    let registry = || data.registry();
+    let signatures = || data.signatures();
     let configuration = to_json(rule, entries)?.to_string();
 
     macro_rules! configured {
@@ -490,7 +474,7 @@ fn build_rule(
             class_string_to_class_constant::ClassStringToClassConstant::with_registry_and_enums(
                 php_version,
                 registry(),
-                Arc::clone(&data.enums) as Arc<dyn class_string_to_class_constant::EnumLookup>,
+                data.enums() as Arc<dyn class_string_to_class_constant::EnumLookup>,
             )
         ),
         "constructor-property-promotion" => {
@@ -518,7 +502,7 @@ fn build_rule(
         "rename-constant" => configured!(rename_constant::RenameConstant::new()),
         "rename-function" => configured!(rename_function::RenameFunction::new()),
         "rename-method" => {
-            let mut rule = rename_method::RenameMethod::with_enums(registry(), Arc::clone(&data.enums));
+            let mut rule = rename_method::RenameMethod::with_enums(registry(), data.enums());
             rule.set_renamed_classes(&renamed_classes);
             configured!(rule)
         }
@@ -720,9 +704,11 @@ fn object(class: &str, arguments: &[(Option<String>, Value)]) -> Result<Json, St
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::PathBuf;
 
     use super::*;
+    use crate::rectorphp;
     use crate::registry::ProjectCollector;
     use crate::testing::assert_rule;
 
@@ -742,9 +728,24 @@ mod tests {
             Self::new(name, &format!("<?php return RectorConfig::configure(){calls};"))
         }
 
+        fn rector_php(&self) -> RectorPhp {
+            rectorphp::read(&self.0.join("rector.php")).expect("rector.php")
+        }
+
+        /// The rules of a run of the rector.php.
+        fn configured_rules(&self) -> Vec<Result<Box<dyn Rule>, Unrunnable>> {
+            let rector_php = self.rector_php();
+            let config = RectorConfig {
+                file: rector_php.file,
+                configured: rector_php.configured,
+                ..RectorConfig::default()
+            };
+            configured_rules(&config, &ProjectCollector::default().finish())
+        }
+
         fn entries(&self) -> Vec<(String, Result<Json, String>)> {
-            read(&self.0.join("rector.php"))
-                .expect("rector.php")
+            let rector_php = self.rector_php();
+            read(&rector_php.file, &rector_php.configured)
                 .into_iter()
                 .map(|configuration| {
                     let json = configuration.entries.and_then(|entries| to_json("", &entries));
@@ -755,9 +756,10 @@ mod tests {
 
         fn named(&self, rule: &str) -> Result<Vec<Box<dyn Rule>>, String> {
             named_rules(
-                Some(&self.0),
+                Some(&self.rector_php()),
                 &[rule.to_string()],
                 &ProjectCollector::default().finish(),
+                &mut Vec::new(),
             )
         }
     }
@@ -866,6 +868,23 @@ return $config->withConfiguredRule(SpreadRector::class, [...$base, 'G' => 'H']);
     }
 
     #[test]
+    fn reads_appended_items() {
+        let project = Project::new(
+            "appended",
+            "<?php
+$config = RectorConfig::configure();
+$a = ['a'];
+$a[] = 'b';
+array_push($a, 'c', 'd');
+return $config->withConfiguredRule(SomeRector::class, $a);",
+        );
+        assert_eq!(
+            project.entries(),
+            vec![("SomeRector".to_string(), Ok(json!(["a", "b", "c", "d"])))]
+        );
+    }
+
+    #[test]
     fn reports_configuration_that_is_not_static() {
         for (name, config) in [
             ("call", "$config->withConfiguredRule(SomeRector::class, load());"),
@@ -883,12 +902,16 @@ return $config->withConfiguredRule(SpreadRector::class, [...$base, 'G' => 'H']);
                 "$config->withConfiguredRule(SomeRector::class, [Unknown::NAME]);",
             ),
             (
-                "append",
-                "$a = ['a']; $a[] = 'b'; $config->withConfiguredRule(SomeRector::class, $a);",
+                "append-in-condition",
+                "$a = ['a']; if (x()) { $a[] = 'b'; } $config->withConfiguredRule(SomeRector::class, $a);",
             ),
             (
-                "push",
-                "$a = ['a']; array_push($a, 'b'); $config->withConfiguredRule(SomeRector::class, $a);",
+                "push-unknown",
+                "$a = ['a']; array_push($a, ...load()); $config->withConfiguredRule(SomeRector::class, $a);",
+            ),
+            (
+                "shift",
+                "$a = ['a']; array_shift($a); $config->withConfiguredRule(SomeRector::class, $a);",
             ),
             (
                 "plus",
@@ -931,9 +954,7 @@ return $config->withConfiguredRule(SpreadRector::class, [...$base, 'G' => 'H']);
     fn warns_about_other_config_files() {
         let loading_lines = |config: &str| {
             let source = format!("<?php use Rector\\Set\\ValueObject\\SetList;\n{config};");
-            rectorskip::configured_calls(source.as_bytes(), Path::new("/project"))
-                .expect("parses")
-                .1
+            rectorphp::parse_source(source.as_bytes(), Path::new("/project")).loading_lines
         };
         for config in [
             "$config->import(__DIR__ . '/rules.php')",
@@ -955,12 +976,12 @@ return $config->withConfiguredRule(SpreadRector::class, [...$base, 'G' => 'H']);
             assert!(loading_lines(config).is_empty(), "{config}");
         }
 
-        assert_eq!(loading_warning(Path::new("rector.php"), &[]), None);
+        let mut rector_php = RectorPhp::default();
+        assert_eq!(rector_php.loading_warning(), None);
+        rector_php.loading_lines = vec![3, 5];
         assert_eq!(
-            loading_warning(Path::new("rector.php"), &[3, 5]).as_deref(),
-            Some(
-                "warning: rector.php loads other config files with import() or sets on line 3, 5, rules configured there are not read"
-            )
+            rector_php.loading_warning().as_deref(),
+            Some("loads other config files with import() or sets on line 3, 5, rules configured there are not read")
         );
     }
 
@@ -990,7 +1011,7 @@ return $config->withConfiguredRule(SpreadRector::class, [...$base, 'G' => 'H']);
                 new \Rector\Renaming\ValueObject\MethodCallRename('App\B', 'x', 'y'),
             ])",
         );
-        let rules = configured_rules(&project.0.join("rector.php"), &ProjectCollector::default().finish());
+        let rules = project.configured_rules();
         let rules: Vec<_> = rules.into_iter().flatten().collect();
         assert_eq!(rules.len(), 2);
         let source = r"<?php function f(\App\A $a) { $a->x(); }";
@@ -1008,7 +1029,8 @@ return $config->withConfiguredRule(SpreadRector::class, [...$base, 'G' => 'H']);
         );
         let data = ProjectCollector::default().finish();
         let rule_names = ["StringClassNameToClassConstantRector".to_string()];
-        let configured = named_rules(Some(&project.0), &rule_names, &data).expect("configured rule");
+        let configured =
+            named_rules(Some(&project.rector_php()), &rule_names, &data, &mut Vec::new()).expect("configured rule");
         let rules = crate::set::rules(&["php55".to_string()], &rule_names, configured, &data).expect("rules");
         let same: Vec<_> = rules
             .iter()
@@ -1071,7 +1093,7 @@ return $config->withConfiguredRule(SpreadRector::class, [...$base, 'G' => 'H']);
             "all",
             &format!(r"{calls}->withConfiguredRule(\App\OwnRector::class, [])"),
         );
-        let rules = configured_rules(&project.0.join("rector.php"), &ProjectCollector::default().finish());
+        let rules = project.configured_rules();
         assert_eq!(rules.len(), CONFIGURABLE_RULES.len() + 1);
         for ((_, name, _), rule) in CONFIGURABLE_RULES.iter().zip(&rules) {
             assert_eq!(rule.as_ref().ok().map(|rule| rule.name()), Some(*name));

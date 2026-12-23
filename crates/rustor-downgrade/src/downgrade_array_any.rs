@@ -15,6 +15,10 @@ impl Rule for DowngradeArrayAny {
         "downgrade-array-any"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_any"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut found = false;
         inspect(root, &mut |node| {

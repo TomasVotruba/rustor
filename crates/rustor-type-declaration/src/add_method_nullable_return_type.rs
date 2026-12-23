@@ -1,0 +1,488 @@
+//! Adds a nullable return type to a method whose returns mix `null` with
+//! values of one other type: a number, string or array literal, a bool
+//! expression, or an expression whose native type is proven, like a typed
+//! parameter, a local kept at one type, a native function call, or a local
+//! only ever written through `$local[...] = ...`, an array. On PHP 8.2+,
+//! `null` next to only `false` gives `?false`. Requires PHP 7.1+.
+//!
+//! A public or protected method is held back when a subclass overrides it or
+//! its hierarchy cannot be proven.
+
+use std::sync::Arc;
+
+use std::collections::HashMap;
+
+use php_parser::ast::{Node, StmtReturn};
+use php_parser::version::Version;
+use php_parser::visitor::walk::walk;
+
+use rustor_base::classresolver::Registry;
+use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::boolexpr;
+use rustor_base::rule::internal::funccall::is_constant;
+use rustor_base::rule::internal::methodreturn;
+use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::nodeutil::{identifier_name, is_return_type_forbidden};
+use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
+
+/// Types methods returning null or one other syntax-fixed type.
+#[derive(Default)]
+pub struct AddMethodNullableReturnType {
+    php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddMethodNullableReturnType {
+    /// Resolves subclasses against project-wide data, so an override declared
+    /// in another file blocks the change.
+    pub fn with_registry(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
+        AddMethodNullableReturnType {
+            php_version,
+            class_registry,
+        }
+    }
+}
+
+impl Rule for AddMethodNullableReturnType {
+    fn name(&self) -> &'static str {
+        "add-method-nullable-return-type"
+    }
+
+    fn needles(&self) -> &'static [&'static str] {
+        &["null"]
+    }
+
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        if self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(7, 1)))
+        {
+            return false;
+        }
+        let false_type_allowed = self
+            .php_version
+            .is_none_or(|version| !version.less(&Version::new(8, 2)));
+        let built;
+        let class_registry = match &self.class_registry {
+            Some(class_registry) => class_registry.as_ref(),
+            None => {
+                built = methodreturn::file_registry(root);
+                &built
+            }
+        };
+        let mut types = HashMap::new();
+        {
+            let is_typable = methodreturn::overridable_gate(root, class_registry);
+            let options = nativetype::Options {
+                native_functions: true,
+                typed_properties: true,
+                ..nativetype::Options::default()
+            };
+            let resolver = nativetype::Resolver::cached_with(root, context, nativetype::ByValue::None, options);
+            inspect(root, &mut |node| {
+                let Node::StmtClassMethod(method) = node else {
+                    return true;
+                };
+                let Some(body) = &method.stmt else {
+                    return true;
+                };
+                if method.return_type.is_some()
+                    || is_return_type_forbidden(method)
+                    || !is_typable(method)
+                    || methodreturn::contains_yield(body)
+                {
+                    return true;
+                }
+                let returns = methodreturn::collect_returns(body);
+                if returns.is_empty() || !methodreturn::always_returns(body) {
+                    return true;
+                }
+                if let Some(type_name) = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
+                    dim_written_array(expr, body, method.params.as_deref().unwrap_or_default())
+                }) {
+                    types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
+                }
+                true
+            });
+        }
+        if types.is_empty() {
+            return false;
+        }
+        methodreturn::add_types(context.arena, root, &types);
+        true
+    }
+}
+
+/// Requires at least one `null` return and every other return to share one
+/// type.
+fn resolve_nullable(
+    returns: &[&StmtReturn<'_>],
+    false_type_allowed: bool,
+    resolver: &nativetype::Resolver<'_, '_>,
+    dim_written: &dyn Fn(&Node<'_>) -> bool,
+) -> Option<String> {
+    let mut has_null = false;
+    let mut only_false = true;
+    let mut type_name: Option<&str> = None;
+    for return_node in returns {
+        let mut expr = return_node.expr.as_ref()?;
+        if is_constant(expr, "null") {
+            has_null = true;
+            continue;
+        }
+        // `$condition ? $value : null` returns either
+        if let Node::ExprTernary(ternary) = expr
+            && let (Some(if_true), Some(if_false)) = (&ternary.if_true, &ternary.if_false)
+        {
+            if is_constant(if_false, "null") {
+                has_null = true;
+                expr = if_true;
+            } else if is_constant(if_true, "null") {
+                has_null = true;
+                expr = if_false;
+            }
+        }
+        let return_type = classify(expr)
+            .or_else(|| kind_name(resolver.kind(expr)))
+            .or_else(|| dim_written(expr).then_some("array"))?;
+        if type_name.is_some_and(|type_name| type_name != return_type) {
+            return None;
+        }
+        type_name = Some(return_type);
+        only_false = only_false && boolexpr::is_false(expr);
+    }
+    let type_name = type_name.filter(|_| has_null)?;
+    if only_false && false_type_allowed {
+        return Some("?false".to_string());
+    }
+    Some(format!("?{type_name}"))
+}
+
+/// The type an expression's syntax fixes.
+fn classify(expr: &Node<'_>) -> Option<&'static str> {
+    match expr {
+        Node::ScalarLnumber(_) => Some("int"),
+        Node::ScalarDnumber(_) => Some("float"),
+        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) => Some("string"),
+        Node::ExprArray(_) => Some("array"),
+        _ => boolexpr::is_bool(expr).then_some("bool"),
+    }
+}
+
+/// Whether expr is a local that is not a parameter and every other mention of
+/// it in the body is a `$local[...] = ...` write or a `return $local;`, so it
+/// holds an array whenever it is returned.
+fn dim_written_array(expr: &Node<'_>, body: &Node<'_>, parameters: &[Node<'_>]) -> bool {
+    let Node::ExprVariable(variable) = expr else {
+        return false;
+    };
+    let Some(name) = identifier_name(variable.name.as_ref()) else {
+        return false;
+    };
+    let is_parameter = parameters.iter().any(|parameter| {
+        matches!(parameter, Node::Parameter(parameter)
+            if matches!(&parameter.var, Some(Node::ExprVariable(variable))
+                if identifier_name(variable.name.as_ref()) == Some(name)))
+    });
+    if is_parameter || name == "$this" || has_hidden_access(body) {
+        return false;
+    }
+    let mut known = 0;
+    let mut writes = 0;
+    walk(body, &mut |node| match node {
+        Node::ExprAssign(assign) => {
+            let mut target = assign.var.as_ref();
+            let mut through_dim = false;
+            while let Some(Node::ExprArrayDimFetch(fetch)) = target {
+                target = fetch.var.as_ref();
+                through_dim = true;
+            }
+            if through_dim
+                && let Some(Node::ExprVariable(variable)) = target
+                && identifier_name(variable.name.as_ref()) == Some(name)
+            {
+                writes += 1;
+            }
+        }
+        Node::StmtReturn(return_node) => {
+            if let Some(Node::ExprVariable(variable)) = &return_node.expr
+                && identifier_name(variable.name.as_ref()) == Some(name)
+            {
+                known += 1;
+            }
+        }
+        _ => {}
+    });
+    writes > 0 && count_variable(body, name) == writes + known
+}
+
+/// The type name of a proven native kind; an object has no single name.
+fn kind_name(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Bool => Some("bool"),
+        Kind::Int => Some("int"),
+        Kind::Float => Some("float"),
+        Kind::Array => Some("array"),
+        Kind::String => Some("string"),
+        Kind::Object | Kind::Unknown => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustor_base::testing::assert_rule;
+
+    fn method(visibility: &str, params: &str, return_type: &str, body: &str) -> String {
+        format!(
+            "<?php\nclass Repository\n{{\n    {visibility}function handle({params}){return_type}\n    {{\n        {body}\n    }}\n}}"
+        )
+    }
+
+    fn check(source: &str, expected: &str, php_version: Option<Version>) {
+        assert_rule(
+            &AddMethodNullableReturnType::with_registry(php_version, None),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn types_int_from_null_and_an_int_literal() {
+        check(
+            &method(
+                "public ",
+                "$value",
+                "",
+                "if ($value) { return null; }\n        return 1;",
+            ),
+            &method(
+                "public ",
+                "$value",
+                ": ?int",
+                "if ($value) { return null; }\n        return 1;",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_bool_from_null_and_a_comparison() {
+        check(
+            &method(
+                "private ",
+                "$value",
+                "",
+                "if ($value === null) { return null; }\n        return $value > 5;",
+            ),
+            &method(
+                "private ",
+                "$value",
+                ": ?bool",
+                "if ($value === null) { return null; }\n        return $value > 5;",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_false_from_null_and_only_false_on_php_8_2() {
+        check(
+            &method(
+                "public ",
+                "$value",
+                "",
+                "if ($value) { return null; }\n        return false;",
+            ),
+            &method(
+                "public ",
+                "$value",
+                ": ?false",
+                "if ($value) { return null; }\n        return false;",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_string_from_null_and_strings() {
+        check(
+            &method(
+                "protected ",
+                "$value",
+                "",
+                "if ($value) { return \"x{$value}\"; }\n        return null;",
+            ),
+            &method(
+                "protected ",
+                "$value",
+                ": ?string",
+                "if ($value) { return \"x{$value}\"; }\n        return null;",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn leaves_only_null_untouched() {
+        let source = method("public ", "$value", "", "return null;");
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn leaves_a_method_without_null_untouched() {
+        let source = method("public ", "$value", "", "if ($value) { return 2; }\n        return 1;");
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn leaves_an_unknown_value_next_to_null_untouched() {
+        let source = method(
+            "public ",
+            "$value",
+            "",
+            "if ($value) { return $this->value; }\n        return null;",
+        );
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn leaves_two_different_types_next_to_null_untouched() {
+        let source = method(
+            "public ",
+            "$value",
+            "",
+            "if ($value) { return 'x'; }\n        if (!$value) { return 1; }\n        return null;",
+        );
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn leaves_a_public_method_a_subclass_overrides_untouched() {
+        let source = r#"<?php
+class Repository
+{
+    public function handle($value)
+    {
+        if ($value) { return null; }
+        return 1;
+    }
+}
+class SpecialRepository extends Repository
+{
+    public function handle($value)
+    {
+        return 'x';
+    }
+}"#;
+        check(source, source, None);
+    }
+
+    #[test]
+    fn types_array_from_a_typed_parameter_written_by_element() {
+        // reduced from GolemBridge::parseItem() of RSS-Bridge
+        let body = "$item['content'] ??= '';\n        if ($item['uri'] === '') {\n            return null;\n        }\n        $item['content'] .= 'x';\n        return $item;";
+        check(
+            &method("protected ", "array $item", "", body),
+            &method("protected ", "array $item", ": ?array", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_array_from_a_local_only_written_by_element() {
+        // reduced from ThreadsBridge::detectParameters() of RSS-Bridge
+        let body = "if (preg_match('/x/', $url, $matches) > 0) {\n            $params['context'] = 'By username';\n            $params['u'][] = urldecode($matches[3]);\n            return $params;\n        }\n        return null;";
+        check(
+            &method("public ", "$url", "", body),
+            &method("public ", "$url", ": ?array", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_string_from_a_local_assigned_a_native_call() {
+        // reduced from DeveloppezDotComBridge::getVideoUrl() of RSS-Bridge
+        let body = "if (empty($p)) {\n            return null;\n        }\n        $src = trim($p->getAttribute('src'));\n        if (str_starts_with($src, '//')) {\n            $src = 'https:' . $src;\n        }\n        return $src;";
+        check(
+            &method("private ", "$p", "", body),
+            &method("private ", "$p", ": ?string", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_array_from_a_ternary_with_null() {
+        // reduced from FilterBridge::parseItem() of RSS-Bridge
+        let body = "return $keep ? $item : null;";
+        check(
+            &method("protected ", "array $item, $keep", "", body),
+            &method("protected ", "array $item, $keep", ": ?array", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn leaves_a_local_also_written_otherwise_untouched() {
+        let source = method(
+            "public ",
+            "$url",
+            "",
+            "if ($url) {\n            $params['u'] = $url;\n            return $params;\n        }\n        $params = $url;\n        return null;",
+        );
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn leaves_a_parameter_written_by_element_untyped_untouched() {
+        let source = method(
+            "public ",
+            "$item",
+            "",
+            "if (!$item) {\n            return null;\n        }\n        $item['u'] = 1;\n        return $item;",
+        );
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn leaves_an_object_variable_untouched() {
+        let source = method(
+            "public ",
+            "$value",
+            "",
+            "if ($value) {\n            return null;\n        }\n        $object = new \\stdClass();\n        return $object;",
+        );
+        check(&source, &source, None);
+    }
+
+    #[test]
+    fn skips_below_php71() {
+        let source = method(
+            "public ",
+            "$value",
+            "",
+            "if ($value) { return null; }\n        return 1;",
+        );
+        check(&source, &source, Some(Version::new(7, 0)));
+    }
+
+    #[test]
+    fn types_nullable_bool_for_false_below_php82() {
+        check(
+            &method(
+                "public ",
+                "$value",
+                "",
+                "if ($value) { return null; }\n        return false;",
+            ),
+            &method(
+                "public ",
+                "$value",
+                ": ?bool",
+                "if ($value) { return null; }\n        return false;",
+            ),
+            Some(Version::new(8, 1)),
+        );
+    }
+}

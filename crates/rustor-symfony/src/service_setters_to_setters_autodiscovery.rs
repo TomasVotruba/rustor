@@ -247,15 +247,9 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use php_parser::ast::{Arena, Node};
-    use php_parser::version::Version;
-    use php_parser::visitor::printer::Printer;
-    use php_parser::{Config, parse};
-
     use super::{ServiceSettersToSettersAutodiscovery, longest_common_substring};
     use rustor_base::classsignature::Collector;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::with_root;
+    use rustor_base::testing::{apply_and_print_at, with_root};
 
     const CONFIG_PATH: &str = "/project/config/services.php";
 
@@ -288,26 +282,7 @@ mod tests {
             with_root(class_source, |_, root| collector.collect_file(Path::new(path), root));
         }
         let rule = ServiceSettersToSettersAutodiscovery::with_collector(Arc::new(collector));
-
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 3)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
-        let mut root = result.root.expect("root node");
-        let context = FileContext::for_path(&arena, &mut root, Path::new(CONFIG_PATH));
-        let before = print(&root);
-        let changed = rule.apply(&mut root, &context);
-        let after = print(&root);
-        assert!(changed || before == after, "apply changed the tree but returned false");
-        after
-    }
-
-    fn print(root: &Node<'_>) -> String {
-        let mut printer = Printer::new(Vec::new());
-        printer.print(root).expect("print");
-        String::from_utf8(printer.into_inner()).expect("utf-8")
+        apply_and_print_at(&rule, source, Path::new(CONFIG_PATH))
     }
 
     fn assert(source: &str, expected: &str) {

@@ -159,6 +159,21 @@ impl Rule for AddReturnTypeWillChangeAttribute {
         "add-return-type-will-change-attribute"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &[
+            "offset",
+            "count",
+            "current",
+            "key",
+            "next",
+            "rewind",
+            "valid",
+            "getiterator",
+            "jsonserialize",
+            "__tostring",
+        ]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

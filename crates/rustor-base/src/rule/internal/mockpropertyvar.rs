@@ -14,7 +14,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use super::docblock::{
     add_tags, count_tags, doc_comment, parse_tag_line, property_leading_token, property_leading_token_mut, update,
 };
-use super::nodeutil::{identifier_name, text};
+use super::nodeutil::{has_modifier_in, identifier_name};
 use super::nodewalk::inspect_mut;
 use super::phpunit::extends_test_case;
 use super::propertywrite;
@@ -51,7 +51,7 @@ fn refactor_class<'a>(arena: &'a Arena, class_node: &mut Node<'a>, options: &Opt
     };
     let created_classes = set_up_doubles(class, options.create_method);
     let writes = (!created_classes.is_empty()).then(|| propertywrite::collect(class_node));
-    let is_final = has_modifier(class.modifiers.as_deref(), "final");
+    let is_final = has_modifier_in(class.modifiers.as_deref(), "final");
     let uses_trait = class
         .stmts
         .iter()
@@ -67,7 +67,7 @@ fn refactor_class<'a>(arena: &'a Arena, class_node: &mut Node<'a>, options: &Opt
             continue;
         };
         let props = list.props.as_deref().unwrap_or_default();
-        if props.len() != 1 || has_modifier(list.modifiers.as_deref(), "static") {
+        if props.len() != 1 || has_modifier_in(list.modifiers.as_deref(), "static") {
             continue;
         }
         let resolved = list.r#type.as_ref().and_then(resolved_name);
@@ -109,7 +109,7 @@ fn refactor_class<'a>(arena: &'a Arena, class_node: &mut Node<'a>, options: &Opt
         }
 
         let intersection = if let Some(created_class) = created_classes.get(name) {
-            let sealed = has_modifier(list.modifiers.as_deref(), "private") || is_final;
+            let sealed = has_modifier_in(list.modifiers.as_deref(), "private") || is_final;
             let written_once = writes
                 .as_ref()
                 .is_some_and(|writes| !writes.computed && writes.counts.get(name) == Some(&1));
@@ -262,12 +262,6 @@ fn is_class_name(type_text: &str) -> bool {
             | "number"
             | "numeric"
     )
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 fn variable_name<'a>(node: Option<&Node<'a>>) -> &'a str {

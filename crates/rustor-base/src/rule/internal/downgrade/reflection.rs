@@ -4,15 +4,6 @@ use crate::rule::internal::scope::Scope;
 use crate::rule::internal::types::Types;
 use php_parser::ast::Node;
 
-/// The PHP reflection classes that extend another reflection class, with that
-/// parent.
-const REFLECTION_PARENTS: [(&str, &str); 4] = [
-    ("reflectionobject", "ReflectionClass"),
-    ("reflectionenum", "ReflectionClass"),
-    ("reflectionenumunitcase", "ReflectionClassConstant"),
-    ("reflectionenumbackedcase", "ReflectionEnumUnitCase"),
-];
-
 /// Whether expr is proven to hold a non-null instance of the target class,
 /// PHP's own reflection subclasses included.
 pub fn is_instance<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<'t, 'a>, target: &str) -> bool {
@@ -23,17 +14,8 @@ pub fn is_instance<'t, 'a>(resolver: &Types<'_>, expr: &Node<'_>, scope: &Scope<
             _ => return false,
         },
     };
-    !names.is_empty() && names.iter().all(|name| is_subtype(resolver, name, target))
-}
-
-fn is_subtype(resolver: &Types<'_>, name: &str, target: &str) -> bool {
-    let name = name.strip_prefix('\\').unwrap_or(name);
-    if resolver.is_subtype(name, target) {
-        return true;
-    }
-    let lowered = name.to_lowercase();
-    REFLECTION_PARENTS
-        .iter()
-        .find(|(child, _)| *child == lowered)
-        .is_some_and(|(_, parent)| is_subtype(resolver, parent, target))
+    !names.is_empty()
+        && names
+            .iter()
+            .all(|name| resolver.is_subtype(name.strip_prefix('\\').unwrap_or(name), target))
 }

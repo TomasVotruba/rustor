@@ -15,6 +15,10 @@ impl Rule for DowngradeArrayFindKey {
         "downgrade-array-find-key"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_find_key"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut has_call = false;
         inspect(root, &mut |node| {

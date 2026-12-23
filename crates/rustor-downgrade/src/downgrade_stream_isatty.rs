@@ -115,6 +115,10 @@ impl Rule for DowngradeStreamIsatty {
         "downgrade-stream-isatty"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["stream_isatty"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let guarded = function_exists_guarded(root, "stream_isatty");

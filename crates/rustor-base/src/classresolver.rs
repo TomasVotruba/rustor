@@ -619,7 +619,7 @@ impl Registry {
     }
 
     /// Whether the class is the ancestor itself, extends it or implements it,
-    /// through any number of collected or vendor declarations. A lower bound: false only
+    /// through any number of collected or vendor declarations and PHP's own classes. A lower bound: false only
     /// means "not provable from the collected files".
     pub fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
         if class_fqn.is_empty() || ancestor_fqn.is_empty() {
@@ -636,7 +636,7 @@ impl Registry {
             return false;
         }
         let Some(data) = self.unambiguous(class_fqn) else {
-            // a vendor class, or one of the known vendor stubs
+            // a vendor class, one of the known vendor stubs or one of PHP's own classes
             return match self.signatures() {
                 Some(signatures) => signatures.is_subtype_of(class_fqn, ancestor_fqn),
                 None => Collector::new().is_subtype_of(class_fqn, ancestor_fqn),
@@ -1621,6 +1621,16 @@ class Plain {}"#,
                 "is_subtype_of({class_fqn:?}, {ancestor_fqn:?})"
             );
         }
+    }
+
+    #[test]
+    fn is_subtype_of_builtin_classes() {
+        let registry = registry("<?php\nnamespace App;\nclass Failure extends \\RuntimeException {}");
+        assert!(registry.is_subtype_of("RuntimeException", "Throwable"));
+        assert!(registry.is_subtype_of(r"App\Failure", "Throwable"));
+        assert!(registry.is_subtype_of("BackedEnum", "UnitEnum"));
+        assert!(registry.is_subtype_of("ArrayObject", "IteratorAggregate"));
+        assert!(!registry.is_subtype_of(r"App\Failure", "Error"));
     }
 
     #[test]

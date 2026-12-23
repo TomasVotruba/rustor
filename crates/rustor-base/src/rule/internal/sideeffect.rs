@@ -7,6 +7,7 @@ use php_parser::ast::{ExprFunctionCall, Node};
 
 use super::funccall::single_name_part;
 use super::nodeutil::text;
+use super::nodewalk::inspect;
 
 /// Built-in functions that only compute a value from their arguments.
 const PURE_FUNCTIONS: &[&str] = &[
@@ -164,6 +165,52 @@ fn binary_operands<'t, 'a>(node: &'t Node<'a>) -> Option<(Option<&'t Node<'a>>, 
         _ => return None,
     };
     Some((left.as_ref(), right.as_ref()))
+}
+
+/// Whether the value holds, at any depth, a call, a write or a construct that must not run twice.
+pub fn has_side_effect(node: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(node, &mut |child| {
+        found |= matches!(
+            child,
+            Node::ExprFunctionCall(_)
+                | Node::ExprMethodCall(_)
+                | Node::ExprNullsafeMethodCall(_)
+                | Node::ExprStaticCall(_)
+                | Node::ExprNew(_)
+                | Node::ExprClone(_)
+                | Node::ExprAssign(_)
+                | Node::ExprAssignBitwiseAnd(_)
+                | Node::ExprAssignBitwiseOr(_)
+                | Node::ExprAssignBitwiseXor(_)
+                | Node::ExprAssignCoalesce(_)
+                | Node::ExprAssignConcat(_)
+                | Node::ExprAssignDiv(_)
+                | Node::ExprAssignMinus(_)
+                | Node::ExprAssignMod(_)
+                | Node::ExprAssignMul(_)
+                | Node::ExprAssignPlus(_)
+                | Node::ExprAssignPow(_)
+                | Node::ExprAssignReference(_)
+                | Node::ExprAssignShiftLeft(_)
+                | Node::ExprAssignShiftRight(_)
+                | Node::ExprPreInc(_)
+                | Node::ExprPreDec(_)
+                | Node::ExprPostInc(_)
+                | Node::ExprPostDec(_)
+                | Node::ExprYield(_)
+                | Node::ExprYieldFrom(_)
+                | Node::ExprInclude(_)
+                | Node::ExprIncludeOnce(_)
+                | Node::ExprRequire(_)
+                | Node::ExprRequireOnce(_)
+                | Node::ExprEval(_)
+                | Node::ExprPrint(_)
+                | Node::ExprShellExec(_)
+        );
+        !found
+    });
+    found
 }
 
 #[cfg(test)]

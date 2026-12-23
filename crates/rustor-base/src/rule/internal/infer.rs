@@ -1,8 +1,8 @@
 //! Infers the native type an expression may hold, as PHPStan does without docblocks: the union of what each
 //! branch of a ternary, `match` or `??` holds, narrowed by the `is_*()`, `instanceof` and null checks of a
 //! ternary, over the scalar kinds of [`nativetype`] and the classes of [`Types`]. Method and static calls
-//! take the return type the project's signatures declare. What this leaves open, the types of the [`super::flow`]
-//! pass answer.
+//! take the return type the project's signatures declare. The types of the [`super::flow`] pass answer first, but
+//! for a ternary, `match` or `??`, whose branches this joins; this answers what flow leaves open.
 //!
 //! Members are spelled as Rector writes them: `int`, `?`-free `null`, `true`, `false` and fully qualified class
 //! names with a leading backslash, in order of appearance.
@@ -15,7 +15,7 @@ use php_parser::ast::{ExprTernary, Node};
 
 use super::flow::{Type, TypeMap};
 use super::nativefunction;
-use super::nativetype::{self, Kind};
+use super::nativetype::{self, ByValue, Kind};
 use super::nodeutil::{identifier_name, text};
 use crate::classsignature::Collector;
 use crate::rector::FileContext;
@@ -25,14 +25,14 @@ pub type Members = Vec<String>;
 
 /// Infers the returned expressions of a file, keyed by expression address. An arrow function's body counts as
 /// returned.
-pub fn returned_members(
-    root: &Node<'_>,
-    context: &FileContext<'_>,
+pub fn returned_members<'a>(
+    root: &Node<'a>,
+    context: &FileContext<'a>,
     class_registry: Option<&crate::classresolver::Registry>,
     signatures: Option<&Collector>,
 ) -> HashMap<usize, Members> {
-    let natives =
-        nativetype::Resolver::with_options(root, &|_| false, nativetype::Options::STRICT_RETURNS).with_narrowing(root);
+    let natives = nativetype::Resolver::cached_with(root, context, ByValue::None, nativetype::Options::STRICT_RETURNS)
+        .with_cached_narrowing(root, context);
     let objects = match class_registry {
         Some(registry) => context.object_types(root, Some(registry)),
         None => context.object_types(root, signatures),
@@ -55,13 +55,18 @@ pub fn returned_members(
             && let Some(inferred) = match expr {
                 // a local or a property is what its last write or check on the path left it
                 Node::ExprVariable(_) | Node::ExprPropertyFetch(_) => types.get(expr).map(Type::members),
-                _ => inferrer
-                    .infer(expr, scope)
-                    // the subject types a replacing call returned on its own
-                    .or_else(|| match nativefunction::replacing_return_type(expr) {
-                        Some(_) => None,
-                        None => types.get(expr).map(Type::members),
-                    }),
+                // the union of each branch, in order of appearance, duplicates kept
+                Node::ExprBrackets(_) | Node::ExprTernary(_) | Node::ExprMatch(_) | Node::ExprBinaryCoalesce(_) => {
+                    inferrer
+                        .infer(expr, scope)
+                        .or_else(|| types.get(expr).map(Type::members))
+                }
+                // the flow pass first, but for the subject types a replacing call returned on its own
+                _ => match nativefunction::replacing_return_type(expr) {
+                    Some(_) => None,
+                    None => types.get(expr).map(Type::members),
+                }
+                .or_else(|| inferrer.infer(expr, scope)),
             }
         {
             let inferred = inferrer.normalize(inferred, scope);

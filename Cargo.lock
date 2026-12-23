@@ -328,12 +328,17 @@ dependencies = [
  "php_parser",
  "rayon",
  "rustor-base",
- "rustor-core",
+ "rustor-carbon",
+ "rustor-code-quality",
+ "rustor-coding-style",
+ "rustor-dead-code",
  "rustor-doctrine",
  "rustor-downgrade",
  "rustor-pest",
+ "rustor-php",
  "rustor-phpunit",
  "rustor-symfony",
+ "rustor-type-declaration",
  "serde_json",
  "similar",
 ]
@@ -350,7 +355,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustor-core"
+name = "rustor-carbon"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+]
+
+[[package]]
+name = "rustor-code-quality"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+ "serde_json",
+]
+
+[[package]]
+name = "rustor-coding-style"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+ "serde_json",
+]
+
+[[package]]
+name = "rustor-dead-code"
 version = "0.1.0"
 dependencies = [
  "php_parser",
@@ -384,6 +415,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustor-php"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+ "serde_json",
+]
+
+[[package]]
 name = "rustor-phpunit"
 version = "0.1.0"
 dependencies = [
@@ -398,6 +438,15 @@ version = "0.1.0"
 dependencies = [
  "php_parser",
  "rustor-base",
+]
+
+[[package]]
+name = "rustor-type-declaration"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
+ "serde_json",
 ]
 
 [[package]]

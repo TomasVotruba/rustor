@@ -13,7 +13,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use crate::docclass::{ClassHierarchy, Imports};
 use crate::funccall::single_name_part;
 use crate::nativeclass;
-use crate::nodeutil::{identifier_name, lists_modifier, name_text, text};
+use crate::nodeutil::{has_modifier_in, identifier_name, name_text, text};
 use crate::nodewalk::inspect;
 
 mod doctypes;
@@ -744,7 +744,7 @@ impl Collector {
     }
 
     /// Whether the class is the ancestor, extends it or implements it, through
-    /// the collected declarations and PHP's own throwables.
+    /// the collected declarations and PHP's own classes.
     pub fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
         let target = normalize(ancestor_fqn);
         let mut seen = HashSet::new();
@@ -766,7 +766,9 @@ impl Collector {
                 pending.extend(declaration.interfaces.iter().cloned());
                 continue;
             }
-            pending.extend(builtin_throwable_parent(&name).map(str::to_string));
+            if nativeclass::is_subtype_of(&name, &target) {
+                return true;
+            }
         }
         false
     }
@@ -846,9 +848,7 @@ impl Collector {
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
         declared.is_final = has_final(node.modifiers.as_deref());
-        declared.is_readonly = node.modifiers.iter().flatten().any(|modifier| {
-            matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("readonly"))
-        });
+        declared.is_readonly = has_modifier_in(node.modifiers.as_deref(), "readonly");
         declared.is_attribute = node.attr_groups.iter().flatten().any(|group| {
             matches!(group, Node::AttributeGroup(group) if group.attrs.iter().flatten().any(|attribute| {
                 matches!(attribute, Node::Attribute(attribute)
@@ -856,9 +856,7 @@ impl Collector {
             }))
         });
         declared.attribute_flags = attribute_marker_flags(node.attr_groups.as_deref().unwrap_or_default());
-        declared.is_abstract = node.modifiers.iter().flatten().any(|modifier| {
-            matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-        });
+        declared.is_abstract = has_modifier_in(node.modifiers.as_deref(), "abstract");
         let class_doc =
             crate::docblock::doc_comment(crate::docblock::class_leading_token(node)).map(|(_, comment)| comment);
         declared.entity_document = class_doc.is_some_and(is_entity_document);
@@ -1011,33 +1009,6 @@ fn builtin_method(class_name: &str, method_key: &str) -> Option<&'static Method>
         return None;
     }
     Some(&THROWABLE_CONSTRUCTOR)
-}
-
-/// The parent of a builtin throwable class or interface, lowercased.
-fn builtin_throwable_parent(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "throwable" => "stringable",
-        "exception" | "error" => "throwable",
-        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => "exception",
-        "badfunctioncallexception"
-        | "domainexception"
-        | "invalidargumentexception"
-        | "lengthexception"
-        | "outofrangeexception" => "logicexception",
-        "badmethodcallexception" => "badfunctioncallexception",
-        "outofboundsexception"
-        | "overflowexception"
-        | "rangeexception"
-        | "underflowexception"
-        | "unexpectedvalueexception" => "runtimeexception",
-        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
-            "error"
-        }
-        "argumentcounterror" => "typeerror",
-        "divisionbyzeroerror" => "arithmeticerror",
-        "parseerror" => "compileerror",
-        _ => return None,
-    })
 }
 
 /// The doc comment ahead of the method when it mentions a `callable(` or
@@ -2009,11 +1980,7 @@ impl Collector {
                 }
                 pending.extend(declaration.interfaces.iter().cloned());
             } else {
-                pending.extend(
-                    builtin_throwable_parents(&name)?
-                        .iter()
-                        .map(|parent| parent.to_string()),
-                );
+                pending.extend(nativeclass::supertypes(&name)?.iter().map(|parent| parent.to_string()));
             }
             ancestry.insert(name);
         }
@@ -2029,34 +1996,6 @@ fn resolved_list(names: Option<&[Node<'_>]>) -> Vec<String> {
         .iter()
         .map(|name| normalize(resolved_name(name).unwrap_or("\0unresolved")))
         .collect()
-}
-
-/// The classes and interfaces a PHP throwable directly extends or implements.
-fn builtin_throwable_parents(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name {
-        "stringable" => &[],
-        "throwable" => &["stringable"],
-        "exception" | "error" => &["throwable"],
-        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => &["exception"],
-        "badfunctioncallexception"
-        | "domainexception"
-        | "invalidargumentexception"
-        | "lengthexception"
-        | "outofrangeexception" => &["logicexception"],
-        "badmethodcallexception" => &["badfunctioncallexception"],
-        "outofboundsexception"
-        | "overflowexception"
-        | "rangeexception"
-        | "underflowexception"
-        | "unexpectedvalueexception" => &["runtimeexception"],
-        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
-            &["error"]
-        }
-        "argumentcounterror" => &["typeerror"],
-        "divisionbyzeroerror" => &["arithmeticerror"],
-        "parseerror" => &["compileerror"],
-        _ => return None,
-    })
 }
 
 impl Collector {
@@ -2086,7 +2025,7 @@ fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyL
         .flatten()
         .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
     let prefix = if is_static { "::" } else { "" };
-    let is_private = lists_modifier(list.modifiers.as_deref(), "private");
+    let is_private = has_modifier_in(list.modifiers.as_deref(), "private");
     for property in list.props.iter().flatten() {
         if let Node::StmtProperty(property) = property
             && let Some(name) = property_name(property.var.as_ref())
@@ -2113,7 +2052,7 @@ fn record_hooked_properties(declared: &mut Class, list: &php_parser::ast::StmtPr
             declared
                 .hooked_properties
                 .insert(name.to_string(), type_of(list.r#type.as_ref()));
-            if lists_modifier(list.modifiers.as_deref(), "private") {
+            if has_modifier_in(list.modifiers.as_deref(), "private") {
                 declared.private_properties.insert(name.to_string());
             }
         }
@@ -2139,7 +2078,7 @@ fn record_promoted_properties(declared: &mut Class, params: &[Node<'_>]) {
             declared
                 .properties
                 .insert(name.to_string(), type_of(parameter.r#type.as_ref()));
-            if lists_modifier(parameter.modifiers.as_deref(), "private") {
+            if has_modifier_in(parameter.modifiers.as_deref(), "private") {
                 declared.private_properties.insert(name.to_string());
             }
             declared.initialized.insert(name.to_string());
@@ -2466,7 +2405,7 @@ impl Collector {
                     pending.push(declaration.parent.clone());
                 }
                 pending.extend(declaration.interfaces.iter().cloned());
-            } else if let Some(parents) = builtin_throwable_parents(&name) {
+            } else if let Some(parents) = nativeclass::supertypes(&name) {
                 pending.extend(parents.iter().map(|parent| parent.to_string()));
             } else if !missing(&name) {
                 return None;
@@ -2688,6 +2627,10 @@ impl ClassHierarchy for Collector {
     }
 }
 
+/// The native type of the literal a class constant declared anywhere in the project holds, by the class's fully
+/// qualified name and the constant name.
+pub type ConstantLookup = std::sync::Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
+
 #[cfg(test)]
 mod tests {
     use php_parser::ast::Arena;
@@ -2711,6 +2654,18 @@ mod tests {
             collector.collect(&root);
         }
         collector
+    }
+
+    #[test]
+    fn is_subtype_of_builtin_classes() {
+        let collector = collect(&["<?php\nnamespace App;\nclass Failure extends \\RuntimeException {}"]);
+        assert!(collector.is_subtype_of("RuntimeException", "Throwable"));
+        assert!(collector.is_subtype_of(r"App\Failure", "Throwable"));
+        assert!(collector.is_subtype_of(r"App\Failure", "Stringable"));
+        assert!(collector.is_subtype_of("ReflectionEnum", "Reflector"));
+        assert!(!collector.is_subtype_of(r"App\Failure", "Error"));
+        let ancestry = collector.ancestry(r"App\Failure").expect("known ancestry");
+        assert!(ancestry.contains("throwable"));
     }
 
     #[test]

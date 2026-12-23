@@ -62,6 +62,10 @@ impl Rule for DowngradeArraySpread {
         "downgrade-array-spread"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["..."]
+    }
+
     /// A spread call of unknown type lands in `$items` inside the ternary, so
     /// it runs once, unless the file already uses that variable. Any other
     /// spread value of unknown type that could do something when evaluated is

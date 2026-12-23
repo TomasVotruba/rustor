@@ -54,32 +54,15 @@ impl Rule for RemoveNoOpConfigurationMethodCall {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
-    use php_parser::version::Version;
-    use php_parser::{Config, parse};
-
     use super::RemoveNoOpConfigurationMethodCall;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::{assert_rule, registry};
 
     fn check(source: &str, expected: &str) {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 3)),
-        };
-        let mut root = parse(&arena, source.as_bytes(), config)
-            .expect("supported version")
-            .root
-            .expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let mut registry = Registry::new();
-        registry.collect(&root);
-        let before = print(&root);
-        let changed = RemoveNoOpConfigurationMethodCall::with_registry(Arc::new(registry)).apply(&mut root, &context);
-        let actual = print(&root);
-        assert!(changed || before == actual, "rule changed the tree but returned false");
-        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+        assert_rule(
+            &RemoveNoOpConfigurationMethodCall::with_registry(Arc::new(registry(&[source]))),
+            source,
+            expected,
+        );
     }
 
     #[test]

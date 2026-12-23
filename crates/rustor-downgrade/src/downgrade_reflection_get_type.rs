@@ -41,6 +41,10 @@ impl Rule for DowngradeReflectionGetType {
         "downgrade-reflection-get-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["gettype"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut targets = HashSet::new();
         {

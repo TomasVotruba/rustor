@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use php_parser::ast::{Node, StmtClassMethod};
 
+use super::nodeutil::node_id;
 use super::nodeutil::{identifier_name, text};
 use super::phpstring;
 use super::privatize::has_modifier;
@@ -34,7 +35,7 @@ impl<'o, 'r> Resolver<'o, 'r> {
             let Some(name) = assign.var.as_ref().and_then(this_property_name) else {
                 return;
             };
-            let classes = property_classes.entry(address(class_like)).or_default();
+            let classes = property_classes.entry(node_id(class_like)).or_default();
             let mut class_name = String::new();
             if let Some(names) = assign
                 .expr
@@ -107,14 +108,10 @@ impl<'o, 'r> Resolver<'o, 'r> {
         };
         scope
             .class_like
-            .and_then(|class_like| self.property_classes.get(&address(class_like)))
+            .and_then(|class_like| self.property_classes.get(&node_id(class_like)))
             .and_then(|classes| classes.get(name))
             .is_some_and(|class_name| !class_name.is_empty())
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 fn is_static(method: &StmtClassMethod<'_>) -> bool {

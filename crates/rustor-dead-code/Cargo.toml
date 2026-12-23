@@ -1,0 +1,17 @@
+[package]
+name = "rustor-dead-code"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+php_parser.workspace = true
+rustor-base.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+rustor-base = { workspace = true, features = ["testing"] }

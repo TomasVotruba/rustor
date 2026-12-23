@@ -28,6 +28,10 @@ impl Rule for DowngradeHashAlgorithmXxHash {
         "downgrade-hash-algorithm-xx-hash"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["xxh"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let guarded = version_guarded_calls(root);

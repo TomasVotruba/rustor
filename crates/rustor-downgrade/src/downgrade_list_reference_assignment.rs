@@ -19,6 +19,10 @@ impl Rule for DowngradeListReferenceAssignment {
         "downgrade-list-reference-assignment"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["&"]
+    }
+
     /// A destructuring with an item other than a plain variable or nested list, or a key other than a literal, is
     /// left alone.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

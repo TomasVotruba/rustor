@@ -2,9 +2,11 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
+use rustor_base::servicemap::ServiceMap;
 
 use crate::classresolver::Registry;
 use crate::classsignature::Collector;
@@ -23,9 +25,64 @@ use crate::rule::phpunit::assert_equals_to_same::ConstantCollector;
 use crate::rule::phpunit::*;
 use crate::rule::symfony;
 
+/// One kind of project-wide data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Data {
+    Signatures,
+    Parents,
+    Constants,
+    Providers,
+    Registry,
+    MethodCallNames,
+    MethodCallArguments,
+    DoctrineColumns,
+    Enums,
+    Mocks,
+    MemberAccesses,
+    ReflectionWrites,
+}
+
+const DATA: [Data; 12] = [
+    Data::Signatures,
+    Data::Parents,
+    Data::Constants,
+    Data::Providers,
+    Data::Registry,
+    Data::MethodCallNames,
+    Data::MethodCallArguments,
+    Data::DoctrineColumns,
+    Data::Enums,
+    Data::Mocks,
+    Data::MemberAccesses,
+    Data::ReflectionWrites,
+];
+
+/// Rules that copy data out when built, so hold no reference to it.
+const COPYING_RULES: [(&str, Data); 1] = [("add-readonly-private-property", Data::ReflectionWrites)];
+
+/// The project-wide data a selection of rules uses, so the first pass collects only that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Needs(u16);
+
+impl Needs {
+    pub const ALL: Needs = Needs(u16::MAX);
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    fn has(self, data: Data) -> bool {
+        self.0 & (1 << data as u16) != 0
+    }
+
+    fn with(self, data: Data) -> Needs {
+        Needs(self.0 | (1 << data as u16))
+    }
+}
+
 /// Project-wide data, collected from every file before the rules run.
-#[derive(Default)]
 pub struct ProjectCollector {
+    needs: Needs,
     signatures: Collector,
     parents: ParentCollector,
     constants: ConstantCollector,
@@ -41,7 +98,33 @@ pub struct ProjectCollector {
     php_version: Option<Version>,
 }
 
+impl Default for ProjectCollector {
+    fn default() -> Self {
+        ProjectCollector::with_needs(Needs::ALL)
+    }
+}
+
 impl ProjectCollector {
+    /// Collects only the needed data, the rest stays empty.
+    pub fn with_needs(needs: Needs) -> Self {
+        ProjectCollector {
+            needs,
+            signatures: Collector::default(),
+            parents: ParentCollector::default(),
+            constants: ConstantCollector::default(),
+            providers: DataProviderCollector::default(),
+            registry: Registry::default(),
+            method_call_names: remove_empty_class_method::CallCollector::default(),
+            method_call_arguments: remove_unused_public_method_param::CallCollector::default(),
+            doctrine_columns: ColumnCollector::default(),
+            enums: EnumCollector::default(),
+            mocks: mock::Collector::default(),
+            member_accesses: memberaccess::Collector::default(),
+            reflection_writes: ReflectionWriteCollector::default(),
+            php_version: None,
+        }
+    }
+
     /// Sets the lowest PHP version the project supports, rules that need a newer one do nothing.
     pub fn set_php_version(&mut self, php_version: Option<Version>) {
         self.php_version = php_version;
@@ -49,24 +132,53 @@ impl ProjectCollector {
 
     /// Reads the classes the project does not declare from the files Composer autoloads, on demand.
     pub fn autoload_vendor(&mut self, project_root: &Path) {
-        self.signatures.autoload_vendor(project_root);
-        self.member_accesses.autoload_vendor(project_root);
+        if self.needs.has(Data::Signatures) {
+            self.signatures.autoload_vendor(project_root);
+        }
+        if self.needs.has(Data::MemberAccesses) {
+            self.member_accesses.autoload_vendor(project_root);
+        }
     }
 
     /// Records the file at path, names resolved.
     pub fn collect(&mut self, path: &Path, root: &Node<'_>) {
-        self.signatures.collect_file(path, root);
-        self.parents.collect(root);
-        self.constants.collect(root);
-        self.providers.collect(root);
-        self.registry.collect(root);
-        self.method_call_names.collect(root);
-        self.method_call_arguments.collect(root);
-        self.doctrine_columns.collect(root);
-        self.enums.collect(root);
-        self.mocks.collect(root);
-        self.member_accesses.collect(root);
-        self.reflection_writes.collect(root);
+        let needs = self.needs;
+        if needs.has(Data::Signatures) {
+            self.signatures.collect_file(path, root);
+        }
+        if needs.has(Data::Parents) {
+            self.parents.collect(root);
+        }
+        if needs.has(Data::Constants) {
+            self.constants.collect(root);
+        }
+        if needs.has(Data::Providers) {
+            self.providers.collect(root);
+        }
+        if needs.has(Data::Registry) {
+            self.registry.collect(root);
+        }
+        if needs.has(Data::MethodCallNames) {
+            self.method_call_names.collect(root);
+        }
+        if needs.has(Data::MethodCallArguments) {
+            self.method_call_arguments.collect(root);
+        }
+        if needs.has(Data::DoctrineColumns) {
+            self.doctrine_columns.collect(root);
+        }
+        if needs.has(Data::Enums) {
+            self.enums.collect(root);
+        }
+        if needs.has(Data::Mocks) {
+            self.mocks.collect(root);
+        }
+        if needs.has(Data::MemberAccesses) {
+            self.member_accesses.collect(root);
+        }
+        if needs.has(Data::ReflectionWrites) {
+            self.reflection_writes.collect(root);
+        }
     }
 
     /// Folds in a collector of files that come after the ones collected here, as if collected here.
@@ -100,27 +212,33 @@ impl ProjectCollector {
             enums: Arc::new(self.enums),
             mocks: Arc::new(self.mocks),
             member_accesses: Arc::new(self.member_accesses),
-            reflection_writes: self.reflection_writes,
+            reflection_writes: Arc::new(self.reflection_writes),
             php_version: self.php_version,
+            service_map: None,
+            reads: Default::default(),
         }
     }
 }
 
-/// The collected data, shared read-only by the rules.
+/// The collected data, shared read-only by the rules. Each rule built from it holds what it uses.
 pub struct ProjectData {
-    pub(crate) signatures: Arc<Collector>,
+    signatures: Arc<Collector>,
     parents: Arc<ParentCollector>,
     constants: Arc<ConstantCollector>,
     providers: Arc<DataProviderCollector>,
-    pub(crate) registry: Arc<Registry>,
+    registry: Arc<Registry>,
     method_call_names: Arc<remove_empty_class_method::CallCollector>,
     method_call_arguments: Arc<remove_unused_public_method_param::CallCollector>,
     doctrine_columns: Arc<ColumnCollector>,
-    pub(crate) enums: Arc<EnumCollector>,
+    enums: Arc<EnumCollector>,
     mocks: Arc<mock::Collector>,
     member_accesses: Arc<memberaccess::Collector>,
-    reflection_writes: ReflectionWriteCollector,
+    reflection_writes: Arc<ReflectionWriteCollector>,
     pub(crate) php_version: Option<Version>,
+    /// The services of the dumped Symfony container rector.php names.
+    service_map: Option<Arc<ServiceMap>>,
+    /// How often each data was handed out, to check every rule holds what it reads.
+    reads: [AtomicUsize; DATA.len()],
 }
 
 impl ProjectData {
@@ -128,23 +246,121 @@ impl ProjectData {
     pub fn set_php_version(&mut self, php_version: Option<Version>) {
         self.php_version = php_version;
     }
+
+    pub fn set_service_map(&mut self, service_map: Option<Arc<ServiceMap>>) {
+        self.service_map = service_map;
+    }
+
+    /// The data the rules built from this data still hold, so rules built the same way from collected data use
+    /// no other.
+    pub fn needs(&self, rules: &[Box<dyn Rule>]) -> Needs {
+        let mut needs = Needs(0);
+        for data in DATA {
+            if self.held(data) > 0 {
+                needs = needs.with(data);
+            }
+        }
+        for (rule_name, data) in COPYING_RULES {
+            if rules.iter().any(|rule| rule.name() == rule_name) {
+                needs = needs.with(data);
+            }
+        }
+        // the registry reads the signatures
+        if needs.has(Data::Registry) {
+            needs = needs.with(Data::Signatures);
+        }
+        needs
+    }
+
+    /// How many references to the data the rules hold.
+    fn held(&self, data: Data) -> usize {
+        let count = match data {
+            // one more from the registry
+            Data::Signatures => Arc::strong_count(&self.signatures) - 1,
+            Data::Parents => Arc::strong_count(&self.parents),
+            Data::Constants => Arc::strong_count(&self.constants),
+            Data::Providers => Arc::strong_count(&self.providers),
+            Data::Registry => Arc::strong_count(&self.registry),
+            Data::MethodCallNames => Arc::strong_count(&self.method_call_names),
+            Data::MethodCallArguments => Arc::strong_count(&self.method_call_arguments),
+            Data::DoctrineColumns => Arc::strong_count(&self.doctrine_columns),
+            Data::Enums => Arc::strong_count(&self.enums),
+            Data::Mocks => Arc::strong_count(&self.mocks),
+            Data::MemberAccesses => Arc::strong_count(&self.member_accesses),
+            Data::ReflectionWrites => Arc::strong_count(&self.reflection_writes),
+        };
+        count - 1
+    }
+
+    fn read<T: ?Sized>(&self, data: Data, value: &Arc<T>) -> Arc<T> {
+        self.reads[data as usize].fetch_add(1, Ordering::Relaxed);
+        Arc::clone(value)
+    }
+
+    pub(crate) fn signatures(&self) -> Arc<Collector> {
+        self.read(Data::Signatures, &self.signatures)
+    }
+
+    fn parents(&self) -> Arc<ParentCollector> {
+        self.read(Data::Parents, &self.parents)
+    }
+
+    fn constants(&self) -> Arc<ConstantCollector> {
+        self.read(Data::Constants, &self.constants)
+    }
+
+    fn providers(&self) -> Arc<DataProviderCollector> {
+        self.read(Data::Providers, &self.providers)
+    }
+
+    pub(crate) fn registry(&self) -> Arc<Registry> {
+        self.read(Data::Registry, &self.registry)
+    }
+
+    fn method_call_names(&self) -> Arc<remove_empty_class_method::CallCollector> {
+        self.read(Data::MethodCallNames, &self.method_call_names)
+    }
+
+    fn method_call_arguments(&self) -> Arc<remove_unused_public_method_param::CallCollector> {
+        self.read(Data::MethodCallArguments, &self.method_call_arguments)
+    }
+
+    fn doctrine_columns(&self) -> Arc<ColumnCollector> {
+        self.read(Data::DoctrineColumns, &self.doctrine_columns)
+    }
+
+    pub(crate) fn enums(&self) -> Arc<EnumCollector> {
+        self.read(Data::Enums, &self.enums)
+    }
+
+    fn mocks(&self) -> Arc<mock::Collector> {
+        self.read(Data::Mocks, &self.mocks)
+    }
+
+    fn member_accesses(&self) -> Arc<memberaccess::Collector> {
+        self.read(Data::MemberAccesses, &self.member_accesses)
+    }
+
+    fn reflection_writes(&self) -> Arc<ReflectionWriteCollector> {
+        self.read(Data::ReflectionWrites, &self.reflection_writes)
+    }
 }
 
 /// All phpunit rules, gated by the PHP version of the project. `annotation-with-value-to-attribute` is left out, as it does nothing
 /// without configuration.
 pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     vec![
-        Box::new(add_method_mock_object_return_type::AddMethodMockObjectReturnType::with_registry(data.php_version, Arc::clone(&data.registry))),
-        Box::new(add_private_property_setup_type::AddPrivatePropertySetupType::mock_object_with_registry(data.php_version, Arc::clone(&data.registry))),
-        Box::new(add_does_not_perform_assertion_to_non_asserting_test::AddDoesNotPerformAssertionToNonAssertingTest::with_parents(data.php_version, Arc::clone(&data.parents))),
-        Box::new(add_instanceof_assert_for_nullable_argument::AddInstanceofAssertForNullableArgument::with_collector(Arc::clone(&data.signatures))),
-        Box::new(add_instanceof_assert_for_nullable_instance::AddInstanceofAssertForNullableInstance::with_collector(Arc::clone(&data.signatures))),
+        Box::new(add_method_mock_object_return_type::AddMethodMockObjectReturnType::with_registry(data.php_version, data.registry())),
+        Box::new(add_private_property_setup_type::AddPrivatePropertySetupType::mock_object_with_registry(data.php_version, data.registry())),
+        Box::new(add_does_not_perform_assertion_to_non_asserting_test::AddDoesNotPerformAssertionToNonAssertingTest::with_parents(data.php_version, data.parents())),
+        Box::new(add_instanceof_assert_for_nullable_argument::AddInstanceofAssertForNullableArgument::with_collector(data.signatures())),
+        Box::new(add_instanceof_assert_for_nullable_instance::AddInstanceofAssertForNullableInstance::with_collector(data.signatures())),
         Box::new(add_intersection_param_to_mock_object_param::AddIntersectionParamToMockObjectParam),
         Box::new(add_intersection_var_to_mock_object_property::AddIntersectionVarToMockObjectProperty),
         Box::new(add_keys_exists_assert_for_key_use::AddKeysExistsAssertForKeyUse),
         Box::new(add_param_type_from_depends::AddParamTypeFromDepends),
         Box::new(add_prophecy_trait::AddProphecyTrait),
-        Box::new(add_return_type_to_depended::AddReturnTypeToDepended::with_signatures(Arc::clone(&data.signatures))),
+        Box::new(add_return_type_to_depended::AddReturnTypeToDepended::with_signatures(data.signatures())),
         Box::new(add_see_test_annotation::AddSeeTestAnnotation),
         Box::new(add_stub_intersection_var_to_stub_property::AddStubIntersectionVarToStubProperty),
         Box::new(data.php_version.map_or_else(allow_mock_objects_for_data_provider::AllowMockObjectsForDataProvider::new, allow_mock_objects_for_data_provider::AllowMockObjectsForDataProvider::with_version)),
@@ -152,12 +368,12 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(any_matcher_to_new_any_invoked_count::AnyMatcherToNewAnyInvokedCount),
         Box::new(assert_array_casted_object_to_assert_same::AssertArrayCastedObjectToAssertSame),
         Box::new(assert_class_to_this_assert::AssertClassToThisAssert),
-        Box::new(assert_compare_on_countable_with_method_to_assert_count::AssertCompareOnCountableWithMethodToAssertCount::with_signatures(Arc::clone(&data.signatures))),
+        Box::new(assert_compare_on_countable_with_method_to_assert_count::AssertCompareOnCountableWithMethodToAssertCount::with_signatures(data.signatures())),
         Box::new(assert_comparison_to_specific_method::AssertComparisonToSpecificMethod),
         Box::new(assert_contains_only_method_call::AssertContainsOnlyMethodCall),
         Box::new(assert_empty_nullable_object_to_assert_instanceof::AssertEmptyNullableObjectToAssertInstanceof),
         Box::new(assert_equals_parameter_to_specific_methods_type::AssertEqualsParameterToSpecificMethodsType),
-        Box::new(assert_equals_to_same::AssertEqualsToSame::with_constants(Arc::clone(&data.constants)).with_signatures(Arc::clone(&data.signatures))),
+        Box::new(assert_equals_to_same::AssertEqualsToSame::with_constants(data.constants()).with_signatures(data.signatures())),
         Box::new(assert_false_strpos_to_contains::AssertFalseStrposToContains),
         Box::new(assert_func_call_to_phpunit_assert::AssertFuncCallToPhpunitAssert),
         Box::new(assert_instance_of_comparison::AssertInstanceOfComparison),
@@ -173,23 +389,23 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(callback_single_assert_to_simpler::CallbackSingleAssertToSimpler),
         Box::new(change_mock_object_return_union_to_intersection::ChangeMockObjectReturnUnionToIntersection),
         Box::new(construct_class_method_to_set_up_test_case::ConstructClassMethodToSetUpTestCase { php_version: data.php_version }),
-        Box::new(covers_annotation_to_attribute::CoversAnnotationToAttribute::with_collector(data.php_version, Arc::clone(&data.signatures))),
-        Box::new(create_stub_in_coalesce_arg::CreateStubInCoalesceArg::with_signatures(Arc::clone(&data.signatures))),
-        Box::new(create_stub_over_create_mock_arg::CreateStubOverCreateMockArg::with_collector(Arc::clone(&data.signatures))),
-        Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: data.php_version, class_registry: Some(Arc::clone(&data.registry)) }),
-        Box::new(data_provider_annotation_to_codeception_attribute::DataProviderAnnotationToCodeceptionAttribute::with_registry(Arc::clone(&data.registry))),
+        Box::new(covers_annotation_to_attribute::CoversAnnotationToAttribute::with_collector(data.php_version, data.signatures())),
+        Box::new(create_stub_in_coalesce_arg::CreateStubInCoalesceArg::with_signatures(data.signatures())),
+        Box::new(create_stub_over_create_mock_arg::CreateStubOverCreateMockArg::with_collector(data.signatures())),
+        Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: data.php_version, class_registry: Some(data.registry()) }),
+        Box::new(data_provider_annotation_to_codeception_attribute::DataProviderAnnotationToCodeceptionAttribute::with_registry(data.registry())),
         Box::new(data_provider_array_items_newlined::DataProviderArrayItemsNewlined),
         Box::new(declare_strict_types_tests::DeclareStrictTypesTests { php_version: data.php_version }),
         Box::new(decorate_will_return_map_with_expects_mock::DecorateWillReturnMapWithExpectsMock),
         Box::new(delegate_exception_arguments::DelegateExceptionArguments),
         Box::new(depends_annotation_to_attribute::DependsAnnotationToAttribute::new(data.php_version)),
         Box::new(direct_instance_over_mock_arg::DirectInstanceOverMockArg),
-        Box::new(entity_document_create_mock_to_direct_new::EntityDocumentCreateMockToDirectNew::with_collector(Arc::clone(&data.signatures))),
+        Box::new(entity_document_create_mock_to_direct_new::EntityDocumentCreateMockToDirectNew::with_collector(data.signatures())),
         Box::new(exception_annotation_to_expect_exception::ExceptionAnnotationToExpectException),
         Box::new(expects_param_to_mock_object::ExpectsParamToMockObject),
         Box::new(explicit_mock_expects_call::ExplicitMockExpectsCall),
         Box::new(explicit_php_error_api::ExplicitPhpErrorApi),
-        Box::new(expression_create_mock_to_create_stub::ExpressionCreateMockToCreateStub::with_collector(Arc::clone(&data.signatures))),
+        Box::new(expression_create_mock_to_create_stub::ExpressionCreateMockToCreateStub::with_collector(data.signatures())),
         Box::new(flip_assert::FlipAssert),
         Box::new(get_mock_builder_to_create_mock::GetMockBuilderToCreateMock),
         Box::new(get_mock_to_create_mock::GetMockToCreateMock),
@@ -210,8 +426,8 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(prefer_tests_with_snake_case::PreferTestsWithSnakeCase),
         Box::new(property_create_mock_to_create_stub::PropertyCreateMockToCreateStub),
         Box::new(property_exists_without_assert::PropertyExistsWithoutAssert),
-        Box::new(public_data_provider_class_method::PublicDataProviderClassMethod::with_providers(Arc::clone(&data.providers))),
-        Box::new(remove_data_provider_test_prefix::RemoveDataProviderTestPrefix::with_registry(Arc::clone(&data.registry))),
+        Box::new(public_data_provider_class_method::PublicDataProviderClassMethod::with_providers(data.providers())),
+        Box::new(remove_data_provider_test_prefix::RemoveDataProviderTestPrefix::with_registry(data.registry())),
         Box::new(remove_empty_test_method::RemoveEmptyTestMethod),
         Box::new(remove_expect_any_from_mock::RemoveExpectAnyFromMock),
         Box::new(remove_never_used_mock_property::RemoveNeverUsedMockProperty),
@@ -221,7 +437,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(replace_at_method_with_desired_matcher::ReplaceAtMethodWithDesiredMatcher),
         Box::new(replace_test_annotation_with_prefixed_function::ReplaceTestAnnotationWithPrefixedFunction),
         Box::new(requires_annotation_to_attribute::RequiresAnnotationToAttribute { php_version: data.php_version }),
-        Box::new(scalar_argument_to_expected_param_type::ScalarArgumentToExpectedParamType::with_collector(Arc::clone(&data.signatures))),
+        Box::new(scalar_argument_to_expected_param_type::ScalarArgumentToExpectedParamType::with_collector(data.signatures())),
         Box::new(scenario_to_test_annotation::ScenarioToTestAnnotation),
         Box::new(simpler_with_is_instance_of::SimplerWithIsInstanceOf),
         Box::new(simplify_foreach_instance_of::SimplifyForeachInstanceOf),
@@ -230,15 +446,15 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(specific_assert_contains::SpecificAssertContains),
         Box::new(specific_assert_contains_without_identity::SpecificAssertContainsWithoutIdentity),
         Box::new(specific_assert_internal_type::SpecificAssertInternalType),
-        Box::new(static_data_provider_class_method::StaticDataProviderClassMethod::with_providers(Arc::clone(&data.providers))),
+        Box::new(static_data_provider_class_method::StaticDataProviderClassMethod::with_providers(data.providers())),
         Box::new(test_listener_to_hooks::TestListenerToHooks),
         Box::new(test_with_annotation_to_attribute::TestWithAnnotationToAttribute::new(data.php_version)),
         Box::new(test_with_to_data_provider::TestWithToDataProvider),
         Box::new(ticket_annotation_to_attribute::TicketAnnotationToAttribute { php_version: data.php_version }),
-        Box::new(type_will_return_callable_arrow_function::TypeWillReturnCallableArrowFunction::with_collector(Arc::clone(&data.signatures))),
+        Box::new(type_will_return_callable_arrow_function::TypeWillReturnCallableArrowFunction::with_collector(data.signatures())),
         Box::new(use_specific_will_method::UseSpecificWillMethod),
         Box::new(use_specific_with_method::UseSpecificWithMethod),
-        Box::new(void_method_with_callback_to_will_return_callback::VoidMethodWithCallbackToWillReturnCallback::with_collector(Arc::clone(&data.signatures))),
+        Box::new(void_method_with_callback_to_will_return_callback::VoidMethodWithCallbackToWillReturnCallback::with_collector(data.signatures())),
         Box::new(will_return_callback_fallback_to_return_false::WillReturnCallbackFallbackToReturnFalse),
         Box::new(with_callback_identical_to_standalone_asserts::WithCallbackIdenticalToStandaloneAsserts),
         Box::new(with_consecutive::WithConsecutive),
@@ -248,8 +464,8 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 
 /// The void and scalar return type rules, gated by the PHP version of the project.
 pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
-    let registry = || Arc::clone(&data.registry);
-    let signatures = || Arc::clone(&data.signatures);
+    let registry = || data.registry();
+    let signatures = || data.signatures();
     vec![
         Box::new(data.php_version.map_or_else(
             add_private_method_bool_return_type::AddPrivateMethodBoolReturnType::new,
@@ -323,9 +539,9 @@ pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 
 /// The rules of the dead-code set, gated by the PHP version of the project.
 pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
-    let registry = || Arc::clone(&data.registry);
-    let member_accesses = || Arc::clone(&data.member_accesses);
-    let signatures = || Arc::clone(&data.signatures);
+    let registry = || data.registry();
+    let member_accesses = || data.member_accesses();
+    let signatures = || data.signatures();
     vec![
         Box::new(remove_unused_method_call_args::RemoveUnusedMethodCallArgs::with_registry(registry(), signatures())),
         Box::new(remove_unused_imports::RemoveUnusedImports),
@@ -338,7 +554,7 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_unused_private_property::RemoveUnusedPrivateProperty),
         Box::new(remove_empty_class_method::RemoveEmptyClassMethod::with_collectors(
             signatures(),
-            Arc::clone(&data.method_call_names),
+            data.method_call_names(),
         )),
         Box::new(remove_construct_return_value::RemoveConstructReturnValue::new()),
         Box::new(remove_dead_loop::RemoveDeadLoop::new()),
@@ -350,9 +566,9 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ),
         ),
         Box::new(
-            remove_unused_public_method_param::RemoveUnusedPublicMethodParam::with_collector(Arc::clone(
-                &data.method_call_arguments,
-            )),
+            remove_unused_public_method_param::RemoveUnusedPublicMethodParam::with_collector(
+                data.method_call_arguments(),
+            ),
         ),
         Box::new(remove_unused_promoted_property::RemoveUnusedPromotedProperty),
         Box::new(remove_unused_variable_assign::RemoveUnusedVariableAssign::with_collector(signatures())),
@@ -421,14 +637,14 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 
 /// The Doctrine rules, gated by the PHP version of the project.
 pub fn doctrine_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
-    let registry = || Arc::clone(&data.registry);
-    let columns = || Arc::clone(&data.doctrine_columns);
+    let registry = || data.registry();
+    let columns = || data.doctrine_columns();
     vec![
         Box::new(doctrine::add_annotation_to_repository::AddAnnotationToRepository),
         Box::new(doctrine::add_dependent_fixture_interface::AddDependentFixtureInterface::with_registry(registry())),
         Box::new(doctrine::add_get_reference_type::AddGetReferenceType::with_collector(
             Some(registry()),
-            Some(Arc::clone(&data.signatures)),
+            Some(data.signatures()),
         )),
         Box::new(doctrine::aggregation_builder_execute_to_get_aggregation::AggregationBuilderExecuteToGetAggregation::with_registry(registry())),
         Box::new(doctrine::arbitrary_join_with_to_on::ArbitraryJoinWithToOn::with_registry(registry())),
@@ -497,10 +713,10 @@ pub fn doctrine_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(doctrine::remove_proxy_configuration_method_call::RemoveProxyConfigurationMethodCall::with_registry(registry())),
         Box::new(doctrine::remove_useless_is_empty_assign::RemoveUselessIsEmptyAssign::with_registry(registry())),
         Box::new(doctrine::replace_fetch_all_method_call::ReplaceFetchAllMethodCall::with_registry(registry())),
-        Box::new(doctrine::replace_lifecycle_event_args::ReplaceLifecycleEventArgs::with_collector(Some(registry()), Some(Arc::clone(&data.signatures)))),
+        Box::new(doctrine::replace_lifecycle_event_args::ReplaceLifecycleEventArgs::with_collector(Some(registry()), Some(data.signatures()))),
         Box::new(doctrine::return_array_to_new_array_collection::ReturnArrayToNewArrayCollection),
         Box::new(doctrine::return_collection_docblock::ReturnCollectionDocblock),
-        Box::new(doctrine::set_array_to_new_collection::SetArrayToNewCollection::with_registry(Some(registry()), Some(Arc::clone(&data.signatures)))),
+        Box::new(doctrine::set_array_to_new_collection::SetArrayToNewCollection::with_registry(Some(registry()), Some(data.signatures()))),
         Box::new(doctrine::set_parameters_array_to_collection::SetParametersArrayToCollection::with_registry(registry())),
         Box::new(doctrine::split_delete_update_alias_arg::SplitDeleteUpdateAliasArg::with_registry(registry())),
         Box::new(doctrine::statement_execute_to_execute_query_or_execute_statement::StatementExecuteToExecuteQueryOrExecuteStatement::with_registry(registry())),
@@ -518,9 +734,9 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(pest_tap_to_defer::PestTapToDefer),
         Box::new(
-            pest_expect_object_to_have_method_to_class::PestExpectObjectToHaveMethodToClass::with_registry(Arc::clone(
-                &data.registry,
-            )),
+            pest_expect_object_to_have_method_to_class::PestExpectObjectToHaveMethodToClass::with_registry(
+                data.registry(),
+            ),
         ),
         Box::new(pest_theme_to_printer::PestThemeToPrinter),
         Box::new(pest_uses_compact_to_printer_compact::PestUsesCompactToPrinterCompact),
@@ -530,8 +746,9 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 
 /// The Symfony rules, gated by the PHP version of the project, package-gated rules off.
 pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
-    let registry = || Arc::clone(&data.registry);
-    let signatures = || Arc::clone(&data.signatures);
+    let registry = || data.registry();
+    let service_map = || data.service_map.clone();
+    let signatures = || data.signatures();
     vec![
         Box::new(symfony::add_admin_recipients_provider_interface::AddAdminRecipientsProviderInterface::with_registry(registry())),
         Box::new(symfony::add_default_protocol_to_url_type::AddDefaultProtocolToUrlType::with_registry(registry())),
@@ -566,8 +783,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::constraint_url_option::ConstraintUrlOption::with_registry(registry())),
         Box::new(symfony::constraint_validator_validate_to_validate_in_context::ConstraintValidatorValidateToValidateInContext::with_registry(registry())),
         Box::new(symfony::container_builder_compile_env_argument::ContainerBuilderCompileEnvArgument::with_registry(registry())),
-        // rustor reads no container dump yet, so the rule has no service map and changes nothing
-        Box::new(symfony::container_get_name_to_type_in_tests::ContainerGetNameToTypeInTests::new(Some(registry()), None)),
+        Box::new(symfony::container_get_name_to_type_in_tests::ContainerGetNameToTypeInTests::new(Some(registry()), service_map())),
         Box::new(symfony::container_interface_service_to_service_container::ContainerInterfaceServiceToServiceContainer),
         Box::new(symfony::controller_get_by_type_to_constructor_injection::ControllerGetByTypeToConstructorInjection::with_version(registry(), None)),
         Box::new(symfony::convert_render_template_short_notation_to_bundle_syntax::ConvertRenderTemplateShortNotationToBundleSyntax::with_registry(registry())),
@@ -585,7 +801,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::root_node_tree_builder::RootNodeTreeBuilder::with_registry(registry())),
         Box::new(symfony::string_cast_debug_response::StringCastDebugResponse::with_registry(registry())),
         // rustor reads no container dump yet, so only the core form type names are known
-        Box::new(symfony::string_form_type_to_class::StringFormTypeToClass::with_registry(Some(registry()), None)),
+        Box::new(symfony::string_form_type_to_class::StringFormTypeToClass::with_registry(Some(registry()), service_map())),
         Box::new(symfony::string_to_array_argument_process::StringToArrayArgumentProcess::with_registry(registry())),
         Box::new(symfony::tagged_locator_to_autowire_locator::TaggedLocatorToAutowireLocator),
         Box::new(symfony::translatable_message_string_cast_to_get_message::TranslatableMessageStringCastToGetMessage::with_registry(registry())),
@@ -613,8 +829,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::security_attribute_to_is_granted_attribute::SecurityAttributeToIsGrantedAttribute),
         Box::new(symfony::serializer_attribute_getter_to_property::SerializerAttributeGetterToProperty::with_registry(registry())),
         Box::new(symfony::service_args_to_service_named_arg::ServiceArgsToServiceNamedArg::with_collector(signatures())),
-        // rustor reads no container dump yet, so the rule has no service map and changes nothing
-        Box::new(symfony::service_set_string_name_to_class_name::ServiceSetStringNameToClassName::new(None)),
+        Box::new(symfony::service_set_string_name_to_class_name::ServiceSetStringNameToClassName::new(service_map())),
         Box::new(symfony::service_setters_to_setters_autodiscovery::ServiceSettersToSettersAutodiscovery::with_collector(signatures())),
         Box::new(symfony::service_tags_to_defaults_autoconfigure::ServiceTagsToDefaultsAutoconfigure),
         Box::new(symfony::signalable_command_interface_return_type::SignalableCommandInterfaceReturnType),
@@ -635,14 +850,13 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::merge_method_annotation_to_route_annotation::MergeMethodAnnotationToRouteAnnotation),
         Box::new(symfony::merge_service_name_type::MergeServiceNameType),
         // rustor reads no container dump yet, so only the interface path applies, not container-tagged handlers
-        Box::new(symfony::message_handler_interface_to_attribute::MessageHandlerInterfaceToAttribute::with_registry(Some(registry()), None)),
+        Box::new(symfony::message_handler_interface_to_attribute::MessageHandlerInterfaceToAttribute::with_registry(Some(registry()), service_map())),
         Box::new(symfony::message_subscriber_interface_to_attribute::MessageSubscriberInterfaceToAttribute::new()),
         Box::new(symfony::email_mode_to_constant::EmailModeToConstant),
         Box::new(symfony::empty_base_path_to_root::EmptyBasePathToRoot),
         Box::new(symfony::enable_validation_attributes::EnableValidationAttributes),
         Box::new(symfony::error_names_property_to_constant::ErrorNamesPropertyToConstant::with_registry(registry())),
-        // rustor reads no container dump yet, so the rule has no service map and changes nothing
-        Box::new(symfony::event_listener_to_event_subscriber::EventListenerToEventSubscriber::new(data.php_version, Some(registry()), None)),
+        Box::new(symfony::event_listener_to_event_subscriber::EventListenerToEventSubscriber::new(data.php_version, Some(registry()), service_map())),
         Box::new(symfony::event_subscriber_method_return_void::EventSubscriberMethodReturnVoid::with_registry(registry(), signatures())),
         // reco converts only for a project proven to require symfony/framework-bundle, rustor reads no composer data
         Box::new(symfony::event_subscriber_to_attribute::EventSubscriberToAttribute::with_registry(false, registry())),
@@ -655,7 +869,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::get_helper_controller_to_service::GetHelperControllerToService::with_version(data.php_version)),
         Box::new(symfony::get_nested_exceptions_to_get_wrapped_exceptions::GetNestedExceptionsToGetWrappedExceptions::with_registry(registry())),
         // rustor reads no container dump yet, so only `SomeService::class` lookups resolve
-        Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(data.php_version, Some(registry()), None)),
+        Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(data.php_version, Some(registry()), service_map())),
         // Rector applies it only for a project on symfony/dependency-injection 8.2 or later, rustor reads no composer data
         Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType::for_dependency_injection(false)),
         Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType),
@@ -695,8 +909,8 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 /// The downgrade rules, which rewrite newer PHP for an older version. `downgrade-attribute-to-annotation` is left
 /// out, as it does nothing without configuration.
 pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
-    let registry = || Arc::clone(&data.registry);
-    let signatures = || Arc::clone(&data.signatures);
+    let registry = || data.registry();
+    let signatures = || data.signatures();
     vec![
         Box::new(
             downgrade::add_return_type_will_change_attribute::AddReturnTypeWillChangeAttribute::with_registry(
@@ -731,9 +945,7 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(downgrade::downgrade_dynamic_class_const_fetch::DowngradeDynamicClassConstFetch),
         Box::new(downgrade::downgrade_exit_named_argument::DowngradeExitNamedArgument),
         Box::new(
-            downgrade::downgrade_enum_to_constant_list_class::DowngradeEnumToConstantListClass::with_enums(Arc::clone(
-                &data.enums,
-            )),
+            downgrade::downgrade_enum_to_constant_list_class::DowngradeEnumToConstantListClass::with_enums(data.enums()),
         ),
         Box::new(downgrade::downgrade_final_property::DowngradeFinalProperty),
         Box::new(downgrade::downgrade_final_property_promotion::DowngradeFinalPropertyPromotion),
@@ -847,7 +1059,7 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 
 /// Docblock cleanups, reco's dead-doc set, plus Rector's single-tag rules.
 pub fn dead_doc_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
-    let registry = || Arc::clone(&data.registry);
+    let registry = || data.registry();
     vec![
         Box::new(remove_redundant_tags::RemoveRedundantTags::with_registry(registry())),
         Box::new(remove_useless_var_tag::RemoveUselessVarTag::with_registry(registry())),
@@ -863,11 +1075,12 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     use add_public_protected_method_array_literal_return_type::AddPublicProtectedMethodArrayLiteralReturnType;
     use add_public_protected_method_array_variable_return_type::AddPublicProtectedMethodArrayVariableReturnType;
 
-    let registry = || Arc::clone(&data.registry);
-    let signatures = || Arc::clone(&data.signatures);
-    let mocks = || Arc::clone(&data.mocks);
-    let member_accesses = || Arc::clone(&data.member_accesses);
-    let constants = Arc::clone(&data.constants);
+    let registry = || data.registry();
+    let signatures = || data.signatures();
+    let mocks = || data.mocks();
+    let member_accesses = || data.member_accesses();
+    let constants = data.constants();
+    let reflection_writes = data.reflection_writes();
     let project_constants: add_type_to_const::ConstantLookup =
         Arc::new(move |class_name, constant_name| constants.literal_type(class_name, constant_name));
     vec![
@@ -1074,29 +1287,29 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(
             add_private_method_inferred_array_param_type::AddPrivateMethodInferredArrayParamType::new(data.php_version)
-                .with_signatures(Arc::clone(&data.signatures)),
+                .with_signatures(data.signatures()),
         ),
         Box::new(
             add_private_method_inferred_bool_param_type::AddPrivateMethodInferredBoolParamType::new(data.php_version)
-                .with_signatures(Arc::clone(&data.signatures)),
+                .with_signatures(data.signatures()),
         ),
         Box::new(
             add_private_method_inferred_int_float_param_type::AddPrivateMethodInferredIntFloatParamType::new(
                 data.php_version,
             )
-            .with_signatures(Arc::clone(&data.signatures)),
+            .with_signatures(data.signatures()),
         ),
         Box::new(
             add_private_method_inferred_object_param_type::AddPrivateMethodInferredObjectParamType::new(
                 data.php_version,
             )
-            .with_signatures(Arc::clone(&data.signatures)),
+            .with_signatures(data.signatures()),
         ),
         Box::new(
             add_private_method_inferred_string_param_type::AddPrivateMethodInferredStringParamType::new(
                 data.php_version,
             )
-            .with_signatures(Arc::clone(&data.signatures)),
+            .with_signatures(data.signatures()),
         ),
         Box::new(add_private_method_int_float_param_type::AddPrivateMethodIntFloatParamType::new(data.php_version)),
         Box::new(add_private_method_never_return_type::AddPrivateMethodNeverReturnType::new(data.php_version)),
@@ -1197,10 +1410,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(
             add_readonly_private_property::AddReadonlyPrivateProperty::with_registry(data.php_version, registry())
-                .with_reflected_properties(data.reflection_writes.names().clone())
-                .with_trait_written_properties(data.reflection_writes.trait_written_names().clone())
-                .with_by_reference_functions(data.reflection_writes.by_reference_function_names().clone())
-                .with_hydrated_classes(data.reflection_writes.hydrated_classes().clone())
+                .with_reflected_properties(reflection_writes.names().clone())
+                .with_trait_written_properties(reflection_writes.trait_written_names().clone())
+                .with_by_reference_functions(reflection_writes.by_reference_function_names().clone())
+                .with_hydrated_classes(reflection_writes.hydrated_classes().clone())
                 .with_collector(signatures()),
         ),
         Box::new(add_rector_refactor_param_tag::AddRectorRefactorParamTag::with_registry(
@@ -1280,7 +1493,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             class_string_to_class_constant::ClassStringToClassConstant::with_registry_and_enums(
                 data.php_version,
                 registry(),
-                Arc::clone(&data.enums) as Arc<dyn class_string_to_class_constant::EnumLookup>,
+                data.enums() as Arc<dyn class_string_to_class_constant::EnumLookup>,
             ),
         ),
         Box::new(cleanup_unneeded_nullsafe_operator::CleanupUnneededNullsafeOperator::new(data.php_version)),
@@ -1426,7 +1639,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(if_isset_to_coalescing::IfIssetToCoalescing::new(data.php_version)),
         Box::new(if_to_null_coalescing_assign::IfToNullCoalescingAssign::with_collector(
             data.php_version,
-            Arc::clone(&data.signatures),
+            data.signatures(),
         )),
         Box::new(data.php_version.map_or_else(
             if_to_spaceship::IfToSpaceship::new,
@@ -1707,10 +1920,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             data.php_version,
         )),
         Box::new(strict_array_search::StrictArraySearch),
-        Box::new(strict_in_array::StrictInArray::new(
-            signatures(),
-            Arc::clone(&data.enums),
-        )),
+        Box::new(strict_in_array::StrictInArray::new(signatures(), data.enums())),
         Box::new(
             string_callable_to_first_class_callable::StringCallableToFirstClassCallable::with_version(data.php_version),
         ),
@@ -1808,4 +2018,41 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             wrap_variable_variable_name_in_curly_braces::WrapVariableVariableNameInCurlyBraces::new(data.php_version),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_rule_holds_the_data_it_reads() {
+        let data = ProjectCollector::default().finish();
+        let rules = crate::set::all_rules(&data);
+        for kind in DATA {
+            let copied = COPYING_RULES.iter().filter(|(_, copied)| *copied == kind).count();
+            assert_eq!(
+                data.reads[kind as usize].load(Ordering::Relaxed),
+                data.held(kind) + copied,
+                "{kind:?} read by a rule that holds no reference to it, add it to COPYING_RULES"
+            );
+        }
+        let names: Vec<&str> = rules.iter().map(|rule| rule.name()).collect();
+        for (rule_name, _) in COPYING_RULES {
+            assert!(names.contains(&rule_name), "{rule_name}");
+        }
+    }
+
+    #[test]
+    fn needs_only_the_data_of_the_chosen_rules() {
+        let data = ProjectCollector::default().finish();
+        let rules = crate::set::rules(&[], &["split-double-assign".to_string()], Vec::new(), &data).expect("rules");
+        assert!(data.needs(&rules).is_empty());
+        drop(rules);
+
+        let rules =
+            crate::set::rules(&[], &["add-readonly-private-property".to_string()], Vec::new(), &data).expect("rules");
+        let needs = data.needs(&rules);
+        assert!(needs.has(Data::ReflectionWrites) && needs.has(Data::Registry) && needs.has(Data::Signatures));
+        assert!(!needs.has(Data::Mocks));
+    }
 }

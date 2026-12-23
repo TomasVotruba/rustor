@@ -34,7 +34,7 @@ impl Rule for SpecificAssertContainsWithoutIdentity {
         }
         let mut renames: HashMap<usize, &'static str> = HashMap::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = LazyResolver::cached(root, context);
             inspect(root, &mut |node| {
                 if !calls.contains(node) {
                     return true;

@@ -52,7 +52,7 @@ pub struct CollectionValue {
     pub collection_writes: bool,
 }
 
-impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
+impl<'t: 'r, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
     /// Reads the file under root; the registry answers for the rest of the project.
     pub fn new(context: &FileContext<'_>, root: &'t Node<'a>, class_registry: Option<&'r Registry>) -> Self {
         CollectionTypes {

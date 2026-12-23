@@ -1,7 +1,15 @@
 //! The refactoring rules, grouped like Rector's packages, each set in its own crate, and the analysis they share.
 
 pub use rustor_base::rule::internal;
-pub use rustor_core as core;
+/// The rules of Rector itself, one crate per package.
+pub mod core {
+    pub use rustor_carbon::*;
+    pub use rustor_code_quality::*;
+    pub use rustor_coding_style::*;
+    pub use rustor_dead_code::*;
+    pub use rustor_php::*;
+    pub use rustor_type_declaration::*;
+}
 pub use rustor_doctrine as doctrine;
 pub use rustor_downgrade as downgrade;
 pub use rustor_pest as pest;

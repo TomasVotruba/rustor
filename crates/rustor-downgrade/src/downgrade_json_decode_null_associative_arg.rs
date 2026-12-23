@@ -26,10 +26,14 @@ impl Rule for DowngradeJsonDecodeNullAssociativeArg {
         "downgrade-json-decode-null-associative-arg"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["json_decode"]
+    }
+
     /// An argument proven bool or not null is left alone, and one that could
     /// do something when evaluated too, as the ternary reads it twice.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let replacements = replacements(root);
+        let replacements = replacements(root, context);
         if replacements.is_empty() {
             return false;
         }
@@ -45,7 +49,7 @@ impl Rule for DowngradeJsonDecodeNullAssociativeArg {
 }
 
 /// The code each associative argument to rewrite becomes, by node id.
-fn replacements(root: &Node<'_>) -> HashMap<usize, String> {
+fn replacements<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, String> {
     let mut found = HashMap::new();
     let mut resolver = None;
     let not_null = not_null_arguments(root);
@@ -85,7 +89,7 @@ fn replacements(root: &Node<'_>) -> HashMap<usize, String> {
             found.insert(node_id(expr), "true".to_string());
             return true;
         }
-        let resolver = resolver.get_or_insert_with(|| Resolver::new(root));
+        let resolver = resolver.get_or_insert_with(|| Resolver::cached(root, context));
         if not_null.contains(&node_id(expr)) || resolver.kind(expr) == Kind::Bool || !sideeffect::free(expr) {
             return true;
         }

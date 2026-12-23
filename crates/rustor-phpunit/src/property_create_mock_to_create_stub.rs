@@ -10,7 +10,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::methods;
 use rustor_base::rule::internal::classscope::has_final_modifier;
 use rustor_base::rule::internal::localcallee::is_this;
-use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, name_text, text};
+use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier_in, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token};
 use rustor_base::rule::internal::phpunit::{
     MOCK_OBJECT_CLASS, MockUsage, STUB_CLASS, call_name, create_mock_call, each_test_case, find_property, rename_call,
@@ -56,7 +56,7 @@ impl Rule for PropertyCreateMockToCreateStub {
                 if list.props.as_deref().unwrap_or_default().len() != 1 || properties.contains(&key) {
                     continue;
                 }
-                if extendable && !has_modifier(list.modifiers.as_deref(), "private") {
+                if extendable && !has_modifier_in(list.modifiers.as_deref(), "private") {
                     continue;
                 }
                 if !list.r#type.as_ref().is_some_and(has_mock_object_type) {
@@ -95,7 +95,7 @@ impl Rule for PropertyCreateMockToCreateStub {
 }
 
 fn should_skip_class(class: &StmtClass<'_>) -> bool {
-    if has_modifier(class.modifiers.as_deref(), "abstract") {
+    if has_modifier_in(class.modifiers.as_deref(), "abstract") {
         return true;
     }
     let Some(Node::Identifier(identifier)) = &class.name else {
@@ -194,12 +194,6 @@ fn stub_type<'a>(arena: &'a Arena, type_node: &mut Node<'a>) {
 fn stub_name<'a>(arena: &'a Arena, replaced: &Node<'a>) -> Node<'a> {
     let trivia = leading_token(replaced).and_then(|token| token.free_floating);
     fully_qualified_name(arena, STUB_CLASS, trivia)
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

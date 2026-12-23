@@ -16,6 +16,10 @@ impl Rule for DowngradeArrayFirstLast {
         "downgrade-array-first-last"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_first", "array_last"]
+    }
+
     /// Rewrites each call whose argument can be read twice; any other argument, such as a call, would run twice
     /// and is declined.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

@@ -18,6 +18,10 @@ impl Rule for DowngradeNumberFormatNoFourthArg {
         "downgrade-number-format-no-fourth-arg"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["number_format"]
+    }
+
     /// Appends `','` to every `number_format()` call with three positional arguments.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;

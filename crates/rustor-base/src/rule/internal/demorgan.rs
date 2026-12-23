@@ -14,14 +14,17 @@ use php_parser::token::{Token, TokenId};
 
 use super::boolexpr;
 use super::nativetype::{Kind, LazyResolver};
+use super::nodeutil::node_id;
 use super::nodewalk;
 use super::precedence;
 use super::tokens;
+use crate::rector::FileContext;
 
 /// Rewrites every negated `||` (or `&&`, when from_and is set) of two operands
 /// that sits where its unbracketed replacement parses the same.
-pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, from_and: bool) {
-    let int_orderings = int_orderings(root);
+pub fn apply<'a>(context: &FileContext<'a>, root: &mut Node<'a>, from_and: bool) {
+    let arena = context.arena;
+    let int_orderings = int_orderings(root, context);
     // brackets are added where Rector prints them, around a nested `||` and on the right of the same operator
     let bracketed = RefCell::new(HashSet::new());
     nodewalk::replace_with_parent(
@@ -30,14 +33,14 @@ pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, from_and: bool) {
             Some(needs_brackets) => {
                 let candidate = is_candidate(child, from_and, &int_orderings);
                 if candidate && needs_brackets {
-                    bracketed.borrow_mut().insert(address(child));
+                    bracketed.borrow_mut().insert(node_id(child));
                 }
                 candidate
             }
             None => false,
         },
         &mut |child| {
-            let in_brackets = bracketed.borrow_mut().remove(&address(child));
+            let in_brackets = bracketed.borrow_mut().remove(&node_id(child));
             let inverted = invert_negated(arena, child, from_and, &int_orderings)?;
             Some(if in_brackets {
                 nodewalk::bracketed(arena, inverted)
@@ -51,7 +54,7 @@ pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, from_and: bool) {
 /// Whether the child sits in a rewritten slot of the parent, and if so whether
 /// its replacement, an `||` when from_and is set and an `&&` otherwise, needs brackets there.
 fn slot_needs_brackets(child: &Node<'_>, parent: &Node<'_>, from_and: bool) -> Option<bool> {
-    let is = |slot: &Option<Node<'_>>| slot.as_ref().is_some_and(|slot| address(slot) == address(child));
+    let is = |slot: &Option<Node<'_>>| slot.as_ref().is_some_and(|slot| node_id(slot) == node_id(child));
     match parent {
         Node::ExprAssign(node) => is(&node.expr).then_some(false),
         Node::StmtReturn(node) => is(&node.expr).then_some(false),
@@ -126,7 +129,7 @@ fn inverts_cleanly(node: &Node<'_>, int_orderings: &HashSet<usize>) -> bool {
     match node {
         Node::ExprBooleanNot(_) => true,
         Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(is_equality),
-        _ => is_equality(node) || int_orderings.contains(&address(node)),
+        _ => is_equality(node) || int_orderings.contains(&node_id(node)),
     }
 }
 
@@ -219,7 +222,7 @@ fn invertible(node: &Node<'_>) -> bool {
 /// Negates an operand: a `!` is dropped, an ordering comparison of two proven
 /// ints flips its operator, and anything else goes through boolexpr::negate.
 fn invert<'a>(arena: &'a Arena, node: Node<'a>, int_orderings: &HashSet<usize>) -> Node<'a> {
-    if int_orderings.contains(&address(&node)) {
+    if int_orderings.contains(&node_id(&node)) {
         return invert_int_ordering(arena, node);
     }
     let Node::ExprBooleanNot(negation) = node else {
@@ -271,8 +274,8 @@ fn invert_int_ordering<'a>(arena: &'a Arena, node: Node<'a>) -> Node<'a> {
 }
 
 /// The ordering comparisons of the tree whose operands are both proven int, by address.
-fn int_orderings(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = LazyResolver::new(root);
+fn int_orderings<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = LazyResolver::cached(root, context);
     let both_int = |left: &Option<Node<'_>>, right: &Option<Node<'_>>| {
         left.as_ref().is_some_and(|left| resolver.kind(left) == Kind::Int)
             && right.as_ref().is_some_and(|right| resolver.kind(right) == Kind::Int)
@@ -287,7 +290,7 @@ fn int_orderings(root: &Node<'_>) -> HashSet<usize> {
             _ => false,
         };
         if int {
-            found.insert(address(node));
+            found.insert(node_id(node));
         }
         true
     });
@@ -323,8 +326,4 @@ fn binds_tighter_than_and(node: &Node<'_>) -> bool {
             | Node::ScalarLnumber(_)
             | Node::ScalarDnumber(_)
     )
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }

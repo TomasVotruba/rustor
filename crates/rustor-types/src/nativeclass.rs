@@ -1,10 +1,11 @@
 //! Knows the methods of PHP's non-final native classes as the PhpStorm stubs
 //! declare them for PHP 8.4, the signatures Rector reads through reflection
-//! when a class extends one.
+//! when a class extends one, and the classes and interfaces above every native class.
 
 mod classes;
 mod constants;
 mod names;
+mod supertypes;
 
 /// A native method signature.
 #[derive(Debug)]
@@ -32,13 +33,16 @@ struct Class {
     methods: &'static [(&'static str, Method)],
 }
 
-/// Whether a native class is the ancestor or extends it through native parents.
-pub fn is_subclass_of(class_name: &str, ancestor: &str) -> bool {
+/// Whether a native class, interface or enum is the ancestor or extends or implements it.
+pub fn is_subtype_of(class_name: &str, ancestor: &str) -> bool {
     let ancestor_key = normalize(ancestor);
     let mut name = normalize(class_name);
     while !name.is_empty() {
         if name == ancestor_key {
             return true;
+        }
+        if let Some(above) = supertypes(&name) {
+            return above.contains(&ancestor_key.as_str());
         }
         let Some(declaration) = class(&name) else {
             return false;
@@ -46,6 +50,16 @@ pub fn is_subclass_of(class_name: &str, ancestor: &str) -> bool {
         name = declaration.parent.to_string();
     }
     false
+}
+
+/// Every class and interface above a native class, interface or enum, lowercased; None for a name PHP does not
+/// declare.
+pub fn supertypes(class_name: &str) -> Option<&'static [&'static str]> {
+    let key = normalize(class_name);
+    let index = supertypes::SUPERTYPES
+        .binary_search_by(|(name, _)| (*name).cmp(key.as_str()))
+        .ok()?;
+    Some(supertypes::SUPERTYPES[index].1)
 }
 
 /// Whether the methods of the native class are known.
@@ -115,7 +129,7 @@ fn normalize(class_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{any_method_takes_by_reference, constant_type, exists, is_subclass_of, lookup_method};
+    use super::{any_method_takes_by_reference, constant_type, exists, is_subtype_of, lookup_method, supertypes};
 
     #[test]
     fn types_constants() {
@@ -145,10 +159,30 @@ mod tests {
     }
 
     #[test]
-    fn checks_subclasses() {
-        assert!(is_subclass_of("PDO", "pdo"));
-        assert!(!is_subclass_of("mysqli", "PDO"));
-        assert!(is_subclass_of("RecursiveArrayIterator", "ArrayIterator"));
+    fn checks_subtypes() {
+        assert!(is_subtype_of("PDO", "pdo"));
+        assert!(!is_subtype_of("mysqli", "PDO"));
+        assert!(is_subtype_of("RecursiveArrayIterator", "ArrayIterator"));
+        assert!(is_subtype_of("\\RuntimeException", "Throwable"));
+        assert!(is_subtype_of("ArgumentCountError", "TypeError"));
+        assert!(is_subtype_of("ReflectionEnumBackedCase", "ReflectionClassConstant"));
+        assert!(is_subtype_of("ReflectionMethod", "Stringable"));
+        assert!(is_subtype_of("BackedEnum", "UnitEnum"));
+        assert!(is_subtype_of("ArrayObject", "Traversable"));
+        assert!(is_subtype_of("Generator", "Iterator"));
+        assert!(is_subtype_of("DateTimeImmutable", "DateTimeInterface"));
+        assert!(!is_subtype_of("Exception", "Error"));
+        assert!(!is_subtype_of("Vendor\\Unknown", "Throwable"));
+    }
+
+    #[test]
+    fn lists_supertypes() {
+        assert_eq!(supertypes("Stringable"), Some(&[][..]));
+        assert_eq!(
+            supertypes("\\LogicException"),
+            Some(&["exception", "stringable", "throwable"][..])
+        );
+        assert_eq!(supertypes("Vendor\\Unknown"), None);
     }
 
     #[test]

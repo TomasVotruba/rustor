@@ -14,6 +14,7 @@ use php_parser::ast::{
 };
 use php_parser::token::TokenId;
 
+use super::nodeutil::node_id;
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::{self, comment_text, indentation, leading_token, set_leading_trivia, token_comments};
 use super::{arrayvariable, funccall, methodreturn, tokens, variablescope};
@@ -58,14 +59,14 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, shape: &Shape) {
     nodewalk::rewrite_statements(root, &mut |statements| {
         if !statements
             .iter()
-            .any(|statement| decisions.contains_key(&address(statement)))
+            .any(|statement| decisions.contains_key(&node_id(statement)))
         {
             return;
         }
         let all = std::mem::replace(statements, ArenaVec::new_in(arena));
         let mut all = all.into_iter();
         while let Some(mut statement) = all.next() {
-            match decisions.get(&address(&statement)) {
+            match decisions.get(&node_id(&statement)) {
                 Some(Pattern::Assign) => {
                     if let Some(mut initial) = statements.pop() {
                         if fold_assign(arena, &mut initial, &mut statement, shape) {
@@ -93,11 +94,6 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, shape: &Shape) {
             }
         }
     });
-}
-
-/// Identifies a node by address.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Decides, before anything changes, which loops fold: every statement list inside a function,
@@ -135,7 +131,7 @@ fn decide(statements: &[Node<'_>], function: &Node<'_>, shape: &Shape, decisions
             continue;
         }
         if index > 0 && assign_pattern(&statements[index - 1], foreach_node, function, shape) {
-            decisions.insert(address(foreach_node), Pattern::Assign);
+            decisions.insert(node_id(foreach_node), Pattern::Assign);
             index += 1;
             continue;
         }
@@ -143,7 +139,7 @@ fn decide(statements: &[Node<'_>], function: &Node<'_>, shape: &Shape, decisions
             && let Some(next) = statements.get(index + 1)
             && return_pattern(foreach_node, next, function, shape)
         {
-            decisions.insert(address(foreach_node), Pattern::Return);
+            decisions.insert(node_id(foreach_node), Pattern::Return);
             index += 2;
             continue;
         }

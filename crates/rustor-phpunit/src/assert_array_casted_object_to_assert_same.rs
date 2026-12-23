@@ -11,6 +11,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, expression_statements, leading_token, rewrite_statements, token_comments,
 };
@@ -53,7 +54,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
                     return;
                 }
                 if let Some(expressions) = split(arena, call, &resolver, scope) {
-                    splits.insert(address(node), expressions);
+                    splits.insert(node_id(node), expressions);
                 }
             });
         }
@@ -63,13 +64,13 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
         rewrite_statements(root, &mut |statements| {
             if !statements
                 .iter()
-                .any(|statement| splits.contains_key(&address(statement)))
+                .any(|statement| splits.contains_key(&node_id(statement)))
             {
                 return;
             }
             let all = std::mem::replace(statements, php_parser::ast::Vec::new_in(arena));
             for statement in all {
-                match splits.remove(&address(&statement)) {
+                match splits.remove(&node_id(&statement)) {
                     Some(expressions) => statements.extend(expression_statements(arena, expressions, &statement)),
                     None => statements.push(statement),
                 }
@@ -77,11 +78,6 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
         });
         true
     }
-}
-
-/// Identifies a node by its payload, which stays put while slots move.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 fn split<'t, 'a>(

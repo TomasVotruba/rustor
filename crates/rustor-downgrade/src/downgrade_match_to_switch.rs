@@ -44,6 +44,10 @@ impl Rule for DowngradeMatchToSwitch {
         "downgrade-match-to-switch"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["match"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let match_name_taken = uses_variable(root, "$match");

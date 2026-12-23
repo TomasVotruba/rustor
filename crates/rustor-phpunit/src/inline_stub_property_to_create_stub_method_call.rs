@@ -20,7 +20,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse_tag_line};
-use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, leading_token, remove_statements, set_leading_trivia,
 };
@@ -84,7 +84,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         return false;
     };
 
-    let is_final = has_modifier(class.modifiers.as_deref(), "final");
+    let is_final = has_modifier_in(class.modifiers.as_deref(), "final");
     let mut removed = HashSet::new();
     let statement_count = class.stmts.as_ref().map_or(0, |statements| statements.len());
     for property_index in 0..statement_count {
@@ -96,7 +96,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         let Some([Node::StmtProperty(property)]) = property_list.props.as_deref() else {
             continue;
         };
-        if has_modifier(modifiers, "static") || (!has_modifier(modifiers, "private") && !is_final) {
+        if has_modifier_in(modifiers, "static") || (!has_modifier_in(modifiers, "private") && !is_final) {
             continue;
         }
         let is_stub_type = property_list.r#type.as_ref().is_some_and(|type_node| {
@@ -508,7 +508,7 @@ fn is_test_method(method: &StmtClassMethod<'_>) -> bool {
     let modifiers = method.modifiers.as_deref();
     if ["private", "protected", "static"]
         .iter()
-        .any(|name| has_modifier(modifiers, name))
+        .any(|name| has_modifier_in(modifiers, name))
     {
         return false;
     }
@@ -544,12 +544,6 @@ fn this_fetch(expr: Option<&Node<'_>>, name: &str) -> Option<usize> {
 
 fn is_plain_name(node: &Node<'_>) -> bool {
     matches!(node, Node::Name(_) | Node::NameFullyQualified(_))
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 fn variable_name<'a>(node: Option<&Node<'a>>) -> &'a str {

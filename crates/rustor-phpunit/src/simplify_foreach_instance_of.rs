@@ -8,6 +8,7 @@ use php_parser::ast::{Arena, Node, StmtForeach};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::phpunit::{call_of, call_positional_arguments, inspect_assert_calls, rename_call};
 
@@ -28,7 +29,7 @@ impl Rule for SimplifyForeachInstanceOf {
         let mut asserts = HashSet::new();
         inspect_assert_calls(arena, root, &mut |call| {
             if call.is_name(&["assertInstanceOf"]) {
-                asserts.insert(address(call.node));
+                asserts.insert(node_id(call.node));
             }
         });
         if asserts.is_empty() {
@@ -53,11 +54,6 @@ impl Rule for SimplifyForeachInstanceOf {
     }
 }
 
-/// Identifies a node by its payload, which stays put while slots move.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// Builds the folded assert, marking changed once it starts taking the loop apart.
 fn simplify<'a>(
     arena: &'a Arena,
@@ -74,7 +70,7 @@ fn simplify<'a>(
         return None;
     };
     let call = expression.expr.as_ref()?;
-    if !asserts.contains(&address(call)) {
+    if !asserts.contains(&node_id(call)) {
         return None;
     }
     let arguments = call_positional_arguments(call)?;

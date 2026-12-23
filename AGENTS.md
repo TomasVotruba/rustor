@@ -12,7 +12,11 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 - Source: reco `rector/rule/<package>/<dir>/rule.go` and `rule_test.go`.
 - Target: `crates/rustor-<package>/src/<snake case of Name()>.rs`, declared in that crate's `lib.rs` (keep the list
-  sorted). Each rule set is its own crate, depending only on `rustor-base`.
+  sorted). Each rule set is its own crate, depending only on `rustor-base`, never on another rule crate: a helper two
+  crates share moves to `rustor-base`. Rector core rules go by their Rector package: `rustor-type-declaration`
+  (TypeDeclaration, TypeDeclarationDocblocks), `rustor-code-quality` (CodeQuality, EarlyReturn, Renaming, Removing,
+  Transform, ...), `rustor-dead-code` (DeadCode, Privatization, Visibility), `rustor-coding-style` (CodingStyle and
+  the docblock cleanups), `rustor-php` (Php52 to Php86) and `rustor-carbon`.
   The struct implements `crate::rector::Rule` and returns the same `name()` as Go's `Name()`.
 - Behavior must match Go exactly: same edge cases, same printed output.
   One exception: a changed call in a chain keeps its own line, never joined to the call before.
@@ -37,6 +41,8 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 - Tokens are immutable: edits swap in new tokens allocated in the `Arena` from `FileContext`.
 - Helpers that read the tree (`nativetype::Resolver`, `MockUsage`) borrow it: collect the
   decisions first, then mutate in a second pass, identifying nodes by address.
+- `nativetype::Resolver::cached(root, context)` (and `LazyResolver::cached`) shares the facts it proves with the other
+  rules until one changes the tree, like `context.types`: ask it with the file root, before the rule's own changes.
 - For the type of an expression, read `context.types(root, signatures)` first: the flow pass (`flow.rs`) walks the file
   once for all rules, until one changes the tree. It leaves out what it cannot prove.
 - `php_parser`'s class registry borrows its parsed file, so rules build one from the current file only.

@@ -14,6 +14,10 @@ impl Rule for StrContains {
         "downgrade-str-contains"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["str_contains"]
+    }
+
     /// Rewrites every `str_contains()` call, folding a negation into `=== false`.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;

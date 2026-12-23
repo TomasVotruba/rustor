@@ -34,6 +34,10 @@ impl Rule for DowngradeIsEnum {
         "downgrade-is-enum"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["isenum"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         {

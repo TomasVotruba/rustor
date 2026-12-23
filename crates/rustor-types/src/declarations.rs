@@ -6,25 +6,9 @@ use php_parser::ast::Node;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use crate::docclass::ClassHierarchy;
+use crate::nativeclass;
 use crate::nodewalk::inspect;
 use crate::scope::{class_like_name, normalize};
-
-/// PHP's own classes, lowercased, with the classes and interfaces they directly
-/// extend or implement.
-fn builtin_supertypes(name: &str) -> &'static [&'static str] {
-    match name {
-        "reflectionfunctionabstract" => &["reflector"],
-        "reflectionfunction" | "reflectionmethod" => &["reflectionfunctionabstract"],
-        "reflectionclass" => &["reflector"],
-        "reflectionobject" | "reflectionenum" => &["reflectionclass"],
-        "reflectionclassconstant" => &["reflector"],
-        "reflectionenumunitcase" => &["reflectionclassconstant"],
-        "reflectionenumbackedcase" => &["reflectionenumunitcase"],
-        "reflectionproperty" | "reflectionparameter" => &["reflector"],
-        "reflector" => &["stringable"],
-        _ => &[],
-    }
-}
 
 /// What the current file says about one class-like.
 struct Declaration {
@@ -107,10 +91,7 @@ impl Declarations {
                 return true;
             }
         }
-        if builtin_supertypes(normalize(&key))
-            .iter()
-            .any(|supertype| self.is_subtype_seen(supertype, target, hierarchy, seen))
-        {
+        if nativeclass::is_subtype_of(&key, target) {
             return true;
         }
         hierarchy.is_some_and(|hierarchy| hierarchy.is_subtype_of(name, target))

@@ -6,7 +6,7 @@ use php_parser::token::TokenId;
 use php_parser::visitor::walk::for_each_child;
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
-use super::nodeutil::{identifier, text};
+use super::nodeutil::{has_modifier_in, identifier};
 pub use super::scope::Kind;
 use super::tokens::{self, Trivia};
 
@@ -145,16 +145,12 @@ fn walk_node_mut<'a, C: Clone>(
 
 /// Whether a class is declared final.
 pub fn has_final_modifier(class: &StmtClass<'_>) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
-    })
+    has_modifier_in(class.modifiers.as_deref(), "final")
 }
 
 /// Whether the class is declared `abstract`.
 pub fn has_abstract_modifier(class: &StmtClass<'_>) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-    })
+    has_modifier_in(class.modifiers.as_deref(), "abstract")
 }
 
 /// Builds the `self` or `static` class reference, its token carrying the

@@ -9,6 +9,7 @@ use php_parser::token::TokenId;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, replace};
 use rustor_base::rule::internal::phpunit::{extends_test_case, is_static_assert_method};
 use rustor_base::rule::internal::tokens;
@@ -34,7 +35,7 @@ impl Rule for PreferPhpunitSelfCall {
             let calls = collect_class_calls(class);
             if !calls.is_empty() {
                 replace(node, &mut |child| {
-                    if !calls.contains(&address(child)) {
+                    if !calls.contains(&node_id(child)) {
                         return None;
                     }
                     match child {
@@ -50,11 +51,6 @@ impl Rule for PreferPhpunitSelfCall {
         });
         changed
     }
-}
-
-/// Identifies a node by its payload, which stays put while slots move.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 fn collect_class_calls(class: &StmtClass<'_>) -> HashSet<usize> {
@@ -77,7 +73,7 @@ fn collect_calls(body: &Node<'_>, declared: &HashSet<String>, calls: &mut HashSe
         Node::StmtClass(_) | Node::StmtFunction(_) => false,
         Node::ExprMethodCall(call) => {
             if is_static_assert_call(call, declared) {
-                calls.insert(address(node));
+                calls.insert(node_id(node));
             }
             true
         }

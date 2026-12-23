@@ -15,6 +15,10 @@ impl Rule for DowngradeExitNamedArgument {
         "downgrade-exit-named-argument"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["exit", "die"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

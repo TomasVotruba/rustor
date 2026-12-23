@@ -22,6 +22,10 @@ impl Rule for DowngradeNullsafeToTernaryOperator {
         "downgrade-nullsafe-to-ternary-operator"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["?->"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let counter = Cell::new(0);

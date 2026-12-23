@@ -16,6 +16,10 @@ impl Rule for DowngradeNewMethodCallWithoutParentheses {
         "downgrade-new-method-call-without-parentheses"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["new"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

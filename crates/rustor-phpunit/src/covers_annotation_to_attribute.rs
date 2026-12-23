@@ -232,14 +232,8 @@ fn class_attribute(value: &str, is_trait: &dyn Fn(&str) -> bool) -> String {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
-    use php_parser::version::Version;
-    use php_parser::{Config, parse};
-
     use super::CoversAnnotationToAttribute;
-    use rustor_base::classsignature::Collector;
-    use rustor_base::rector::FileContext;
-    use rustor_base::testing::{apply_and_print, assert_rule};
+    use rustor_base::testing::{apply_and_print, assert_rule, collector};
 
     #[test]
     fn covers_class_default() {
@@ -567,16 +561,7 @@ final class CoversTrait extends TestCase
 
     #[test]
     fn trait_in_other_file() {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 3)),
-        };
-        let parsed = parse(&arena, b"<?php\nnamespace App;\ntrait Logs {}", config).expect("supported version");
-        let mut trait_root = parsed.root.expect("root node");
-        FileContext::new(&arena, &mut trait_root);
-        let mut collector = Collector::new();
-        collector.collect(&trait_root);
-
+        let collector = collector(&["<?php\nnamespace App;\ntrait Logs {}"]);
         let rule = CoversAnnotationToAttribute::with_collector(None, Arc::new(collector));
         let source = r"<?php
 

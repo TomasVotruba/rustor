@@ -40,6 +40,10 @@ impl Rule for StaticTypeDeclaration {
         "downgrade-static-type-declaration"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["static"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

@@ -10,7 +10,8 @@ use php_parser::visitor::nsresolver::resolve_names;
 use crate::classsignature::Collector;
 use crate::rule::internal::docclass::ClassHierarchy;
 use crate::rule::internal::flow::TypeMap;
-use crate::rule::internal::types::{FileTypes, Types};
+use crate::rule::internal::nativetype::{Facts, FactsKey, Narrowings};
+use crate::rule::internal::types::{FileTypes, TypeCache, Types};
 
 /// A single AST refactoring. Rules mutate the tree in place.
 pub trait Rule: Send + Sync {
@@ -35,7 +36,11 @@ pub struct FileContext<'a> {
     /// The file the root was parsed from; None when unknown.
     pub path: Option<&'a Path>,
     /// The types of the tree as it is, by the signatures they were read with.
-    types: RefCell<Vec<(Source, FileTypes)>>,
+    types: RefCell<Vec<(Source, TypeCache)>>,
+    /// The facts of the native type resolvers of the tree as it is.
+    native_facts: RefCell<Vec<(FactsKey, Rc<Facts>)>>,
+    /// The narrowings of the native type resolvers of the tree as it is, by root address.
+    native_narrowings: RefCell<Vec<(usize, Rc<Narrowings>)>>,
 }
 
 /// The signatures the types of a file are read with.
@@ -61,6 +66,8 @@ impl<'a> FileContext<'a> {
             arena,
             path: None,
             types: RefCell::default(),
+            native_facts: RefCell::default(),
+            native_narrowings: RefCell::default(),
         }
     }
 
@@ -76,33 +83,53 @@ impl<'a> FileContext<'a> {
     /// tree. A rule reads it before its own changes.
     pub fn types(&self, root: &Node<'_>, signatures: Option<&Collector>) -> Rc<TypeMap> {
         let source = signatures.map_or(Source::None, Source::of);
-        self.file_types(source, || FileTypes::of(root, signatures)).flow
+        Rc::clone(self.file_types(source, FileTypes::of(root, signatures)).flow())
     }
 
     /// Answers the type questions of a rule: the classes of an object and how they relate, with the hierarchy and the
     /// signatures of the project. A rule asks before its own changes.
-    pub fn object_types<'r>(&self, root: &Node<'_>, hierarchy: Option<&'r impl ClassHierarchy>) -> Types<'r> {
+    pub fn object_types<'r>(&self, root: &'r Node<'_>, hierarchy: Option<&'r impl ClassHierarchy>) -> Types<'r> {
         let hierarchy = hierarchy.map(|hierarchy| hierarchy as &dyn ClassHierarchy);
         let file = match hierarchy.and_then(ClassHierarchy::signatures) {
-            Some(signatures) => self.file_types(Source::of(signatures), || FileTypes::of(root, Some(signatures))),
-            None => self.file_types(Source::File, || FileTypes::alone(root)),
+            Some(signatures) => self.file_types(Source::of(signatures), FileTypes::of(root, Some(signatures))),
+            None => self.file_types(Source::File, FileTypes::alone(root)),
         };
         Types::new(file, hierarchy)
     }
 
     /// Like [`Self::object_types`], for a rule that knows nothing of the project around the file.
-    pub fn file_object_types(&self, root: &Node<'_>) -> Types<'static> {
-        Types::new(self.file_types(Source::File, || FileTypes::alone(root)), None)
+    pub fn file_object_types<'r>(&self, root: &'r Node<'_>) -> Types<'r> {
+        Types::new(self.file_types(Source::File, FileTypes::alone(root)), None)
     }
 
-    fn file_types(&self, source: Source, walk: impl FnOnce() -> FileTypes) -> FileTypes {
+    /// The types, walked into the cache of their source.
+    fn file_types<'r>(&self, source: Source, types: FileTypes<'r>) -> FileTypes<'r> {
         let mut cached = self.types.borrow_mut();
-        if let Some((_, types)) = cached.iter().find(|(known, _)| *known == source) {
-            return types.clone();
+        if let Some((_, cache)) = cached.iter().find(|(known, _)| *known == source) {
+            return types.with_cache(cache.clone());
         }
-        let types = walk();
-        cached.push((source, types.clone()));
+        cached.push((source, types.cache().clone()));
         types
+    }
+
+    /// The facts of a native type resolver, built by build unless cached.
+    pub(crate) fn native_facts(&self, key: FactsKey, build: impl FnOnce() -> Rc<Facts>) -> Rc<Facts> {
+        if let Some((_, facts)) = self.native_facts.borrow().iter().find(|(known, _)| *known == key) {
+            return Rc::clone(facts);
+        }
+        let facts = build();
+        self.native_facts.borrow_mut().push((key, Rc::clone(&facts)));
+        facts
+    }
+
+    /// The narrowings of a native type resolver, built by build unless cached.
+    pub(crate) fn native_narrowings(&self, root: usize, build: impl FnOnce() -> Narrowings) -> Rc<Narrowings> {
+        if let Some((_, narrowings)) = self.native_narrowings.borrow().iter().find(|(known, _)| *known == root) {
+            return Rc::clone(narrowings);
+        }
+        let narrowings = Rc::new(build());
+        self.native_narrowings.borrow_mut().push((root, Rc::clone(&narrowings)));
+        narrowings
     }
 
     /// Applies a rule and forgets the types once it may have changed the tree.
@@ -110,6 +137,8 @@ impl<'a> FileContext<'a> {
         let maybe_changed = rule.apply(root, self);
         if maybe_changed {
             self.types.borrow_mut().clear();
+            self.native_facts.borrow_mut().clear();
+            self.native_narrowings.borrow_mut().clear();
         }
         maybe_changed
     }

@@ -17,6 +17,10 @@ impl Rule for DowngradeArrayMergeCallWithoutArguments {
         "downgrade-array-merge-call-without-arguments"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_merge"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

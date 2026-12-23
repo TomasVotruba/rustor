@@ -126,13 +126,11 @@ pub fn name_text(node: &Node<'_>) -> String {
 
 /// Whether a class method carries the named modifier, in any casing.
 pub fn has_modifier(method: &StmtClassMethod<'_>, name: &str) -> bool {
-    method.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
+    has_modifier_in(method.modifiers.as_deref(), name)
 }
 
-/// Whether the modifiers of a member name one, in any case.
-pub(crate) fn lists_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
+/// Whether a list of modifiers names one, in any case.
+pub fn has_modifier_in(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
     let modifiers = modifiers.unwrap_or_default().iter();
     modifiers
         .filter_map(|modifier| identifier_name(Some(modifier)))

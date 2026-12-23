@@ -179,6 +179,10 @@ impl Rule for DowngradeAttributeToAnnotation {
         "downgrade-attribute-to-annotation"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["#["]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if self.tag_by_attribute.is_empty() {
             return false;

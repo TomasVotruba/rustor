@@ -44,12 +44,12 @@ type State = HashMap<String, Mask>;
 
 /// What the checks before a variable read prove about it, by the read's address.
 #[derive(Default)]
-pub(super) struct Narrowings {
+pub struct Narrowings {
     /// The reads narrowed to a single scalar or array type
-    pub kinds: HashMap<usize, Kind>,
+    pub(super) kinds: HashMap<usize, Kind>,
     /// The reads of an `int` parameter, never written, proven truthy: PHPStan types them
     /// `int<min, -1>|int<1, max>`
-    pub truthy_ints: HashSet<usize>,
+    pub(super) truthy_ints: HashSet<usize>,
 }
 
 pub(super) fn narrowings(root: &Node<'_>) -> Narrowings {

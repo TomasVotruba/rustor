@@ -22,6 +22,10 @@ impl Rule for DowngradeFlexibleHeredocSyntax {
         "downgrade-flexible-heredoc-syntax"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["<<<"]
+    }
+
     /// As Rector reprints the body from its value, a heredoc's literal text is
     /// re-escaped the way its printer writes it, so `\n` turns into a real line
     /// break; interpolations stay as written. A heredoc with an interpolation

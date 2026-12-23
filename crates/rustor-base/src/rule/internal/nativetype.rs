@@ -13,6 +13,7 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Deref;
+use std::rc::Rc;
 
 use php_parser::ast::{ExprClassConstFetch, ExprFunctionCall, ExprVariable, Node, Parameter, StmtClass};
 use php_parser::visitor::nsresolver::resolved_name;
@@ -25,8 +26,11 @@ use super::nativefunction;
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
 use super::phpstring;
+use crate::rector::FileContext;
 
 mod narrowing;
+
+pub use narrowing::Narrowings;
 mod scope;
 
 /// A native type the resolver can prove.
@@ -65,7 +69,7 @@ impl Kind {
 
 /// What a resolver reads beyond the syntax, for the rules that mirror the
 /// native types PHPStan gives Rector.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     /// Types the calls of native functions by their PHP 8.0+ return types,
     /// also the call of a local every write assigns a native function name.
@@ -142,7 +146,18 @@ const BY_VALUE_FUNCTIONS: &[&str] = &[
 #[derive(Default)]
 pub struct Resolver<'t, 'a> {
     options: Options,
-    scopes: Vec<Scope<'t, 'a>>,
+    facts: Rc<Facts>,
+    /// The values of the locals, built again from the tree for facts read from the cache
+    values: OnceCell<Values<'t, 'a>>,
+    rebuild: Option<(&'t Node<'a>, ByValue)>,
+    /// What the checks before a read prove about the local
+    narrowed: Rc<narrowing::Narrowings>,
+}
+
+/// What a resolver proves about a tree, by node address, so the rules share it until one changes the tree.
+#[derive(Clone, Default)]
+pub struct Facts {
+    scopes: Vec<Scope>,
     /// The scope index of each variable inside an analysed body
     variable_scopes: HashMap<usize, usize>,
     method_calls: HashMap<usize, Kind>,
@@ -154,15 +169,32 @@ pub struct Resolver<'t, 'a> {
     nullable_method_calls: HashMap<usize, Kind>,
     /// The kind of a read that follows an assignment statement
     flow_kinds: HashMap<usize, Kind>,
-    /// The value of a read that follows an assignment statement
-    flow_values: HashMap<usize, &'t Node<'a>>,
-    /// What the checks before a read prove about the local
-    narrowed: narrowing::Narrowings,
 }
+
+/// The values of the locals, borrowed from the tree.
+#[derive(Default)]
+struct Values<'t, 'a> {
+    /// The seed value of each local written only by its seed, by scope index
+    seeds: HashMap<usize, HashMap<String, &'t Node<'a>>>,
+    /// The value of a read that follows an assignment statement
+    flow: HashMap<usize, &'t Node<'a>>,
+}
+
+/// Which method and static calls a cached resolver reads a variable passed to as not written by the call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ByValue {
+    #[default]
+    None,
+    All,
+}
+
+/// What the facts of a tree are cached by: the root address, the options and the calls read by value.
+pub type FactsKey = (usize, Options, ByValue);
 
 /// A [`Resolver`] built on first use, for a rule that may find nothing to ask about.
 pub struct LazyResolver<'t, 'a> {
     root: &'t Node<'a>,
+    context: Option<&'t FileContext<'a>>,
     resolver: OnceCell<Resolver<'t, 'a>>,
 }
 
@@ -170,7 +202,16 @@ impl<'t, 'a> LazyResolver<'t, 'a> {
     pub fn new(root: &'t Node<'a>) -> Self {
         LazyResolver {
             root,
+            context: None,
             resolver: OnceCell::new(),
+        }
+    }
+
+    /// Like [`LazyResolver::new`], sharing the facts through [`Resolver::cached`].
+    pub fn cached(root: &'t Node<'a>, context: &'t FileContext<'a>) -> Self {
+        LazyResolver {
+            context: Some(context),
+            ..LazyResolver::new(root)
         }
     }
 }
@@ -179,20 +220,21 @@ impl<'t, 'a> Deref for LazyResolver<'t, 'a> {
     type Target = Resolver<'t, 'a>;
 
     fn deref(&self) -> &Self::Target {
-        self.resolver.get_or_init(|| Resolver::new(self.root))
+        self.resolver.get_or_init(|| match self.context {
+            Some(context) => Resolver::cached(self.root, context),
+            None => Resolver::new(self.root),
+        })
     }
 }
 
-#[derive(Default)]
-struct Scope<'t, 'a> {
+#[derive(Clone, Default)]
+struct Scope {
     kinds: HashMap<String, Kind>,
     /// Per local, the offset its seed assignment ends at
     defined_from: HashMap<String, i32>,
     /// The variables that are either null or of a kind: a nullable parameter
     /// never written, or a local written only by its seed
     nullable: HashMap<String, Kind>,
-    /// The seed value of each local written only by its seed
-    values: HashMap<String, &'t Node<'a>>,
     /// The lowercased native function names of each local every write
     /// assigns a plain function name
     callees: HashMap<String, std::vec::Vec<String>>,
@@ -218,10 +260,40 @@ impl<'t, 'a> Resolver<'t, 'a> {
         Self::build(root, Some(by_value_call), options)
     }
 
+    /// Like [`Resolver::new`], with the facts the rules share until one changes the tree. Ask before the rule's
+    /// own changes, with the root of the file.
+    pub fn cached(root: &'t Node<'a>, context: &FileContext<'a>) -> Self {
+        Self::cached_with(root, context, ByValue::None, Options::default())
+    }
+
+    /// Like [`Resolver::cached`], reading what by_value and the options allow.
+    pub fn cached_with(root: &'t Node<'a>, context: &FileContext<'a>, by_value: ByValue, options: Options) -> Self {
+        let key = (std::ptr::from_ref(root).addr(), options, by_value);
+        let mut values = None;
+        let facts = context.native_facts(key, || {
+            let resolver = Self::build_by(root, by_value, options);
+            values = Some(resolver.values);
+            resolver.facts
+        });
+        Resolver {
+            options,
+            facts,
+            values: values.unwrap_or_default(),
+            rebuild: Some((root, by_value)),
+            narrowed: Rc::default(),
+        }
+    }
+
     /// Also types a local read where the `is_*()` checks and `null` comparisons before it narrow it to one
     /// type, as PHPStan does.
     pub fn with_narrowing(mut self, root: &Node<'_>) -> Self {
-        self.narrowed = narrowing::narrowings(root);
+        self.narrowed = Rc::new(narrowing::narrowings(root));
+        self
+    }
+
+    /// Like [`Resolver::with_narrowing`], with the narrowings the rules share until one changes the tree.
+    pub fn with_cached_narrowing(mut self, root: &Node<'_>, context: &FileContext<'_>) -> Self {
+        self.narrowed = context.native_narrowings(std::ptr::from_ref(root).addr(), || narrowing::narrowings(root));
         self
     }
 
@@ -231,9 +303,19 @@ impl<'t, 'a> Resolver<'t, 'a> {
         matches!(expr, Node::ExprVariable(variable) if self.narrowed.truthy_ints.contains(&address(&**variable)))
     }
 
+    fn build_by(root: &'t Node<'a>, by_value: ByValue, options: Options) -> Self {
+        let all = |_: &Node<'a>| true;
+        let approve: Option<&dyn Fn(&Node<'a>) -> bool> = match by_value {
+            ByValue::None => None,
+            ByValue::All => Some(&all),
+        };
+        Self::build(root, approve, options)
+    }
+
     fn build(root: &'t Node<'a>, by_value_call: Option<&dyn Fn(&Node<'a>) -> bool>, options: Options) -> Self {
         let mut resolver = Resolver {
             options,
+            values: OnceCell::from(Values::default()),
             ..Resolver::default()
         };
         inspect(root, &mut |node| {
@@ -283,14 +365,14 @@ impl<'t, 'a> Resolver<'t, 'a> {
             Node::ExprNew(_) | Node::ExprClone(_) | Node::ExprCastObject(_) => return Kind::Object,
             Node::ExprVariable(variable) => {
                 let variable: &ExprVariable<'_> = variable;
-                if let Some(&kind) = self.flow_kinds.get(&address(variable)) {
+                if let Some(&kind) = self.facts.flow_kinds.get(&address(variable)) {
                     return kind;
                 }
                 let narrowed = self.narrowed.kinds.get(&address(variable)).copied().unwrap_or_default();
-                let Some(&index) = self.variable_scopes.get(&address(variable)) else {
+                let Some(&index) = self.facts.variable_scopes.get(&address(variable)) else {
                     return narrowed;
                 };
-                let scope = &self.scopes[index];
+                let scope = &self.facts.scopes[index];
                 let name = variable_name(variable);
                 if read_before_seed(scope, name, variable) {
                     return narrowed;
@@ -337,12 +419,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 }
             }
             Node::ExprMethodCall(call) => {
-                if let Some(&kind) = self.method_calls.get(&address(&**call)) {
+                if let Some(&kind) = self.facts.method_calls.get(&address(&**call)) {
                     return kind;
                 }
             }
             Node::ExprPropertyFetch(fetch) => {
-                if let Some(&kind) = self.property_fetches.get(&address(&**fetch)) {
+                if let Some(&kind) = self.facts.property_fetches.get(&address(&**fetch)) {
                     return kind;
                 }
             }
@@ -353,7 +435,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 return Kind::String;
             }
             Node::ExprClassConstFetch(fetch) => {
-                if let Some(&kind) = self.constant_fetches.get(&address(&**fetch)) {
+                if let Some(&kind) = self.facts.constant_fetches.get(&address(&**fetch)) {
                     return kind;
                 }
                 let kind = native_constant_kind(fetch);
@@ -390,7 +472,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
     /// calling a `$this` method that declares a nullable return; else Unknown.
     pub fn nullable_kind(&self, expr: &Node<'_>) -> Kind {
         self.read_scope(expr)
-            .and_then(|(scope, name)| scope.nullable.get(name).copied())
+            .and_then(|(_, scope, name)| scope.nullable.get(name).copied())
             .unwrap_or_default()
     }
 
@@ -401,7 +483,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
             expr = brackets.expr.as_ref()?;
         }
         if let Node::ExprVariable(variable) = expr
-            && let Some(&value) = self.flow_values.get(&address(&**variable))
+            && let Some(&value) = self.values().flow.get(&address(&**variable))
         {
             return Some(value);
         }
@@ -412,7 +494,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
     /// top-level assignment that ran before this read.
     pub fn value(&self, expr: &Node<'_>) -> Option<&'t Node<'a>> {
         self.read_scope(expr)
-            .and_then(|(scope, name)| scope.values.get(name).copied())
+            .and_then(|(index, _, name)| self.values().seeds.get(&index)?.get(name).copied())
     }
 
     /// The kind a call of a local returns when every write assigns it the name
@@ -431,7 +513,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
         }
         let Some(names) = self
             .read_scope(function)
-            .and_then(|(scope, name)| scope.callees.get(name))
+            .and_then(|(_, scope, name)| scope.callees.get(name))
         else {
             return Kind::Unknown;
         };
@@ -523,9 +605,25 @@ impl<'t, 'a> Resolver<'t, 'a> {
         expr.map(|expr| self.kind(expr)).unwrap_or_default()
     }
 
+    /// The facts to fill while the resolver is built, the only owner then.
+    fn facts_mut(&mut self) -> &mut Facts {
+        Rc::make_mut(&mut self.facts)
+    }
+
+    /// The values of the locals, built again from the tree for facts read from the cache.
+    fn values(&self) -> &Values<'t, 'a> {
+        self.values.get_or_init(|| match self.rebuild {
+            Some((root, by_value)) => Self::build_by(root, by_value, self.options)
+                .values
+                .into_inner()
+                .unwrap_or_default(),
+            None => Values::default(),
+        })
+    }
+
     /// The scope of a variable read, unless it reads a local before its seed
     /// assignment ran.
-    fn read_scope<'s, 'e>(&'s self, mut expr: &'e Node<'_>) -> Option<(&'s Scope<'t, 'a>, &'e str)> {
+    fn read_scope<'s, 'e>(&'s self, mut expr: &'e Node<'_>) -> Option<(usize, &'s Scope, &'e str)> {
         while let Node::ExprBrackets(brackets) = expr {
             expr = brackets.expr.as_ref()?;
         }
@@ -533,16 +631,17 @@ impl<'t, 'a> Resolver<'t, 'a> {
             return None;
         };
         let variable: &'e ExprVariable<'_> = variable;
-        let scope = &self.scopes[*self.variable_scopes.get(&address(variable))?];
+        let index = *self.facts.variable_scopes.get(&address(variable))?;
+        let scope = &self.facts.scopes[index];
         let name = variable_name(variable);
         if read_before_seed(scope, name, variable) {
             return None;
         }
-        Some((scope, name))
+        Some((index, scope, name))
     }
 }
 
-fn read_before_seed(scope: &Scope<'_, '_>, name: &str, variable: &ExprVariable<'_>) -> bool {
+fn read_before_seed(scope: &Scope, name: &str, variable: &ExprVariable<'_>) -> bool {
     scope
         .defined_from
         .get(name)
@@ -919,10 +1018,10 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) | Node::StmtFunction(_) => false,
                 Node::ExprMethodCall(call) => {
                     if let Some(kind) = this_call_kind(call, &kinds) {
-                        self.method_calls.insert(address(&**call), kind);
+                        self.facts_mut().method_calls.insert(address(&**call), kind);
                     }
                     if let Some(kind) = this_call_kind(call, &nullable_kinds) {
-                        self.nullable_method_calls.insert(address(&**call), kind);
+                        self.facts_mut().nullable_method_calls.insert(address(&**call), kind);
                     }
                     true
                 }
@@ -932,7 +1031,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
                         && let Some(name) = identifier_name(fetch.prop.as_ref())
                         && let Some(&kind) = property_kinds.get(name)
                     {
-                        self.property_fetches.insert(address(&**fetch), kind);
+                        self.facts_mut().property_fetches.insert(address(&**fetch), kind);
                     }
                     true
                 }
@@ -944,7 +1043,7 @@ impl<'t, 'a> Resolver<'t, 'a> {
                         && let Some(name) = identifier_name(fetch.r#const.as_ref())
                         && let Some(&kind) = constant_kinds.get(name)
                     {
-                        self.constant_fetches.insert(address(&**fetch), kind);
+                        self.facts_mut().constant_fetches.insert(address(&**fetch), kind);
                     }
                     true
                 }
@@ -1067,7 +1166,10 @@ fn native_constant_kind(fetch: &ExprClassConstFetch<'_>) -> Kind {
 mod tests {
     use php_parser::ast::Node;
 
-    use super::{Kind, Options, Resolver};
+    use std::rc::Rc;
+
+    use super::{ByValue, Kind, Options, Resolver};
+    use crate::rector::FileContext;
     use crate::rule::internal::nodewalk::inspect;
     use crate::testing::with_root;
 
@@ -1391,5 +1493,36 @@ mod tests {
         for (source, expected) in cases {
             assert_eq!(returned_kind(source, false), expected, "{source}");
         }
+    }
+
+    #[test]
+    fn cached_resolvers_share_facts_and_read_values() {
+        let source = "<?php\nfunction run() {\n    $count = 1;\n    $checker->check($count);\n    return $count;\n}\n";
+        with_root(source, |arena, root| {
+            let context = FileContext::new(arena, root);
+            let root: &Node<'_> = root;
+            let mut returned = None;
+            inspect(root, &mut |node| {
+                if let Node::StmtReturn(statement) = node {
+                    returned = statement.expr.as_ref();
+                }
+                true
+            });
+            let returned = returned.expect("return expression");
+            let first = Resolver::cached(root, &context);
+            let second = Resolver::cached(root, &context);
+            assert!(Rc::ptr_eq(&first.facts, &second.facts));
+            assert_eq!(second.kind(returned), Kind::Unknown, "a call that may take a reference");
+            assert!(second.value(returned).is_none());
+
+            let by_value = Resolver::cached_with(root, &context, ByValue::All, Options::default());
+            assert!(!Rc::ptr_eq(&first.facts, &by_value.facts));
+            let by_value = Resolver::cached_with(root, &context, ByValue::All, Options::default());
+            assert_eq!(by_value.kind(returned), Kind::Int, "a by-value call");
+            assert!(
+                matches!(by_value.value(returned), Some(Node::ScalarLnumber(_))),
+                "rebuilt values"
+            );
+        });
     }
 }

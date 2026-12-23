@@ -105,7 +105,7 @@ impl Rule for WithConsecutive {
         if calls.is_empty() {
             return false;
         }
-        let scalars = scalar_variables(root);
+        let scalars = scalar_variables(root, context);
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -131,8 +131,8 @@ impl Rule for WithConsecutive {
 
 /// The variables, by address, among withConsecutive() items that provably hold
 /// a scalar. The resolver borrows the tree, so it is asked up front.
-fn scalar_variables(root: &Node<'_>) -> HashSet<usize> {
-    let resolver = LazyResolver::new(root);
+fn scalar_variables<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = LazyResolver::cached(root, context);
     let mut scalars = HashSet::new();
     inspect(root, &mut |node| {
         if !matches!(node, Node::ExprMethodCall(_))

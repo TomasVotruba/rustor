@@ -31,6 +31,10 @@ impl Rule for DowngradeNeverTypeDeclaration {
         "downgrade-never-type-declaration"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["never"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

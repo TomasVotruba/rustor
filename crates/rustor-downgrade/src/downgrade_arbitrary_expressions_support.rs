@@ -28,6 +28,10 @@ impl Rule for DowngradeArbitraryExpressionsSupport {
         "downgrade-arbitrary-expressions-support"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["new", "instanceof"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut taken = downgrade::variable_names(root);

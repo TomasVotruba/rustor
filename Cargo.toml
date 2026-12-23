@@ -11,7 +11,12 @@ members = ["crates/*"]
 [workspace.dependencies]
 php_parser = { path = "../php-parser-in-rust-wt-walk-mut" }
 rustor-base = { path = "crates/rustor-base" }
-rustor-core = { path = "crates/rustor-core" }
+rustor-carbon = { path = "crates/rustor-carbon" }
+rustor-code-quality = { path = "crates/rustor-code-quality" }
+rustor-coding-style = { path = "crates/rustor-coding-style" }
+rustor-dead-code = { path = "crates/rustor-dead-code" }
+rustor-php = { path = "crates/rustor-php" }
+rustor-type-declaration = { path = "crates/rustor-type-declaration" }
 rustor-doctrine = { path = "crates/rustor-doctrine" }
 rustor-downgrade = { path = "crates/rustor-downgrade" }
 rustor-pest = { path = "crates/rustor-pest" }
@@ -38,7 +43,12 @@ ignore = "0.4"
 php_parser.workspace = true
 rayon = "1"
 rustor-base.workspace = true
-rustor-core.workspace = true
+rustor-carbon.workspace = true
+rustor-code-quality.workspace = true
+rustor-coding-style.workspace = true
+rustor-dead-code.workspace = true
+rustor-php.workspace = true
+rustor-type-declaration.workspace = true
 rustor-doctrine.workspace = true
 rustor-downgrade.workspace = true
 rustor-pest.workspace = true

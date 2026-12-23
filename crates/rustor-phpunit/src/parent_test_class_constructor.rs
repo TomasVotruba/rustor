@@ -6,7 +6,7 @@ use php_parser::ast::{Node, StmtClass, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::parse_members;
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut};
 use rustor_base::rule::internal::phpunit::{extends_test_case, is_test_method};
 
@@ -63,9 +63,7 @@ fn should_skip(class: &StmtClass<'_>) -> bool {
     if name.ends_with("Test") || name.ends_with("TestCase") {
         return true;
     }
-    let is_abstract = class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-    });
+    let is_abstract = has_modifier_in(class.modifiers.as_deref(), "abstract");
     if is_abstract {
         return true;
     }

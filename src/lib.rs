@@ -6,6 +6,7 @@ pub mod coverage;
 pub mod importnames;
 pub mod rectorconfig;
 pub mod rectorconfigured;
+pub(crate) mod rectorphp;
 pub mod rectorskip;
 pub mod registry;
 pub mod rule;

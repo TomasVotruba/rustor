@@ -13,6 +13,7 @@ use php_parser::token::{Token, TokenId};
 use php_parser::visitor::leading::leading_token_mut;
 
 use super::blankline::collapse_before;
+use super::nodeutil::node_id;
 use super::nodewalk::{
     comment_text, indentation, leading_token, reindent, remove_statements, rewrite_statements, token_comments,
 };
@@ -40,11 +41,6 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, decide: &mut dyn FnMut
     });
 }
 
-/// Identifies a node by its payload, which stays put while slots move.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 fn rewrite_list<'a>(
     arena: &'a Arena,
     statements: Vec<'a, Node<'a>>,
@@ -63,7 +59,7 @@ fn rewrite_list<'a>(
             continue;
         };
         if replacement.is_empty() {
-            removed.insert(address(&statement));
+            removed.insert(node_id(&statement));
             kept.push(statement);
             continue;
         }
@@ -86,7 +82,7 @@ fn rewrite_list<'a>(
         kept.extend(rewrite_list(arena, moved, decide));
     }
     if !removed.is_empty() {
-        remove_statements(arena, &mut kept, &mut |statement| removed.contains(&address(statement)));
+        remove_statements(arena, &mut kept, &mut |statement| removed.contains(&node_id(statement)));
     }
     kept
 }
