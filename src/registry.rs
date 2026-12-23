@@ -1670,7 +1670,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         )),
         Box::new(json_validate::JsonValidate::new(data.php_version)),
         Box::new(list_each_to_key_current::ListEachToKeyCurrent::new(data.php_version)),
-        Box::new(list_long_to_short::ListLongToShort),
+        Box::new(list_long_to_short::ListLongToShort::new(data.php_version)),
         Box::new(list_split_string::ListSplitString::new(data.php_version)),
         Box::new(logical_to_boolean::LogicalToBoolean),
         Box::new(lowercase_cast::LowercaseCast),
