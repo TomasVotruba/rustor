@@ -63,6 +63,7 @@ CriteriaFirstResultNullToZeroRector doctrine/collections >=1.7 <5.0
 CriteriaOrderToSortDirectionRector doctrine/collections >=3.1
 CriteriaOrderingConstantsDeprecationRector doctrine/collections >=2.2
 DataProviderAnnotationToAttributeRector phpunit/phpunit >=10.0
+DataProviderAnnotationToCodeceptionAttributeRector codeception/codeception >=5.0
 DateIntervalIntToNumericStringRector doctrine/dbal >=3.4 <6.0
 DefinitionAliasSetPrivateToSetPublicRector symfony/dependency-injection >=5.2
 DelegateExceptionArgumentsRector phpunit/phpunit >=5.2 <8.0

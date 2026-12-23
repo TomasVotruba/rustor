@@ -11,11 +11,13 @@ const ANNOTATIONS_TO_ATTRIBUTES: &[&str] = &[
     "ticket-annotation-to-attribute",
     "test-with-annotation-to-attribute",
     "data-provider-annotation-to-attribute",
-    "data-provider-annotation-to-codeception-attribute",
     "covers-annotation-to-attribute",
     "requires-annotation-to-attribute",
     "depends-annotation-to-attribute",
 ];
+
+/// Rector set `codeception-composer-based`.
+const CODECEPTION_COMPOSER_BASED: &[&str] = &["data-provider-annotation-to-codeception-attribute"];
 
 /// Rector set `code-quality`.
 const CODE_QUALITY: &[&str] = &[
@@ -827,7 +829,6 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "ticket-annotation-to-attribute",
     "test-with-annotation-to-attribute",
     "data-provider-annotation-to-attribute",
-    "data-provider-annotation-to-codeception-attribute",
     "covers-annotation-to-attribute",
     "requires-annotation-to-attribute",
     "depends-annotation-to-attribute",
@@ -1231,6 +1232,7 @@ const TYPED_COLLECTIONS_DOCBLOCKS: &[&str] = &[
 pub const SETS: &[(&str, &[&str])] = &[
     ("annotations-to-attributes", ANNOTATIONS_TO_ATTRIBUTES),
     ("code-quality", CODE_QUALITY),
+    ("codeception-composer-based", CODECEPTION_COMPOSER_BASED),
     ("coding-style", CODING_STYLE),
     ("configs", CONFIGS),
     ("datetime-to-carbon", DATETIME_TO_CARBON),

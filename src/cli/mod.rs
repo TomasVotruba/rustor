@@ -391,8 +391,9 @@ fn select_rules(
             );
         }
     }
-    if config.is_some() {
-        if rules.is_empty() {
+    if let Some(config) = config {
+        // as in Rector, rules of other package versions are skipped without an error
+        if rules.is_empty() && !config.only_version_bound {
             return Err("rector.php selects no rule rustor runs".to_string());
         }
         if report {
