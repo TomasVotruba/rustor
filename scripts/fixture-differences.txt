@@ -141,9 +141,6 @@ rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRe
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureNonNamespaced/skip_non_coumpond.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureRoot/import_root_namespace_classes_disabled.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadIfBlockRector/Fixture/skip_multi_elseif_with_binaryop.php.inc
-rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadInstanceOfRector/Fixture/include_and_with_assign.php.inc
-rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadInstanceOfRector/Fixture/negated_with_assign.php.inc
-rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadInstanceOfRector/Fixture/with_assign.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/other_class_method_reference_concat.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_class_in_other_messages.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_invalid_method_reference.php.inc
