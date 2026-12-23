@@ -276,4 +276,19 @@ final class SkipNonCollection
 }"#,
         );
     }
+
+    #[test]
+    fn skips_variables_assigned_from_each_other() {
+        let source = r#"<?php
+final class SomeTest
+{
+    public function test()
+    {
+        $server = $_SERVER;
+        $_SERVER['HTTP_AUTHORIZATION'] = 'secret';
+        $_SERVER = $server;
+    }
+}"#;
+        check(source, source);
+    }
 }
