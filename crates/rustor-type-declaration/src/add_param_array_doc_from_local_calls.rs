@@ -18,6 +18,9 @@ use rustor_base::rule::internal::{docblock, localcallee, methodreturn};
 
 pub struct AddParamArrayDocFromLocalCalls;
 
+/// More item types are only a list of whatever the calls pass, e.g. a template context.
+const MAX_ITEM_TYPES: usize = 3;
+
 /// The `@param` types to write, per method address, as variable and type.
 type Writes = HashMap<usize, Vec<(String, String)>>;
 
@@ -257,6 +260,13 @@ impl<'t, 'a> ArgumentResolver<'_, 't, 'a> {
 
         let typ = arraydoc::union(types).without_null().as_array();
         if !typ.is_array() || typ.has_nested_array() {
+            return;
+        }
+        if typ
+            .item
+            .as_deref()
+            .is_some_and(|item| item.kind == Kind::Union && item.members.len() > MAX_ITEM_TYPES)
+        {
             return;
         }
         // a caller's docblock can be wrong; a callback that natively takes other items tells so
@@ -585,6 +595,67 @@ final class SomeClass
 
     /**
      * @param int[]|string[] $items
+     */
+    private function run(array $items)
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_more_than_three_item_types() {
+        let source = r#"<?php
+
+final class SomeClass
+{
+    public function go()
+    {
+        $this->render(['label' => 'Payment']);
+        $this->render(['count' => 5]);
+        $this->render(['enabled' => true]);
+        $this->render(['items' => new \ArrayIterator(['a'])]);
+    }
+
+    private function render(array $context = [])
+    {
+    }
+}"#;
+        assert_rule(&AddParamArrayDocFromLocalCalls, source, source);
+    }
+
+    #[test]
+    fn adds_three_item_types() {
+        assert_rule(
+            &AddParamArrayDocFromLocalCalls,
+            r#"<?php
+
+final class SomeClass
+{
+    public function go()
+    {
+        $this->run(['item1']);
+        $this->run([123]);
+        $this->run([true]);
+    }
+
+    private function run(array $items)
+    {
+    }
+}"#,
+            r#"<?php
+
+final class SomeClass
+{
+    public function go()
+    {
+        $this->run(['item1']);
+        $this->run([123]);
+        $this->run([true]);
+    }
+
+    /**
+     * @param bool[]|int[]|string[] $items
      */
     private function run(array $items)
     {
