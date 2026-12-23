@@ -1,4 +1,5 @@
-//! Reads the lowest PHP version a project supports from `require.php` in its composer.json, and its package versions.
+//! Reads the lowest PHP version a project supports from `require.php` or `config.platform.php` in its composer.json,
+//! and its package versions.
 
 use std::collections::HashMap;
 use std::fs;
@@ -6,14 +7,24 @@ use std::path::Path;
 
 use php_parser::version::Version;
 
-/// The lowest PHP version `require.php` of root/composer.json allows, none without one.
+/// The lowest PHP version of root/composer.json, see [`min_php_version_with_source`].
 pub fn min_php_version(root: &Path) -> Option<Version> {
-    lowest_version(
-        read_json(&root.join("composer.json"))?
-            .get("require")?
-            .get("php")?
-            .as_str()?,
-    )
+    min_php_version_with_source(root).map(|(version, _)| version)
+}
+
+/// The lowest PHP version of root/composer.json and where it comes from: `require.php`, or `config.platform.php`
+/// without it, as Rector reads it.
+pub fn min_php_version_with_source(root: &Path) -> Option<(Version, &'static str)> {
+    let json = read_json(&root.join("composer.json"))?;
+    php_version_of(&json)
+}
+
+fn php_version_of(json: &serde_json::Value) -> Option<(Version, &'static str)> {
+    if let Some(constraint) = json.get("require").and_then(|require| require.get("php")?.as_str()) {
+        return lowest_version(constraint).map(|version| (version, "require.php in composer.json"));
+    }
+    let platform = json.get("config")?.get("platform")?.get("php")?.as_str()?;
+    lowest_version(platform).map(|version| (version, "config.platform.php in composer.json"))
 }
 
 /// The lowest `major.minor` of a constraint such as `>=8.2`, `^7.4 || ^8.0` or `~8.1.0`.
@@ -119,6 +130,31 @@ mod tests {
     fn takes_the_lowest_alternative() {
         assert_eq!(lowest_version("^8.0 || ^7.4"), Some(Version::new(7, 4)));
         assert_eq!(lowest_version("^7.2|^8.0"), Some(Version::new(7, 2)));
+    }
+
+    #[test]
+    fn falls_back_to_the_platform_php_version() {
+        let json = serde_json::json!({"config": {"platform": {"php": "8.3"}}});
+        assert_eq!(
+            php_version_of(&json),
+            Some((Version::new(8, 3), "config.platform.php in composer.json"))
+        );
+
+        let json = serde_json::json!({"config": {"platform": {"php": "8.2.12"}}});
+        assert_eq!(
+            php_version_of(&json).map(|(version, _)| version),
+            Some(Version::new(8, 2))
+        );
+    }
+
+    #[test]
+    fn prefers_require_php_over_the_platform() {
+        let json = serde_json::json!({"require": {"php": "^8.1"}, "config": {"platform": {"php": "8.3"}}});
+        assert_eq!(
+            php_version_of(&json),
+            Some((Version::new(8, 1), "require.php in composer.json"))
+        );
+        assert_eq!(php_version_of(&serde_json::json!({})), None);
     }
 
     #[test]
