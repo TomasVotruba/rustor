@@ -216,7 +216,7 @@ fn is_array_item(target: &Node<'_>, types: &TypeMap) -> bool {
         Node::ExprArrayDimFetch(fetch) => fetch.var.as_ref().is_some_and(|var| {
             types
                 .bound(var)
-                .is_some_and(|known| known.without_null().is(&Atom::Array))
+                .is_some_and(|known| known.without_null().is(&Atom::ARRAY))
                 && is_array_item(var, types)
         }),
         Node::ExprPropertyFetch(fetch) => fetch.var.as_ref().is_none_or(|var| is_array_item(var, types)),

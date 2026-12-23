@@ -7,6 +7,7 @@ use php_parser::token::{Token, TokenId};
 
 use super::{Collector, Method, method, normalize};
 use crate::docclass::Imports;
+use crate::flow;
 use crate::nodeutil::{identifier_name, text};
 
 /// Lowercased docblock type keywords, kept as they are.
@@ -179,11 +180,13 @@ fn raw_tag_type<'d>(doc: &'d str, tag: &str) -> Option<&'d str> {
     }
 }
 
-/// Records the `@var` type of each property of the list declared without a native type.
+/// Records the `@var` type of each property of the list declared without a native type; a `self::*` type takes the
+/// values of the constants, which are None when the class may inherit some.
 pub(super) fn record_property_doc_types(
     doc_types: &mut HashMap<String, String>,
     list: &StmtPropertyList<'_>,
     imports: &Imports,
+    constants: Option<&[(String, Option<String>)]>,
 ) {
     if list.hooks.is_some() || list.r#type.is_some() {
         return;
@@ -195,7 +198,12 @@ pub(super) fn record_property_doc_types(
         .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
     let prefix = if is_static { "::" } else { "" };
     let carrier = first_carrier(list.attr_groups.as_deref(), list.modifiers.as_deref());
-    let doc_type = tag_doc_type(last_doc_comment(carrier), "@var", imports);
+    let doc = last_doc_comment(carrier);
+    let wildcard = doc
+        .split_once("@var ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|type_text| constant_wildcard(type_text.trim_end_matches("*/"), constants?));
+    let doc_type = wildcard.unwrap_or_else(|| tag_doc_type(doc, "@var", imports));
     if doc_type.is_empty() {
         return;
     }
@@ -208,6 +216,60 @@ pub(super) fn record_property_doc_types(
                 format!("{prefix}{}", name.strip_prefix('$').unwrap_or(name)),
                 doc_type.clone(),
             );
+        }
+    }
+}
+
+/// The values of the constants `self::*` or `self::PREFIX_*` takes, as PHPStan describes them: `'add'|'edit'`. None
+/// for another type, or when a constant it takes holds no literal.
+fn constant_wildcard(type_text: &str, constants: &[(String, Option<String>)]) -> Option<String> {
+    let prefix = type_text.strip_prefix("self::")?.strip_suffix('*')?;
+    let mut values: Vec<&str> = Vec::new();
+    for (_, value) in constants.iter().filter(|(name, _)| name.starts_with(prefix)) {
+        let value = value.as_deref()?;
+        if !values.contains(&value) {
+            values.push(value);
+        }
+    }
+    (!values.is_empty()).then(|| values.join("|"))
+}
+
+/// Records the `@var` type of each non-static property of the list without hooks as the flow pass reads it, generics
+/// kept, class names fully qualified.
+pub(super) fn record_property_var_types(
+    var_types: &mut HashMap<String, String>,
+    list: &StmtPropertyList<'_>,
+    imports: &Imports,
+) {
+    let is_static = list
+        .modifiers
+        .iter()
+        .flatten()
+        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
+    if list.hooks.is_some() || is_static {
+        return;
+    }
+    let doc = last_doc_comment(first_carrier(list.attr_groups.as_deref(), list.modifiers.as_deref()));
+    let Some(type_text) = ["@phpstan-var", "@psalm-var", "@var"]
+        .iter()
+        .find_map(|tag| tag_type_text(doc, tag))
+    else {
+        return;
+    };
+    let resolve = |name: &str| match name.strip_prefix('\\') {
+        Some(rest) => rest.to_string(),
+        None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
+    };
+    let Some(documented) = flow::Type::parse_doc(type_text, &resolve) else {
+        return;
+    };
+    let documented = documented.members().join("|");
+    for property in list.props.iter().flatten() {
+        if let Node::StmtProperty(property) = property
+            && let Some(Node::ExprVariable(variable)) = property.var.as_ref()
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            var_types.insert(name.strip_prefix('$').unwrap_or(name).to_string(), documented.clone());
         }
     }
 }
@@ -381,6 +443,28 @@ impl Collector {
             }
             if current.uses_traits {
                 return None;
+            }
+            name = current.parent.clone();
+        }
+        None
+    }
+
+    /// The `@var` type of a non-static property of a class or its parents, generics kept, found as
+    /// [`Collector::read_property_type`] finds the declared one; none for a trait property.
+    pub fn read_property_var_type(&self, class_fqn: &str, property_name: &str) -> Option<&str> {
+        let mut seen = std::collections::HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let current = self.class(&name)?;
+            if current.ambiguous || current.is_interface {
+                return None;
+            }
+            if current.properties.contains_key(property_name) || current.hooked_properties.contains_key(property_name) {
+                let is_inherited = seen.len() > 1;
+                if is_inherited && current.private_properties.contains(property_name) {
+                    return None;
+                }
+                return current.property_var_types.get(property_name).map(String::as_str);
             }
             name = current.parent.clone();
         }

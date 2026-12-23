@@ -72,7 +72,7 @@ fn array_conditions<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &Type
         };
         if let Some(variable @ Node::ExprVariable(own)) = variable
             && (resolver.kind(variable) == Kind::Array
-                || types.get_defined(variable).is_some_and(|known| known.is(&Atom::Array)))
+                || types.get_defined(variable).is_some_and(|known| known.is(&Atom::ARRAY)))
         {
             arrays.insert(address(own));
         }

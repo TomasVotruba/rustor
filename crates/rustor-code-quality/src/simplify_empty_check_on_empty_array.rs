@@ -192,7 +192,7 @@ fn decide<'a>(node: &Node<'a>, parent: &Node<'a>, collected: &Collected<'_, '_>)
                 || collected
                     .types
                     .get_defined(checked)
-                    .is_some_and(|known| known.is(&Atom::Array))
+                    .is_some_and(|known| known.is(&Atom::ARRAY))
         }
         Node::ExprPropertyFetch(_) => collected.array_properties.contains(&node_id(checked)),
         _ => false,

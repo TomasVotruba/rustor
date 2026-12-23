@@ -14,7 +14,7 @@ use rustor_base::rule::internal::docblock::{self, add_tags, method_leading_token
 use rustor_base::rule::internal::doctrine::{ARRAY_COLLECTION_CLASS, COLLECTION_CLASS, doc_comment};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::scope::{Scope, walk};
+use rustor_base::rule::internal::scope::{Scope, is_anonymous_class, walk};
 use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
@@ -176,7 +176,7 @@ fn added_class<'t, 'a>(resolver: &Types<'_>, body: &'t Node<'a>, scope: &Scope<'
         let [class_name] = names.as_slice() else {
             return None;
         };
-        if class_name.contains('@') {
+        if is_anonymous_class(class_name) {
             return None;
         }
         allowed.push(address(call.var.as_ref()?));

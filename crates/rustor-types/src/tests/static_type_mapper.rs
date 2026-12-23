@@ -1,9 +1,11 @@
 //! Rector's `StaticTypeMapperTest`: docblock and native types read into types, and types written back.
 
+use std::rc::Rc;
+
 use php_parser::ast::Node;
 
 use crate::classsignature::Collector;
-use crate::flow::{Atom, Type, TypeMap};
+use crate::flow::{Atom, Items, Type, TypeMap};
 use crate::nodewalk::inspect;
 use crate::testing::with_root;
 
@@ -34,9 +36,14 @@ fn maps_doc_type_node_to_type() {
 }
 
 #[test]
-#[ignore = "flow types carry no iterable key or value type to write back as a generic"]
 fn maps_iterable_type_to_generic_doc_type_node() {
-    assert_eq!(Type::from(Atom::Iterable).members(), ["iterable<class-string>"]);
+    let items = Items {
+        key: None,
+        value: Some(Atom::ClassString(None).into()),
+    };
+    let iterable = Type::from(Atom::Iterable(Some(Rc::new(items))));
+    assert_eq!(iterable.members(), ["iterable<class-string>"]);
+    assert_eq!(Type::parse("iterable<class-string>"), Some(iterable));
 }
 
 /// The flow pass knows no mixed type: it leaves out what it cannot prove.
@@ -58,6 +65,6 @@ fn maps_php_parser_node_to_type() {
             }
             true
         });
-        assert_eq!(found, [Some(Type::from(Atom::Iterable))]);
+        assert_eq!(found, [Some(Type::from(Atom::ITERABLE))]);
     });
 }

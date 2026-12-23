@@ -50,7 +50,7 @@ impl<'a> Flow<'a, '_> {
             }
         }
         if let Some(kept) = kept {
-            self.write(kept, Some(Atom::Array.into()));
+            self.write(kept, Some(Atom::ARRAY.into()));
         }
         if is_first_class_callable(arguments.unwrap_or_default()) {
             return Some(Atom::class("Closure").into());
@@ -219,6 +219,15 @@ impl<'a> Flow<'a, '_> {
         self.declared(&object, &receiver, property)
     }
 
+    /// The type PHPStan reads a property as, by its `@var`, where the path left it as declared.
+    pub(super) fn documented_property(&self, env: &Env<'a>, object: &str, property: &str) -> Option<Type> {
+        if env.properties.contains_key(&(object, property)) {
+            return None;
+        }
+        let object = self.object(env, object)?;
+        self.documented(&object, &self.receiver(&object)?, property)
+    }
+
     fn object(&self, env: &Env<'a>, name: &str) -> Option<Type> {
         if name == "$this" {
             return self.class.has_this.then(|| Atom::Static.into());
@@ -271,6 +280,27 @@ impl<'a> Flow<'a, '_> {
         Type::parse(&declared.source)
     }
 
+    /// The `@var` type of a property where it fits the declared type, null added when the declared type takes it,
+    /// as PHPStan reads it; None without one.
+    fn documented(&self, object: &Type, receiver: &Receiver, property: &str) -> Option<Type> {
+        let documented = self
+            .signatures?
+            .read_property_var_type(&receiver.class_name, property)
+            .and_then(Type::parse)?;
+        let Some(declared) = self.declared(object, receiver, property) else {
+            return Some(documented);
+        };
+        let documented = match declared.atoms().contains(&Atom::Null) {
+            true => documented.union(&Atom::Null.into()),
+            false => documented,
+        };
+        Some(if documented.is_subtype_of(&declared) {
+            documented
+        } else {
+            declared
+        })
+    }
+
     /// A property read through anything but a variable.
     pub(super) fn property(&mut self, object: &Type, property: &'a str) -> Option<Type> {
         if self.facts.narrows_property(property) {
@@ -280,6 +310,15 @@ impl<'a> Flow<'a, '_> {
         let declared = self.declared(object, &receiver, property)?;
         // a check may narrow a union, which the pass does not follow here
         (declared.atoms().len() == 1).then_some(declared)
+    }
+
+    /// Like [`Self::property`], by the `@var` of the property.
+    pub(super) fn documented_read(&self, object: &Type, property: &str) -> Option<Type> {
+        if self.facts.narrows_property(property) {
+            return None;
+        }
+        let documented = self.documented(object, &self.receiver(object)?, property)?;
+        (documented.atoms().len() == 1).then_some(documented)
     }
 
     fn receiver(&self, object: &Type) -> Option<Receiver> {
@@ -342,7 +381,7 @@ impl<'a> Flow<'a, '_> {
         };
         let variable = identifier_name(variable.name.as_ref())?;
         let known = self.read(variable)?;
-        (!known.atoms().is_empty() && known.atoms().iter().all(|atom| *atom == Atom::Array)).then_some(variable)
+        (!known.atoms().is_empty() && known.atoms().iter().all(Atom::is_array)).then_some(variable)
     }
 
     /// Walks the arguments of a call that may take some by reference. PHPStan reads them as passed by value.

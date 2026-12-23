@@ -1,7 +1,7 @@
 //! Tells a method that needs `#[\ReturnTypeWillChange]` once it loses its
 //! return type.
 
-use crate::rule::internal::scope::Scope;
+use crate::rule::internal::scope::{Scope, is_anonymous_class};
 use crate::rule::internal::types::Types;
 use php_parser::ast::StmtClassMethod;
 
@@ -21,7 +21,7 @@ pub fn needs_return_type_will_change<'t, 'a>(
     if !name.eq_ignore_ascii_case("offsetGet") && !name.eq_ignore_ascii_case("getIterator") {
         return false;
     }
-    if scope.class_name.is_empty() || scope.class_name.starts_with("class@anonymous") {
+    if scope.class_name.is_empty() || is_anonymous_class(&scope.class_name) {
         return false;
     }
     resolver.is_subtype(&scope.class_name, "ArrayAccess")
