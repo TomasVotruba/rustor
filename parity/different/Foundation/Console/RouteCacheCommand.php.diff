@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/Console/RouteCacheCommand.php
++++ b/src/Illuminate/Foundation/Console/RouteCacheCommand.php
+@@ -102,10 +102,8 @@
+ 
+     /**
+      * Build the route cache file.
+-     *
+-     * @return string
+      */
+-    protected function buildRouteCacheFile(RouteCollection $routes)
++    protected function buildRouteCacheFile(RouteCollection $routes): string
+     {
+         $stub = $this->files->get(__DIR__.'/stubs/routes.stub');
+ 

@@ -1,0 +1,37 @@
+--- a/src/Illuminate/Log/Context/Repository.php
++++ b/src/Illuminate/Log/Context/Repository.php
+@@ -370,11 +370,10 @@
+      * Pop the latest value from the key's stack.
+      *
+      * @param  string  $key
+-     * @return mixed
+      *
+      * @throws \RuntimeException
+      */
+-    public function pop($key)
++    public function pop($key): mixed
+     {
+         if (! $this->isStackable($key) || empty($this->data[$key])) {
+             throw new RuntimeException("Unable to pop value from context stack for key [{$key}].");
+@@ -410,11 +409,10 @@
+      * Pop the latest hidden value from the key's stack.
+      *
+      * @param  string  $key
+-     * @return mixed
+      *
+      * @throws \RuntimeException
+      */
+-    public function popHidden($key)
++    public function popHidden($key): mixed
+     {
+         if (! $this->isHiddenStackable($key) || empty($this->hidden[$key])) {
+             throw new RuntimeException("Unable to pop value from hidden context stack for key [{$key}].");
+@@ -638,7 +636,7 @@
+      *
+      * @throws \RuntimeException
+      */
+-    public function hydrate($context): static
++    public function hydrate(array $context): static
+     {
+         $unserialize = function ($value, $key, $hidden) {
+             try {

@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Http/Request.php
++++ b/src/Illuminate/Http/Request.php
+@@ -204,7 +204,7 @@
+     {
+         $segments = explode('/', $this->decodedPath());
+ 
+-        return array_values(array_filter($segments, function (string $value): bool {
++        return array_values(array_filter($segments, function ($value): bool {
+             return $value !== '';
+         }));
+     }
+@@ -612,9 +612,8 @@
+      * Get the user making the request.
+      *
+      * @param  string|null  $guard
+-     * @return mixed
+-     */
+-    public function user($guard = null)
++     */
++    public function user($guard = null): mixed
+     {
+         return call_user_func($this->getUserResolver(), $guard);
+     }

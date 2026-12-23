@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Queue/Console/ListFailedCommand.php
++++ b/src/Illuminate/Queue/Console/ListFailedCommand.php
+@@ -111,10 +111,9 @@
+     /**
+      * Match the job name from the payload.
+      *
+-     * @param  array  $payload
+      * @return string|null
+      */
+-    protected function matchJobName($payload)
++    protected function matchJobName(array $payload)
+     {
+         preg_match('/"([^"]+)"/', $payload['data']['command'], $matches);
+ 

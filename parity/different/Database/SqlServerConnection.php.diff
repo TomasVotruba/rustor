@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/SqlServerConnection.php
++++ b/src/Illuminate/Database/SqlServerConnection.php
+@@ -128,6 +128,8 @@
+ 
+     /**
+      * Get the default schema grammar instance.
++     *
++     * @return \Illuminate\Database\Schema\Grammars\SqlServerGrammar
+      */
+     protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\SqlServerGrammar
+     {

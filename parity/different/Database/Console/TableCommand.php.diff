@@ -1,0 +1,79 @@
+--- a/src/Illuminate/Database/Console/TableCommand.php
++++ b/src/Illuminate/Database/Console/TableCommand.php
+@@ -36,10 +36,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+-     */
+-    public function handle(ConnectionResolverInterface $connections)
++     */
++    public function handle(ConnectionResolverInterface $connections): int
+     {
+         $connection = $this->resolveDirectConnectionIfPossible($connections, $this->input->getOption('database'));
+         $tables = (new Collection($connection->getSchemaBuilder()->getTables()))
+@@ -59,7 +57,7 @@
+             Arr::wrap($connection->getSchemaBuilder()->getCurrentSchemaListing()
+                 ?? $connection->getSchemaBuilder()->getCurrentSchemaName()),
+             fn (Collection $collection, array $currentSchemas) => $collection->sortBy(
+-                function (array $table) use ($currentSchemas) {
++                function (array $table) use ($currentSchemas): int|string {
+                     $index = array_search($table['schema'], $currentSchemas);
+ 
+                     return $index === false ? PHP_INT_MAX : $index;
+@@ -123,10 +121,9 @@
+     /**
+      * Get the attributes for a table column.
+      *
+-     * @param  array  $column
+-     * @return \Illuminate\Support\Collection
+-     */
+-    protected function getAttributesForColumn($column)
++     * @return \Illuminate\Support\Collection
++     */
++    protected function getAttributesForColumn(array $column)
+     {
+         return (new Collection([
+             $column['type_name'],
+@@ -154,10 +151,9 @@
+     /**
+      * Get the attributes for a table index.
+      *
+-     * @param  array  $index
+-     * @return \Illuminate\Support\Collection
+-     */
+-    protected function getAttributesForIndex($index)
++     * @return \Illuminate\Support\Collection
++     */
++    protected function getAttributesForIndex(array $index)
+     {
+         return (new Collection([
+             $index['type'],
+@@ -238,7 +234,7 @@
+         if ($columns->isNotEmpty()) {
+             $this->components->twoColumnDetail('<fg=green;options=bold>Column</>', 'Type');
+ 
+-            $columns->each(function ($column): void {
++            $columns->each(function (array $column): void {
+                 $this->components->twoColumnDetail(
+                     $column['column'].' <fg=gray>'.$column['attributes']->implode(', ').'</>',
+                     (! is_null($column['default']) ? '<fg=gray>'.$column['default'].'</> ' : '').$column['type']
+@@ -251,7 +247,7 @@
+         if ($indexes->isNotEmpty()) {
+             $this->components->twoColumnDetail('<fg=green;options=bold>Index</>');
+ 
+-            $indexes->each(function ($index): void {
++            $indexes->each(function (array $index): void {
+                 $this->components->twoColumnDetail(
+                     $index['name'].' <fg=gray>'.$index['columns']->implode(', ').'</>',
+                     $index['attributes']->implode(', ')
+@@ -264,7 +260,7 @@
+         if ($foreignKeys->isNotEmpty()) {
+             $this->components->twoColumnDetail('<fg=green;options=bold>Foreign Key</>', 'On Update / On Delete');
+ 
+-            $foreignKeys->each(function ($foreignKey): void {
++            $foreignKeys->each(function (array $foreignKey): void {
+                 $this->components->twoColumnDetail(
+                     $foreignKey['name'].' <fg=gray;options=bold>'.$foreignKey['columns']->implode(', ').' references '.$foreignKey['foreign_columns']->implode(', ').' on '.$foreignKey['foreign_table'].'</>',
+                     $foreignKey['on_update'].' / '.$foreignKey['on_delete'],

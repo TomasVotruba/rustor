@@ -1,0 +1,62 @@
+--- a/src/Illuminate/Database/Query/Grammars/SQLiteGrammar.php
++++ b/src/Illuminate/Database/Query/Grammars/SQLiteGrammar.php
+@@ -87,8 +87,9 @@
+      * Compile a "where date" clause.
+      *
+      * @param  array  $where
+-     */
+-    protected function whereDate(Builder $query, $where): string
++     * @return string
++     */
++    protected function whereDate(Builder $query, $where)
+     {
+         return $this->dateBasedWhere('%Y-%m-%d', $query, $where);
+     }
+@@ -97,8 +98,9 @@
+      * Compile a "where day" clause.
+      *
+      * @param  array  $where
+-     */
+-    protected function whereDay(Builder $query, $where): string
++     * @return string
++     */
++    protected function whereDay(Builder $query, $where)
+     {
+         return $this->dateBasedWhere('%d', $query, $where);
+     }
+@@ -107,8 +109,9 @@
+      * Compile a "where month" clause.
+      *
+      * @param  array  $where
+-     */
+-    protected function whereMonth(Builder $query, $where): string
++     * @return string
++     */
++    protected function whereMonth(Builder $query, $where)
+     {
+         return $this->dateBasedWhere('%m', $query, $where);
+     }
+@@ -117,8 +120,9 @@
+      * Compile a "where year" clause.
+      *
+      * @param  array  $where
+-     */
+-    protected function whereYear(Builder $query, $where): string
++     * @return string
++     */
++    protected function whereYear(Builder $query, $where)
+     {
+         return $this->dateBasedWhere('%Y', $query, $where);
+     }
+@@ -127,8 +131,9 @@
+      * Compile a "where time" clause.
+      *
+      * @param  array  $where
+-     */
+-    protected function whereTime(Builder $query, $where): string
++     * @return string
++     */
++    protected function whereTime(Builder $query, $where)
+     {
+         return $this->dateBasedWhere('%H:%M:%S', $query, $where);
+     }

@@ -1,0 +1,62 @@
+--- a/src/Illuminate/Foundation/Console/RouteListCommand.php
++++ b/src/Illuminate/Foundation/Console/RouteListCommand.php
+@@ -122,8 +122,10 @@
+ 
+     /**
+      * Compile the routes into a displayable format.
+-     */
+-    protected function getRoutes(): array
++     *
++     * @return array
++     */
++    protected function getRoutes()
+     {
+         $routes = (new Collection($this->router->getRoutes()))
+             ->map(fn ($route) => $this->getRouteInformation($route))
+@@ -188,7 +190,7 @@
+      */
+     protected function pluckColumns(array $routes): array
+     {
+-        return array_map(function ($route) {
++        return array_map(function ($route): array {
+             return Arr::only($route, $this->getColumns());
+         }, $routes);
+     }
+@@ -323,10 +325,8 @@
+ 
+     /**
+      * Get the table headers for the visible columns.
+-     *
+-     * @return array
+-     */
+-    protected function getHeaders()
++     */
++    protected function getHeaders(): array
+     {
+         return Arr::only($this->headers, array_keys($this->getColumns()));
+     }
+@@ -363,10 +363,10 @@
+      * @param  \Illuminate\Support\Collection  $routes
+      * @return string
+      */
+-    protected function asJson($routes)
++    protected function asJson($routes): string|false
+     {
+         return $routes
+-            ->map(function ($route) {
++            ->map(function (array $route): array {
+                 $route['middleware'] = empty($route['middleware']) ? [] : explode("\n", $route['middleware']);
+ 
+                 return $route;
+@@ -447,10 +447,9 @@
+     /**
+      * Get the formatted action for display on the CLI.
+      *
+-     * @param  array  $route
+      * @return string|null
+      */
+-    protected function formatActionForCli($route)
++    protected function formatActionForCli(array $route)
+     {
+         ['action' => $action, 'name' => $name] = $route;
+ 

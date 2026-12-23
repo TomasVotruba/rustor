@@ -1,0 +1,58 @@
+--- a/src/Illuminate/View/Compilers/BladeCompiler.php
++++ b/src/Illuminate/View/Compilers/BladeCompiler.php
+@@ -276,9 +276,8 @@
+      * Compile the given Blade template contents.
+      *
+      * @param  string  $value
+-     * @return string
+-     */
+-    public function compileString($value)
++     */
++    public function compileString($value): string
+     {
+         [$this->footer, $result] = [[], ''];
+ 
+@@ -424,7 +423,7 @@
+      */
+     protected function storePhpBlocks($value): ?string
+     {
+-        return preg_replace_callback('/(?<!@)@php(.*?)@endphp/s', function ($matches) {
++        return preg_replace_callback('/(?<!@)@php(.*?)@endphp/s', function (array $matches) {
+             return $this->storeRawBlock("<?php{$matches[1]}?>");
+         }, $value);
+     }
+@@ -433,8 +432,9 @@
+      * Store a raw block and return a unique raw placeholder.
+      *
+      * @param  string  $value
+-     */
+-    protected function storeRawBlock($value): string
++     * @return string
++     */
++    protected function storeRawBlock($value)
+     {
+         return $this->getRawPlaceholder(
+             array_push($this->rawBlocks, $value) - 1
+@@ -466,7 +466,7 @@
+      */
+     protected function restoreRawContent($result): string|array|null
+     {
+-        $result = preg_replace_callback('/'.$this->getRawPlaceholder('(\d+)').'/', function ($matches) {
++        $result = preg_replace_callback('/'.$this->getRawPlaceholder('(\d+)').'/', function (array $matches) {
+             return $this->rawBlocks[$matches[1]];
+         }, $result);
+ 
+@@ -645,10 +645,9 @@
+     /**
+      * Compile a single Blade @ statement.
+      *
+-     * @param  array  $match
+-     * @return string
+-     */
+-    protected function compileStatement($match)
++     * @return string
++     */
++    protected function compileStatement(array $match)
+     {
+         if (str_contains($match[1], '@')) {
+             $match[0] = isset($match[3]) ? $match[1].$match[3] : $match[1];

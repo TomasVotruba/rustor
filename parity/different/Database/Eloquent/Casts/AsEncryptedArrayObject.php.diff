@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Eloquent/Casts/AsEncryptedArrayObject.php
++++ b/src/Illuminate/Database/Eloquent/Casts/AsEncryptedArrayObject.php
+@@ -18,7 +18,7 @@
+     {
+         return new class implements CastsAttributes
+         {
+-            public function get($model, $key, $value, $attributes)
++            public function get($model, $key, $value, $attributes): ?\Illuminate\Database\Eloquent\Casts\ArrayObject
+             {
+                 if (isset($attributes[$key])) {
+                     return new ArrayObject(Json::decode(Crypt::decryptString($attributes[$key])), ArrayObject::ARRAY_AS_PROPS);

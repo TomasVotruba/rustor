@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Cache/RedisLock.php
++++ b/src/Illuminate/Cache/RedisLock.php
+@@ -71,7 +71,7 @@
+      *
+      * @return string|null
+      */
+-    protected function getCurrentOwner()
++    protected function getCurrentOwner(): mixed
+     {
+         return $this->redis->get($this->name);
+     }

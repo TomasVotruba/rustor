@@ -1,0 +1,28 @@
+--- a/src/Illuminate/Support/Testing/Fakes/BatchFake.php
++++ b/src/Illuminate/Support/Testing/Fakes/BatchFake.php
+@@ -53,6 +53,8 @@
+ 
+     /**
+      * Get a fresh instance of the batch represented by this ID.
++     *
++     * @return self
+      */
+     #[\Override]
+     public function fresh(): static
+@@ -64,6 +66,7 @@
+      * Add additional jobs to the batch.
+      *
+      * @param  \Illuminate\Support\Enumerable|object|array  $jobs
++     * @return self
+      */
+     #[\Override]
+     public function add($jobs): static
+@@ -112,6 +115,8 @@
+ 
+     /**
+      * Increment the failed jobs for the batch.
++     *
++     * @return \Illuminate\Bus\UpdatedBatchJobCounts
+      */
+     #[\Override]
+     public function incrementFailedJobs(string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts

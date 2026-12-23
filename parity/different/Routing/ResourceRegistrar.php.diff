@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Routing/ResourceRegistrar.php
++++ b/src/Illuminate/Routing/ResourceRegistrar.php
+@@ -593,7 +593,7 @@
+      * @param  string  $value
+      * @return string
+      */
+-    public function getResourceWildcard($value)
++    public function getResourceWildcard($value): array|string
+     {
+         if (isset($this->parameters[$value])) {
+             $value = $this->parameters[$value];

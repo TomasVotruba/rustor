@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Database/Console/Factories/FactoryMakeCommand.php
++++ b/src/Illuminate/Database/Console/Factories/FactoryMakeCommand.php
+@@ -108,9 +108,8 @@
+      * Guess the model name from the Factory name or return a default model name.
+      *
+      * @param  string  $name
+-     * @return string
+      */
+-    protected function guessModelName($name)
++    protected function guessModelName($name): string
+     {
+         if (str_ends_with($name, 'Factory')) {
+             $name = substr($name, 0, -7);

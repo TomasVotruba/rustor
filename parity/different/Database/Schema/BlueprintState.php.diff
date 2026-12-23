@@ -1,0 +1,28 @@
+--- a/src/Illuminate/Database/Schema/BlueprintState.php
++++ b/src/Illuminate/Database/Schema/BlueprintState.php
+@@ -190,7 +190,7 @@
+ 
+             case 'dropColumn':
+                 $this->columns = array_values(
+-                    array_filter($this->columns, fn ($column): bool => ! in_array($column->name, $command->columns))
++                    array_filter($this->columns, fn (\Illuminate\Database\Schema\ColumnDefinition $column): bool => ! in_array($column->name, $command->columns))
+                 );
+ 
+                 break;
+@@ -225,14 +225,14 @@
+             case 'dropIndex':
+             case 'dropUnique':
+                 $this->indexes = array_values(
+-                    array_filter($this->indexes, fn ($index): bool => $index->index !== $command->index)
++                    array_filter($this->indexes, fn (\Illuminate\Database\Schema\IndexDefinition $index): bool => $index->index !== $command->index)
+                 );
+ 
+                 break;
+ 
+             case 'dropForeign':
+                 $this->foreignKeys = array_values(
+-                    array_filter($this->foreignKeys, fn ($fk): bool => $fk->columns !== $command->columns)
++                    array_filter($this->foreignKeys, fn (\Illuminate\Database\Schema\ForeignKeyDefinition $fk): bool => $fk->columns !== $command->columns)
+                 );
+ 
+                 break;

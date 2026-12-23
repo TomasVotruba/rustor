@@ -1,0 +1,36 @@
+--- a/src/Illuminate/Database/Schema/Builder.php
++++ b/src/Illuminate/Database/Schema/Builder.php
+@@ -271,7 +271,7 @@
+     {
+         $tableColumns = array_map(strtolower(...), $this->getColumnListing($table));
+ 
+-        return array_all($columns, fn (string $column): bool => in_array(strtolower($column), $tableColumns));
++        return array_all($columns, fn ($column): bool => in_array(strtolower($column), $tableColumns));
+     }
+ 
+     /**
+@@ -692,20 +692,16 @@
+ 
+     /**
+      * Get the names of the current schemas for the connection.
+-     *
+-     * @return string[]|null
+-     */
+-    public function getCurrentSchemaListing()
++     */
++    public function getCurrentSchemaListing(): null
+     {
+         return null;
+     }
+ 
+     /**
+      * Get the default schema name for the connection.
+-     *
+-     * @return string|null
+-     */
+-    public function getCurrentSchemaName()
++     */
++    public function getCurrentSchemaName(): ?string
+     {
+         return $this->getCurrentSchemaListing()[0] ?? null;
+     }

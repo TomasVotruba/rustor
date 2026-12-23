@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Pagination/Cursor.php
++++ b/src/Illuminate/Pagination/Cursor.php
+@@ -79,8 +79,6 @@
+ 
+     /**
+      * Get the array representation of the cursor.
+-     *
+-     * @return array
+      */
+     public function toArray(): array
+     {
+@@ -101,9 +99,8 @@
+      * Get a cursor instance from the encoded string representation.
+      *
+      * @param  string|null  $encodedString
+-     * @return static|null
+      */
+-    public static function fromEncoded($encodedString)
++    public static function fromEncoded($encodedString): ?static
+     {
+         if (! is_string($encodedString)) {
+             return null;

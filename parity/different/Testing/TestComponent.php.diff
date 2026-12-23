@@ -1,0 +1,10 @@
+--- a/src/Illuminate/Testing/TestComponent.php
++++ b/src/Illuminate/Testing/TestComponent.php
+@@ -205,6 +205,7 @@
+     /**
+      * Dynamically call methods on the underlying component.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)

@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Validation/Rules/Email.php
++++ b/src/Illuminate/Validation/Rules/Email.php
+@@ -82,10 +82,8 @@
+ 
+     /**
+      * Get the default configuration of the email rule.
+-     *
+-     * @return static
+-     */
+-    public static function default(): \Illuminate\Validation\Rules\Email
++     */
++    public static function default(): static
+     {
+         $email = is_callable(static::$defaultCallback)
+             ? call_user_func(static::$defaultCallback)

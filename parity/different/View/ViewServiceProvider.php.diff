@@ -1,0 +1,29 @@
+--- a/src/Illuminate/View/ViewServiceProvider.php
++++ b/src/Illuminate/View/ViewServiceProvider.php
+@@ -74,7 +74,7 @@
+      */
+     public function registerViewFinder(): void
+     {
+-        $this->app->bind('view.finder', function ($app): \Illuminate\View\FileViewFinder {
++        $this->app->bind('view.finder', function (array $app): \Illuminate\View\FileViewFinder {
+             return new FileViewFinder($app['files'], $app['config']['view.paths']);
+         });
+     }
+@@ -84,7 +84,7 @@
+      */
+     public function registerBladeCompiler(): void
+     {
+-        $this->app->singleton('blade.compiler', function ($app) {
++        $this->app->singleton('blade.compiler', function (array $app) {
+             return tap(new BladeCompiler(
+                 $app['files'],
+                 $app['config']['view.compiled'],
+@@ -103,7 +103,7 @@
+      */
+     public function registerEngineResolver(): void
+     {
+-        $this->app->singleton('view.engine.resolver', function () {
++        $this->app->singleton('view.engine.resolver', function (): \Illuminate\View\Engines\EngineResolver {
+             $resolver = new EngineResolver;
+ 
+             // Next, we will register the various view engines with the resolver so that the

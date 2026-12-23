@@ -1,0 +1,42 @@
+--- a/src/Illuminate/Translation/MessageSelector.php
++++ b/src/Illuminate/Translation/MessageSelector.php
+@@ -36,11 +36,10 @@
+     /**
+      * Extract a translation string using inline conditions.
+      *
+-     * @param  array  $segments
+      * @param  int|float  $number
+      * @return mixed
+      */
+-    private function extract($segments, $number)
++    private function extract(array $segments, $number)
+     {
+         foreach ($segments as $part) {
+             if (! is_null($line = $this->extractFromString($part, $number))) {
+@@ -54,9 +53,8 @@
+      *
+      * @param  string  $part
+      * @param  int  $number
+-     * @return mixed
+      */
+-    private function extractFromString($part, $number)
++    private function extractFromString($part, $number): ?string
+     {
+         preg_match('/^\s*[\{\[]\s*([-?\d|*,\.*]*)\s*[\}\]](.*)/s', $part, $matches);
+ 
+@@ -86,13 +84,12 @@
+     /**
+      * Strip the inline conditions from each segment, just leaving the text.
+      *
+-     * @param  array  $segments
+      * @return array
+      */
+-    private function stripConditions($segments)
++    private function stripConditions(array $segments)
+     {
+         return (new Collection($segments))
+-            ->map(fn ($part) => preg_replace('/^\s*[\{\[]\s*[-?\d|*,\.*]*\s*[\}\]]/', '', $part))
++            ->map(fn ($part): array|string|null => preg_replace('/^\s*[\{\[]\s*[-?\d|*,\.*]*\s*[\}\]]/', '', $part))
+             ->all();
+     }
+ 

@@ -1,0 +1,59 @@
+--- a/src/Illuminate/Foundation/Testing/Concerns/InteractsWithDatabase.php
++++ b/src/Illuminate/Foundation/Testing/Concerns/InteractsWithDatabase.php
+@@ -33,7 +33,7 @@
+             return $this;
+         }
+ 
+-        if ($data !== [] && array_is_list($data) && array_all($data, fn ($row): bool => is_array($row))) {
++        if ($data !== [] && array_is_list($data) && array_all($data, fn ($row): true => is_array($row))) {
+             foreach ($data as $row) {
+                 $this->assertDatabaseHas($table, $row, $connection);
+             }
+@@ -73,7 +73,7 @@
+             return $this;
+         }
+ 
+-        if ($data !== [] && array_is_list($data) && array_all($data, fn ($row): bool => is_array($row))) {
++        if ($data !== [] && array_is_list($data) && array_all($data, fn ($row): true => is_array($row))) {
+             foreach ($data as $row) {
+                 $this->assertDatabaseMissing($table, $row, $connection);
+             }
+@@ -173,7 +173,7 @@
+             );
+         }
+ 
+-        if ($data !== [] && array_is_list($data) && array_all($data, fn ($row): bool => is_array($row))) {
++        if ($data !== [] && array_is_list($data) && array_all($data, fn ($row): true => is_array($row))) {
+             foreach ($data as $row) {
+                 $this->assertSoftDeleted($table, $row, $connection, $deletedAtColumn);
+             }
+@@ -221,7 +221,7 @@
+             );
+         }
+ 
+-        if ($data !== [] && array_is_list($data) && array_all($data, fn ($row): bool => is_array($row))) {
++        if ($data !== [] && array_is_list($data) && array_all($data, fn ($row): true => is_array($row))) {
+             foreach ($data as $row) {
+                 $this->assertNotSoftDeleted($table, $row, $connection, $deletedAtColumn);
+             }
+@@ -310,7 +310,7 @@
+      * @param  string|null  $connection
+      * @return \Illuminate\Contracts\Database\Query\Expression
+      */
+-    public function castAsJson($value, $connection = null)
++    public function castAsJson($value, $connection = null): \Illuminate\Database\Query\Expression
+     {
+         if ($value instanceof Jsonable) {
+             $value = $value->toJson();
+@@ -389,9 +389,8 @@
+      * Get the model entity from the given model or string.
+      *
+      * @param  \Illuminate\Database\Eloquent\Model|class-string<\Illuminate\Database\Eloquent\Model>|string  $table
+-     * @return \Illuminate\Database\Eloquent\Model|null
+-     */
+-    protected function newModelFor($table)
++     */
++    protected function newModelFor($table): ?\Illuminate\Database\Eloquent\Model
+     {
+         return is_subclass_of($table, Model::class) ? (new $table) : null;
+     }

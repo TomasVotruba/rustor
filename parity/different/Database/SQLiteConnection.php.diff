@@ -1,0 +1,35 @@
+--- a/src/Illuminate/Database/SQLiteConnection.php
++++ b/src/Illuminate/Database/SQLiteConnection.php
+@@ -27,14 +27,6 @@
+      */
+     protected function executeBeginTransactionStatement()
+     {
+-        if (version_compare(PHP_VERSION, '8.4.0', '>=')) {
+-            $mode = $this->getConfig('transaction_mode') ?? 'DEFERRED';
+-
+-            $this->getPdo()->exec("BEGIN {$mode} TRANSACTION");
+-
+-            return;
+-        }
+-
+         $this->getPdo()->beginTransaction();
+     }
+ 
+@@ -71,7 +63,7 @@
+ 
+         if (isset($matches[1])) {
+             $columns = array_map(
+-                static fn (string $col) => last(explode('.', trim($col))),
++                static fn ($col) => last(explode('.', trim($col))),
+                 explode(',', $matches[1])
+             );
+         }
+@@ -105,6 +97,8 @@
+ 
+     /**
+      * Get the default schema grammar instance.
++     *
++     * @return \Illuminate\Database\Schema\Grammars\SQLiteGrammar
+      */
+     protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\SQLiteGrammar
+     {

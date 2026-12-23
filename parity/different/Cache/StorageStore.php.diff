@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Cache/StorageStore.php
++++ b/src/Illuminate/Cache/StorageStore.php
+@@ -185,8 +185,9 @@
+      * Retrieve an item and expiry time from the cache by key.
+      *
+      * @param  string  $key
+-     */
+-    protected function getPayload($key): array
++     * @return array
++     */
++    protected function getPayload($key)
+     {
+         $path = $this->path($key);
+ 

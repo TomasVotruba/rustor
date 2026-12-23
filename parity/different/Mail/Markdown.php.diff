@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Mail/Markdown.php
++++ b/src/Illuminate/Mail/Markdown.php
+@@ -80,7 +80,7 @@
+             'new \\' . \Illuminate\Support\EncodedHtmlString::class . '(%s)',
+             function () use ($view, $data) {
+                 if (static::$withSecuredEncoding === true) {
+-                    EncodedHtmlString::encodeUsing(function ($value, $doubleEncode) {
++                    EncodedHtmlString::encodeUsing(function ($value, $doubleEncode): string {
+                         $replacements = [
+                             '\\' => '\\\\',
+                             '[' => '\[',

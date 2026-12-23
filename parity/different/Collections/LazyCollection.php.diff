@@ -1,0 +1,589 @@
+--- a/src/Illuminate/Collections/LazyCollection.php
++++ b/src/Illuminate/Collections/LazyCollection.php
+@@ -118,7 +118,7 @@
+      *
+      * @return array<TKey, TValue>
+      */
+-    public function all()
++    public function all(): array
+     {
+         if (is_array($this->source)) {
+             return $this->source;
+@@ -321,7 +321,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function crossJoin(...$arrays): static
++    public function crossJoin(...$arrays)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -357,79 +357,79 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function diff($items): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function diffUsing($items, callable $callback): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function diffAssoc($items): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function diffAssocUsing($items, callable $callback): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function diffKeys($items): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function diffKeysUsing($items, callable $callback): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function duplicates($callback = null, $strict = false): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function duplicatesStrict($callback = null): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function except($keys): static
++    public function diff($items)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function diffUsing($items, callable $callback)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function diffAssoc($items)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function diffAssocUsing($items, callable $callback)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function diffKeys($items)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function diffKeysUsing($items, callable $callback)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function duplicates($callback = null, $strict = false)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function duplicatesStrict($callback = null)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function except($keys)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -438,6 +438,7 @@
+      * Run a filter over each of the items.
+      *
+      * @param  (callable(TValue, TKey): bool)|null  $callback
++     * @return static
+      */
+     public function filter(?callable $callback = null): static
+     {
+@@ -549,7 +550,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function groupBy($groupBy, $preserveKeys = false): static
++    public function groupBy($groupBy, $preserveKeys = false)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -633,43 +634,43 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function intersect($items): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function intersectUsing($items, callable $callback): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function intersectAssoc($items): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function intersectAssocUsing($items, callable $callback): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function intersectByKeys($items): static
++    public function intersect($items)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function intersectUsing($items, callable $callback)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function intersectAssoc($items)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function intersectAssocUsing($items, callable $callback)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function intersectByKeys($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -807,7 +808,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function mapToDictionary(callable $callback): static
++    public function mapToDictionary(callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -836,24 +837,26 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function merge($items): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function mergeRecursive($items): static
++    public function merge($items)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function mergeRecursive($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+ 
+     /**
+      * Multiply the items in the collection by the multiplier.
+-     */
+-    public function multiply(int $multiplier): static
++     *
++     * @return static
++     */
++    public function multiply(int $multiplier)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -893,7 +896,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function union($items): static
++    public function union($items)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -930,6 +933,7 @@
+      * Get the items with the specified keys.
+      *
+      * @param  \Illuminate\Support\Enumerable<array-key, TKey>|array<array-key, TKey>|string|null  $keys
++     * @return static
+      */
+     public function only($keys): static
+     {
+@@ -1031,6 +1035,7 @@
+      * Replace the collection items with the given items.
+      *
+      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
++     * @return static
+      */
+     public function replace($items): static
+     {
+@@ -1057,16 +1062,16 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function replaceRecursive($items): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function reverse(): static
++    public function replaceRecursive($items)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function reverse()
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1076,9 +1081,8 @@
+      *
+      * @param  TValue|(callable(TValue,TKey): bool)  $value
+      * @param  bool  $strict
+-     * @return TKey|false
+-     */
+-    public function search($value, $strict = false)
++     */
++    public function search($value, $strict = false): int|string|false
+     {
+         /** @var (callable(TValue,TKey): bool) $predicate */
+         $predicate = $this->useAsCallable($value)
+@@ -1160,7 +1164,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function shuffle(): static
++    public function shuffle()
+     {
+         return $this->passthru(__FUNCTION__, []);
+     }
+@@ -1216,6 +1220,7 @@
+      * Skip the first {$count} items.
+      *
+      * @param  int  $count
++     * @return static
+      */
+     public function skip($count): static
+     {
+@@ -1238,8 +1243,9 @@
+      * Skip items in the collection until the given condition is met.
+      *
+      * @param  TValue|callable(TValue,TKey): bool  $value
+-     */
+-    public function skipUntil($value): static
++     * @return static
++     */
++    public function skipUntil($value)
+     {
+         $callback = $this->useAsCallable($value) ? $value : $this->equality($value);
+ 
+@@ -1250,6 +1256,7 @@
+      * Skip items in the collection while the given condition is met.
+      *
+      * @param  TValue|callable(TValue,TKey): bool  $value
++     * @return static
+      */
+     public function skipWhile($value): static
+     {
+@@ -1291,7 +1298,7 @@
+      * @throws \InvalidArgumentException
+      */
+     #[\Override]
+-    public function split($numberOfGroups): static
++    public function split($numberOfGroups)
+     {
+         if ($numberOfGroups < 1) {
+             throw new InvalidArgumentException('Number of groups must be at least 1.');
+@@ -1473,61 +1480,61 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function sort($callback = null): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function sortDesc($options = SORT_REGULAR): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function sortBy($callback, $options = SORT_REGULAR, $descending = false): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function sortByDesc($callback, $options = SORT_REGULAR): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function sortKeys($options = SORT_REGULAR, $descending = false): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function sortKeysDesc($options = SORT_REGULAR): static
+-    {
+-        return $this->passthru(__FUNCTION__, func_get_args());
+-    }
+-
+-    /**
+-     * {@inheritDoc}
+-     */
+-    #[\Override]
+-    public function sortKeysUsing(callable $callback): static
++    public function sort($callback = null)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function sortDesc($options = SORT_REGULAR)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function sortBy($callback, $options = SORT_REGULAR, $descending = false)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function sortByDesc($callback, $options = SORT_REGULAR)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function sortKeys($options = SORT_REGULAR, $descending = false)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function sortKeysDesc($options = SORT_REGULAR)
++    {
++        return $this->passthru(__FUNCTION__, func_get_args());
++    }
++
++    /**
++     * {@inheritDoc}
++     */
++    #[\Override]
++    public function sortKeysUsing(callable $callback)
+     {
+         return $this->passthru(__FUNCTION__, func_get_args());
+     }
+@@ -1638,7 +1645,7 @@
+      * @param  TValue|callable(TValue,TKey): bool  $value
+      * @return static<TKey, TValue>
+      */
+-    public function takeWhile($value): static
++    public function takeWhile($value)
+     {
+         /** @var callable(TValue, TKey): bool $callback */
+         $callback = $this->useAsCallable($value) ? $value : $this->equality($value);
+@@ -1689,8 +1696,9 @@
+      * Flatten a multi-dimensional associative array with dots.
+      *
+      * @param  int  $depth
+-     */
+-    public function dot($depth = INF): static
++     * @return static
++     */
++    public function dot($depth = INF)
+     {
+         return $this->passthru(__FUNCTION__, [$depth]);
+     }
+@@ -1699,7 +1707,7 @@
+      * {@inheritDoc}
+      */
+     #[\Override]
+-    public function undot(): static
++    public function undot()
+     {
+         return $this->passthru(__FUNCTION__, []);
+     }
+@@ -1914,10 +1922,8 @@
+ 
+     /**
+      * Get the current time.
+-     *
+-     * @return int
+-     */
+-    protected function now()
++     */
++    protected function now(): int
+     {
+         return class_exists(Carbon::class)
+             ? Carbon::now()->getTimestamp()

@@ -1,0 +1,19 @@
+--- a/src/Illuminate/Routing/RouteRegistrar.php
++++ b/src/Illuminate/Routing/RouteRegistrar.php
+@@ -306,6 +306,7 @@
+     /**
+      * Dynamically handle calls into the route registrar.
+      *
++     * @param  array  $parameters
+      * @return \Illuminate\Routing\Route|$this
+      *
+      * @throws \BadMethodCallException
+@@ -329,7 +330,7 @@
+                 return $this->attribute($method, [$parameters]);
+             }
+ 
+-            return $this->attribute($method, array_key_exists(0, $parameters) ? $parameters[0] : true);
++            return $this->attribute($method, property_exists($parameters, 0) ? $parameters[0] : true);
+         }
+ 
+         throw new BadMethodCallException(sprintf(

@@ -1,0 +1,96 @@
+--- a/src/Illuminate/Routing/ResponseFactory.php
++++ b/src/Illuminate/Routing/ResponseFactory.php
+@@ -50,6 +50,7 @@
+      *
+      * @param  mixed  $content
+      * @param  int  $status
++     * @return \Illuminate\Http\Response
+      */
+     public function make($content = '', $status = 200, array $headers = []): \Illuminate\Http\Response
+     {
+@@ -60,8 +61,9 @@
+      * Create a new "no content" response.
+      *
+      * @param  int  $status
+-     */
+-    public function noContent($status = 204, array $headers = []): \Illuminate\Http\Response
++     * @return \Illuminate\Http\Response
++     */
++    public function noContent($status = 204, array $headers = [])
+     {
+         return $this->make('', $status, $headers);
+     }
+@@ -72,8 +74,9 @@
+      * @param  string|array  $view
+      * @param  array  $data
+      * @param  int  $status
+-     */
+-    public function view($view, $data = [], $status = 200, array $headers = []): \Illuminate\Http\Response
++     * @return \Illuminate\Http\Response
++     */
++    public function view($view, $data = [], $status = 200, array $headers = [])
+     {
+         if (is_array($view)) {
+             return $this->make($this->view->first($view, $data), $status, $headers);
+@@ -88,6 +91,7 @@
+      * @param  mixed  $data
+      * @param  int  $status
+      * @param  int  $options
++     * @return \Illuminate\Http\JsonResponse
+      */
+     public function json($data = [], $status = 200, array $headers = [], $options = 0): \Illuminate\Http\JsonResponse
+     {
+@@ -103,7 +107,7 @@
+      * @param  int  $options
+      * @return \Illuminate\Http\JsonResponse
+      */
+-    public function jsonp($callback, $data = [], $status = 200, array $headers = [], $options = 0)
++    public function jsonp($callback, $data = [], $status = 200, array $headers = [], $options = 0): \Symfony\Component\HttpFoundation\JsonResponse
+     {
+         return $this->json($data, $status, $headers, $options)->setCallback($callback);
+     }
+@@ -113,8 +117,9 @@
+      *
+      * @param  string  $content
+      * @param  int  $status
+-     */
+-    public function markdown($content = '', $status = 200, array $headers = []): \Illuminate\Http\Response
++     * @return \Illuminate\Http\Response
++     */
++    public function markdown($content = '', $status = 200, array $headers = [])
+     {
+         return $this->make($content, $status, array_merge($headers, [
+             'Content-Type' => 'text/markdown',
+@@ -204,7 +209,7 @@
+             return new StreamedResponse(function () use ($callback): void {
+                 foreach ($callback() as $chunk) {
+                     echo $chunk;
+-                    when(ob_get_level() > 0, fn () => ob_flush());
++                    when(ob_get_level() > 0, fn (): bool => ob_flush());
+                     flush();
+                 }
+             }, $status, array_merge($headers, ['X-Accel-Buffering' => 'no']));
+@@ -220,6 +225,7 @@
+      * @param  int  $status
+      * @param  array  $headers
+      * @param  int  $encodingOptions
++     * @return \Symfony\Component\HttpFoundation\StreamedJsonResponse
+      */
+     public function streamJson($data, $status = 200, $headers = [], $encodingOptions = JsonResponse::DEFAULT_ENCODING_OPTIONS): \Symfony\Component\HttpFoundation\StreamedJsonResponse
+     {
+@@ -232,6 +238,7 @@
+      * @param  callable  $callback
+      * @param  string|null  $name
+      * @param  string|null  $disposition
++     * @return \Symfony\Component\HttpFoundation\StreamedResponse
+      *
+      * @throws \Illuminate\Routing\Exceptions\StreamedResponseException
+      */
+@@ -294,6 +301,7 @@
+      * Return the raw contents of a binary file.
+      *
+      * @param  \SplFileInfo|string  $file
++     * @return \Symfony\Component\HttpFoundation\BinaryFileResponse
+      */
+     public function file($file, array $headers = []): \Symfony\Component\HttpFoundation\BinaryFileResponse
+     {

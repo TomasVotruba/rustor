@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Foundation/Http/Kernel.php
++++ b/src/Illuminate/Foundation/Http/Kernel.php
+@@ -612,9 +612,11 @@
+     /**
+      * Get the application's route middleware aliases.
+      *
++     * @return array
++     *
+      * @deprecated
+      */
+-    public function getRouteMiddleware(): array
++    public function getRouteMiddleware()
+     {
+         return $this->getMiddlewareAliases();
+     }

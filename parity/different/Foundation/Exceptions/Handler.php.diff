@@ -1,0 +1,37 @@
+--- a/src/Illuminate/Foundation/Exceptions/Handler.php
++++ b/src/Illuminate/Foundation/Exceptions/Handler.php
+@@ -269,7 +269,7 @@
+     public function map($from, $to = null): static
+     {
+         if (is_string($to)) {
+-            $to = fn ($exception) => new $to('', 0, $exception);
++            $to = fn ($exception): object => new $to('', 0, $exception);
+         }
+ 
+         if (is_callable($from) && is_null($to)) {
+@@ -582,8 +582,10 @@
+ 
+     /**
+      * Create the context array for logging the given exception.
+-     */
+-    public function contextForException(Throwable $e): array
++     *
++     * @return array
++     */
++    public function contextForException(Throwable $e)
+     {
+         return $this->buildExceptionContext($e);
+     }
+@@ -1010,10 +1012,8 @@
+ 
+     /**
+      * Get the view used to render HTTP exceptions.
+-     *
+-     * @return string|null
+-     */
+-    protected function getHttpExceptionView(HttpExceptionInterface $e)
++     */
++    protected function getHttpExceptionView(HttpExceptionInterface $e): ?string
+     {
+         $view = 'errors::'.$e->getStatusCode();
+ 

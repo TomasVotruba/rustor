@@ -1,0 +1,24 @@
+--- a/src/Illuminate/Database/Console/ShowCommand.php
++++ b/src/Illuminate/Database/Console/ShowCommand.php
+@@ -36,10 +36,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+-     */
+-    public function handle(ConnectionResolverInterface $connections)
++     */
++    public function handle(ConnectionResolverInterface $connections): int
+     {
+         $connection = $this->resolveDirectConnectionIfPossible($connections, $database = $this->input->getOption('database'));
+ 
+@@ -179,7 +177,7 @@
+                 'Size'.($this->option('counts') ? ' <fg=gray;options=bold>/</> <fg=yellow;options=bold>Rows</>' : '')
+             );
+ 
+-            $tables->each(function ($table): void {
++            $tables->each(function (array $table): void {
+                 $tableSize = is_null($table['size']) ? null : Number::fileSize($table['size'], 2);
+ 
+                 $this->components->twoColumnDetail(

@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Console/Seeds/SeederMakeCommand.php
++++ b/src/Illuminate/Database/Console/Seeds/SeederMakeCommand.php
+@@ -32,6 +32,8 @@
+ 
+     /**
+      * Execute the console command.
++     *
++     * @return void
+      */
+     public function handle(): void
+     {

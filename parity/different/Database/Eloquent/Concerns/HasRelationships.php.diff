@@ -1,0 +1,42 @@
+--- a/src/Illuminate/Database/Eloquent/Concerns/HasRelationships.php
++++ b/src/Illuminate/Database/Eloquent/Concerns/HasRelationships.php
+@@ -502,10 +502,8 @@
+ 
+     /**
+      * Guess the "belongs to" relationship name.
+-     *
+-     * @return string
+-     */
+-    protected function guessBelongsToRelation()
++     */
++    protected function guessBelongsToRelation(): string
+     {
+         [, , $caller] = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
+ 
+@@ -919,7 +917,7 @@
+      */
+     protected function guessBelongsToManyRelation()
+     {
+-        $caller = Arr::first(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), function ($trace): bool {
++        $caller = Arr::first(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), function (array $trace): bool {
+             return ! in_array(
+                 $trace['function'],
+                 array_merge(static::$manyMethods, ['guessBelongsToManyRelation'])
+@@ -1014,7 +1012,7 @@
+      *
+      * @throws \Illuminate\Database\ClassMorphViolationException
+      */
+-    public function getMorphClass()
++    public function getMorphClass(): int|string|false
+     {
+         $morphMap = Relation::morphMap();
+ 
+@@ -1165,7 +1163,7 @@
+      * @param  array|string  $relations
+      * @return $this
+      */
+-    public function withoutRelation($relations)
++    public function withoutRelation($relations): object
+     {
+         $model = clone $this;
+ 

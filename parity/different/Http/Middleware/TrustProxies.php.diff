@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Http/Middleware/TrustProxies.php
++++ b/src/Illuminate/Http/Middleware/TrustProxies.php
+@@ -96,7 +96,7 @@
+      */
+     protected function setTrustedProxyIpAddressesToSpecificIps(Request $request, array $trustedIps)
+     {
+-        $request->setTrustedProxies(array_reduce($trustedIps, function ($ips, $trustedIp) use ($request) {
++        $request->setTrustedProxies(array_reduce($trustedIps, function (array $ips, $trustedIp) use ($request): array {
+             $ips[] = $trustedIp === 'REMOTE_ADDR'
+                 ? $request->server->get('REMOTE_ADDR')
+                 : $trustedIp;
+@@ -120,7 +120,7 @@
+      *
+      * @return int A bit field of Request::HEADER_*, to set which headers to trust from your proxies.
+      */
+-    protected function getTrustedHeaderNames()
++    protected function getTrustedHeaderNames(): int
+     {
+         $headers = $this->headers();
+ 

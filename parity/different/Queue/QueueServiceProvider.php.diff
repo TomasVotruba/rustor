@@ -1,0 +1,86 @@
+--- a/src/Illuminate/Queue/QueueServiceProvider.php
++++ b/src/Illuminate/Queue/QueueServiceProvider.php
+@@ -51,7 +51,7 @@
+      */
+     protected function configureSerializableClosureUses()
+     {
+-        SerializableClosure::transformUseVariablesUsing(function ($data) {
++        SerializableClosure::transformUseVariablesUsing(function (array $data): array {
+             foreach ($data as $key => $value) {
+                 $data[$key] = $this->getSerializedPropertyValue($value);
+             }
+@@ -59,7 +59,7 @@
+             return $data;
+         });
+ 
+-        SerializableClosure::resolveUseVariablesUsing(function ($data) {
++        SerializableClosure::resolveUseVariablesUsing(function (array $data): array {
+             foreach ($data as $key => $value) {
+                 $data[$key] = $this->getRestoredPropertyValue($value);
+             }
+@@ -92,7 +92,7 @@
+      */
+     protected function registerConnection()
+     {
+-        $this->app->singleton('queue.connection', function ($app) {
++        $this->app->singleton('queue.connection', function (array $app) {
+             return $app['queue']->connection();
+         });
+     }
+@@ -236,7 +236,7 @@
+      */
+     protected function registerWorker()
+     {
+-        $this->app->singleton('queue.worker', function ($app): \Illuminate\Queue\Worker {
++        $this->app->singleton('queue.worker', function (array $app): \Illuminate\Queue\Worker {
+             $isDownForMaintenance = function () {
+                 return $this->app->isDownForMaintenance();
+             };
+@@ -309,7 +309,7 @@
+      */
+     protected function registerFailedJobServices()
+     {
+-        $this->app->singleton('queue.failer', function ($app) {
++        $this->app->singleton('queue.failer', function (array $app) {
+             $config = $app['config']['queue.failed'];
+ 
+             if (array_key_exists('driver', $config) &&
+@@ -337,10 +337,8 @@
+ 
+     /**
+      * Create a new database failed job provider.
+-     *
+-     * @param  array  $config
+-     */
+-    protected function databaseFailedJobProvider($config): \Illuminate\Queue\Failed\DatabaseFailedJobProvider
++     */
++    protected function databaseFailedJobProvider(array $config): \Illuminate\Queue\Failed\DatabaseFailedJobProvider
+     {
+         return new DatabaseFailedJobProvider(
+             $this->app['db'], $config['database'], $config['table']
+@@ -349,10 +347,8 @@
+ 
+     /**
+      * Create a new database failed job provider that uses UUIDs as IDs.
+-     *
+-     * @param  array  $config
+-     */
+-    protected function databaseUuidFailedJobProvider($config): \Illuminate\Queue\Failed\DatabaseUuidFailedJobProvider
++     */
++    protected function databaseUuidFailedJobProvider(array $config): \Illuminate\Queue\Failed\DatabaseUuidFailedJobProvider
+     {
+         return new DatabaseUuidFailedJobProvider(
+             $this->app['db'], $config['database'], $config['table']
+@@ -361,10 +357,8 @@
+ 
+     /**
+      * Create a new DynamoDb failed job provider.
+-     *
+-     * @param  array  $config
+-     */
+-    protected function dynamoFailedJobProvider($config): \Illuminate\Queue\Failed\DynamoDbFailedJobProvider
++     */
++    protected function dynamoFailedJobProvider(array $config): \Illuminate\Queue\Failed\DynamoDbFailedJobProvider
+     {
+         $dynamoConfig = [
+             'region' => $config['region'],

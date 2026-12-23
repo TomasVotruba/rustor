@@ -1,0 +1,24 @@
+--- a/src/Illuminate/Foundation/Http/FormRequest.php
++++ b/src/Illuminate/Foundation/Http/FormRequest.php
+@@ -291,11 +291,9 @@
+     /**
+      * Handle a failed validation attempt.
+      *
+-     * @return void
+-     *
+      * @throws \Illuminate\Validation\ValidationException
+      */
+-    protected function failedValidation(Validator $validator)
++    protected function failedValidation(Validator $validator): never
+     {
+         $exception = $validator->getException();
+ 
+@@ -405,7 +403,7 @@
+      * @param  array<int, string>  $properties
+      * @return \ReflectionClass<\Illuminate\Foundation\Http\FormRequest>|null
+      */
+-    protected function nearestClassWithAttribute(array $attributes, array $properties = [])
++    protected function nearestClassWithAttribute(array $attributes, array $properties = []): ?\ReflectionClass
+     {
+         $reflection = new ReflectionClass($this);
+ 

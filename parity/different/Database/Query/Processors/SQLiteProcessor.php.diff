@@ -1,0 +1,38 @@
+--- a/src/Illuminate/Database/Query/Processors/SQLiteProcessor.php
++++ b/src/Illuminate/Database/Query/Processors/SQLiteProcessor.php
+@@ -9,7 +9,7 @@
+     {
+         $hasPrimaryKey = array_sum(array_column($results, 'primary')) === 1;
+ 
+-        return array_map(function ($result) use ($hasPrimaryKey, $sql): array {
++        return array_map(function (array $result) use ($hasPrimaryKey, $sql): array {
+             $result = (object) $result;
+ 
+             $type = strtolower($result->type);
+@@ -51,12 +51,15 @@
+         }, $results);
+     }
+ 
+-    /** @inheritDoc */
++    /**
++     * @inheritDoc
++     * @return mixed[]
++     */
+     public function processIndexes($results): array
+     {
+         $primaryCount = 0;
+ 
+-        $indexes = array_map(function ($result) use (&$primaryCount): array {
++        $indexes = array_map(function (array $result) use (&$primaryCount): array {
+             $result = (object) $result;
+ 
+             if ($isPrimary = (bool) $result->primary) {
+@@ -82,7 +85,7 @@
+     /** @inheritDoc */
+     public function processForeignKeys($results): array
+     {
+-        return array_map(function ($result): array {
++        return array_map(function (array $result): array {
+             $result = (object) $result;
+ 
+             return [

@@ -1,0 +1,55 @@
+--- a/src/Illuminate/Console/Scheduling/Schedule.php
++++ b/src/Illuminate/Console/Scheduling/Schedule.php
+@@ -162,8 +162,9 @@
+      * Add a new callback event to the schedule.
+      *
+      * @param  string|callable  $callback
+-     */
+-    public function call($callback, array $parameters = []): \Illuminate\Console\Scheduling\CallbackEvent
++     * @return \Illuminate\Console\Scheduling\CallbackEvent
++     */
++    public function call($callback, array $parameters = [])
+     {
+         $this->events[] = $event = new CallbackEvent(
+             $this->eventMutex, $callback, $parameters, $this->timezone
+@@ -211,8 +212,9 @@
+      * @param  object|string  $job
+      * @param  \UnitEnum|string|null  $queue
+      * @param  \UnitEnum|string|null  $connection
+-     */
+-    public function job($job, $queue = null, $connection = null): \Illuminate\Console\Scheduling\CallbackEvent
++     * @return \Illuminate\Console\Scheduling\CallbackEvent
++     */
++    public function job($job, $queue = null, $connection = null)
+     {
+         $jobName = $job;
+ 
+@@ -325,8 +327,9 @@
+      * Add a new command event to the schedule.
+      *
+      * @param  string  $command
+-     */
+-    public function exec($command, array $parameters = []): \Illuminate\Console\Scheduling\Event
++     * @return \Illuminate\Console\Scheduling\Event
++     */
++    public function exec($command, array $parameters = [])
+     {
+         if ($parameters !== []) {
+             $command .= ' '.$this->compileParameters($parameters);
+@@ -477,7 +480,7 @@
+     {
+         return array_values(array_filter(
+             $this->events(),
+-            static fn (Event $event) => array_any($environments, $event->runsInEnvironment(...))
++            static fn (Event $event): bool => array_any($environments, $event->runsInEnvironment(...))
+         ));
+     }
+ 
+@@ -589,6 +592,7 @@
+     /**
+      * Dynamically handle calls into the schedule instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      *
+      * @throws \BadMethodCallException

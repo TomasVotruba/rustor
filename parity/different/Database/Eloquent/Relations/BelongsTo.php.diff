@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Eloquent/Relations/BelongsTo.php
++++ b/src/Illuminate/Database/Eloquent/Relations/BelongsTo.php
+@@ -135,7 +135,7 @@
+     }
+ 
+     /** @inheritDoc */
+-    public function match(array $models, EloquentCollection $results, $relation)
++    public function match(array $models, EloquentCollection $results, $relation): array
+     {
+         // First we will get to build a dictionary of the child models by their primary
+         // key of the relationship, then we can easily match the children back onto

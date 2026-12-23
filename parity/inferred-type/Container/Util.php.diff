@@ -1,0 +1,15 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnUnionTypeRector
+
+--- a/src/Illuminate/Container/Util.php
++++ b/src/Illuminate/Container/Util.php
+@@ -18,9 +18,8 @@
+      * From Arr::wrap() in Illuminate\Support.
+      *
+      * @param  mixed  $value
+-     * @return array
+      */
+-    public static function arrayWrap($value)
++    public static function arrayWrap($value): array
+     {
+         if (is_null($value)) {
+             return [];

@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Database/Schema/Grammars/MariaDbGrammar.php
++++ b/src/Illuminate/Database/Schema/Grammars/MariaDbGrammar.php
+@@ -75,6 +75,8 @@
+ 
+     /**
+      * Compile a vector index key command.
++     *
++     * @return string
+      */
+     public function compileVectorIndex(Blueprint $blueprint, Fluent $command): string
+     {
+@@ -94,7 +96,7 @@
+      *
+      * @return string
+      */
+-    public function compileDropVectorIndex(Blueprint $blueprint, Fluent $command)
++    public function compileDropVectorIndex(Blueprint $blueprint, Fluent $command): string
+     {
+         return $this->compileDropIndex($blueprint, $command);
+     }

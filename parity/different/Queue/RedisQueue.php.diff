@@ -1,0 +1,56 @@
+--- a/src/Illuminate/Queue/RedisQueue.php
++++ b/src/Illuminate/Queue/RedisQueue.php
+@@ -112,7 +112,7 @@
+      * @param  \UnitEnum|string|null  $queue
+      * @return int
+      */
+-    public function size($queue = null)
++    public function size($queue = null): mixed
+     {
+         $queue = $this->getQueueRedisKey($queue);
+ 
+@@ -127,7 +127,7 @@
+      * @param  \UnitEnum|string|null  $queue
+      * @return int
+      */
+-    public function pendingSize($queue = null)
++    public function pendingSize($queue = null): \Redis|int|false
+     {
+         return $this->getConnection()->llen($this->getQueueRedisKey($queue));
+     }
+@@ -138,7 +138,7 @@
+      * @param  \UnitEnum|string|null  $queue
+      * @return int
+      */
+-    public function delayedSize($queue = null)
++    public function delayedSize($queue = null): \Redis|int|false
+     {
+         return $this->getConnection()->zcard($this->getQueueRedisKey($queue).':delayed');
+     }
+@@ -149,7 +149,7 @@
+      * @param  \UnitEnum|string|null  $queue
+      * @return int
+      */
+-    public function reservedSize($queue = null)
++    public function reservedSize($queue = null): \Redis|int|false
+     {
+         return $this->getConnection()->zcard($this->getQueueRedisKey($queue).':reserved');
+     }
+@@ -568,7 +568,7 @@
+      * @param  string  $to
+      * @return array
+      */
+-    public function migrateExpiredJobs($from, $to)
++    public function migrateExpiredJobs($from, $to): mixed
+     {
+         return $this->getConnection()->eval(
+             LuaScripts::migrateExpiredJobs(), 3, $from, $to, $to.':notify', $this->currentTime(), $this->migrationBatchSize
+@@ -637,7 +637,7 @@
+      * @param  \UnitEnum|string|null  $queue
+      * @return int
+      */
+-    public function clear($queue = null)
++    public function clear($queue = null): mixed
+     {
+         $queue = $this->getQueueRedisKey($queue);
+ 

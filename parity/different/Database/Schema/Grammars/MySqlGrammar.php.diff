@@ -1,0 +1,145 @@
+--- a/src/Illuminate/Database/Schema/Grammars/MySqlGrammar.php
++++ b/src/Illuminate/Database/Schema/Grammars/MySqlGrammar.php
+@@ -72,6 +72,7 @@
+      *
+      * @param  string|null  $schema
+      * @param  string  $table
++     * @return string
+      */
+     public function compileTableExists($schema, $table): string
+     {
+@@ -417,32 +418,40 @@
+ 
+     /**
+      * Compile a unique key command.
+-     */
+-    public function compileUnique(Blueprint $blueprint, Fluent $command): string
++     *
++     * @return string
++     */
++    public function compileUnique(Blueprint $blueprint, Fluent $command)
+     {
+         return $this->compileKey($blueprint, $command, 'unique');
+     }
+ 
+     /**
+      * Compile a plain index key command.
+-     */
+-    public function compileIndex(Blueprint $blueprint, Fluent $command): string
++     *
++     * @return string
++     */
++    public function compileIndex(Blueprint $blueprint, Fluent $command)
+     {
+         return $this->compileKey($blueprint, $command, 'index');
+     }
+ 
+     /**
+      * Compile a fulltext index key command.
+-     */
+-    public function compileFullText(Blueprint $blueprint, Fluent $command): string
++     *
++     * @return string
++     */
++    public function compileFullText(Blueprint $blueprint, Fluent $command)
+     {
+         return $this->compileKey($blueprint, $command, 'fulltext');
+     }
+ 
+     /**
+      * Compile a spatial index key command.
+-     */
+-    public function compileSpatialIndex(Blueprint $blueprint, Fluent $command): string
++     *
++     * @return string
++     */
++    public function compileSpatialIndex(Blueprint $blueprint, Fluent $command)
+     {
+         return $this->compileKey($blueprint, $command, 'spatial index');
+     }
+@@ -531,16 +540,20 @@
+ 
+     /**
+      * Compile a drop fulltext index command.
+-     */
+-    public function compileDropFullText(Blueprint $blueprint, Fluent $command): string
++     *
++     * @return string
++     */
++    public function compileDropFullText(Blueprint $blueprint, Fluent $command)
+     {
+         return $this->compileDropIndex($blueprint, $command);
+     }
+ 
+     /**
+      * Compile a drop spatial index command.
+-     */
+-    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command): string
++     *
++     * @return string
++     */
++    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command)
+     {
+         return $this->compileDropIndex($blueprint, $command);
+     }
+@@ -653,7 +666,7 @@
+     public function escapeNames($names): array
+     {
+         return array_map(
+-            fn ($name) => (new Stringable($name))->explode('.')->map($this->wrapValue(...))->implode('.'),
++            fn (string $name) => (new Stringable($name))->explode('.')->map($this->wrapValue(...))->implode('.'),
+             $names
+         );
+     }
+@@ -852,8 +865,10 @@
+ 
+     /**
+      * Create the column definition for a date-time (with time zone) type.
+-     */
+-    protected function typeDateTimeTz(Fluent $column): string
++     *
++     * @return string
++     */
++    protected function typeDateTimeTz(Fluent $column)
+     {
+         return $this->typeDateTime($column);
+     }
+@@ -868,8 +883,10 @@
+ 
+     /**
+      * Create the column definition for a time (with time zone) type.
+-     */
+-    protected function typeTimeTz(Fluent $column): string
++     *
++     * @return string
++     */
++    protected function typeTimeTz(Fluent $column)
+     {
+         return $this->typeTime($column);
+     }
+@@ -894,8 +911,10 @@
+ 
+     /**
+      * Create the column definition for a timestamp (with time zone) type.
+-     */
+-    protected function typeTimestampTz(Fluent $column): string
++     *
++     * @return string
++     */
++    protected function typeTimestampTz(Fluent $column)
+     {
+         return $this->typeTimestamp($column);
+     }
+@@ -977,8 +996,10 @@
+ 
+     /**
+      * Create the column definition for a spatial Geography type.
+-     */
+-    protected function typeGeography(Fluent $column): string
++     *
++     * @return string
++     */
++    protected function typeGeography(Fluent $column)
+     {
+         return $this->typeGeometry($column);
+     }

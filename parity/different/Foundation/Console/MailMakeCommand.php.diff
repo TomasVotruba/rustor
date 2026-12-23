@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Console/MailMakeCommand.php
++++ b/src/Illuminate/Foundation/Console/MailMakeCommand.php
+@@ -55,6 +55,8 @@
+ 
+     /**
+      * Execute the console command.
++     *
++     * @return void
+      */
+     public function handle(): void
+     {

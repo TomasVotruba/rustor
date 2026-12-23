@@ -1,0 +1,110 @@
+--- a/src/Illuminate/Validation/Concerns/ValidatesAttributes.php
++++ b/src/Illuminate/Validation/Concerns/ValidatesAttributes.php
+@@ -140,6 +140,7 @@
+      *
+      * @param  string  $hostname
+      * @param  int  $type
++     * @return array|false
+      */
+     protected function getDnsRecords($hostname, $type): false|array
+     {
+@@ -518,7 +519,7 @@
+      * @param  mixed  $value
+      * @param  array{0?: 'strict'}  $parameters
+      */
+-    public function validateBoolean($attribute, $value, array $parameters): bool
++    public function validateBoolean($attribute, $value, $parameters): bool
+     {
+         $acceptable = [true, false, 0, 1, '0', '1'];
+ 
+@@ -537,7 +538,7 @@
+      * @param  array{0?: string}  $parameters
+      * @return bool
+      */
+-    public function validateConfirmed($attribute, $value, array $parameters)
++    public function validateConfirmed($attribute, $value, $parameters)
+     {
+         return $this->validateSame($attribute, $value, [$parameters[0] ?? $attribute.'_confirmation']);
+     }
+@@ -956,8 +957,9 @@
+      * @param  mixed  $value
+      * @param  bool  $ignoreCase
+      * @param  bool  $strict
+-     */
+-    protected function getDistinctValueCandidates($attribute, $value, $ignoreCase, $strict): \Generator
++     * @return \Generator
++     */
++    protected function getDistinctValueCandidates($attribute, $value, $ignoreCase, $strict)
+     {
+         $values = $this->getDistinctValues($attribute);
+ 
+@@ -1144,7 +1146,7 @@
+ 
+         return [
+             array_fill_keys(["$type:$float", ...$exact], ''),
+-            [...$exact, ...array_map(fn ($type): string => "$type:$float", $typesComparedAsFloats), 'any'],
++            [...$exact, ...array_map(fn (string $type): string => "$type:$float", $typesComparedAsFloats), 'any'],
+         ];
+     }
+ 
+@@ -1271,9 +1273,8 @@
+      * Extract the distinct values from the data.
+      *
+      * @param  string  $attribute
+-     * @return array
+-     */
+-    protected function extractDistinctValues($attribute)
++     */
++    protected function extractDistinctValues($attribute): array
+     {
+         $attributeData = ValidationData::extractDataFromPath(
+             ValidationData::getLeadingExplicitAttributePath($attribute), $this->data
+@@ -2304,13 +2305,7 @@
+      */
+     public function validateNotIn($attribute, $value, $parameters): bool
+     {
+-        foreach (is_array($value) ? $value : [$value] as $element) {
+-            if ($this->valueMatchesAnyParameter($element, $parameters)) {
+-                return false;
+-            }
+-        }
+-
+-        return true;
++        return array_all(is_array($value) ? $value : [$value], fn($element): bool => !$this->valueMatchesAnyParameter($element, $parameters));
+     }
+ 
+     /**
+@@ -2360,9 +2355,8 @@
+      *
+      * @param  string  $attribute
+      * @param  mixed  $value
+-     * @return bool
+-     */
+-    public function validatePresent($attribute, $value)
++     */
++    public function validatePresent($attribute, $value): bool
+     {
+         return Arr::has($this->data, $attribute);
+     }
+@@ -2498,7 +2492,7 @@
+         } elseif (is_countable($value) && count($value) < 1) {
+             return false;
+         } elseif ($value instanceof File) {
+-            return (string) $value->getPath() !== '';
++            return $value->getPath() !== '';
+         }
+ 
+         return true;
+@@ -3170,9 +3164,9 @@
+      * @param  array<int, int|string>  $parameters
+      * @return array
+      */
+-    public function parseNamedParameters($parameters)
+-    {
+-        return array_reduce($parameters, function ($result, $item) {
++    public function parseNamedParameters($parameters): ?array
++    {
++        return array_reduce($parameters, function (?array $result, int|string $item): array {
+             [$key, $value] = array_pad(explode('=', $item, 2), 2, null);
+ 
+             $result[$key] = $value;

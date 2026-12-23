@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Http/Resources/JsonApi/Concerns/ResolvesJsonApiElements.php
++++ b/src/Illuminate/Http/Resources/JsonApi/Concerns/ResolvesJsonApiElements.php
+@@ -86,7 +86,7 @@
+                 'relationships' => $this->resolveResourceRelationshipIdentifiers($request),
+                 'links' => $this->resolveResourceLinks($request),
+                 'meta' => $this->resolveResourceMetaInformation($request),
+-            ]))->filter()->map(fn ($value): object => (object) $value),
++            ]))->filter()->map(fn ($value): \stdClass => (object) $value),
+         ];
+     }
+ 
+@@ -291,7 +291,7 @@
+             return;
+         }
+ 
+-        $relatedResource = rescue(fn () => $relatedModel->toResource($resourceClass), new JsonApiResource($relatedModel));
++        $relatedResource = rescue(fn (): \Illuminate\Http\Resources\Json\JsonResource => $relatedModel->toResource($resourceClass), new JsonApiResource($relatedModel));
+ 
+         $relatedResource->requestedRelationships = $requestedRelationships;
+ 

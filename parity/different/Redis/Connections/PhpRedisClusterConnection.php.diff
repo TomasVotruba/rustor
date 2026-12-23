@@ -1,0 +1,16 @@
+--- a/src/Illuminate/Redis/Connections/PhpRedisClusterConnection.php
++++ b/src/Illuminate/Redis/Connections/PhpRedisClusterConnection.php
+@@ -18,12 +18,11 @@
+      *
+      * @param  mixed  $cursor
+      * @param  array  $options
+-     * @return mixed
+      *
+      * @throws \InvalidArgumentException
+      */
+     #[\Override]
+-    public function scan($cursor, $options = [])
++    public function scan($cursor, $options = []): false|array
+     {
+         if (isset($options['node'])) {
+             $result = $this->client->scan($cursor,

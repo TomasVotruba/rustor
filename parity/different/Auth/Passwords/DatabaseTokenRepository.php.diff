@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Auth/Passwords/DatabaseTokenRepository.php
++++ b/src/Illuminate/Auth/Passwords/DatabaseTokenRepository.php
+@@ -89,9 +89,8 @@
+      * Determine if the token has expired.
+      *
+      * @param  string  $createdAt
+-     * @return bool
+      */
+-    protected function tokenExpired($createdAt)
++    protected function tokenExpired($createdAt): bool
+     {
+         return Carbon::parse($createdAt)->addSeconds($this->expires)->isPast();
+     }

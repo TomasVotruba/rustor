@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Foundation/Console/DownCommand.php
++++ b/src/Illuminate/Foundation/Console/DownCommand.php
+@@ -116,7 +116,7 @@
+      *
+      * @return string
+      */
+-    protected function redirectPath()
++    protected function redirectPath(): string|false|int|float|array|null
+     {
+         if ($this->option('redirect') && $this->option('redirect') !== '/') {
+             return '/'.trim($this->option('redirect'), '/');
+@@ -141,10 +141,8 @@
+ 
+     /**
+      * Get the number of seconds or date / time the client should wait before retrying their request.
+-     *
+-     * @return int|string|null
+      */
+-    protected function getRetryTime()
++    protected function getRetryTime(): int|string|null
+     {
+         $retry = $this->option('retry');
+ 

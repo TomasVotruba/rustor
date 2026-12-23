@@ -1,0 +1,30 @@
+--- a/src/Illuminate/Database/DatabaseServiceProvider.php
++++ b/src/Illuminate/Database/DatabaseServiceProvider.php
+@@ -60,15 +60,15 @@
+         // The database manager is used to resolve various connections, since multiple
+         // connections might be managed. It also implements the connection resolver
+         // interface which may be used by other components requiring connections.
+-        $this->app->singleton('db', function ($app): \Illuminate\Database\DatabaseManager {
++        $this->app->singleton('db', function (array $app): \Illuminate\Database\DatabaseManager {
+             return new DatabaseManager($app, $app['db.factory']);
+         });
+ 
+-        $this->app->bind('db.connection', function ($app) {
++        $this->app->bind('db.connection', function (array $app) {
+             return $app['db']->connection();
+         });
+ 
+-        $this->app->bind('db.schema', function ($app) {
++        $this->app->bind('db.schema', function (array $app) {
+             return $app['db']->connection()->getSchemaBuilder();
+         });
+ 
+@@ -96,7 +96,7 @@
+             return;
+         }
+ 
+-        $this->app->singleton(FakerGenerator::class, function ($app, $parameters) {
++        $this->app->singleton(FakerGenerator::class, function (array $app, array $parameters) {
+             $locale = $parameters['locale'] ?? $app['config']->get('app.faker_locale', 'en_US');
+ 
+             if (! isset(static::$fakers[$locale])) {

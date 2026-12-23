@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Cache/Console/ClearCommand.php
++++ b/src/Illuminate/Cache/Console/ClearCommand.php
+@@ -96,10 +96,8 @@
+ 
+     /**
+      * Clear all locks from the cache store.
+-     *
+-     * @return int
+      */
+-    protected function clearLocks()
++    protected function clearLocks(): int
+     {
+         if (! empty($this->tags())) {
+             $this->components->error('Cache tags cannot be used when clearing locks.');

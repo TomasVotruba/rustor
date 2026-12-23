@@ -1,0 +1,37 @@
+--- a/src/Illuminate/Routing/UrlGenerator.php
++++ b/src/Illuminate/Routing/UrlGenerator.php
+@@ -430,8 +430,10 @@
+ 
+     /**
+      * Determine if the given request has a valid signature for a relative URL.
+-     */
+-    public function hasValidRelativeSignature(Request $request, Closure|array $ignoreQuery = []): bool
++     *
++     * @return bool
++     */
++    public function hasValidRelativeSignature(Request $request, Closure|array $ignoreQuery = [])
+     {
+         return $this->hasValidSignature($request, false, $ignoreQuery);
+     }
+@@ -540,11 +542,10 @@
+      * @param  \Illuminate\Routing\Route  $route
+      * @param  mixed  $parameters
+      * @param  bool  $absolute
+-     * @return string
+      *
+      * @throws \Illuminate\Routing\Exceptions\UrlGenerationException
+      */
+-    public function toRoute($route, $parameters, $absolute)
++    public function toRoute($route, $parameters, $absolute): string
+     {
+         return $this->routeUrl()->to(
+             $route, $parameters, $absolute
+@@ -631,7 +632,7 @@
+      * @param  string|null  $root
+      * @return string
+      */
+-    public function formatRoot($scheme, $root = null)
++    public function formatRoot($scheme, $root = null): ?string
+     {
+         if (is_null($root)) {
+             $this->cachedRoot ??= $this->forcedRoot ?: $this->request->root();

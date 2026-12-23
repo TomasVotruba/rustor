@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Bootstrap/HandleExceptions.php
++++ b/src/Illuminate/Foundation/Bootstrap/HandleExceptions.php
+@@ -325,7 +325,7 @@
+         if (class_exists(ErrorHandler::class)) {
+             $instance = ErrorHandler::instance();
+ 
+-            if ((fn () => $this->enabled ?? false)->call($instance)) {
++            if ((fn (): bool => $this->enabled ?? false)->call($instance)) {
+                 $instance->disable();
+ 
+                 if (version_compare(Version::id(), '12.3.4', '>=')) {

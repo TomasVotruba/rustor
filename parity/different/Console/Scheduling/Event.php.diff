@@ -1,0 +1,55 @@
+--- a/src/Illuminate/Console/Scheduling/Event.php
++++ b/src/Illuminate/Console/Scheduling/Event.php
+@@ -125,11 +125,9 @@
+     /**
+      * Run the given event.
+      *
+-     * @return void
+-     *
+      * @throws \Throwable
+      */
+-    public function run(Container $container)
++    public function run(Container $container): void
+     {
+         $this->skippedBecauseOverlapping = false;
+ 
+@@ -177,10 +175,11 @@
+      * Run the command process.
+      *
+      * @param  \Illuminate\Contracts\Container\Container  $container
++     * @return int
+      *
+      * @throws \Throwable
+      */
+-    protected function start($container): int
++    protected function start($container)
+     {
+         try {
+             $this->callBeforeCallbacks($container);
+@@ -195,6 +194,8 @@
+ 
+     /**
+      * Run the command process.
++     *
++     * @param  \Illuminate\Contracts\Container\Container  $container
+      */
+     protected function execute(array $container): int
+     {
+@@ -219,7 +220,7 @@
+         $socket = @stream_socket_client(CloudBootstrapper::socket(), timeout: 2) ?: STDOUT;
+ 
+         try {
+-            return $process->run(fn ($type, $output) => @fwrite($socket, $output));
++            return $process->run(fn ($type, $output): int|false => @fwrite($socket, $output));
+         } finally {
+             if ($socket !== STDOUT) {
+                 fclose($socket);
+@@ -850,7 +851,7 @@
+      */
+     public function createMutexNameUsing(Closure|string $mutexName): static
+     {
+-        $this->mutexNameResolver = is_string($mutexName) ? fn () => $mutexName : $mutexName;
++        $this->mutexNameResolver = is_string($mutexName) ? fn (): string => $mutexName : $mutexName;
+ 
+         return $this;
+     }

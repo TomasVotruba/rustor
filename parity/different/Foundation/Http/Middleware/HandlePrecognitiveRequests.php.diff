@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Http/Middleware/HandlePrecognitiveRequests.php
++++ b/src/Illuminate/Foundation/Http/Middleware/HandlePrecognitiveRequests.php
+@@ -89,7 +89,7 @@
+      * @param  array|null  $controllerBinding
+      * @return void
+      */
+-    protected function restoreDispatchers($callableBinding, $controllerBinding)
++    protected function restoreDispatchers(array $callableBinding, array $controllerBinding)
+     {
+         if ($callableBinding) {
+             $this->container->bind(CallableDispatcherContract::class, $callableBinding['concrete'], $callableBinding['shared']);

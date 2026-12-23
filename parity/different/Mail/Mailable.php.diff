@@ -1,0 +1,49 @@
+--- a/src/Illuminate/Mail/Mailable.php
++++ b/src/Illuminate/Mail/Mailable.php
+@@ -845,7 +845,7 @@
+             return true;
+         }
+ 
+-        return (new Collection($this->{$property}))->contains(function ($actual) use ($expected): bool {
++        return (new Collection($this->{$property}))->contains(function (array $actual) use ($expected): bool {
+             if (! isset($expected['name'])) {
+                 return $actual['address'] == $expected['address'];
+             }
+@@ -1055,10 +1055,9 @@
+      * Determine if the mailable has the given envelope attachment.
+      *
+      * @param  \Illuminate\Mail\Attachment  $attachment
+-     * @param  array  $options
+      * @return bool
+      */
+-    private function hasEnvelopeAttachment($attachment, $options = [])
++    private function hasEnvelopeAttachment($attachment, array $options = [])
+     {
+         if (! method_exists($this, 'envelope')) {
+             return false;
+@@ -1376,7 +1375,7 @@
+             return 'none';
+         }
+ 
+-        return (new Collection($recipients))->map(function ($recipient) {
++        return (new Collection($recipients))->map(function (array $recipient) {
+             $formatted = $recipient['address'];
+             if (! empty($recipient['name'])) {
+                 $formatted .= ' ('.$recipient['name'].')';
+@@ -1459,7 +1458,7 @@
+      */
+     public function assertSeeInOrderInHtml($strings, $escape = true): static
+     {
+-        $strings = $escape ? array_map(function ($string) {
++        $strings = $escape ? array_map(function ($string): string {
+             return EncodedHtmlString::convert($string, withQuote: true);
+         }, $strings) : $strings;
+ 
+@@ -1881,6 +1880,7 @@
+     /**
+      * Dynamically bind parameters to the message.
+      *
++     * @param  array  $parameters
+      * @return $this
+      *
+      * @throws \BadMethodCallException

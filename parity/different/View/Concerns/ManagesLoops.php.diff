@@ -1,0 +1,11 @@
+--- a/src/Illuminate/View/Concerns/ManagesLoops.php
++++ b/src/Illuminate/View/Concerns/ManagesLoops.php
+@@ -72,7 +72,7 @@
+      *
+      * @return \stdClass|null
+      */
+-    public function getLastLoop()
++    public function getLastLoop(): object
+     {
+         if ($last = Arr::last($this->loopsStack)) {
+             return (object) $last;

@@ -1,0 +1,29 @@
+--- a/src/Illuminate/Validation/ValidationServiceProvider.php
++++ b/src/Illuminate/Validation/ValidationServiceProvider.php
+@@ -26,7 +26,7 @@
+      */
+     protected function registerValidationFactory()
+     {
+-        $this->app->singleton('validator', function ($app): \Illuminate\Validation\Factory {
++        $this->app->singleton('validator', function (array $app): \Illuminate\Validation\Factory {
+             $validator = new Factory($app['translator'], $app);
+ 
+             // The validation presence verifier is responsible for determining the existence of
+@@ -47,7 +47,7 @@
+      */
+     protected function registerPresenceVerifier()
+     {
+-        $this->app->singleton('validation.presence', function ($app): \Illuminate\Validation\DatabasePresenceVerifier {
++        $this->app->singleton('validation.presence', function (array $app): \Illuminate\Validation\DatabasePresenceVerifier {
+             return new DatabasePresenceVerifier($app['db']);
+         });
+     }
+@@ -59,7 +59,7 @@
+      */
+     protected function registerUncompromisedVerifier()
+     {
+-        $this->app->singleton(UncompromisedVerifier::class, function ($app): \Illuminate\Validation\NotPwnedVerifier {
++        $this->app->singleton(UncompromisedVerifier::class, function (array $app): \Illuminate\Validation\NotPwnedVerifier {
+             return new NotPwnedVerifier($app[HttpFactory::class]);
+         });
+     }

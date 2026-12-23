@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Testing/Concerns/InteractsWithTime.php
++++ b/src/Illuminate/Foundation/Testing/Concerns/InteractsWithTime.php
+@@ -73,7 +73,7 @@
+      *
+      * @return \DateTimeInterface
+      */
+-    public function travelBack()
++    public function travelBack(): \Carbon\Carbon
+     {
+         return Wormhole::back();
+     }

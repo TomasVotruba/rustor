@@ -1,0 +1,59 @@
+--- a/src/Illuminate/Log/LogManager.php
++++ b/src/Illuminate/Log/LogManager.php
+@@ -98,7 +98,7 @@
+      * @param  string|null  $channel
+      * @return \Psr\Log\LoggerInterface
+      */
+-    public function stack(array $channels, $channel = null)
++    public function stack(array $channels, $channel = null): \Illuminate\Log\Logger
+     {
+         return (new Logger(
+             $this->createStackDriver(['channels' => $channels, 'name' => $channel]),
+@@ -311,7 +311,7 @@
+      *
+      * @return \Psr\Log\LoggerInterface
+      */
+-    protected function createDailyDriver(array $config): \Monolog\Logger
++    protected function createDailyDriver(array $config)
+     {
+         return $this->createRotatingDriver(
+             $config,
+@@ -325,7 +325,7 @@
+      *
+      * @return \Psr\Log\LoggerInterface
+      */
+-    protected function createMonthlyDriver(array $config): \Monolog\Logger
++    protected function createMonthlyDriver(array $config)
+     {
+         return $this->createRotatingDriver(
+             $config,
+@@ -419,7 +419,7 @@
+             );
+         }
+ 
+-        (new Collection($config['processors'] ?? []))->each(function ($processor): void {
++        (new Collection($config['processors'] ?? []))->each(function (array $processor): void {
+             $processor = $processor['processor'] ?? $processor;
+ 
+             if (! is_a($processor, ProcessorInterface::class, true)) {
+@@ -464,10 +464,8 @@
+ 
+     /**
+      * Prepare the handler for usage by Monolog.
+-     *
+-     * @return \Monolog\Handler\HandlerInterface
+-     */
+-    protected function prepareHandler(HandlerInterface $handler, array $config = [])
++     */
++    protected function prepareHandler(HandlerInterface $handler, array $config = []): \Monolog\Handler\HandlerInterface
+     {
+         if (isset($config['action_level'])) {
+             $handler = new FingersCrossedHandler(
+@@ -782,6 +780,7 @@
+     /**
+      * Dynamically call the default driver instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)

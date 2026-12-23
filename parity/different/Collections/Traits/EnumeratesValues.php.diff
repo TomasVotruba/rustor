@@ -1,0 +1,51 @@
+--- a/src/Illuminate/Collections/Traits/EnumeratesValues.php
++++ b/src/Illuminate/Collections/Traits/EnumeratesValues.php
+@@ -266,7 +266,7 @@
+      * @param  callable(TValue, TKey): mixed  $callback
+      * @return $this
+      */
+-    public function each(callable $callback)
++    public function each(callable $callback): array|object
+     {
+         foreach ($this as $key => $item) {
+             if ($callback($item, $key) === false) {
+@@ -471,10 +471,10 @@
+     public function mapInto($class)
+     {
+         if (is_subclass_of($class, BackedEnum::class)) {
+-            return $this->map(fn ($value, $key) => $class::from($value));
++            return $this->map(fn ($value, $key): \BackedEnum => $class::from($value));
+         }
+ 
+-        return $this->map(fn ($value, $key) => new $class($value, $key));
++        return $this->map(fn ($value, $key): object => new $class($value, $key));
+     }
+ 
+     /**
+@@ -577,7 +577,7 @@
+             ? $this->identity()
+             : $this->valueRetriever($callback);
+ 
+-        return $this->reduce(fn ($result, $item, $key) => $result + $callback($item, $key), 0);
++        return $this->reduce(fn ($result, $item, $key): float|int|array => $result + $callback($item, $key), 0);
+     }
+ 
+     /**
+@@ -777,7 +777,7 @@
+      */
+     public function whereInstanceOf($type)
+     {
+-        return $this->filter(function ($value) use ($type) {
++        return $this->filter(function ($value) use ($type): bool {
+             if (is_array($type)) {
+                 return array_any($type, fn ($classType): bool => $value instanceof $classType);
+             }
+@@ -1143,7 +1143,7 @@
+             $operator = '=';
+         }
+ 
+-        return function ($item) use ($key, $operator, $value): bool|int {
++        return function ($item) use ($key, $operator, $value) {
+             $retrieved = enum_value(data_get($item, $key));
+             $value = enum_value($value);
+ 

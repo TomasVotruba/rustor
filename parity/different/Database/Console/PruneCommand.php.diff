@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Console/PruneCommand.php
++++ b/src/Illuminate/Database/Console/PruneCommand.php
+@@ -127,7 +127,7 @@
+         }
+ 
+         return (new Collection(Finder::create()->in($this->getPath())->files()->name('*.php')))
+-            ->map(function ($model): string {
++            ->map(function ($model) {
+                 $namespace = $this->laravel->getNamespace();
+ 
+                 return $namespace.str_replace(

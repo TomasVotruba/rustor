@@ -1,0 +1,74 @@
+--- a/src/Illuminate/Database/Schema/Grammars/SqlServerGrammar.php
++++ b/src/Illuminate/Database/Schema/Grammars/SqlServerGrammar.php
+@@ -50,6 +50,7 @@
+      *
+      * @param  string|null  $schema
+      * @param  string  $table
++     * @return string
+      */
+     public function compileTableExists($schema, $table): string
+     {
+@@ -395,8 +396,10 @@
+ 
+     /**
+      * Compile a drop spatial index command.
+-     */
+-    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command): string
++     *
++     * @return string
++     */
++    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command)
+     {
+         return $this->compileDropIndex($blueprint, $command);
+     }
+@@ -641,16 +644,20 @@
+ 
+     /**
+      * Create the column definition for a date-time type.
+-     */
+-    protected function typeDateTime(Fluent $column): string
++     *
++     * @return string
++     */
++    protected function typeDateTime(Fluent $column)
+     {
+         return $this->typeTimestamp($column);
+     }
+ 
+     /**
+      * Create the column definition for a date-time (with time zone) type.
+-     */
+-    protected function typeDateTimeTz(Fluent $column): string
++     *
++     * @return string
++     */
++    protected function typeDateTimeTz(Fluent $column)
+     {
+         return $this->typeTimestampTz($column);
+     }
+@@ -665,8 +672,10 @@
+ 
+     /**
+      * Create the column definition for a time (with time zone) type.
+-     */
+-    protected function typeTimeTz(Fluent $column): string
++     *
++     * @return string
++     */
++    protected function typeTimeTz(Fluent $column)
+     {
+         return $this->typeTime($column);
+     }
+@@ -699,8 +708,10 @@
+ 
+     /**
+      * Create the column definition for a year type.
+-     */
+-    protected function typeYear(Fluent $column): string
++     *
++     * @return string
++     */
++    protected function typeYear(Fluent $column)
+     {
+         if ($column->useCurrent) {
+             $column->default(new Expression('CAST(YEAR(GETDATE()) AS INTEGER)'));

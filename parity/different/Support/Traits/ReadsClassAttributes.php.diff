@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Support/Traits/ReadsClassAttributes.php
++++ b/src/Illuminate/Support/Traits/ReadsClassAttributes.php
+@@ -54,9 +54,8 @@
+      *
+      * @param  object  $target
+      * @param  class-string  $attributeClass
+-     * @return object|null
+      */
+-    protected function getAttributeInstance($target, string $attributeClass, ?ReflectionClass &$declaringClass = null)
++    protected function getAttributeInstance($target, string $attributeClass, ?ReflectionClass &$declaringClass = null): ?object
+     {
+         $reflection = new ReflectionClass($target);
+ 

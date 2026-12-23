@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Console/Application.php
++++ b/src/Illuminate/Console/Application.php
+@@ -235,9 +235,8 @@
+      * Add a command, resolving through the application.
+      *
+      * @param  \Illuminate\Console\Command|string  $command
+-     * @return \Symfony\Component\Console\Command\Command|null
+-     */
+-    public function resolve($command)
++     */
++    public function resolve($command): ?\Symfony\Component\Console\Command\Command
+     {
+         if (is_subclass_of($command, SymfonyCommand::class)) {
+             $attribute = (new ReflectionClass($command))->getAttributes(AsCommand::class);

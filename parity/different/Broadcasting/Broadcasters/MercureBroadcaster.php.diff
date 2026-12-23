@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Broadcasting/Broadcasters/MercureBroadcaster.php
++++ b/src/Illuminate/Broadcasting/Broadcasters/MercureBroadcaster.php
+@@ -316,7 +316,7 @@
+             'event' => $event,
+             'payload' => $payload,
+             'socket' => $socket,
+-        ], fn ($value): bool => $value !== null), JSON_THROW_ON_ERROR);
++        ], fn (string|array|null $value): bool => $value !== null), JSON_THROW_ON_ERROR);
+     }
+ 
+     /**

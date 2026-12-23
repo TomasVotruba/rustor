@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Routing/Console/ControllerMakeCommand.php
++++ b/src/Illuminate/Routing/Console/ControllerMakeCommand.php
+@@ -272,6 +272,8 @@
+ 
+     /**
+      * Get the console command options.
++     *
++     * @return array
+      */
+     protected function getOptions(): array
+     {

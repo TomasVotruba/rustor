@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Routing/Middleware/ThrottleRequests.php
++++ b/src/Illuminate/Routing/Middleware/ThrottleRequests.php
+@@ -251,7 +251,7 @@
+      * @param  string  $key
+      * @return int
+      */
+-    protected function getTimeUntilNextRetry($key)
++    protected function getTimeUntilNextRetry($key): int|float
+     {
+         return $this->limiter->availableIn($key);
+     }

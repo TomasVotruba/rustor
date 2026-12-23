@@ -1,0 +1,16 @@
+Rector rules: NumericReturnTypeFromStrictReturnsRector, RemoveUselessReturnTagRector
+
+--- a/src/Illuminate/Support/InteractsWithTime.php
++++ b/src/Illuminate/Support/InteractsWithTime.php
+@@ -55,10 +55,8 @@
+ 
+     /**
+      * Get the current system time as a UNIX timestamp.
+-     *
+-     * @return int
+      */
+-    protected function currentTime()
++    protected function currentTime(): int
+     {
+         return Carbon::now()->getTimestamp();
+     }

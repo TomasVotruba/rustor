@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Queue/Console/RetryBatchCommand.php
++++ b/src/Illuminate/Queue/Console/RetryBatchCommand.php
+@@ -27,10 +27,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle()
++    public function handle(): int
+     {
+         $batchesFound = count($ids = $this->getBatchJobIds()) > 0;
+ 

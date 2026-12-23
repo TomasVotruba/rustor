@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Auth/Access/Response.php
++++ b/src/Illuminate/Auth/Access/Response.php
+@@ -185,8 +185,6 @@
+ 
+     /**
+      * Convert the response to an array.
+-     *
+-     * @return array
+      */
+     public function toArray(): array
+     {

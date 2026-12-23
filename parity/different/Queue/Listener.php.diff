@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Queue/Listener.php
++++ b/src/Illuminate/Queue/Listener.php
+@@ -151,7 +151,7 @@
+             "--sleep={$options->sleep}",
+             "--tries={$options->maxTries}",
+             $options->force ? '--force' : null,
+-        ], function ($value): bool {
++        ], function (?string $value): bool {
+             return ! is_null($value);
+         });
+     }

@@ -1,0 +1,289 @@
+--- a/src/Illuminate/Database/Query/Grammars/Grammar.php
++++ b/src/Illuminate/Database/Query/Grammars/Grammar.php
+@@ -116,7 +116,7 @@
+      *
+      * @param  array{function: string, columns: array<\Illuminate\Contracts\Database\Query\Expression|string>}  $aggregate
+      */
+-    protected function compileAggregate(Builder $query, array $aggregate): string
++    protected function compileAggregate(Builder $query, $aggregate): string
+     {
+         $column = $this->columnize($aggregate['columns']);
+ 
+@@ -160,9 +160,8 @@
+      * Compile the "from" portion of the query.
+      *
+      * @param  string  $table
+-     * @return string
+-     */
+-    protected function compileFrom(Builder $query, $table)
++     */
++    protected function compileFrom(Builder $query, $table): string
+     {
+         return 'from '.$this->wrapTable($table);
+     }
+@@ -217,8 +216,10 @@
+ 
+     /**
+      * Compile the "where" portions of the query.
+-     */
+-    public function compileWheres(Builder $query): string
++     *
++     * @return string
++     */
++    public function compileWheres(Builder $query)
+     {
+         // Each type of where clause has its own compiler function, which is responsible
+         // for actually creating the where clauses SQL. This helps keep the code nice
+@@ -275,10 +276,8 @@
+ 
+     /**
+      * Compile a basic where clause.
+-     *
+-     * @return string
+-     */
+-    protected function whereBasic(Builder $query, array $where)
++     */
++    protected function whereBasic(Builder $query, array $where): string
+     {
+         $value = $this->parameter($where['value']);
+ 
+@@ -391,20 +390,16 @@
+ 
+     /**
+      * Compile a "where null" clause.
+-     *
+-     * @return string
+-     */
+-    protected function whereNull(Builder $query, array $where)
++     */
++    protected function whereNull(Builder $query, array $where): string
+     {
+         return $this->wrap($where['column']).' is null';
+     }
+ 
+     /**
+      * Compile a "where not null" clause.
+-     *
+-     * @return string
+-     */
+-    protected function whereNotNull(Builder $query, array $where)
++     */
++    protected function whereNotNull(Builder $query, array $where): string
+     {
+         return $this->wrap($where['column']).' is not null';
+     }
+@@ -653,7 +648,7 @@
+      * @param  mixed  $binding
+      * @return string
+      */
+-    public function prepareBindingForJsonContains($binding)
++    public function prepareBindingForJsonContains($binding): string|false
+     {
+         return json_encode($binding, JSON_UNESCAPED_UNICODE);
+     }
+@@ -782,7 +777,7 @@
+      */
+     protected function compileHavings(Builder $query): string
+     {
+-        return 'having '.$this->removeLeadingBoolean((new Collection($query->havings))->map(function ($having): string {
++        return 'having '.$this->removeLeadingBoolean((new Collection($query->havings))->map(function (array $having): string {
+             return $having['boolean'].' '.$this->compileHaving($having);
+         })->implode(' '));
+     }
+@@ -908,7 +903,7 @@
+      */
+     protected function compileOrdersToArray(Builder $query, $orders): array
+     {
+-        return array_map(function ($order) use ($query) {
++        return array_map(function (array $order) use ($query) {
+             if (isset($order['sql']) && $order['sql'] instanceof Expression) {
+                 return $order['sql']->getValue($query->getGrammar());
+             }
+@@ -959,10 +954,8 @@
+ 
+     /**
+      * Compile a group limit clause.
+-     *
+-     * @return string
+-     */
+-    protected function compileGroupLimit(Builder $query)
++     */
++    protected function compileGroupLimit(Builder $query): string
+     {
+         $selectBindings = array_merge($query->getRawBindings()['select'], $query->getRawBindings()['order']);
+ 
+@@ -1007,9 +1000,8 @@
+      *
+      * @param  string  $partition
+      * @param  string  $orders
+-     * @return string
+-     */
+-    protected function compileRowNumber($partition, $orders)
++     */
++    protected function compileRowNumber($partition, $orders): string
+     {
+         $over = trim('partition by '.$this->wrap($partition).' '.$orders);
+ 
+@@ -1086,10 +1078,8 @@
+ 
+     /**
+      * Compile an exists statement into SQL.
+-     *
+-     * @return string
+-     */
+-    public function compileExists(Builder $query)
++     */
++    public function compileExists(Builder $query): string
+     {
+         $select = $this->compileSelect($query);
+ 
+@@ -1108,10 +1098,8 @@
+ 
+     /**
+      * Compile an insert statement into SQL.
+-     *
+-     * @return string
+-     */
+-    public function compileInsert(Builder $query, array $values)
++     */
++    public function compileInsert(Builder $query, array $values): string
+     {
+         // Essentially we will force every insert to be treated as a batch insert which
+         // simply makes creating the SQL easier for us since we can utilize the same
+@@ -1202,10 +1190,8 @@
+ 
+     /**
+      * Compile an update statement into SQL.
+-     *
+-     * @return string
+-     */
+-    public function compileUpdate(Builder $query, array $values)
++     */
++    public function compileUpdate(Builder $query, array $values): string
+     {
+         $table = $this->wrapTable($query->from);
+ 
+@@ -1238,9 +1224,8 @@
+      * @param  string  $table
+      * @param  string  $columns
+      * @param  string  $where
+-     * @return string
+-     */
+-    protected function compileUpdateWithoutJoins(Builder $query, $table, $columns, $where)
++     */
++    protected function compileUpdateWithoutJoins(Builder $query, $table, $columns, $where): string
+     {
+         return "update {$table} set {$columns} {$where}";
+     }
+@@ -1273,10 +1258,8 @@
+ 
+     /**
+      * Prepare the bindings for an update statement.
+-     *
+-     * @return array
+-     */
+-    public function prepareBindingsForUpdate(array $bindings, array $values)
++     */
++    public function prepareBindingsForUpdate(array $bindings, array $values): array
+     {
+         $cleanBindings = Arr::except($bindings, ['select', 'join']);
+ 
+@@ -1289,10 +1272,8 @@
+ 
+     /**
+      * Compile a delete statement into SQL.
+-     *
+-     * @return string
+-     */
+-    public function compileDelete(Builder $query)
++     */
++    public function compileDelete(Builder $query): string
+     {
+         $table = $this->wrapTable($query->from);
+ 
+@@ -1310,9 +1291,8 @@
+      *
+      * @param  string  $table
+      * @param  string  $where
+-     * @return string
+-     */
+-    protected function compileDeleteWithoutJoins(Builder $query, $table, $where)
++     */
++    protected function compileDeleteWithoutJoins(Builder $query, $table, $where): string
+     {
+         return "delete from {$table} {$where}";
+     }
+@@ -1322,9 +1302,8 @@
+      *
+      * @param  string  $table
+      * @param  string  $where
+-     * @return string
+-     */
+-    protected function compileDeleteWithJoins(Builder $query, $table, $where)
++     */
++    protected function compileDeleteWithJoins(Builder $query, $table, $where): string
+     {
+         $alias = last(explode(' as ', $table));
+ 
+@@ -1335,10 +1314,8 @@
+ 
+     /**
+      * Prepare the bindings for a delete statement.
+-     *
+-     * @return array
+-     */
+-    public function prepareBindingsForDelete(array $bindings)
++     */
++    public function prepareBindingsForDelete(array $bindings): array
+     {
+         return Arr::flatten(
+             Arr::except($bindings, 'select')
+@@ -1357,9 +1334,8 @@
+      * Compile the lock into SQL.
+      *
+      * @param  bool|string  $value
+-     * @return string
+-     */
+-    protected function compileLock(Builder $query, $value)
++     */
++    protected function compileLock(Builder $query, $value): string
+     {
+         return is_string($value) ? $value : '';
+     }
+@@ -1368,20 +1344,16 @@
+      * Get the lock value for updating rows without blocking foreign key checks.
+      *
+      * Grammars without a weaker update lock fall back to the regular update lock.
+-     *
+-     * @return string|bool
+-     */
+-    public function getNoKeyUpdateLock()
++     */
++    public function getNoKeyUpdateLock(): bool
+     {
+         return true;
+     }
+ 
+     /**
+      * Compile a query to get the number of open connections for a database.
+-     *
+-     * @return string|null
+-     */
+-    public function compileThreadCount()
++     */
++    public function compileThreadCount(): null
+     {
+         return null;
+     }
+@@ -1464,9 +1436,8 @@
+      *
+      * @param  string  $sql
+      * @param  array  $bindings
+-     * @return string
+-     */
+-    public function substituteBindingsIntoRawSql($sql, $bindings)
++     */
++    public function substituteBindingsIntoRawSql($sql, $bindings): string
+     {
+         $bindings = array_map(fn ($value) => $this->escape($value, is_resource($value) || gettype($value) === 'resource (closed)'), $bindings);
+ 

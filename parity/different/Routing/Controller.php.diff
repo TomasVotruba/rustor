@@ -1,0 +1,10 @@
+--- a/src/Illuminate/Routing/Controller.php
++++ b/src/Illuminate/Routing/Controller.php
+@@ -56,6 +56,7 @@
+     /**
+      * Handle calls to missing methods on the controller.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      *
+      * @throws \BadMethodCallException

@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Validation/Concerns/ReplacesAttributes.php
++++ b/src/Illuminate/Validation/Concerns/ReplacesAttributes.php
+@@ -362,7 +362,7 @@
+             : [];
+ 
+         $unexpected = array_map(
+-            fn ($key) => $this->getDisplayableValue($attribute, $key),
++            fn (int|string $key) => $this->getDisplayableValue($attribute, $key),
+             $unexpected,
+         );
+ 

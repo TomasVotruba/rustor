@@ -1,0 +1,82 @@
+--- a/src/Illuminate/Database/Eloquent/Model.php
++++ b/src/Illuminate/Database/Eloquent/Model.php
+@@ -403,8 +403,8 @@
+ 
+         $uses = class_uses_recursive($class);
+ 
+-        $conventionalBootMethods = array_map(static fn ($trait): string => 'boot'.class_basename($trait), $uses);
+-        $conventionalInitMethods = array_map(static fn ($trait): string => 'initialize'.class_basename($trait), $uses);
++        $conventionalBootMethods = array_map(static fn (string $trait): string => 'boot'.class_basename($trait), $uses);
++        $conventionalInitMethods = array_map(static fn (string $trait): string => 'initialize'.class_basename($trait), $uses);
+ 
+         foreach ((new ReflectionClass($class))->getMethods() as $method) {
+             if (! in_array($method->getName(), $booted) &&
+@@ -910,10 +910,9 @@
+      * Eager load relationships on the polymorphic relation of a model.
+      *
+      * @param  string  $relation
+-     * @param  array  $relations
+      * @return $this
+      */
+-    public function loadMorph($relation, $relations)
++    public function loadMorph($relation, array $relations)
+     {
+         if (! $this->{$relation}) {
+             return $this;
+@@ -1032,12 +1031,11 @@
+      * Eager load relationship column aggregation on the polymorphic relation of a model.
+      *
+      * @param  string  $relation
+-     * @param  array  $relations
+      * @param  string  $column
+      * @param  string|null  $function
+      * @return $this
+      */
+-    public function loadMorphAggregate($relation, $relations, $column, $function = null)
++    public function loadMorphAggregate($relation, array $relations, $column, $function = null)
+     {
+         if (! $this->{$relation}) {
+             return $this;
+@@ -2879,6 +2877,7 @@
+     /**
+      * Handle dynamic method calls into the model.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)
+@@ -2902,6 +2901,7 @@
+     /**
+      * Handle dynamic static method calls into the model.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public static function __callStatic(string $method, array $parameters)
+@@ -2918,9 +2918,9 @@
+      */
+     public function __toString(): string
+     {
+-        return (string) ($this->escapeWhenCastingToString
++        return $this->escapeWhenCastingToString
+             ? e($this->toJson())
+-            : $this->toJson());
++            : $this->toJson();
+     }
+ 
+     /**
+@@ -2952,14 +2952,6 @@
+ 
+         $keys = get_object_vars($this);
+ 
+-        if (version_compare(PHP_VERSION, '8.4.0', '>=')) {
+-            foreach ((new ReflectionClass($this))->getProperties() as $property) {
+-                if ($property->hasHooks()) {
+-                    unset($keys[$property->getName()]);
+-                }
+-            }
+-        }
+-
+         return array_keys($keys);
+     }
+ 

@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Database/Console/Migrations/FreshCommand.php
++++ b/src/Illuminate/Database/Console/Migrations/FreshCommand.php
+@@ -60,10 +60,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle()
++    public function handle(): int
+     {
+         if ($this->isProhibited() || ! $this->confirmToProceed()) {
+             return self::FAILURE;

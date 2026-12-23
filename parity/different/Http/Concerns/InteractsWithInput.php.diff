@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Http/Concerns/InteractsWithInput.php
++++ b/src/Illuminate/Http/Concerns/InteractsWithInput.php
+@@ -105,9 +105,8 @@
+      * but allowing empty input values to be replaced by files.
+      *
+      * @param  array  $files
+-     * @return array
+-     */
+-    protected function mergeFilesWithInput(array $input, $files)
++     */
++    protected function mergeFilesWithInput(array $input, $files): array
+     {
+         foreach ($files as $key => $value) {
+             if (isset($input[$key])) {
+@@ -278,7 +277,7 @@
+             return null;
+         }
+ 
+-        return new Image(fn () => $file->getContent(), $file);
++        return new Image(fn (): string => $file->getContent(), $file);
+     }
+ 
+     /**

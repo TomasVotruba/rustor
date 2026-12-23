@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Support/Testing/Fakes/NotificationFake.php
++++ b/src/Illuminate/Support/Testing/Fakes/NotificationFake.php
+@@ -225,7 +225,7 @@
+     {
+         $actualCount = (new Collection($this->notifications))
+             ->flatten(1)
+-            ->reduce(fn ($count, $sent) => $count + count($sent[$notification] ?? []), 0);
++            ->reduce(fn ($count, $sent): int|float => $count + count($sent[$notification] ?? []), 0);
+ 
+         PHPUnit::assertSame(
+             $expectedCount, $actualCount,

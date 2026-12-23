@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Testing/Concerns/InteractsWithRedis.php
++++ b/src/Illuminate/Foundation/Testing/Concerns/InteractsWithRedis.php
+@@ -49,7 +49,7 @@
+                     ],
+                     'clusters' => [
+                         'default' => array_map(
+-                            static fn (string $hostAndPort): array => [
++                            static fn ($hostAndPort): array => [
+                                 'host' => explode(':', $hostAndPort)[0],
+                                 'port' => explode(':', $hostAndPort)[1],
+                             ],

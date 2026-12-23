@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Console/DocsCommand.php
++++ b/src/Illuminate/Foundation/Console/DocsCommand.php
+@@ -96,7 +96,7 @@
+      *
+      * @throws \Symfony\Component\Process\Exception\ProcessFailedException
+      */
+-    public function handle(Http $http, Cache $cache)
++    public function handle(Http $http, Cache $cache): ?int
+     {
+         $this->http = $http;
+         $this->cache = $cache;

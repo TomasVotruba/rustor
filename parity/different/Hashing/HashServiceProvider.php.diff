@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Hashing/HashServiceProvider.php
++++ b/src/Illuminate/Hashing/HashServiceProvider.php
+@@ -16,7 +16,7 @@
+             return new HashManager($app);
+         });
+ 
+-        $this->app->singleton('hash.driver', function ($app) {
++        $this->app->singleton('hash.driver', function (array $app) {
+             return $app['hash']->driver();
+         });
+     }

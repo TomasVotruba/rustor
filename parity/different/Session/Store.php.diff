@@ -1,0 +1,40 @@
+--- a/src/Illuminate/Session/Store.php
++++ b/src/Illuminate/Session/Store.php
+@@ -119,10 +119,8 @@
+ 
+     /**
+      * Read the session data from the handler.
+-     *
+-     * @return array
+-     */
+-    protected function readFromHandler()
++     */
++    protected function readFromHandler(): array
+     {
+         if ($data = $this->handler->read($this->getId())) {
+             if ($this->serialization === 'json') {
+@@ -425,9 +423,8 @@
+      *
+      * @param  \UnitEnum|string  $key
+      * @param  int  $amount
+-     * @return mixed
+-     */
+-    public function increment($key, $amount = 1)
++     */
++    public function increment($key, $amount = 1): float|int|array
+     {
+         $this->put($key, $value = $this->get($key, 0) + $amount);
+ 
+@@ -570,8 +567,10 @@
+ 
+     /**
+      * Flush the session data and regenerate the ID.
+-     */
+-    public function invalidate(): bool
++     *
++     * @return bool
++     */
++    public function invalidate()
+     {
+         $this->flush();
+ 

@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Pagination/UrlWindow.php
++++ b/src/Illuminate/Pagination/UrlWindow.php
+@@ -63,8 +63,9 @@
+      * Create a URL slider links.
+      *
+      * @param  int  $onEachSide
+-     */
+-    protected function getUrlSlider($onEachSide): array
++     * @return array
++     */
++    protected function getUrlSlider($onEachSide)
+     {
+         $window = $onEachSide + 4;
+ 

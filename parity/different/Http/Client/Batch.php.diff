@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Http/Client/Batch.php
++++ b/src/Illuminate/Http/Client/Batch.php
+@@ -350,10 +350,8 @@
+ 
+     /**
+      * Retrieve a new async pending request.
+-     *
+-     * @return \Illuminate\Http\Client\PendingRequest
+-     */
+-    protected function asyncRequest()
++     */
++    protected function asyncRequest(): \Illuminate\Http\Client\PendingRequest
+     {
+         return $this->factory->setHandler($this->handler)->async();
+     }

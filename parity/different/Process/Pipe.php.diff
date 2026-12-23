@@ -1,0 +1,10 @@
+--- a/src/Illuminate/Process/Pipe.php
++++ b/src/Illuminate/Process/Pipe.php
+@@ -86,6 +86,7 @@
+     /**
+      * Dynamically proxy methods calls to a new pending process.
+      *
++     * @param  array  $parameters
+      * @return \Illuminate\Process\PendingProcess
+      */
+     public function __call(string $method, array $parameters)

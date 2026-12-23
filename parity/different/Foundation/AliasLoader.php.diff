@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Foundation/AliasLoader.php
++++ b/src/Illuminate/Foundation/AliasLoader.php
+@@ -94,9 +94,8 @@
+      * Ensure that the given alias has an existing real-time facade class.
+      *
+      * @param  string  $alias
+-     * @return string
+-     */
+-    protected function ensureFacadeExists($alias)
++     */
++    protected function ensureFacadeExists($alias): string
+     {
+         if (is_file($path = storage_path('framework/cache/facade-'.sha1($alias).'.php'))) {
+             return $path;

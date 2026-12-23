@@ -1,0 +1,54 @@
+--- a/src/Illuminate/Database/Console/DbCommand.php
++++ b/src/Illuminate/Database/Console/DbCommand.php
+@@ -32,10 +32,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+-     */
+-    public function handle()
++     */
++    public function handle(): int
+     {
+         $connection = $this->getConnection();
+ 
+@@ -161,10 +159,8 @@
+ 
+     /**
+      * Get the database client command to run.
+-     *
+-     * @return string
+-     */
+-    public function getCommand(array $connection)
++     */
++    public function getCommand(array $connection): string
+     {
+         return [
+             'mysql' => 'mysql',
+@@ -194,8 +190,10 @@
+ 
+     /**
+      * Get the arguments for the MariaDB CLI.
+-     */
+-    protected function getMariaDbArguments(array $connection): array
++     *
++     * @return array
++     */
++    protected function getMariaDbArguments(array $connection)
+     {
+         return $this->getMysqlArguments($connection);
+     }
+@@ -242,8 +240,10 @@
+ 
+     /**
+      * Get the environment variables for the MariaDB CLI.
+-     */
+-    protected function getMariaDbEnvironment(array $connection): array
++     *
++     * @return array
++     */
++    protected function getMariaDbEnvironment(array $connection)
+     {
+         return $this->getMysqlEnvironment($connection);
+     }

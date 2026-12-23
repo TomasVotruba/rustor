@@ -1,0 +1,28 @@
+--- a/src/Illuminate/Broadcasting/BroadcastManager.php
++++ b/src/Illuminate/Broadcasting/BroadcastManager.php
+@@ -329,7 +329,7 @@
+      *
+      * @return \Illuminate\Contracts\Broadcasting\Broadcaster
+      */
+-    protected function createReverbDriver(array $config): \Illuminate\Broadcasting\Broadcasters\PusherBroadcaster
++    protected function createReverbDriver(array $config)
+     {
+         return $this->createPusherDriver($config);
+     }
+@@ -380,7 +380,7 @@
+      *
+      * @return \Illuminate\Contracts\Broadcasting\Broadcaster
+      */
+-    protected function createAblyDriver(array $config)
++    protected function createAblyDriver(array $config): \Illuminate\Broadcasting\Broadcasters\AblyBroadcaster|\Illuminate\Broadcasting\Broadcasters\Ably2Broadcaster
+     {
+         $ably = $this->ably($config);
+ 
+@@ -559,6 +559,7 @@
+     /**
+      * Dynamically call the default driver instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)

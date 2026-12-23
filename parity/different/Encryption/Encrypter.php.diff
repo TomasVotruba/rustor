@@ -1,0 +1,40 @@
+--- a/src/Illuminate/Encryption/Encrypter.php
++++ b/src/Illuminate/Encryption/Encrypter.php
+@@ -129,10 +129,11 @@
+      * Encrypt a string without serialization.
+      *
+      * @param  string  $value
++     * @return string
+      *
+      * @throws \Illuminate\Contracts\Encryption\EncryptException
+      */
+-    public function encryptString(#[\SensitiveParameter] $value): string
++    public function encryptString(#[\SensitiveParameter] $value)
+     {
+         return $this->encrypt($value, false);
+     }
+@@ -275,8 +276,10 @@
+ 
+     /**
+      * Determine if the MAC for the given payload is valid for the primary key.
+-     */
+-    protected function validMac(array $payload): bool
++     *
++     * @return bool
++     */
++    protected function validMac(array $payload)
+     {
+         return $this->validMacForKey($payload, $this->key);
+     }
+@@ -284,10 +287,9 @@
+     /**
+      * Determine if the MAC is valid for the given payload and key.
+      *
+-     * @param  array  $payload
+      * @param  string  $key
+      */
+-    protected function validMacForKey(#[\SensitiveParameter] $payload, #[\SensitiveParameter] $key): bool
++    protected function validMacForKey(#[\SensitiveParameter] array $payload, #[\SensitiveParameter] $key): bool
+     {
+         return hash_equals(
+             $this->hash($payload['iv'], $payload['value'], $key), $payload['mac']

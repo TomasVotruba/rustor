@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Queue/BeanstalkdQueue.php
++++ b/src/Illuminate/Queue/BeanstalkdQueue.php
+@@ -185,9 +185,8 @@
+      * Get the creation timestamp of the oldest pending job, excluding delayed jobs.
+      *
+      * @param  \UnitEnum|string|null  $queue
+-     * @return int|null
+-     */
+-    public function creationTimeOfOldestPendingJob($queue = null)
++     */
++    public function creationTimeOfOldestPendingJob($queue = null): null
+     {
+         // Not supported by Beanstalkd...
+         return null;

@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Queue/Console/RetryCommand.php
++++ b/src/Illuminate/Queue/Console/RetryCommand.php
+@@ -253,11 +253,9 @@
+     /**
+      * Get the job instance from the given payload.
+      *
+-     * @param  array  $payload
+-     *
+      * @throws \RuntimeException
+      */
+-    protected function getInstanceFromPayload($payload): mixed
++    protected function getInstanceFromPayload(array $payload): mixed
+     {
+         if (str_starts_with($payload['data']['command'], 'O:')) {
+             return unserialize($payload['data']['command']);

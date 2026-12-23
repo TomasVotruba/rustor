@@ -1,0 +1,28 @@
+--- a/src/Illuminate/Database/Connectors/SqlServerConnector.php
++++ b/src/Illuminate/Database/Connectors/SqlServerConnector.php
+@@ -86,8 +86,10 @@
+ 
+     /**
+      * Get the DSN string for a DbLib connection.
+-     */
+-    protected function getDblibDsn(array $config): string
++     *
++     * @return string
++     */
++    protected function getDblibDsn(array $config)
+     {
+         return $this->buildConnectString('dblib', array_merge([
+             'host' => $this->buildHostString($config, ':'),
+@@ -107,8 +109,10 @@
+ 
+     /**
+      * Get the DSN string for a SqlSrv connection.
+-     */
+-    protected function getSqlSrvDsn(array $config): string
++     *
++     * @return string
++     */
++    protected function getSqlSrvDsn(array $config)
+     {
+         $arguments = [
+             'Server' => $this->buildHostString($config, ','),

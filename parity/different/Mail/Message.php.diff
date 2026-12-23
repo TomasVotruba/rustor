@@ -1,0 +1,19 @@
+--- a/src/Illuminate/Mail/Message.php
++++ b/src/Illuminate/Mail/Message.php
+@@ -297,7 +297,7 @@
+     {
+         $this->message->getHeaders()->addTextHeader(
+             $header,
+-            implode(', ', array_map(fn (\Symfony\Component\Mime\Address $a) => $a->toString(), $addresses)),
++            implode(', ', array_map(fn (\Symfony\Component\Mime\Address $a): string => $a->toString(), $addresses)),
+         );
+ 
+         return $this;
+@@ -433,6 +433,7 @@
+     /**
+      * Dynamically pass missing methods to the Symfony instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)

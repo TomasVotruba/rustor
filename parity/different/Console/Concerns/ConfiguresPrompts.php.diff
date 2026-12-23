@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Console/Concerns/ConfiguresPrompts.php
++++ b/src/Illuminate/Console/Concerns/ConfiguresPrompts.php
+@@ -65,7 +65,7 @@
+         ));
+ 
+         PausePrompt::fallbackUsing(fn (PausePrompt $prompt) => $this->promptUntilValid(
+-            function () use ($prompt) {
++            function () use ($prompt): bool {
+                 $this->components->ask($prompt->message, $prompt->value());
+ 
+                 return $prompt->value();

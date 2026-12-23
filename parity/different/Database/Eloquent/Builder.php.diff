@@ -1,0 +1,96 @@
+--- a/src/Illuminate/Database/Eloquent/Builder.php
++++ b/src/Illuminate/Database/Eloquent/Builder.php
+@@ -509,7 +509,7 @@
+      *
+      * @return \Illuminate\Database\Eloquent\Collection<int, TModel>
+      */
+-    public function hydrate(array $items)
++    public function hydrate(array $items): object
+     {
+         $instance = $this->newModelInstance();
+ 
+@@ -1238,7 +1238,7 @@
+             $this->enforceOrderBy();
+         }
+ 
+-        $reverseDirection = function (array $order) {
++        $reverseDirection = function (array $order): array {
+             if (! isset($order['direction'])) {
+                 return $order;
+             }
+@@ -1606,10 +1606,8 @@
+ 
+     /**
+      * Apply the scopes to the Eloquent builder instance and return it.
+-     *
+-     * @return static
+-     */
+-    public function applyScopes()
++     */
++    public function applyScopes(): static
+     {
+         if (! $this->scopes) {
+             return $this;
+@@ -1834,10 +1832,9 @@
+     /**
+      * Prepare nested with relationships.
+      *
+-     * @param  array  $relations
+      * @param  string  $prefix
+      */
+-    protected function prepareNestedWithRelationships($relations, $prefix = ''): array
++    protected function prepareNestedWithRelationships(array $relations, $prefix = ''): array
+     {
+         $preparedRelationships = [];
+ 
+@@ -1922,7 +1919,7 @@
+     protected function createSelectWithConstraint($name): array
+     {
+         return [explode(':', $name)[0], static function ($query) use ($name): void {
+-            $query->select(array_map(static function (string $column) use ($query) {
++            $query->select(array_map(static function ($column) use ($query) {
+                 return $query instanceof BelongsToMany
+                     || $query instanceof HasOneOrManyThrough
+                     || ($query instanceof SupportsPartialRelations && $query->isOneOfMany())
+@@ -1936,10 +1933,8 @@
+      * Parse the nested relationships in a relation.
+      *
+      * @param  string  $name
+-     * @param  array  $results
+-     * @return array
+-     */
+-    protected function addNestedWiths($name, $results)
++     */
++    protected function addNestedWiths($name, array $results): array
+     {
+         $progress = [];
+ 
+@@ -2277,6 +2272,7 @@
+     /**
+      * Dynamically handle calls into the query instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)
+@@ -2319,6 +2315,7 @@
+     /**
+      * Dynamically handle calls into the query instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      *
+      * @throws \BadMethodCallException
+@@ -2372,10 +2369,8 @@
+ 
+     /**
+      * Clone the Eloquent query builder.
+-     *
+-     * @return static
+-     */
+-    public function clone()
++     */
++    public function clone(): static
+     {
+         return clone $this;
+     }

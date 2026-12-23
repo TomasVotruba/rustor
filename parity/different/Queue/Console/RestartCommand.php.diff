@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Queue/Console/RestartCommand.php
++++ b/src/Illuminate/Queue/Console/RestartCommand.php
+@@ -46,10 +46,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle()
++    public function handle(): int
+     {
+         if (! Worker::$restartable) {
+             $this->components->error('Queue restarting is currently disabled.');

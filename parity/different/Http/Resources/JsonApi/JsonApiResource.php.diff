@@ -1,0 +1,50 @@
+--- a/src/Illuminate/Http/Resources/JsonApi/JsonApiResource.php
++++ b/src/Illuminate/Http/Resources/JsonApi/JsonApiResource.php
+@@ -52,20 +52,16 @@
+ 
+     /**
+      * Get the resource's ID.
+-     *
+-     * @return string|null
+-     */
+-    public function toId(Request $request)
++     */
++    public function toId(Request $request): null
+     {
+         return null;
+     }
+ 
+     /**
+      * Get the resource's type.
+-     *
+-     * @return string|null
+-     */
+-    public function toType(Request $request)
++     */
++    public function toType(Request $request): null
+     {
+         return null;
+     }
+@@ -150,11 +146,9 @@
+ 
+     /**
+      * Resolve the resource data to an array.
+-     *
+-     * @return array
+-     */
+-    #[\Override]
+-    public function resolveResourceData(Request $request)
++     */
++    #[\Override]
++    public function resolveResourceData(Request $request): array
+     {
+         return $this->resolveResourceObject($request);
+     }
+@@ -195,6 +189,7 @@
+      * Create a new resource collection instance.
+      *
+      * @param  mixed  $resource
++     * @return \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
+      */
+     #[\Override]
+     protected static function newCollection($resource): \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection

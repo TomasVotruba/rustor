@@ -1,0 +1,10 @@
+--- a/src/Illuminate/Support/MultipleInstanceManager.php
++++ b/src/Illuminate/Support/MultipleInstanceManager.php
+@@ -226,6 +226,7 @@
+     /**
+      * Dynamically call the default instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)

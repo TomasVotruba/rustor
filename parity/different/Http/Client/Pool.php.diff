@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Http/Client/Pool.php
++++ b/src/Illuminate/Http/Client/Pool.php
+@@ -61,10 +61,8 @@
+ 
+     /**
+      * Retrieve a new async pending request.
+-     *
+-     * @return \Illuminate\Http\Client\PendingRequest
+      */
+-    protected function asyncRequest()
++    protected function asyncRequest(): \Illuminate\Http\Client\PendingRequest
+     {
+         return $this->factory->setHandler($this->handler)->async();
+     }
+@@ -82,6 +80,7 @@
+     /**
+      * Add a request to the pool with a numeric index and forward the method call to the request.
+      *
++     * @param  array  $parameters
+      * @return \Illuminate\Http\Client\PendingRequest|\GuzzleHttp\Promise\Promise
+      */
+     public function __call(string $method, array $parameters)

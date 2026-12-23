@@ -1,0 +1,41 @@
+--- a/src/Illuminate/Redis/Connectors/PhpRedisConnector.php
++++ b/src/Illuminate/Redis/Connectors/PhpRedisConnector.php
+@@ -285,10 +285,8 @@
+      * Normalize the SSL context for a single Redis connection.
+      *
+      * Redis::connect() expects the context as ['stream' => ['verify_peer' => false, ...]].
+-     *
+-     * @return array
+-     */
+-    protected function normalizeContext(array $context)
++     */
++    protected function normalizeContext(array $context): array
+     {
+         if (isset($context['stream'])) {
+             return $context;
+@@ -305,10 +303,8 @@
+      * Normalize the SSL context for a RedisCluster connection.
+      *
+      * RedisCluster::__construct() expects a flat context ['verify_peer' => false, ...].
+-     *
+-     * @return array
+-     */
+-    protected function normalizeClusterContext(array $context)
++     */
++    protected function normalizeClusterContext(array $context): array
+     {
+         if (isset($context['ssl']) && is_array($context['ssl'])) {
+             return $context['ssl'];
+@@ -340,11 +336,9 @@
+     /**
+      * Parse a "friendly" backoff algorithm name into an integer.
+      *
+-     * @return int
+-     *
+      * @throws \InvalidArgumentException
+      */
+-    protected function parseBackoffAlgorithm(mixed $algorithm)
++    protected function parseBackoffAlgorithm(mixed $algorithm): int
+     {
+         if (is_int($algorithm)) {
+             return $algorithm;

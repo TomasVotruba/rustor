@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Console/Concerns/PromptsForMissingInput.php
++++ b/src/Illuminate/Console/Concerns/PromptsForMissingInput.php
+@@ -70,7 +70,7 @@
+      *
+      * @return array<string, string|array{string, string}|\Closure(): (array<int|string>|string|int|bool)>
+      */
+-    protected function promptForMissingArgumentsUsing()
++    protected function promptForMissingArgumentsUsing(): array
+     {
+         return [];
+     }

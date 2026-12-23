@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Database/Eloquent/Casts/AsCollection.php
++++ b/src/Illuminate/Database/Eloquent/Casts/AsCollection.php
+@@ -79,8 +79,9 @@
+      * Specify the type of object each item in the collection should be mapped to.
+      *
+      * @param  array{class-string, string}|class-string  $map
++     * @return string
+      */
+-    public static function of($map): string
++    public static function of($map)
+     {
+         return static::using('', $map);
+     }

@@ -1,0 +1,38 @@
+--- a/src/Illuminate/Console/Scheduling/ScheduleListCommand.php
++++ b/src/Illuminate/Console/Scheduling/ScheduleListCommand.php
+@@ -143,10 +143,9 @@
+     /**
+      * Get the spacing to be used on each event row.
+      *
+-     * @param  \Illuminate\Support\Collection  $events
+      * @return array<int, int>
+      */
+-    private function getCronExpressionSpacing($events, DateTimeZone $timezone)
++    private function getCronExpressionSpacing(\Illuminate\Support\Collection $events, DateTimeZone $timezone)
+     {
+         $rows = $events->flatMap(fn ($event) => (new Collection(CronExpressionTimezoneConverter::forEvent($event, $timezone)))
+             ->map(fn ($expression): array => array_map(mb_strlen(...), preg_split("/\s+/", $expression))));
+@@ -157,10 +156,9 @@
+     /**
+      * Get the spacing to be used on each event row.
+      *
+-     * @param  \Illuminate\Support\Collection  $events
+      * @return int
+      */
+-    private function getRepeatExpressionSpacing($events)
++    private function getRepeatExpressionSpacing(\Illuminate\Support\Collection $events)
+     {
+         return $events->map(fn ($event): int => mb_strlen($this->getRepeatExpression($event)))->max();
+     }
+@@ -172,10 +170,9 @@
+      * @param  int  $terminalWidth
+      * @param  array  $expressionSpacing
+      * @param  int  $repeatExpressionSpacing
+-     * @param  \DateTimeZone  $timezone
+      * @param  string|null  $convertedExpression
+      */
+-    private function listEvent($event, $terminalWidth, $expressionSpacing, $repeatExpressionSpacing, $timezone, $convertedExpression = null): array
++    private function listEvent($event, $terminalWidth, $expressionSpacing, $repeatExpressionSpacing, \DateTimeZone $timezone, $convertedExpression = null): array
+     {
+         $expression = $this->formatCronExpression($convertedExpression ?? $event->expression, $expressionSpacing);
+ 

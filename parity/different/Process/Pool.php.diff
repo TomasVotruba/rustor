@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Process/Pool.php
++++ b/src/Illuminate/Process/Pool.php
+@@ -90,10 +90,8 @@
+ 
+     /**
+      * Start and wait for the processes to finish.
+-     *
+-     * @return \Illuminate\Process\ProcessPoolResults
+      */
+-    public function wait()
++    public function wait(): \Illuminate\Process\ProcessPoolResults
+     {
+         return $this->start()->wait();
+     }
+@@ -101,6 +99,7 @@
+     /**
+      * Dynamically proxy methods calls to a new pending process.
+      *
++     * @param  array  $parameters
+      * @return \Illuminate\Process\PendingProcess
+      */
+     public function __call(string $method, array $parameters)

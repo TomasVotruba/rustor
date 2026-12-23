@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Support/Testing/Fakes/QueueFake.php
++++ b/src/Illuminate/Support/Testing/Fakes/QueueFake.php
+@@ -281,7 +281,7 @@
+     protected function assertPushedWithChainOfClasses($job, $expectedChain, $callback)
+     {
+         $matching = $this->pushed($job, $callback)->contains(function ($pushedJob) use ($expectedChain): bool {
+-            return (new Collection($pushedJob->chained))->map(function ($job) {
++            return (new Collection($pushedJob->chained))->map(function ($job): string|false {
+                 return unserialize($job)::class;
+             })->all() === $expectedChain;
+         });
+@@ -446,9 +446,8 @@
+      * Get the size of the queue.
+      *
+      * @param  \UnitEnum|string|null  $queue
+-     * @return int
+-     */
+-    public function size($queue = null)
++     */
++    public function size($queue = null): int
+     {
+         $queue = enum_value($queue);
+ 

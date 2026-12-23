@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Translation/TranslationServiceProvider.php
++++ b/src/Illuminate/Translation/TranslationServiceProvider.php
+@@ -14,7 +14,7 @@
+     {
+         $this->registerLoader();
+ 
+-        $this->app->singleton('translator', function ($app): \Illuminate\Translation\Translator {
++        $this->app->singleton('translator', function (array $app): \Illuminate\Translation\Translator {
+             $loader = $app['translation.loader'];
+ 
+             // When registering the translator component, we'll need to set the default
+@@ -37,7 +37,7 @@
+      */
+     protected function registerLoader()
+     {
+-        $this->app->singleton('translation.loader', function ($app): \Illuminate\Translation\FileLoader {
++        $this->app->singleton('translation.loader', function (array $app): \Illuminate\Translation\FileLoader {
+             return new FileLoader($app['files'], [__DIR__.'/lang', $app['path.lang']]);
+         });
+     }

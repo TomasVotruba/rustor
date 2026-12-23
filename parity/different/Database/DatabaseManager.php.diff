@@ -1,0 +1,22 @@
+--- a/src/Illuminate/Database/DatabaseManager.php
++++ b/src/Illuminate/Database/DatabaseManager.php
+@@ -354,9 +354,8 @@
+      * Refresh the PDO connections on a given connection.
+      *
+      * @param  string  $name
+-     * @return \Illuminate\Database\Connection
+-     */
+-    protected function refreshPdoConnections($name)
++     */
++    protected function refreshPdoConnections($name): \Illuminate\Database\Connection
+     {
+         [$database, $type] = $this->parseConnectionName($name);
+ 
+@@ -467,6 +466,7 @@
+     /**
+      * Dynamically pass methods to the default connection.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)

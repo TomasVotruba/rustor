@@ -1,0 +1,27 @@
+--- a/src/Illuminate/Foundation/Testing/Concerns/MakesHttpRequests.php
++++ b/src/Illuminate/Foundation/Testing/Concerns/MakesHttpRequests.php
+@@ -635,9 +635,8 @@
+      * Format the header name for the server array.
+      *
+      * @param  string  $name
+-     * @return string
+-     */
+-    protected function formatServerHeaderKey($name)
++     */
++    protected function formatServerHeaderKey($name): string
+     {
+         if (! str_starts_with($name, 'HTTP_') && $name !== 'CONTENT_TYPE' && $name !== 'REMOTE_ADDR') {
+             return 'HTTP_'.$name;
+@@ -648,10 +647,8 @@
+ 
+     /**
+      * Extract the file uploads from the given data array.
+-     *
+-     * @param  array  $data
+-     */
+-    protected function extractFilesFromDataArray(&$data): array
++     */
++    protected function extractFilesFromDataArray(array &$data): array
+     {
+         $files = [];
+ 

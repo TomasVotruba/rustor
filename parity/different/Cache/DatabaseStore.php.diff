@@ -1,0 +1,47 @@
+--- a/src/Illuminate/Cache/DatabaseStore.php
++++ b/src/Illuminate/Cache/DatabaseStore.php
+@@ -141,8 +141,9 @@
+      * @param  string  $key
+      * @param  mixed  $value
+      * @param  int  $seconds
+-     */
+-    public function put($key, $value, $seconds): bool
++     * @return bool
++     */
++    public function put($key, $value, $seconds)
+     {
+         return $this->putMany([$key => $value], $seconds);
+     }
+@@ -343,7 +344,7 @@
+      * @param  string  $owner
+      * @return \Illuminate\Contracts\Cache\Lock
+      */
+-    public function restoreLock($name, $owner): \Illuminate\Cache\DatabaseLock
++    public function restoreLock($name, $owner)
+     {
+         return $this->lock($name, 0, $owner);
+     }
+@@ -366,8 +367,9 @@
+      * Remove an item from the cache.
+      *
+      * @param  string  $key
+-     */
+-    public function forget($key): bool
++     * @return bool
++     */
++    public function forget($key)
+     {
+         return $this->forgetMany([$key]);
+     }
+@@ -392,8 +394,9 @@
+      * Remove an item from the cache if it is expired.
+      *
+      * @param  string  $key
+-     */
+-    public function forgetIfExpired($key): bool
++     * @return bool
++     */
++    public function forgetIfExpired($key)
+     {
+         return $this->forgetManyIfExpired([$key]);
+     }

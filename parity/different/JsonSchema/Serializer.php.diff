@@ -1,0 +1,29 @@
+--- a/src/Illuminate/JsonSchema/Serializer.php
++++ b/src/Illuminate/JsonSchema/Serializer.php
+@@ -27,7 +27,7 @@
+ 
+         if ($type instanceof Types\AnyOfType) {
+             $attributes['anyOf'] = array_map(
+-                static fn (Types\Type $schema): array => static::serialize($schema),
++                static::serialize(...),
+                 $attributes['schemas'],
+             );
+ 
+@@ -83,7 +83,7 @@
+                     strval(...),
+                     array_keys(array_filter(
+                         $attributes['properties'],
+-                        static fn (Types\Type $property): bool => static::isRequired($property),
++                        static::isRequired(...),
+                     ))
+                 );
+ 
+@@ -92,7 +92,7 @@
+                 }
+ 
+                 $attributes['properties'] = array_map(
+-                    static fn (Types\Type $property): array => static::serialize($property),
++                    static::serialize(...),
+                     $attributes['properties'],
+                 );
+             }

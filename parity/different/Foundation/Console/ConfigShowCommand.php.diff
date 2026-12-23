@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Foundation/Console/ConfigShowCommand.php
++++ b/src/Illuminate/Foundation/Console/ConfigShowCommand.php
+@@ -25,10 +25,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle()
++    public function handle(): int
+     {
+         $config = $this->argument('config');
+ 
+@@ -105,7 +103,7 @@
+      * @param  mixed  $value
+      * @return string
+      */
+-    protected function formatValue($value)
++    protected function formatValue($value): string|true
+     {
+         return match (true) {
+             is_bool($value) => sprintf('<fg=#ef8414;options=bold>%s</>', $value ? 'true' : 'false'),

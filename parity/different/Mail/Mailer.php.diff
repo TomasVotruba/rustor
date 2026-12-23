@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Mail/Mailer.php
++++ b/src/Illuminate/Mail/Mailer.php
+@@ -560,10 +560,8 @@
+ 
+     /**
+      * Send a Symfony Email instance.
+-     *
+-     * @return \Symfony\Component\Mailer\SentMessage|null
+-     */
+-    protected function sendSymfonyMessage(Email $message)
++     */
++    protected function sendSymfonyMessage(Email $message): ?\Symfony\Component\Mailer\SentMessage
+     {
+         try {
+             return $this->transport->send($message, Envelope::create($message));

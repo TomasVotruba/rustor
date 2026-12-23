@@ -1,0 +1,24 @@
+--- a/src/Illuminate/Queue/QueueRoutes.php
++++ b/src/Illuminate/Queue/QueueRoutes.php
+@@ -107,9 +107,8 @@
+      * Get the route for a given queueable instance.
+      *
+      * @param  object  $queueable
+-     * @return array|string|null
+      */
+-    public function getRoute($queueable)
++    public function getRoute($queueable): array|string|null
+     {
+         if (empty($this->routes)) {
+             return null;
+@@ -117,8 +116,8 @@
+ 
+         $classes = array_merge(
+             [$queueable::class],
+-            class_parents($queueable) ?: [],
+-            class_implements($queueable) ?: [],
++            class_parents($queueable),
++            class_implements($queueable),
+             class_uses_recursive($queueable)
+         );
+ 

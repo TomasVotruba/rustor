@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Support/NodePackageManagers/Bun.php
++++ b/src/Illuminate/Support/NodePackageManagers/Bun.php
+@@ -11,7 +11,7 @@
+      */
+     public static function matches(): bool
+     {
+-        return array_any(['bun.lock', 'bun.lockb'], fn (string $lockFile): bool => file_exists(getcwd().'/'.$lockFile));
++        return array_any(['bun.lock', 'bun.lockb'], fn ($lockFile): bool => file_exists(getcwd().'/'.$lockFile));
+     }
+ 
+     /**

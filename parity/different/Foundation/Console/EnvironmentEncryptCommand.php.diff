@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Console/EnvironmentEncryptCommand.php
++++ b/src/Illuminate/Foundation/Console/EnvironmentEncryptCommand.php
+@@ -230,7 +230,7 @@
+      *
+      * @return string
+      */
+-    protected function parseKey(string $key)
++    protected function parseKey(string $key): string|false
+     {
+         if (Str::startsWith($key, $prefix = 'base64:')) {
+             $key = base64_decode(Str::after($key, $prefix));

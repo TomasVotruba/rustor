@@ -1,0 +1,24 @@
+--- a/src/Illuminate/Bus/Batch.php
++++ b/src/Illuminate/Bus/Batch.php
+@@ -427,8 +427,10 @@
+ 
+     /**
+      * Determine if the batch has been cancelled.
+-     */
+-    public function canceled(): bool
++     *
++     * @return bool
++     */
++    public function canceled()
+     {
+         return $this->cancelled();
+     }
+@@ -468,8 +470,6 @@
+ 
+     /**
+      * Convert the batch to an array.
+-     *
+-     * @return array
+      */
+     public function toArray(): array
+     {

@@ -1,0 +1,61 @@
+--- a/src/Illuminate/Database/Eloquent/Collection.php
++++ b/src/Illuminate/Database/Eloquent/Collection.php
+@@ -326,7 +326,7 @@
+     {
+         $this->pluck($relation)
+             ->filter()
+-            ->groupBy(fn ($model) => $model::class)
++            ->groupBy(fn ($model): string|false => $model::class)
+             ->each(fn ($models, $className) => static::make($models)->load(
+                 $relations[$className] ?? $relations[$models->first()->getMorphClass()] ?? []
+             ));
+@@ -345,7 +345,7 @@
+     {
+         $this->pluck($relation)
+             ->filter()
+-            ->groupBy(fn ($model) => $model::class)
++            ->groupBy(fn ($model): string|false => $model::class)
+             ->each(fn ($models, $className) => static::make($models)->loadCount(
+                 $relations[$className] ?? $relations[$models->first()->getMorphClass()] ?? []
+             ));
+@@ -393,7 +393,7 @@
+      */
+     public function modelKeys(): array
+     {
+-        return array_map(fn ($model) => $model->getKey(), $this->items);
++        return array_map(fn (\Illuminate\Database\Eloquent\Model $model) => $model->getKey(), $this->items);
+     }
+ 
+     /**
+@@ -478,6 +478,7 @@
+      * Diff the collection with the given items.
+      *
+      * @param  iterable<array-key, TModel>  $items
++     * @return static
+      */
+     public function diff($items): static
+     {
+@@ -500,6 +501,7 @@
+      * Intersect the collection with the given items.
+      *
+      * @param  iterable<array-key, TModel>  $items
++     * @return static
+      */
+     public function intersect($items): static
+     {
+@@ -542,6 +544,7 @@
+      * Returns only the models from the collection with the specified keys.
+      *
+      * @param  array<array-key, mixed>|null  $keys
++     * @return static
+      */
+     public function only($keys): static
+     {
+@@ -558,6 +561,7 @@
+      * Returns all models in the collection except the models with specified keys.
+      *
+      * @param  array<array-key, mixed>|null  $keys
++     * @return static
+      */
+     public function except($keys): static
+     {

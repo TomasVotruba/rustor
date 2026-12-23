@@ -1,0 +1,10 @@
+--- a/src/Illuminate/Support/Facades/Facade.php
++++ b/src/Illuminate/Support/Facades/Facade.php
+@@ -346,6 +346,7 @@
+     /**
+      * Handle dynamic, static calls to the object.
+      *
++     * @param  array  $args
+      * @return mixed
+      *
+      * @throws \RuntimeException

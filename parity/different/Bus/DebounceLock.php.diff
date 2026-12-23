@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Bus/DebounceLock.php
++++ b/src/Illuminate/Bus/DebounceLock.php
+@@ -89,7 +89,7 @@
+      * @param  mixed  $job
+      * @return string|null
+      */
+-    public function getCurrentOwner($job)
++    public function getCurrentOwner($job): mixed
+     {
+         return $this->resolveCache($job)->get(static::getKey($job));
+     }

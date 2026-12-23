@@ -1,0 +1,19 @@
+--- a/src/Illuminate/Filesystem/FilesystemManager.php
++++ b/src/Illuminate/Filesystem/FilesystemManager.php
+@@ -367,7 +367,7 @@
+ 
+         return $this->build(tap(
+             is_string($config['disk']) ? $this->getConfig($config['disk']) : $config['disk'],
+-            function (&$parent) use ($config): void {
++            function (array &$parent) use ($config): void {
+                 if (empty($parent['prefix'])) {
+                     $parent['prefix'] = $config['prefix'];
+                 } else {
+@@ -529,6 +529,7 @@
+     /**
+      * Dynamically call the default driver instance.
+      *
++     * @param  array  $parameters
+      * @return mixed
+      */
+     public function __call(string $method, array $parameters)

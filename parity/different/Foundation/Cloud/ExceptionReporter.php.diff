@@ -1,0 +1,36 @@
+--- a/src/Illuminate/Foundation/Cloud/ExceptionReporter.php
++++ b/src/Illuminate/Foundation/Cloud/ExceptionReporter.php
+@@ -364,7 +364,7 @@
+                 continue;
+             }
+ 
+-            $headers->set($key, array_map(fn ($value): string => match (strtolower($key)) {
++            $headers->set($key, array_map(fn (?string $value): string => match (strtolower($key)) {
+                 'authorization', 'proxy-authorization' => $this->redactAuthorizationHeaderValue((string) $value),
+                 'cookie' => $this->redactCookieHeaderValue((string) $value),
+                 default => $this->redactValue((string) $value),
+@@ -411,7 +411,7 @@
+     protected function redactCookieHeaderValue(string $value): string
+     {
+         try {
+-            return implode('; ', array_map(function (string $cookie): string {
++            return implode('; ', array_map(function ($cookie): string {
+                 if (! str_contains($cookie, '=')) {
+                     throw new RuntimeException('Invalid cookie format.');
+                 }
+@@ -1153,14 +1153,7 @@
+         if ($e instanceof FatalError) {
+             return false;
+         }
+-
+-        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, limit: 20) as $frame) {
+-            if ($frame['function'] === 'report' && ! isset($frame['type'])) {
+-                return true;
+-            }
+-        }
+-
+-        return false;
++        return array_any(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, limit: 20), fn($frame): bool => $frame['function'] === 'report' && ! isset($frame['type']));
+     }
+ 
+     /**

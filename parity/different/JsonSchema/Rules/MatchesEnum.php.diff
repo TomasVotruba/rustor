@@ -1,0 +1,17 @@
+--- a/src/Illuminate/JsonSchema/Rules/MatchesEnum.php
++++ b/src/Illuminate/JsonSchema/Rules/MatchesEnum.php
+@@ -40,13 +40,6 @@
+         }
+ 
+         $value = DistinctArrayItems::normalize($value);
+-
+-        foreach ($this->values as $allowed) {
+-            if (is_array($allowed) && DistinctArrayItems::normalize($allowed) === $value) {
+-                return true;
+-            }
+-        }
+-
+-        return false;
++        return array_any($this->values, fn($allowed): bool => is_array($allowed) && DistinctArrayItems::normalize($allowed) === $value);
+     }
+ }

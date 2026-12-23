@@ -1,0 +1,16 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnTypeFromStrictConstantReturnRector
+
+--- a/src/Illuminate/Console/Scheduling/ScheduleResumeCommand.php
++++ b/src/Illuminate/Console/Scheduling/ScheduleResumeCommand.php
+@@ -27,10 +27,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle(Cache $cache, Dispatcher $dispatcher)
++    public function handle(Cache $cache, Dispatcher $dispatcher): int
+     {
+         $cache->forget('illuminate:schedule:paused');
+ 

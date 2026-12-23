@@ -1,0 +1,16 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnTypeFromStrictConstantReturnRector
+
+--- a/src/Illuminate/Foundation/Console/UpCommand.php
++++ b/src/Illuminate/Foundation/Console/UpCommand.php
+@@ -26,10 +26,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle()
++    public function handle(): int
+     {
+         try {
+             if (! $this->laravel->maintenanceMode()->active()) {

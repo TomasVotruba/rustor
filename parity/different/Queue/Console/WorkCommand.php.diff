@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Queue/Console/WorkCommand.php
++++ b/src/Illuminate/Queue/Console/WorkCommand.php
+@@ -398,7 +398,7 @@
+      *
+      * @return \Illuminate\Support\Carbon
+      */
+-    protected function now()
++    protected function now(): \Carbon\Carbon
+     {
+         $queueTimezone = $this->laravel['config']->get('queue.output_timezone');
+ 

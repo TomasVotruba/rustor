@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Database/Console/Seeds/SeedCommand.php
++++ b/src/Illuminate/Database/Console/Seeds/SeedCommand.php
+@@ -51,10 +51,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle()
++    public function handle(): int
+     {
+         if ($this->isProhibited() || ! $this->confirmToProceed()) {
+             return self::FAILURE;

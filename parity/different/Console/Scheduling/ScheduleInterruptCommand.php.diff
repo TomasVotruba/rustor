@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Console/Scheduling/ScheduleInterruptCommand.php
++++ b/src/Illuminate/Console/Scheduling/ScheduleInterruptCommand.php
+@@ -43,10 +43,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle()
++    public function handle(): int
+     {
+         if (! Schedule::$interruptible) {
+             $this->components->error('Schedule interrupting is currently disabled.');

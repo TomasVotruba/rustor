@@ -1,0 +1,32 @@
+--- a/src/Illuminate/Bus/DatabaseBatchRepository.php
++++ b/src/Illuminate/Bus/DatabaseBatchRepository.php
+@@ -120,6 +120,8 @@
+ 
+     /**
+      * Decrement the total number of pending jobs for the batch.
++     *
++     * @return \Illuminate\Bus\UpdatedBatchJobCounts
+      */
+     public function decrementPendingJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+     {
+@@ -139,6 +141,8 @@
+ 
+     /**
+      * Increment the total number of failed jobs for the batch.
++     *
++     * @return \Illuminate\Bus\UpdatedBatchJobCounts
+      */
+     public function incrementFailedJobs(string $batchId, string $jobId): \Illuminate\Bus\UpdatedBatchJobCounts
+     {
+@@ -328,9 +332,8 @@
+      * Convert the given raw batch to a Batch object.
+      *
+      * @param  object  $batch
+-     * @return \Illuminate\Bus\Batch
+-     */
+-    protected function toBatch($batch)
++     */
++    protected function toBatch($batch): \Illuminate\Bus\Batch
+     {
+         return $this->factory->make(
+             $this,

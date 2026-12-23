@@ -1,0 +1,39 @@
+--- a/src/Illuminate/Http/Resources/Json/JsonResource.php
++++ b/src/Illuminate/Http/Resources/Json/JsonResource.php
+@@ -223,10 +223,8 @@
+ 
+     /**
+      * Get the JSON serialization options that should be applied to the resource response.
+-     *
+-     * @return int
+-     */
+-    public function jsonOptions()
++     */
++    public function jsonOptions(): int
+     {
+         return 0;
+     }
+@@ -253,19 +251,16 @@
+      * Set the string that should wrap the outer-most resource array.
+      *
+      * @param  string  $value
+-     * @return void
+-     */
+-    public static function wrap($value)
++     */
++    public static function wrap($value): void
+     {
+         static::$wrap = $value;
+     }
+ 
+     /**
+      * Disable wrapping of the outer-most resource array.
+-     *
+-     * @return void
+-     */
+-    public static function withoutWrapping()
++     */
++    public static function withoutWrapping(): void
+     {
+         static::$wrap = null;
+     }
