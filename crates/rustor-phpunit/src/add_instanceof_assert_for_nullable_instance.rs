@@ -130,7 +130,7 @@ fn add_asserts<'a>(
             result.push(statement);
             continue;
         };
-        if let Some(name) = asserted_instance_name(expr) {
+        if let Some(name) = narrowed_name(expr) {
             pending.remove(name);
             result.push(statement);
             continue;
@@ -172,21 +172,54 @@ fn nullable_seed(value: Option<&Node<'_>>, types: &TypeMap) -> Option<String> {
     nullable_class(types, call)
 }
 
-/// The variable of an `assertInstanceOf(X, $name)` call.
-fn asserted_instance_name<'a>(expr: &Node<'a>) -> Option<&'a str> {
+/// The variable an assert narrows to a non-null object, as PHPStan does:
+/// `assertInstanceOf(X, $name)`, `assertNotNull($name)`, or
+/// `assertSame('value', $name?->method())` with an expected value that is
+/// never null, so the nullsafe chain and its variable are not null either.
+fn narrowed_name<'a>(expr: &Node<'a>) -> Option<&'a str> {
     let (method, arguments) = match expr {
         Node::ExprMethodCall(call) => (call.method.as_ref(), call.args.as_deref()),
         Node::ExprStaticCall(call) => (call.call.as_ref(), call.args.as_deref()),
         _ => return None,
     };
     let arguments = arguments.unwrap_or_default();
-    if !identifier_name(method)?.eq_ignore_ascii_case("assertInstanceOf") || arguments.len() < 2 {
-        return None;
-    }
-    let Node::Argument(argument) = &arguments[1] else {
-        return None;
+    let argument = |index: usize| match arguments.get(index) {
+        Some(Node::Argument(argument)) if argument.name.is_none() => argument.expr.as_ref(),
+        _ => None,
     };
-    variable_name(argument.expr.as_ref()?)
+    let method = identifier_name(method)?;
+    if method.eq_ignore_ascii_case("assertInstanceOf") {
+        return variable_name(argument(1)?);
+    }
+    if method.eq_ignore_ascii_case("assertNotNull") {
+        return variable_name(argument(0)?);
+    }
+    if (method.eq_ignore_ascii_case("assertSame") || method.eq_ignore_ascii_case("assertEquals"))
+        && is_never_null(argument(0)?)
+    {
+        return nullsafe_root(argument(1)?);
+    }
+    None
+}
+
+/// A literal or a `Foo::class` constant, which is never null.
+fn is_never_null(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) => true,
+        Node::ExprClassConstFetch(fetch) => {
+            identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
+        }
+        _ => false,
+    }
+}
+
+/// The variable a `$name?->method()` or `$name?->property` chain starts on.
+fn nullsafe_root<'a>(expr: &Node<'a>) -> Option<&'a str> {
+    match expr {
+        Node::ExprNullsafeMethodCall(call) => variable_name(call.var.as_ref()?),
+        Node::ExprNullsafePropertyFetch(fetch) => variable_name(fetch.var.as_ref()?),
+        _ => None,
+    }
 }
 
 /// The variables a statement surely calls a method on, in evaluation order -
@@ -503,6 +536,46 @@ final class SkipAssertedTest extends TestCase
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn skips_an_object_asserted_not_null_by_a_static_call() {
+        let source = r#"<?php
+final class SkipNarrowedTest extends TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->getSomeObject();
+        static::assertNotNull($someObject, 'The object is there');
+        $someObject->run();
+    }
+
+    private function getSomeObject(): ?SomeClass
+    {
+        return null;
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_an_object_narrowed_by_a_nullsafe_call_in_assert_same() {
+        let source = r#"<?php
+final class SkipNarrowedTest extends TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->getSomeObject();
+        $this->assertSame(SomeClass::class, $someObject?->getName());
+        $someObject->run();
+    }
+
+    private function getSomeObject(): ?SomeClass
+    {
+        return null;
+    }
+}"#;
+        check(source, source);
     }
 
     #[test]
