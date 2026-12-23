@@ -65,14 +65,20 @@ impl ImportNames {
             ImportNames::Convention(convention) => namespaces
                 .iter()
                 .map(|namespace| {
-                    let (imported, qualified) = convention.counts(namespace);
+                    let (decided_by, imported, qualified) = convention.counts(namespace);
                     let answer = if convention.prefers_import(namespace) {
                         "yes"
                     } else {
                         "no"
                     };
+                    let from = match decided_by {
+                        Some(parent) if !parent.eq_ignore_ascii_case(namespace) => {
+                            format!(", as its parent {parent}")
+                        }
+                        _ => String::new(),
+                    };
                     format!(
-                        "import names: {answer} - project convention for {namespace} \
+                        "import names: {answer} - project convention for {namespace}{from} \
                          ({imported} files import it, {qualified} write it fully qualified)"
                     )
                 })
@@ -139,17 +145,28 @@ impl Convention {
         }
     }
 
-    fn counts(&self, namespace: &str) -> (usize, usize) {
-        let key = namespace.to_ascii_lowercase();
-        (
-            self.imported.get(&key).copied().unwrap_or_default(),
-            self.qualified.get(&key).copied().unwrap_or_default(),
-        )
+    /// The counts of the namespace, or of its nearest parent the files use when they use it nowhere, with the
+    /// namespace they come from, as written.
+    fn counts<'n>(&self, namespace: &'n str) -> (Option<&'n str>, usize, usize) {
+        let mut current = namespace;
+        loop {
+            let key = current.to_ascii_lowercase();
+            let imported = self.imported.get(&key).copied().unwrap_or_default();
+            let qualified = self.qualified.get(&key).copied().unwrap_or_default();
+            if imported > 0 || qualified > 0 {
+                return (Some(current), imported, qualified);
+            }
+            match current.rsplit_once('\\') {
+                Some((parent, _)) => current = parent,
+                None => return (None, 0, 0),
+            }
+        }
     }
 
-    /// Imported somewhere, and written fully qualified in fewer files than imported.
+    /// Imported somewhere, and written fully qualified in fewer files than imported; a namespace the files use
+    /// nowhere goes by its nearest parent.
     pub fn prefers_import(&self, namespace: &str) -> bool {
-        let (imported, qualified) = self.counts(namespace);
+        let (_, imported, qualified) = self.counts(namespace);
         imported > 0 && qualified < imported
     }
 }
@@ -1126,6 +1143,25 @@ mod tests {
         assert!(!convention(&[importing, qualifying]).prefers_import("PHPUnit\\Framework\\Attributes"));
         assert!(!convention(&[qualifying]).prefers_import("PHPUnit\\Framework\\Attributes"));
         assert!(!convention(&[importing]).prefers_import("Other"));
+    }
+
+    #[test]
+    fn unused_namespace_follows_its_parent() {
+        let importing = "<?php\nnamespace A;\nuse App\\Mail\\Client;\n";
+        let qualifying = "<?php\nnamespace A;\nnew \\App\\Mail\\Client();\n";
+        assert!(convention(&[importing]).prefers_import("App\\Mail\\Transport"));
+        assert!(!convention(&[qualifying]).prefers_import("App\\Mail\\Transport"));
+        assert!(!convention(&[importing]).prefers_import("Other\\Transport"));
+
+        let decision = ImportNames::Convention(convention(&[importing]));
+        assert_eq!(
+            decision.describe(&["App\\Mail\\Transport".to_string(), "App\\Mail".to_string()]),
+            [
+                "import names: yes - project convention for App\\Mail\\Transport, as its parent App\\Mail \
+                 (1 files import it, 0 write it fully qualified)",
+                "import names: yes - project convention for App\\Mail (1 files import it, 0 write it fully qualified)",
+            ]
+        );
     }
 
     #[test]
