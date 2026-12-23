@@ -4,17 +4,20 @@
 //! operators that run no user code are kept, each as its own statement. A
 //! property fetch, `&&`, `||`, `??` and a statement carrying a comment stay,
 //! so does a string conversion of what may be an object, as it runs __toString().
+//! A read of an initialized property the class declares goes, unless it may run
+//! __get() or a get hook.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Identifier, IntoNode, Node, StmtNop, Vec};
+use php_parser::ast::{Arena, Identifier, IntoNode, Node, StmtClass, StmtNop, Vec};
 use php_parser::token::Token;
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
@@ -23,6 +26,7 @@ use rustor_base::rule::internal::nodewalk::{
     comment_text, expression_statements, inspect, leading_token, remove_statements, rewrite_statements,
     set_leading_trivia, token_text,
 };
+use rustor_base::rule::internal::propertyinit::{has_modifier, variable_name};
 
 /// Removes expression statements that have no effect.
 #[derive(Default)]
@@ -61,6 +65,8 @@ impl Rule for RemoveDeadStatement {
 struct Analysis {
     /// The subscripted expressions proven to hold an object
     objects: HashSet<usize>,
+    /// The property fetches that only read an initialized declared property
+    dead_fetches: HashSet<usize>,
     types: Rc<TypeMap>,
 }
 
@@ -77,7 +83,27 @@ impl Analysis {
             }
             true
         });
-        Analysis { objects, types }
+        let mut classes: HashMap<usize, Properties> = HashMap::new();
+        let mut dead_fetches = HashSet::new();
+        classscope::walk(root, &mut |node, scope| {
+            if let Some(class) = scope.class
+                && !scope.in_closure
+                && matches!(node, Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))
+            {
+                let properties = classes
+                    .entry(std::ptr::from_ref(class) as usize)
+                    .or_insert_with(|| Properties::of(class));
+                if properties.is_dead_fetch(node) {
+                    dead_fetches.insert(node_id(node));
+                }
+            }
+            true
+        });
+        Analysis {
+            objects,
+            dead_fetches,
+            types,
+        }
     }
 
     /// Unwraps the statements that only need their calls kept and drops those
@@ -330,6 +356,9 @@ impl Analysis {
                 return self.is_quiet_fetch(expr) && !self.may_be_object(dim_fetch.var.as_ref());
             }
             Node::ExprEmpty(empty) => return self.is_quiet_fetch(empty.expr.as_ref()),
+            Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_) => {
+                return self.dead_fetches.contains(&node_id(node));
+            }
             _ => {}
         }
         match evaluated_operands(node) {
@@ -374,6 +403,116 @@ impl Analysis {
             _ => false,
         }
     }
+}
+
+/// A property a class declares.
+struct Property {
+    is_static: bool,
+    /// Whether it holds a value before any write: untyped, promoted or with a default
+    initialized: bool,
+    get_hook: bool,
+}
+
+/// The properties a class declares, and whether reading `$this->name` may run __get().
+struct Properties {
+    declared: HashMap<String, Property>,
+    may_get_magic: bool,
+}
+
+impl Properties {
+    fn of(class: &StmtClass<'_>) -> Self {
+        let mut declared = HashMap::new();
+        // a parent class or a trait may declare __get()
+        let mut may_get_magic = class.extends.is_some();
+        for statement in class.stmts.iter().flatten() {
+            match statement {
+                Node::StmtTraitUse(_) => may_get_magic = true,
+                Node::StmtPropertyList(list) => {
+                    let is_static = has_modifier(list.modifiers.as_deref(), "static");
+                    let get_hook = has_get_hook(list.hooks.as_deref());
+                    for property in list.props.iter().flatten() {
+                        if let Node::StmtProperty(property) = property
+                            && let Some(name) = variable_name(property.var.as_ref())
+                        {
+                            let initialized = list.r#type.is_none() || property.expr.is_some();
+                            declared.insert(
+                                name.to_string(),
+                                Property {
+                                    is_static,
+                                    initialized,
+                                    get_hook,
+                                },
+                            );
+                        }
+                    }
+                }
+                Node::StmtClassMethod(method) => {
+                    let name = identifier_name(method.name.as_ref()).unwrap_or_default();
+                    if name.eq_ignore_ascii_case("__get") {
+                        may_get_magic = true;
+                    }
+                    if !name.eq_ignore_ascii_case("__construct") {
+                        continue;
+                    }
+                    for parameter in method.params.iter().flatten() {
+                        if let Node::Parameter(parameter) = parameter
+                            && parameter
+                                .modifiers
+                                .as_ref()
+                                .is_some_and(|modifiers| !modifiers.is_empty())
+                            && let Some(name) = variable_name(parameter.var.as_ref())
+                        {
+                            declared.insert(
+                                name.to_string(),
+                                Property {
+                                    is_static: false,
+                                    initialized: true,
+                                    get_hook: has_get_hook(parameter.hooks.as_deref()),
+                                },
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Properties {
+            declared,
+            may_get_magic,
+        }
+    }
+
+    /// Whether a `$this->name` or `self::$name` fetch only reads an initialized
+    /// declared property, running neither __get() nor a get hook.
+    fn is_dead_fetch(&self, node: &Node<'_>) -> bool {
+        match node {
+            Node::ExprPropertyFetch(fetch) => {
+                if self.may_get_magic || variable_name(fetch.var.as_ref()) != Some("this") {
+                    return false;
+                }
+                identifier_name(fetch.prop.as_ref())
+                    .and_then(|name| self.declared.get(name))
+                    .is_some_and(|property| !property.is_static && property.initialized && !property.get_hook)
+            }
+            Node::ExprStaticPropertyFetch(fetch) => {
+                let class = fetch.class.as_ref().map(token_text).unwrap_or_default();
+                if !class.eq_ignore_ascii_case("self") && !class.eq_ignore_ascii_case("static") {
+                    return false;
+                }
+                variable_name(fetch.prop.as_ref())
+                    .and_then(|name| self.declared.get(name))
+                    .is_some_and(|property| property.is_static && property.initialized)
+            }
+            _ => false,
+        }
+    }
+}
+
+fn has_get_hook(hooks: Option<&[Node<'_>]>) -> bool {
+    hooks.unwrap_or_default().iter().any(|hook| {
+        matches!(hook, Node::PropertyHook(hook)
+            if identifier_name(hook.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("get")))
+    })
 }
 
 /// Moves the nodes at the addresses out of the expression, in the order of
@@ -844,5 +983,94 @@ final class SomeClass
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn drops_a_read_of_an_initialized_declared_property() {
+        check(
+            "<?php
+final class SomeClass
+{
+    public array $groups = [];
+    private $untyped;
+    private static array $items = [];
+
+    public function __construct(private string $name)
+    {
+    }
+
+    public function run()
+    {
+        $this->groups;
+        $this->untyped;
+        $this->name;
+        self::$items;
+        return $this->groups;
+    }
+}",
+            "<?php
+final class SomeClass
+{
+    public array $groups = [];
+    private $untyped;
+    private static array $items = [];
+
+    public function __construct(private string $name)
+    {
+    }
+
+    public function run()
+    {
+        return $this->groups;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_property_read_that_may_run_get_magic_a_get_hook_or_throw() {
+        let source = "<?php
+final class SomeClass
+{
+    private string $name;
+    private static array $items;
+    public array $loaded {
+        get => ['first'];
+    }
+
+    public function run()
+    {
+        $this->name;
+        self::$items;
+        $this->loaded;
+        $this->undeclared;
+    }
+}
+
+final class WithMagic
+{
+    public ?array $groups = null;
+
+    public function __get(string $name)
+    {
+        return $this->groups = ['Default'];
+    }
+
+    public function run()
+    {
+        $this->groups;
+    }
+}
+
+final class WithParent extends ParentClass
+{
+    public array $groups = [];
+
+    public function run()
+    {
+        $this->groups;
+    }
+}";
+        check(source, source);
     }
 }
