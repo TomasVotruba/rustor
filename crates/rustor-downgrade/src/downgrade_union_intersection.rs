@@ -25,6 +25,10 @@ impl Rule for DowngradeUnionIntersection {
         "downgrade-union-intersection"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["&"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut with_ancestor = HashSet::new();
         scope::walk(root, &mut |node, scope| {

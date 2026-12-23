@@ -15,6 +15,10 @@ impl Rule for StrStartsWith {
         "downgrade-str-starts-with"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["str_starts_with"]
+    }
+
     /// Rewrites every `str_starts_with()` call, folding a negation into `!== 0`. The needle is read twice, so a
     /// needle with side effects is left alone.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

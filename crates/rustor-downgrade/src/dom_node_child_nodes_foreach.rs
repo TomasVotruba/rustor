@@ -54,6 +54,10 @@ impl Rule for DomNodeChildNodesForeach {
         "downgrade-dom-node-child-nodes-foreach"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["childnodes"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut guarded = HashSet::new();
         {

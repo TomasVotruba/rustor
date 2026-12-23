@@ -16,6 +16,10 @@ impl Rule for DowngradeObjectTypeDeclaration {
         "downgrade-object-type-declaration"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["object"]
+    }
+
     /// An `offsetGet()` or `getIterator()` method is left alone: dropping its return type would need
     /// `#[\ReturnTypeWillChange]` when it implements ArrayAccess or IteratorAggregate.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

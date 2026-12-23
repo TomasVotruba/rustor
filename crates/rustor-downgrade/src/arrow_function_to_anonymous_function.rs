@@ -35,6 +35,10 @@ impl Rule for ArrowFunctionToAnonymousFunction {
         "arrow-function-to-anonymous-function"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["fn"]
+    }
+
     /// Rewrites root in place, innermost arrow functions first. An arrow
     /// function that reaches variables dynamically, holds an anonymous class
     /// or a multiline string, is left alone, and so is every arrow function

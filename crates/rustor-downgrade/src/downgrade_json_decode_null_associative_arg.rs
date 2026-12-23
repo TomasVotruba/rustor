@@ -26,6 +26,10 @@ impl Rule for DowngradeJsonDecodeNullAssociativeArg {
         "downgrade-json-decode-null-associative-arg"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["json_decode"]
+    }
+
     /// An argument proven bool or not null is left alone, and one that could
     /// do something when evaluated too, as the ternary reads it twice.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

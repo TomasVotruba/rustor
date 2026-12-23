@@ -50,6 +50,10 @@ impl Rule for DowngradeArrayIsList {
         "downgrade-array-is-list"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_is_list"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         if uses_variable(root, VARIABLE_NAME) {
             return false;

@@ -42,6 +42,10 @@ impl Rule for DowngradeStandaloneNullTrueFalseReturnType {
         "downgrade-standalone-null-true-false-return-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["null", "true", "false"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changes = HashMap::new();
         scope::walk(root, &mut |node, scope| {

@@ -21,6 +21,10 @@ impl Rule for DowngradeInstanceofStringable {
         "downgrade-instanceof-stringable"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["stringable"]
+    }
+
     /// Rewrites every `instanceof \Stringable` into
     /// `is_object($value) && method_exists($value, '__toString')`, dropping the
     /// is_object() check when the value is a typed object.

@@ -41,6 +41,10 @@ impl Rule for DowngradePhpToken {
         "downgrade-php-token"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["tokenize"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut replacements = HashMap::new();
         {

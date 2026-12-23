@@ -44,6 +44,10 @@ impl Rule for SetCookieOptionsArrayToArguments {
         "set-cookie-options-array-to-arguments"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["setcookie", "setrawcookie"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         replace_with_parent(root, &mut |node, parent| {

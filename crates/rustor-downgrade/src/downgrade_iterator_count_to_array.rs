@@ -24,6 +24,10 @@ impl Rule for DowngradeIteratorCountToArray {
         "downgrade-iterator-count-to-array"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["iterator_count", "iterator_to_array"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut wrapped = HashSet::new();
         {

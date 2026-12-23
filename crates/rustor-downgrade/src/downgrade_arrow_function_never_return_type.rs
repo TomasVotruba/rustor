@@ -15,6 +15,10 @@ impl Rule for DowngradeArrowFunctionNeverReturnType {
         "downgrade-arrow-function-never-return-type"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["never"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

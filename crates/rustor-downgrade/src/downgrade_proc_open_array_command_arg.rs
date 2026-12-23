@@ -24,6 +24,10 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
         "downgrade-proc-open-array-command-arg"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["proc_open"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut commands = HashSet::new();
         {

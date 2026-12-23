@@ -30,6 +30,10 @@ impl Rule for DowngradeArrayFilterNullableCallback {
         "downgrade-array-filter-nullable-callback"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_filter"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let changes = changes(root);
         if changes.is_empty() {

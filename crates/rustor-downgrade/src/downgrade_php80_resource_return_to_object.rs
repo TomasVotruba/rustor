@@ -37,6 +37,22 @@ impl Rule for DowngradePhp80ResourceReturnToObject {
         "downgrade-php80-resource-return-to-object"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &[
+            "curl",
+            "socket",
+            "gdimage",
+            "xmlwriter",
+            "xmlparser",
+            "enchant",
+            "openssl",
+            "shmop",
+            "sysv",
+            "inflatecontext",
+            "deflatecontext",
+        ]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut found = false;
         inspect(root, &mut |node| {

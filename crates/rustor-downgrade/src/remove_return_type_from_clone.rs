@@ -14,6 +14,10 @@ impl Rule for RemoveReturnTypeFromClone {
         "downgrade-remove-return-type-from-clone"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["__clone"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

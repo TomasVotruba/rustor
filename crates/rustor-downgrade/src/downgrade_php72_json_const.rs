@@ -17,6 +17,10 @@ impl Rule for DowngradePhp72JsonConst {
         "downgrade-php72-json-const"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["json_invalid_utf8_"]
+    }
+
     /// Replaces each flag with 0 or drops it from a `|` chain, except under an `if (defined(...))` check of one
     /// of them.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

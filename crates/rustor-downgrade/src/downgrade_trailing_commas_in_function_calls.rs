@@ -16,6 +16,10 @@ impl Rule for DowngradeTrailingCommasInFunctionCalls {
         "downgrade-trailing-commas-in-function-calls"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &[","]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

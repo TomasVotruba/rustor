@@ -45,6 +45,10 @@ impl Rule for DowngradeArrayKeyFirstLast {
         "downgrade-array-key-first-last"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_key_first", "array_key_last"]
+    }
+
     /// Moving the pointer is unsafe when the code reads it, so an array the
     /// same function passes to a pointer function is left alone, as is a call
     /// in a loop condition, evaluated more than once.

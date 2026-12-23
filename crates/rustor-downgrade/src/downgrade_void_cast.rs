@@ -18,6 +18,10 @@ impl Rule for DowngradeVoidCast {
         "downgrade-void-cast"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["void"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut picked: HashMap<usize, String> = HashMap::new();

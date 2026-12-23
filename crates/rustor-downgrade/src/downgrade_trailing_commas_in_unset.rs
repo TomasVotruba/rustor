@@ -14,6 +14,10 @@ impl Rule for DowngradeTrailingCommasInUnset {
         "downgrade-trailing-commas-in-unset"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["unset"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

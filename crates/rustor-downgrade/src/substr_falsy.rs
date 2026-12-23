@@ -45,6 +45,10 @@ impl Rule for SubstrFalsy {
         "downgrade-substr-falsy"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["substr"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut to_cast = HashSet::new();
         {

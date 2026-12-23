@@ -18,6 +18,10 @@ impl Rule for DowngradeIsCountable {
         "downgrade-is-countable"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["is_countable"]
+    }
+
     /// The argument is written twice, so a call whose argument could do
     /// something when evaluated is left alone.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

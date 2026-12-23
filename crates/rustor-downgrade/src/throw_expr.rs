@@ -26,6 +26,10 @@ impl Rule for ThrowExpr {
         "downgrade-throw-expr"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["throw"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

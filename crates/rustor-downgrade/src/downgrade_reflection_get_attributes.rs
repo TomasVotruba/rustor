@@ -55,6 +55,10 @@ impl Rule for DowngradeReflectionGetAttributes {
         "downgrade-reflection-get-attributes"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["getattributes"]
+    }
+
     /// Rewrites `$reflector->getAttributes()` into
     /// `method_exists($reflector, 'getAttributes') ? $reflector->getAttributes() : []`, unless a
     /// `method_exists()` ternary already guards it.

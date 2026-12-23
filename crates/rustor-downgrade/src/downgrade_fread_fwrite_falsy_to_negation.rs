@@ -18,6 +18,10 @@ impl Rule for DowngradeFreadFwriteFalsyToNegation {
         "downgrade-fread-fwrite-falsy-to-negation"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["fread", "fwrite"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {

@@ -16,6 +16,10 @@ impl Rule for DowngradeDereferenceableOperation {
         "downgrade-dereferenceable-operation"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["\"", "<<<", "__"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

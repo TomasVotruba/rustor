@@ -35,6 +35,10 @@ impl Rule for DowngradeReflectionMethodHasPrototype {
         "downgrade-reflection-method-has-prototype"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["hasprototype"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut calls = HashSet::new();
         let mut variables = HashSet::new();

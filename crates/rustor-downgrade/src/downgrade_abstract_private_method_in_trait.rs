@@ -19,6 +19,10 @@ impl Rule for DowngradeAbstractPrivateMethodInTrait {
         "downgrade-abstract-private-method-in-trait"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["abstract"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;

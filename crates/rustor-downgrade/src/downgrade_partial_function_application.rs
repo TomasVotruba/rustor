@@ -25,6 +25,10 @@ impl Rule for DowngradePartialFunctionApplication {
         "downgrade-partial-function-application"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["?", "..."]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans = plans(root);
         if plans.is_empty() {

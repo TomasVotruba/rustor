@@ -41,6 +41,10 @@ impl Rule for DowngradeSetAccessibleReflectionProperty {
         "downgrade-set-accessible-reflection-property"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["reflectionproperty", "reflectionmethod", "getproperties", "getmethods"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut reflection_loops = HashSet::new();
         let mut return_variable_taken = false;

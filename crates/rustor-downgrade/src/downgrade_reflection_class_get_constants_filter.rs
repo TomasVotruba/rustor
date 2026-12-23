@@ -53,6 +53,10 @@ impl Rule for DowngradeReflectionClassGetConstantsFilter {
         "downgrade-reflection-class-get-constants-filter"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["getconstants"]
+    }
+
     /// Rewrites each `$constants = $reflectionClass->getConstants(FILTER);` statement, `$reflectionClass` proven
     /// a ReflectionClass and FILTER made of ReflectionClassConstant visibility constants.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {

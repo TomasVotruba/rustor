@@ -14,6 +14,10 @@ impl Rule for DowngradeArrayFind {
         "downgrade-array-find"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["array_find"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut called = false;
         inspect(root, &mut |node| {

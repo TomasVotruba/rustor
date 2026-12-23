@@ -19,6 +19,10 @@ impl Rule for StripTagsCallWithArray {
         "downgrade-strip-tags-call-with-array"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["strip_tags"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         inspect_mut(root, &mut |node| {

@@ -35,6 +35,10 @@ impl Rule for DowngradeMixedTypeDeclaration {
         "downgrade-mixed-type-declaration"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["mixed"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut will_change = HashSet::new();
         {

@@ -33,6 +33,10 @@ impl Rule for ReflectionPropertyGetDefaultValue {
         "downgrade-reflection-property-get-default-value"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["getdefaultvalue"]
+    }
+
     /// Rewrites `$property->getDefaultValue()` into
     /// `$property->getDeclaringClass()->getDefaultProperties()[$property->getName()] ?? null` where `$property` is
     /// proven a ReflectionProperty.

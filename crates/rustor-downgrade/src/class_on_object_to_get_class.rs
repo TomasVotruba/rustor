@@ -16,6 +16,10 @@ impl Rule for ClassOnObjectToGetClass {
         "downgrade-class-on-object-to-get-class"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["::"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         replace(root, &mut |node| {

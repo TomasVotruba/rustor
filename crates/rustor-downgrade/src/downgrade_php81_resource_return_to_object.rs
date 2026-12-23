@@ -31,6 +31,10 @@ impl Rule for DowngradePhp81ResourceReturnToObject {
         "downgrade-php81-resource-return-to-object"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["finfo", "connection", "config", "dictionary", "result", "lob"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut has_check = false;
         inspect(root, &mut |node| {

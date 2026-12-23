@@ -20,11 +20,12 @@ use crate::composer;
 use crate::coverage::{self, Counts, Position, Tally};
 use crate::importnames::{self, Convention, FileImports, ImportNames};
 use crate::rector::Rector;
+use crate::rector::Rule;
 use crate::rectorconfig::{self, PackageConstraints, RectorConfig};
 use crate::rectorconfigured;
-use crate::rectorphp;
+use crate::rectorphp::{self, RectorPhp};
 use crate::rectorskip::RuleSkips;
-use crate::registry::ProjectCollector;
+use crate::registry::{ProjectCollector, ProjectData};
 use crate::set;
 
 /// The grammar files are parsed with.
@@ -156,30 +157,6 @@ fn run_sets(
         })
         .collect::<Result<_, _>>()?;
 
-    // first pass: the project-wide data some rules need
-    // each split collects its files, merged left to right to keep the path order
-    let (mut project, convention) = sources
-        .par_iter()
-        .fold(
-            || (ProjectCollector::default(), Convention::default()),
-            |(mut project, mut convention), (path, source)| {
-                let arena = Arena::new();
-                if let Some(mut root) = parse_source(&arena, source) {
-                    resolve_names(&arena, &mut root);
-                    project.collect(path, &root);
-                    convention.collect(&root);
-                }
-                (project, convention)
-            },
-        )
-        .reduce(
-            || (ProjectCollector::default(), Convention::default()),
-            |(mut project, mut convention), (later_project, later_convention)| {
-                project.merge(later_project);
-                convention.merge(later_convention);
-                (project, convention)
-            },
-        );
     let project_root = paths.first().and_then(|path| importnames::project_root(path));
     let (php_version, php_version_source) = match config {
         Some(config) => (config.php_version, config.php_version_source),
@@ -194,12 +171,16 @@ fn run_sets(
         ),
         None => eprintln!("php version: unrestricted - no require.php or config.platform.php in composer.json"),
     }
-    project.set_php_version(php_version);
-    if let Some(root) = paths.first().and_then(|path| importnames::vendor_root(path)) {
-        project.autoload_vendor(&root);
-    }
-    let mut data = project.finish();
-    data.set_service_map(config.and_then(|config| config.service_map.clone()));
+    let decided_imports = match (import_flag, config) {
+        (None, Some(config)) if config.import_names == Some(true) => Some(ImportNames::Partially {
+            reason: "rector.php imports names".to_string(),
+            namespaces: config.partial_imports.clone(),
+        }),
+        (None, Some(_)) => Some(ImportNames::Qualified("rector.php does not import names".to_string())),
+        _ => import_decision(import_flag, paths),
+    };
+
+    let service_map = config.and_then(|config| config.service_map.clone());
     // without a config, root/rector.php still configures and skips the rules
     let rector_php = match config {
         Some(_) => None,
@@ -207,63 +188,67 @@ fn run_sets(
             .as_deref()
             .and_then(|root| rectorphp::read(&root.join("rector.php"))),
     };
-    let mut rule_names = rule_names.to_vec();
-    let configured = match config {
-        Some(config) => {
-            let mut configured = Vec::new();
-            for rule in rectorconfigured::configured_rules(config, &data) {
-                match rule {
-                    Ok(rule) => configured.push(rule),
-                    // not run without its configuration either
-                    Err(unrunnable) => {
-                        eprintln!("warning: rector.php: {}", unrunnable.reason);
-                        rule_names.retain(|rule| Some(rule.as_str()) != unrunnable.rule);
-                    }
-                }
-            }
-            // after the plain rules, as Rector registers them
-            rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
-            configured
-        }
-        None => {
-            let mut warnings = Vec::new();
-            let rules = rectorconfigured::named_rules(rector_php.as_ref(), &rule_names, &data, &mut warnings)?;
-            for warning in warnings {
-                eprintln!("warning: rector.php: {warning}");
-            }
-            rules
-        }
+
+    // the rules built from empty data first, to learn which data they hold
+    let needs = {
+        let mut probe = ProjectCollector::default().finish();
+        probe.set_php_version(php_version);
+        probe.set_service_map(service_map.clone());
+        let rules = select_rules(
+            set_names,
+            rule_names,
+            config,
+            rector_php.as_ref(),
+            paths,
+            &mut probe,
+            false,
+        )?;
+        probe.needs(&rules)
     };
-    let mut rules = set::rules(set_names, &rule_names, configured, &data)?;
-    if config.is_none()
-        && let Some(constraints) =
-            php_version_root(paths).and_then(|root| PackageConstraints::with_installed_packages(&root))
-    {
-        let selected = rules.len();
-        rules.retain(|rule| constraints.allow(rule.name()));
-        if rules.len() < selected {
-            eprintln!(
-                "rules not run: {} - they need other package versions than the project supports",
-                selected - rules.len()
+
+    // first pass: the project-wide data the rules need, and the import convention if it decides
+    // each split collects its files, merged left to right to keep the path order
+    let mut project = ProjectCollector::with_needs(needs);
+    let mut convention = Convention::default();
+    if !needs.is_empty() || decided_imports.is_none() {
+        (project, convention) = sources
+            .par_iter()
+            .fold(
+                || (ProjectCollector::with_needs(needs), Convention::default()),
+                |(mut project, mut convention), (path, source)| {
+                    let arena = Arena::new();
+                    if let Some(mut root) = parse_source(&arena, source) {
+                        resolve_names(&arena, &mut root);
+                        project.collect(path, &root);
+                        convention.collect(&root);
+                    }
+                    (project, convention)
+                },
+            )
+            .reduce(
+                || (ProjectCollector::with_needs(needs), Convention::default()),
+                |(mut project, mut convention), (later_project, later_convention)| {
+                    project.merge(later_project);
+                    convention.merge(later_convention);
+                    (project, convention)
+                },
             );
-        }
     }
-    if config.is_some() {
-        if rules.is_empty() {
-            return Err("rector.php selects no rule rustor runs".to_string());
-        }
-        eprintln!("rules: {} - from rector.php", rules.len());
+    project.set_php_version(php_version);
+    if let Some(root) = paths.first().and_then(|path| importnames::vendor_root(path)) {
+        project.autoload_vendor(&root);
     }
-    if let Some(config) = config
-        && !config.polyfilled_rules.is_empty()
-    {
-        data.set_php_version(config.polyfilled_php_version);
-        for polyfilled in set::rules(&[], &config.polyfilled_rules, Vec::new(), &data)? {
-            if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == polyfilled.name()) {
-                *rule = polyfilled;
-            }
-        }
-    }
+    let mut data = project.finish();
+    data.set_service_map(service_map);
+    let rules = select_rules(
+        set_names,
+        rule_names,
+        config,
+        rector_php.as_ref(),
+        paths,
+        &mut data,
+        true,
+    )?;
     let known_rules: Vec<&'static str> = rules.iter().map(|rule| rule.name()).collect();
     let skips = match config {
         Some(config) => config.skips.resolve(&known_rules),
@@ -280,14 +265,7 @@ fn run_sets(
             .filter(|rule| !skips.skips_rule(rule.name()))
             .collect(),
     );
-    let decision = match (import_flag, config) {
-        (None, Some(config)) if config.import_names == Some(true) => ImportNames::Partially {
-            reason: "rector.php imports names".to_string(),
-            namespaces: config.partial_imports.clone(),
-        },
-        (None, Some(_)) => ImportNames::Qualified("rector.php does not import names".to_string()),
-        _ => import_decision(import_flag, paths, convention),
-    };
+    let decision = decided_imports.unwrap_or(ImportNames::Convention(convention));
 
     // second pass: apply the rules, results stay in path order
     let outcomes: Vec<Outcome> = sources
@@ -356,6 +334,82 @@ fn run_sets(
         }
     }
     Ok(())
+}
+
+/// The rules of the sets and rule names, or of rector.php, built from data. Reports what it leaves out when report is set.
+fn select_rules(
+    set_names: &[String],
+    rule_names: &[String],
+    config: Option<&RectorConfig>,
+    rector_php: Option<&RectorPhp>,
+    paths: &[PathBuf],
+    data: &mut ProjectData,
+    report: bool,
+) -> Result<Vec<Box<dyn Rule>>, String> {
+    let mut rule_names = rule_names.to_vec();
+    let configured = match config {
+        Some(config) => {
+            let mut configured = Vec::new();
+            for rule in rectorconfigured::configured_rules(config, data) {
+                match rule {
+                    Ok(rule) => configured.push(rule),
+                    // not run without its configuration either
+                    Err(unrunnable) => {
+                        if report {
+                            eprintln!("warning: rector.php: {}", unrunnable.reason);
+                        }
+                        rule_names.retain(|rule| Some(rule.as_str()) != unrunnable.rule);
+                    }
+                }
+            }
+            // after the plain rules, as Rector registers them
+            rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
+            configured
+        }
+        None => {
+            let mut warnings = Vec::new();
+            let rules = rectorconfigured::named_rules(rector_php, &rule_names, data, &mut warnings)?;
+            if report {
+                for warning in warnings {
+                    eprintln!("warning: rector.php: {warning}");
+                }
+            }
+            rules
+        }
+    };
+    let mut rules = set::rules(set_names, &rule_names, configured, data)?;
+    if config.is_none()
+        && let Some(constraints) =
+            php_version_root(paths).and_then(|root| PackageConstraints::with_installed_packages(&root))
+    {
+        let selected = rules.len();
+        rules.retain(|rule| constraints.allow(rule.name()));
+        if report && rules.len() < selected {
+            eprintln!(
+                "rules not run: {} - they need other package versions than the project supports",
+                selected - rules.len()
+            );
+        }
+    }
+    if config.is_some() {
+        if rules.is_empty() {
+            return Err("rector.php selects no rule rustor runs".to_string());
+        }
+        if report {
+            eprintln!("rules: {} - from rector.php", rules.len());
+        }
+    }
+    if let Some(config) = config
+        && !config.polyfilled_rules.is_empty()
+    {
+        data.set_php_version(config.polyfilled_php_version);
+        for polyfilled in set::rules(&[], &config.polyfilled_rules, Vec::new(), data)? {
+            if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == polyfilled.name()) {
+                *rule = polyfilled;
+            }
+        }
+    }
+    Ok(rules)
 }
 
 /// A bordered table of the rules and how many files each changed, then the changed files.
@@ -470,21 +524,18 @@ fn php_version_root_from(cwd: Option<&Path>, paths: &[PathBuf]) -> Option<PathBu
         .or_else(|| paths.first().and_then(|path| importnames::project_root(path)))
 }
 
-/// The flag when given, else the coding standard of the project root, else the convention of the files.
-fn import_decision(import_flag: Option<bool>, paths: &[PathBuf], convention: Convention) -> ImportNames {
+/// The flag when given, else the coding standard of the project root. None leaves it to the convention of the files.
+fn import_decision(import_flag: Option<bool>, paths: &[PathBuf]) -> Option<ImportNames> {
     match import_flag {
-        Some(true) => return ImportNames::Always("--import-names".to_string()),
-        Some(false) => return ImportNames::Never("--no-import-names".to_string()),
+        Some(true) => return Some(ImportNames::Always("--import-names".to_string())),
+        Some(false) => return Some(ImportNames::Never("--no-import-names".to_string())),
         None => {}
     }
-    let standard = paths
+    paths
         .first()
         .and_then(|path| importnames::project_root(path))
-        .and_then(|root| importnames::coding_standard_import(&root));
-    match standard {
-        Some(reason) => ImportNames::Always(reason),
-        None => ImportNames::Convention(convention),
-    }
+        .and_then(|root| importnames::coding_standard_import(&root))
+        .map(ImportNames::Always)
 }
 
 /// Collects the `*.php` files under path, sorted later, skipping `vendor` directories and paths git ignores.

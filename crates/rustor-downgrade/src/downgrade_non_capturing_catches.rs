@@ -18,6 +18,10 @@ impl Rule for DowngradeNonCapturingCatches {
         "downgrade-non-capturing-catches"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["catch"]
+    }
+
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         !name_catches(context.arena, root).is_empty()
     }

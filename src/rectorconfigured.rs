@@ -434,8 +434,8 @@ fn build_rule(
     data: &ProjectData,
 ) -> Result<Box<dyn Rule>, String> {
     let php_version = data.php_version;
-    let registry = || Arc::clone(&data.registry);
-    let signatures = || Arc::clone(&data.signatures);
+    let registry = || data.registry();
+    let signatures = || data.signatures();
     let configuration = to_json(rule, entries)?.to_string();
 
     macro_rules! configured {
@@ -474,7 +474,7 @@ fn build_rule(
             class_string_to_class_constant::ClassStringToClassConstant::with_registry_and_enums(
                 php_version,
                 registry(),
-                Arc::clone(&data.enums) as Arc<dyn class_string_to_class_constant::EnumLookup>,
+                data.enums() as Arc<dyn class_string_to_class_constant::EnumLookup>,
             )
         ),
         "constructor-property-promotion" => {
@@ -502,7 +502,7 @@ fn build_rule(
         "rename-constant" => configured!(rename_constant::RenameConstant::new()),
         "rename-function" => configured!(rename_function::RenameFunction::new()),
         "rename-method" => {
-            let mut rule = rename_method::RenameMethod::with_enums(registry(), Arc::clone(&data.enums));
+            let mut rule = rename_method::RenameMethod::with_enums(registry(), data.enums());
             rule.set_renamed_classes(&renamed_classes);
             configured!(rule)
         }

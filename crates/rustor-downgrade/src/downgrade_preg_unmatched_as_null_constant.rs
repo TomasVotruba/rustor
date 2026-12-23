@@ -29,6 +29,10 @@ impl Rule for DowngradePregUnmatchedAsNullConstant {
         "downgrade-preg-unmatched-as-null-constant"
     }
 
+    fn needles(&self) -> &'static [&'static str] {
+        &["preg_unmatched_as_null"]
+    }
+
     /// Rewrites a call in an expression statement or an if condition, its matches written to a plain variable.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
