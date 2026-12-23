@@ -12,6 +12,7 @@ use super::nodewalk::inspect;
 
 #[derive(Clone, Default)]
 struct EnumDeclaration {
+    name: String,
     scalar_type: String,
     cases: HashSet<String>,
     ambiguous: bool,
@@ -35,11 +36,11 @@ impl EnumCollector {
                 return true;
             };
             let name = resolved_name(node).unwrap_or_default();
-            let name = name.strip_prefix('\\').unwrap_or(name).to_lowercase();
+            let name = name.strip_prefix('\\').unwrap_or(name);
             if name.is_empty() {
                 return false;
             }
-            let declared = match self.enums.entry(name) {
+            let declared = match self.enums.entry(name.to_lowercase()) {
                 Entry::Occupied(mut declared) => {
                     declared.insert(EnumDeclaration {
                         ambiguous: true,
@@ -50,6 +51,7 @@ impl EnumCollector {
                 Entry::Vacant(slot) => slot,
             };
             declared.insert(EnumDeclaration {
+                name: name.to_string(),
                 scalar_type: enum_scalar_type(declaration),
                 cases: enum_cases(declaration),
                 ambiguous: false,
@@ -83,6 +85,14 @@ impl EnumCollector {
             .enums
             .get(&class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase())?;
         (!declared.ambiguous).then_some(declared.scalar_type.as_str())
+    }
+
+    /// The name of a known enum, spelled as declared.
+    pub fn declared_name(&self, class_name: &str) -> Option<&str> {
+        let declared = self
+            .enums
+            .get(&class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase())?;
+        (!declared.ambiguous).then_some(declared.name.as_str())
     }
 
     /// Whether the class is a known enum declaring the case.

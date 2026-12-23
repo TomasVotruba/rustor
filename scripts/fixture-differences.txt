@@ -146,7 +146,6 @@ rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadInstanceOfRector/Fixture/ne
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadInstanceOfRector/Fixture/with_assign.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/other_class_method_reference_concat.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_class_in_other_messages.php.inc
-rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_incorrect_class_case.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_invalid_method_reference.php.inc
 rector-src/rules-tests/Php71/Rector/FuncCall/RemoveExtraParametersRector/Fixture/skip_phpstan_phar.php.inc
 rector-src/rules-tests/Php73/Rector/FuncCall/ArrayKeyFirstLastRector/Fixture/key_called_multiple_times.php.inc
