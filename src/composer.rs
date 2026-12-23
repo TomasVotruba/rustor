@@ -77,35 +77,55 @@ pub fn required_packages(root: &Path) -> Vec<String> {
 
 /// The versions of vendor/composer/installed.json, none without one. As in Rector, a library - any type but "project",
 /// a missing one too, as Composer defaults to "library" - counts with the lowest version its composer.json allows.
+/// Packages installed by bamarni/composer-bin-plugin in vendor-bin/<name>/vendor are added, the root ones win.
 pub fn installed_packages(root: &Path) -> Option<HashMap<String, Release>> {
-    let installed = read_json(&root.join("vendor/composer/installed.json"))?;
-    let mut packages: HashMap<String, Release> = installed
-        .get("packages")?
-        .as_array()?
-        .iter()
-        .filter_map(|package| {
-            let name = package.get("name")?.as_str()?;
-            Some((name.to_string(), release(package.get("version_normalized")?.as_str()?)?))
-        })
-        .collect();
+    let mut packages = read_installed(&root.join("vendor/composer/installed.json"))?;
     let composer = read_json(&root.join("composer.json")).unwrap_or_default();
-    if composer
+    if !composer
         .get("type")
         .and_then(|kind| kind.as_str())
         .is_some_and(|kind| kind == "project")
     {
-        return Some(packages);
-    }
-    for (name, constraint) in ["require", "require-dev"]
-        .iter()
-        .filter_map(|section| composer.get(section)?.as_object())
-        .flatten()
-    {
-        if let (Some(version), Some(lowest)) = (packages.get_mut(name), constraint.as_str().and_then(lowest_release)) {
-            *version = lowest;
+        for (name, constraint) in ["require", "require-dev"]
+            .iter()
+            .filter_map(|section| composer.get(section)?.as_object())
+            .flatten()
+        {
+            if let (Some(version), Some(lowest)) =
+                (packages.get_mut(name), constraint.as_str().and_then(lowest_release))
+            {
+                *version = lowest;
+            }
         }
     }
+    let target = composer
+        .pointer("/extra/bamarni-bin/target-directory")
+        .and_then(|directory| directory.as_str())
+        .unwrap_or("vendor-bin");
+    let mut bins: Vec<_> = fs::read_dir(root.join(target))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path().join("vendor/composer/installed.json")))
+        .collect();
+    bins.sort();
+    for (name, version) in bins.iter().filter_map(|bin| read_installed(bin)).flatten() {
+        packages.entry(name).or_insert(version);
+    }
     Some(packages)
+}
+
+fn read_installed(file: &Path) -> Option<HashMap<String, Release>> {
+    Some(
+        read_json(file)?
+            .get("packages")?
+            .as_array()?
+            .iter()
+            .filter_map(|package| {
+                let name = package.get("name")?.as_str()?;
+                Some((name.to_string(), release(package.get("version_normalized")?.as_str()?)?))
+            })
+            .collect(),
+    )
 }
 
 fn read_json(file: &Path) -> Option<serde_json::Value> {
@@ -161,5 +181,29 @@ mod tests {
     fn reads_nothing_without_a_lower_bound() {
         assert_eq!(lowest_version("*"), None);
         assert_eq!(lowest_version("<8.0"), None);
+    }
+
+    #[test]
+    fn reads_bin_plugin_packages() {
+        let root = std::env::temp_dir().join(format!("rustor-composer-bin-plugin-{}", std::process::id()));
+        for (file, content) in [
+            ("composer.json", r#"{"type": "project"}"#),
+            (
+                "vendor/composer/installed.json",
+                r#"{"packages": [{"name": "symfony/console", "version_normalized": "7.2.0.0"}]}"#,
+            ),
+            (
+                "vendor-bin/phpunit/vendor/composer/installed.json",
+                r#"{"packages": [{"name": "phpunit/phpunit", "version_normalized": "12.1.0.0"}, {"name": "symfony/console", "version_normalized": "6.4.0.0"}]}"#,
+            ),
+        ] {
+            let file = root.join(file);
+            fs::create_dir_all(file.parent().expect("parent")).expect("create directory");
+            fs::write(file, content).expect("write file");
+        }
+        let packages = installed_packages(&root).expect("reads");
+        fs::remove_dir_all(&root).expect("remove directory");
+        assert_eq!(packages.get("phpunit/phpunit"), Some(&[12, 1, 0]));
+        assert_eq!(packages.get("symfony/console"), Some(&[7, 2, 0]));
     }
 }
