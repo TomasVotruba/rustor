@@ -1094,8 +1094,9 @@ fn callback_body<'t, 'a>(callback: &'t Node<'a>) -> &'t [Node<'a>] {
 }
 
 /// Whether the callback body reads an offset of the variable, `$item['key']`,
-/// never checks it with is_array() or instanceof, and uses it nowhere else,
-/// e.g. as an argument, a `??` fallback or an assigned variable. Nested
+/// never checks it with is_array() or instanceof, never reads an offset null
+/// safe with `??`, `??=`, isset() or empty(), as a null item then works, and
+/// uses it nowhere else, e.g. as an argument or an assigned variable. Nested
 /// functions and classes are their own scope.
 fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
     let mut reads_offset = false;
@@ -1115,6 +1116,17 @@ fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
                     offset_reads += 1;
                 }
                 Node::ExprInstanceOf(instance_of) => guarded |= is_variable(instance_of.expr.as_ref()),
+                Node::ExprBinaryCoalesce(coalesce) => guarded |= reads_offset_of(coalesce.left.as_ref(), name),
+                Node::ExprAssignCoalesce(assign) => guarded |= reads_offset_of(assign.var.as_ref(), name),
+                Node::ExprEmpty(empty) => guarded |= reads_offset_of(empty.expr.as_ref(), name),
+                Node::ExprIsset(isset) => {
+                    guarded |= isset
+                        .vars
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|var| reads_offset_of(Some(var), name));
+                }
                 Node::ExprFunctionCall(call) => {
                     let checks_array = single_name_part(call.function.as_ref())
                         .is_some_and(|part| text(part.value).eq_ignore_ascii_case("is_array"));
@@ -1138,6 +1150,17 @@ fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
         });
     }
     reads_offset && !guarded && uses == offset_reads
+}
+
+/// Whether the expression reads an offset of the variable, `$item['a']['b']`.
+fn reads_offset_of(expr: Option<&Node<'_>>, name: &str) -> bool {
+    let mut current = expr;
+    let mut is_offset = false;
+    while let Some(Node::ExprArrayDimFetch(fetch)) = current {
+        is_offset = true;
+        current = fetch.var.as_ref();
+    }
+    is_offset && matches!(current, Some(Node::ExprVariable(variable)) if is_named(variable, name))
 }
 
 /// The call's argument expressions in native parameter order, a named argument
@@ -2310,6 +2333,32 @@ class Command
                 "types documented array items",
                 class("array[]", ""),
                 class("array[]", "array "),
+            )],
+        );
+    }
+
+    /// OpnForm#1594: a null item read with a `??` fallback works, an `array` type throws.
+    #[test]
+    fn dim_fetch_skips_offsets_read_null_safe() {
+        let rule = AddArrayCallbackClosureParamType::dim_fetch(None);
+        let unchanged = [
+            "return array_map(fn ($choice) => $choice['label'] ?? '', $choices);",
+            "return array_map(fn ($opt) => trim($opt['label'] ?? null) ?: ($opt['value'] ?? ''), $choices);",
+            "return array_map(fn ($f) => $f['options']['label'] ?? '', $choices);",
+            "return array_filter($choices, fn ($choice) => isset($choice['id']));",
+            "return array_filter($choices, fn ($choice) => !empty($choice['id']));",
+            "return array_map(function ($choice) {\n        $choice['id'] ??= 0;\n        return $choice['id'];\n    }, $choices);",
+        ];
+        for body in unchanged {
+            let source = function(body);
+            assert_eq!(rustor_base::testing::apply_and_print(&rule, &source), source, "{body}");
+        }
+        check_all(
+            &rule,
+            &[(
+                "types an offset read without a fallback",
+                function("return array_map(fn ($choice) => $choice['label'], $choices);"),
+                function("return array_map(fn (array $choice) => $choice['label'], $choices);"),
             )],
         );
     }
