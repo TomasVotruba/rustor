@@ -7,6 +7,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::parse_members;
+use rustor_base::rule::internal::downgrade::is_binary_operation;
 use rustor_base::rule::internal::nodeutil::fully_qualified_name;
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, leading_token, set_leading_trivia, token_text};
 use rustor_base::rule::internal::symfony::{implements_directly, print_node};
@@ -16,10 +17,9 @@ const ARGUMENT_VALUE_RESOLVER_INTERFACE: &str =
 const VALUE_RESOLVER_INTERFACE: &str = "Symfony\\Component\\HttpKernel\\Controller\\ValueResolverInterface";
 
 /// Turns a resolver whose supports() is `return $a === $b;` into a ValueResolverInterface whose resolve() starts
-/// with `if ($a !== $b) { return []; }`.
+/// with `if ($a !== $b) { return []; }`. Another binary operation is negated whole, as `!($a && $b)`.
 ///
-/// Unlike Rector, which negates any binary operation as `!==`, only a sole `===` or `!==` return moves, and only
-/// when resolve() names its parameters like supports() does.
+/// Unlike Rector, only a sole return moves, and only when resolve() names its parameters like supports() does.
 pub struct ArgumentValueResolverToValueResolver;
 
 impl Rule for ArgumentValueResolverToValueResolver {
@@ -110,7 +110,7 @@ impl Rule for ArgumentValueResolverToValueResolver {
     }
 }
 
-/// Reads `return A === B;` as `A !== B` and the other way around.
+/// Reads `return A === B;` as `A !== B` and the other way around, and another binary operation as `!(A op B)`.
 fn negated_condition(supports: &StmtClassMethod<'_>) -> Option<String> {
     let Some(Node::StmtStmtList(body)) = supports.stmt.as_ref() else {
         return None;
@@ -129,6 +129,7 @@ fn negated_condition(supports: &StmtClassMethod<'_>) -> Option<String> {
             printed(comparison.left.as_ref()?),
             printed(comparison.right.as_ref()?)
         )),
+        expression if is_binary_operation(expression) => Some(format!("!({})", printed(expression))),
         _ => None,
     }
 }
@@ -260,22 +261,36 @@ final class ReplaceNoneIdentical implements \\Symfony\\Component\\HttpKernel\\Co
     }
 
     #[test]
-    fn leaves_a_compound_supports_check_untouched() {
-        let source = "<?php
+    fn negates_a_compound_supports_check_whole() {
+        check(
+            "<?php
 use Symfony\\Component\\HttpKernel\\Controller\\ArgumentValueResolverInterface;
 
-final class SkipCompound implements ArgumentValueResolverInterface
+final class NegateBooleanAnd implements ArgumentValueResolverInterface
 {
     public function supports(Request $request, ArgumentMetadata $argument): bool
     {
-        return $request->has('id') && $argument->getType() === Post::class;
+        return $argument->isNullable() && $request->attributes->has('id');
     }
 
     public function resolve(Request $request, ArgumentMetadata $argument): iterable
     {
-        return ['bar'];
+        return [$request->attributes->get('id')];
     }
-}";
-        check(source, source);
+}",
+            "<?php
+use Symfony\\Component\\HttpKernel\\Controller\\ArgumentValueResolverInterface;
+
+final class NegateBooleanAnd implements \\Symfony\\Component\\HttpKernel\\Controller\\ValueResolverInterface
+{
+    public function resolve(Request $request, ArgumentMetadata $argument): iterable
+    {
+        if (!($argument->isNullable() && $request->attributes->has('id'))) {
+            return [];
+        }
+        return [$request->attributes->get('id')];
+    }
+}",
+        );
     }
 }
