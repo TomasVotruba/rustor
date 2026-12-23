@@ -290,8 +290,6 @@ fn captured_types(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> H
             object_parameters: object_parameter_types(params, &written),
             relative_allowed: class.is_some(),
             static_allowed: php.php80,
-            shape_parameter: String::new(),
-            shape: HashMap::new(),
             class: class.cloned(),
             this_class: class.filter(|_| this_bound).cloned(),
             interface_properties: php.php82,
@@ -1490,8 +1488,6 @@ fn closure_resolver<'c>(
         object_parameters,
         relative_allowed,
         static_allowed: php.php80,
-        shape_parameter: String::new(),
-        shape: HashMap::new(),
         class: scope.class.clone(),
         this_class: (scope.this_bound && closure.static_tkn.is_none())
             .then(|| scope.class.clone())
@@ -1596,8 +1592,6 @@ fn narrowed<'c>(resolver: &TypeResolver<'c>, name: String, class: String) -> Typ
         object_parameters,
         relative_allowed: resolver.relative_allowed,
         static_allowed: resolver.static_allowed,
-        shape_parameter: resolver.shape_parameter.clone(),
-        shape: resolver.shape.clone(),
         class: resolver.class.clone(),
         this_class: resolver.this_class.clone(),
         interface_properties: resolver.interface_properties,
