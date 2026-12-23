@@ -466,6 +466,14 @@ final class Finder
     }
 
     #[test]
+    fn keeps_the_member_order_of_the_declared_union() {
+        check(
+            &method("public ", "", "return time_nanosleep(100, 100);"),
+            &method("public ", ": array|bool", "return time_nanosleep(100, 100);"),
+        );
+    }
+
+    #[test]
     fn lets_a_bool_function_absorb_an_earlier_false() {
         check(
             &method(

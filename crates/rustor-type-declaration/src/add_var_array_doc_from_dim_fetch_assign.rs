@@ -184,7 +184,7 @@ final class SomeClass
 final class SomeClass
 {
     /**
-     * @var array<int|string>
+     * @var int[]|string[]
      */
     private array $items = [];
 

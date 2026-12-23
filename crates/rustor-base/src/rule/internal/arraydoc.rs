@@ -973,7 +973,7 @@ fn never_as_mixed(typ: Option<&Type>) -> Option<&Type> {
 }
 
 /// Rector's StaticTypeMapper::styleTypeNode(): `array` reads `mixed[]` and `array<T>` or `array<int, T>` reads
-/// `T[]`, unless that would lose the int key of nested arrays.
+/// `T[]`, `array<A|B>` reads `A[]|B[]`, unless that would lose the int key of nested arrays.
 fn style(node: &DocNode) -> DocNode {
     match node {
         DocNode::Union(children) => {
@@ -1001,9 +1001,14 @@ fn style(node: &DocNode) -> DocNode {
                 && is_array_of_items_only(&children)
                 && let Some(item) = children.last()
             {
-                // a union item stays one array: `A[]|B[]` would claim every item shares one type
+                // an array of a union reads as a union of arrays, `A[]|B[]`
                 return match item {
-                    DocNode::Union(_) => DocNode::Generic(name.clone(), vec![item.clone()]),
+                    DocNode::Union(members) => DocNode::Union(
+                        members
+                            .iter()
+                            .map(|member| DocNode::Array(Box::new(member.clone())))
+                            .collect(),
+                    ),
                     _ => DocNode::Array(Box::new(item.clone())),
                 };
             }

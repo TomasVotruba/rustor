@@ -259,7 +259,7 @@ fn union_return_type_of(name: &str) -> Option<&'static str> {
         "file_get_contents" | "json_encode" | "ob_get_clean" | "ob_get_contents" | "realpath" => "string|false",
         "pathinfo" => "string|array",
         "strpos" | "strrpos" => "int|false",
-        "time_nanosleep" => "bool|array",
+        "time_nanosleep" => "array|bool",
         _ => return None,
     };
     Some(type_name)
