@@ -19,7 +19,8 @@ use crate::remove_unused_imports::RemoveUnusedImports;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::commentwalk::{self, Edit};
-use rustor_base::rule::internal::docclass;
+use rustor_base::rule::internal::docclass::{self, ClassHierarchy};
+use rustor_base::rule::internal::nativeclass;
 use rustor_base::rule::internal::nodeutil::{name_text, text};
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -171,13 +172,23 @@ impl ImportFullyQualifiedNames {
         let class_registry = self.class_registry.as_deref();
         let doc_references = collect_doc_references(arena, root, self.import_short_classes, &|fully_qualified| {
             imports.known_in(fully_qualified, class_registry)
+                || nativeclass::exists(fully_qualified)
+                || class_registry
+                    .and_then(|registry| registry.signatures())
+                    .is_some_and(|signatures| signatures.declares(fully_qualified))
         });
 
         let mut importable = collector.importable_short_names(&doc_references);
         if importable.is_empty() {
             return false;
         }
-        drop_bare_short_names(root, &mut importable, &collector.existing_use_names, &namespace_name);
+        drop_docblock_short_names(
+            arena,
+            root,
+            &mut importable,
+            &collector.existing_use_names,
+            &namespace_name,
+        );
         if importable.is_empty() {
             return false;
         }
@@ -238,18 +249,35 @@ struct Collector {
     import_short_classes: bool,
     references: std::vec::Vec<Reference>,
     declared_short_names: HashSet<String>,
-    /// Lowercased single-segment class names the code writes, to the class they resolve to.
+    /// Lowercased single-segment names the code writes, to the class they resolve to, as Rector's ShortNameResolver.
     bare_names: HashMap<String, String>,
     /// Lowercased names the imports bind, aliases included.
     imported_names: HashSet<String>,
+    /// Lowercased fully qualified names imported under an alias.
+    aliased_uses: std::vec::Vec<String>,
     /// Lowercased short name to the fully qualified name it already imports.
     existing_use_names: HashMap<String, String>,
 }
 
 impl Collector {
     fn collect(&mut self, root: &Node<'_>) {
+        // function and constant names live apart from class names
+        let mut other_names = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
             match node {
+                Node::ExprFunctionCall(call) => other_names.extend(call.function.as_ref().and_then(address)),
+                Node::ExprConstFetch(fetch) => other_names.extend(fetch.r#const.as_ref().and_then(address)),
+                Node::Name(name) => {
+                    if let [Node::NamePart(part)] = name.parts.as_deref().unwrap_or_default()
+                        && !address(node).is_some_and(|address| other_names.contains(&address))
+                    {
+                        let written = text(part.value);
+                        let resolved = resolved_name(node).unwrap_or(written);
+                        self.bare_names
+                            .entry(written.to_lowercase())
+                            .or_insert_with(|| resolved.strip_prefix('\\').unwrap_or(resolved).to_string());
+                    }
+                }
                 Node::Parameter(parameter) => self.consider(parameter.r#type.as_ref()),
                 Node::StmtClassMethod(method) => self.consider(method.return_type.as_ref()),
                 Node::StmtFunction(function) => self.consider(function.return_type.as_ref()),
@@ -282,6 +310,9 @@ impl Collector {
     fn record_existing_use(&mut self, single: &StmtUse<'_>) {
         if let Some(Node::Identifier(alias)) = &single.alias {
             self.imported_names.insert(text(alias.value).to_lowercase());
+            if let Some(fully_qualified) = single.r#use.as_ref().and_then(join_name) {
+                self.aliased_uses.push(fully_qualified.to_lowercase());
+            }
         }
         if single.alias.is_some() {
             return;
@@ -326,12 +357,6 @@ impl Collector {
                     return;
                 };
                 let parts = name.parts.as_deref().unwrap_or_default();
-                if let [Node::NamePart(part)] = parts {
-                    let resolved = resolved.strip_prefix('\\').unwrap_or(resolved);
-                    self.bare_names
-                        .entry(text(part.value).to_lowercase())
-                        .or_insert_with(|| resolved.to_string());
-                }
                 if parts.len() < 2 || !resolved.contains('\\') {
                     return;
                 }
@@ -391,15 +416,28 @@ impl Collector {
             if self.declared_short_names.contains(&lowered) || RESERVED_CLASS_NAMES.contains(&lowered.as_str()) {
                 return;
             }
+            let existing = self.existing_use_names.get(&lowered);
+            let is_imported = existing.is_some_and(|existing| existing.eq_ignore_ascii_case(fully_qualified));
             // class names are case-insensitive, `foo::class` keeps `Bar\Foo` from taking its name
             if self
                 .bare_names
                 .get(&lowered)
                 .is_some_and(|resolved| !resolved.eq_ignore_ascii_case(fully_qualified))
+                && !is_imported
             {
                 return;
             }
-            if let Some(existing) = self.existing_use_names.get(&lowered)
+            // an aliased import of a class of that short name, as Rector's isConflictingAlias
+            let fully_qualified_lowered = fully_qualified.to_lowercase();
+            if !is_imported
+                && self.aliased_uses.iter().any(|aliased| {
+                    aliased.ends_with(&format!("\\{lowered}"))
+                        || (*aliased == lowered && fully_qualified_lowered == lowered)
+                })
+            {
+                return;
+            }
+            if let Some(existing) = existing
                 && !existing.eq_ignore_ascii_case(fully_qualified)
             {
                 return;
@@ -407,14 +445,8 @@ impl Collector {
             importable.insert(short_name.to_string(), fully_qualified.to_string());
         };
         for (short_name, names) in &code_names {
+            // code goes first, a docblock name of another class stays as written
             let winner = names.iter().rev().find(|name| *name == short_name).unwrap_or(&names[0]);
-            let docs = doc_names
-                .get(short_name)
-                .map(std::vec::Vec::as_slice)
-                .unwrap_or_default();
-            if docs.iter().any(|name| name != winner) {
-                continue;
-            }
             claim(short_name, winner);
         }
         for (short_name, names) in &doc_names {
@@ -426,15 +458,25 @@ impl Collector {
     }
 }
 
-/// Removes each short name the file already writes bare without a `use` for the
-/// same class: importing another class under it would change what it means.
-fn drop_bare_short_names(
-    root: &Node<'_>,
+/// Removes each short name a docblock type already writes bare without a `use` for the same class: importing
+/// another class under it would change what the docblock means.
+fn drop_docblock_short_names<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
     importable: &mut HashMap<String, String>,
     existing_use_names: &HashMap<String, String>,
     namespace_name: &str,
 ) {
-    let source = printed(root);
+    let mut docblocks = String::new();
+    commentwalk::edit(arena, root, &mut |comment| {
+        if comment.starts_with("/**") {
+            for line in comment.lines() {
+                docblocks.push_str(tag_type(line));
+                docblocks.push(' ');
+            }
+        }
+        Edit::Keep
+    });
     importable.retain(|short_name, fully_qualified| {
         let existing = existing_use_names.get(&short_name.to_lowercase());
         if existing.is_some_and(|existing| existing.eq_ignore_ascii_case(fully_qualified))
@@ -442,8 +484,24 @@ fn drop_bare_short_names(
         {
             return true;
         }
-        !contains_bare(&source, short_name.as_bytes())
+        !contains_bare(docblocks.as_bytes(), short_name.as_bytes())
     });
+}
+
+/// The type after the tag a docblock line opens with, as `Repository<Lead>` of `* @extends Repository<Lead>`, empty
+/// for a line without a tag.
+fn tag_type(line: &str) -> &str {
+    let rest = line.trim_start().trim_start_matches("/**").trim_start();
+    let rest = rest.strip_prefix('*').unwrap_or(rest).trim_start();
+    let Some(tag) = rest.strip_prefix('@') else {
+        return "";
+    };
+    let rest = tag
+        .trim_start_matches(|character: char| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '\\')
+        })
+        .trim_start();
+    &rest[..type_length(rest)]
 }
 
 /// Whether name occurs in source with no `\`, word character or `$` before it
@@ -1913,6 +1971,8 @@ class Controller
         );
     }
 
+    const SHORT_CLASSES: &str = r#"{"import_short_classes":true}"#;
+
     fn check_configured(configuration: &str, source: &str, expected: &str) {
         let mut rule = ImportFullyQualifiedNames::new();
         rule.configure(configuration).expect("configure");
@@ -1950,6 +2010,40 @@ class Controller
             r#"{"import_doc_block_names":false}"#,
             "<?php\n\nnamespace App;\n\n/**\n * @param \\Some\\Item $item\n */\nfunction run(\\Some\\Item $item) {}\n",
             "<?php\n\nnamespace App;\n\nuse Some\\Item;\n\n/**\n * @param \\Some\\Item $item\n */\nfunction run(Item $item) {}\n",
+        );
+    }
+
+    #[test]
+    fn imports_a_name_a_string_or_a_description_writes_bare() {
+        check_configured(
+            SHORT_CLASSES,
+            "<?php\n\nnamespace App;\n\n/**\n * Logs the Exception.\n */\nfunction run(\\Exception $exception) {\n    return 'Exception';\n}\n",
+            "<?php\n\nnamespace App;\n\nuse Exception;\n\n/**\n * Logs the Exception.\n */\nfunction run(Exception $exception) {\n    return 'Exception';\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_a_short_name_an_aliased_import_ends_with() {
+        let source =
+            "<?php\n\nnamespace App;\n\nuse Office\\Exception as OfficeException;\n\nthrow new \\Exception();\n";
+        check_configured(SHORT_CLASSES, source, source);
+    }
+
+    #[test]
+    fn imports_a_native_class_in_a_docblock() {
+        check_configured(
+            SHORT_CLASSES,
+            "<?php\n\nnamespace App;\n\n/** @var \\SimpleXMLElement $node */\n$node = load();\n",
+            "<?php\n\nnamespace App;\n\nuse SimpleXMLElement;\n\n/** @var SimpleXMLElement $node */\n$node = load();\n",
+        );
+    }
+
+    #[test]
+    fn imports_the_code_name_when_a_docblock_names_another_class() {
+        check_configured(
+            SHORT_CLASSES,
+            "<?php\n\nnamespace App;\n\n/**\n * @throws \\Office\\Exception\n */\nfunction run() {\n    throw new \\Exception();\n}\n",
+            "<?php\n\nnamespace App;\n\nuse Exception;\n\n/**\n * @throws \\Office\\Exception\n */\nfunction run() {\n    throw new Exception();\n}\n",
         );
     }
 }
