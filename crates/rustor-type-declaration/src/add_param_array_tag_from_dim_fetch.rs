@@ -164,6 +164,26 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_param_columns_aligned() {
+        let params = "Mailer $mailer, array $config";
+        let body = "$host = $config['host'];";
+        check(
+            &method(
+                "",
+                "/**\n     * @param Mailer $mailer Mailer instance\n     * @param array  $config Configuration\n     */\n    ",
+                params,
+                body,
+            ),
+            &method(
+                "",
+                "/**\n     * @param Mailer               $mailer Mailer instance\n     * @param array<string, mixed> $config Configuration\n     */\n    ",
+                params,
+                body,
+            ),
+        );
+    }
+
+    #[test]
     fn skips_a_key_of_mixed_type() {
         let source = method("", "", "array $data, int|string $key", "$item = $data[$key];");
         check(&source, &source);
