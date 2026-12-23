@@ -70,31 +70,29 @@ impl Rule for DowngradeArrayIsList {
             }
             let original = std::mem::replace(statements, Vec::new_in(arena));
             for mut statement in original {
-                let Some(call_id) = first_call(&statement, &guarded) else {
-                    statements.push(statement);
-                    continue;
-                };
-                let indent = indentation(&statement);
-                let Some(mut assignment) = polyfill_statement(arena, &indent) else {
-                    statements.push(statement);
-                    continue;
-                };
-                // the polyfill's own call is guarded by function_exists()
-                inspect(&assignment, &mut |node| {
-                    if matches!(node, Node::ExprFunctionCall(_)) {
-                        guarded.insert(node_id(node));
+                // like Rector, one polyfill for each call
+                while let Some(call_id) = first_call(&statement, &guarded) {
+                    let indent = indentation(&statement);
+                    let Some(mut assignment) = polyfill_statement(arena, &indent) else {
+                        break;
+                    };
+                    // the polyfill's own call is guarded by function_exists()
+                    inspect(&assignment, &mut |node| {
+                        if matches!(node, Node::ExprFunctionCall(_)) {
+                            guarded.insert(node_id(node));
+                        }
+                        true
+                    });
+                    changed = true;
+                    replace_function(arena, &mut statement, call_id);
+                    if leading_token(&assignment).is_some()
+                        && let Some(leading) = leading_token(&statement)
+                    {
+                        set_leading_trivia(arena, &mut assignment, leading.free_floating);
+                        set_leading_trivia(arena, &mut statement, tokens::whitespace(arena, &format!("\n{indent}")));
                     }
-                    true
-                });
-                changed = true;
-                replace_function(arena, &mut statement, call_id);
-                if leading_token(&assignment).is_some()
-                    && let Some(leading) = leading_token(&statement)
-                {
-                    set_leading_trivia(arena, &mut assignment, leading.free_floating);
-                    set_leading_trivia(arena, &mut statement, tokens::whitespace(arena, &format!("\n{indent}")));
+                    statements.push(assignment);
                 }
-                statements.push(assignment);
                 statements.push(statement);
             }
         });
@@ -142,10 +140,8 @@ fn first_call(statement: &Node<'_>, guarded: &HashSet<usize>) -> Option<usize> {
             if found.is_some() {
                 return false;
             }
-            if matches!(
-                node,
-                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_)
-            ) {
+            // like Rector, a call in an arrow function, which sees the variables of the statement's scope
+            if matches!(node, Node::ExprClosure(_) | Node::StmtClass(_)) {
                 return false;
             }
             if named(node, "array_is_list", 1).is_some() && !guarded.contains(&node_id(node)) {
@@ -280,6 +276,23 @@ function insideIf($arguments)
     if (!$arrayIsListFunction($arguments)) {
     }
 }",
+        );
+    }
+
+    #[test]
+    fn one_polyfill_for_each_call_in_an_arrow_function() {
+        check(
+            "<?php
+
+return array_filter($items, fn($item) => array_is_list($item) && array_is_list($item[0]));",
+            &format!(
+                "<?php
+
+{polyfill}
+{polyfill}
+return array_filter($items, fn($item) => $arrayIsListFunction($item) && $arrayIsListFunction($item[0]));",
+                polyfill = super::POLYFILL.join("\n")
+            ),
         );
     }
 

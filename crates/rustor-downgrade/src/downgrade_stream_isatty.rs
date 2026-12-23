@@ -182,7 +182,8 @@ fn isatty_calls(statement: &Node<'_>, guarded: &HashSet<usize>) -> HashSet<usize
     let mut calls = HashSet::new();
     for expression in top_expressions(statement) {
         inspect(expression, &mut |node| {
-            if is_function_like(node) {
+            // like Rector, a call in an arrow function, which sees the variables of the statement's scope
+            if is_function_like(node) && !matches!(node, Node::ExprArrowFunction(_)) {
                 return false;
             }
             let Node::ExprFunctionCall(call) = node else {

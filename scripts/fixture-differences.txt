@@ -28,7 +28,6 @@ rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Expression/DowngradeMatch
 rector-downgrade-php/rules-tests/DowngradePhp80/Rector/MethodCall/DowngradeNamedArgumentRector/Fixture/rector_configuration.php.inc
 rector-downgrade-php/rules-tests/DowngradePhp84/Rector/FuncCall/DowngradeExitNamedArgumentRector/Fixture/fixture.php.inc
 rector-downgrade-php/rules-tests/DowngradePhp85/Rector/StmtsAwareInterface/DowngradePipeOperatorRector/Fixture/pipe_with_call_returning_callable.php.inc
-rector-downgrade-php/tests/Issues/DowngradeArrayIsListArrowFunction/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeAttributeSameLineWithPromotion/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNamedTrailing/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNewInArrayInitializerPromotion/Fixture/new_in_array.php.inc

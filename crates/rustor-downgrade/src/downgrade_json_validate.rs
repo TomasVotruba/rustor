@@ -152,10 +152,8 @@ fn validate_calls(statement: &Node<'_>, guarded: &HashSet<usize>) -> HashSet<usi
     }
     for part in parts {
         inspect(part, &mut |node| {
-            if matches!(
-                node,
-                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_)
-            ) {
+            // like Rector, a call in an arrow function, which sees the variables of the statement's scope
+            if matches!(node, Node::ExprClosure(_) | Node::StmtClass(_)) {
                 return false;
             }
             if is_validate_call(node) && !guarded.contains(&node_id(node)) {
@@ -354,13 +352,36 @@ function run($json)
     }
 
     #[test]
-    fn skips_a_call_inside_a_closure_of_the_statement() {
-        let source = r"<?php
+    fn polyfills_a_call_inside_an_arrow_function_before_the_statement() {
+        check(
+            r"<?php
 function run($json)
 {
     return fn($value) => json_validate($value);
-}";
-        check(source, source);
+}",
+            r"<?php
+function run($json)
+{
+    $jsonValidate = function (string $json, int $depth = 512, int $flags = 0) {
+        if (function_exists('json_validate')) {
+            return json_validate($json, $depth, $flags);
+        }
+        $maxDepth = 0x7fffffff;
+        if (0 !== $flags && \defined('JSON_INVALID_UTF8_IGNORE') && \JSON_INVALID_UTF8_IGNORE !== $flags) {
+            throw new \ValueError('json_validate(): Argument #3 ($flags) must be a valid flag (allowed flags: JSON_INVALID_UTF8_IGNORE)');
+        }
+        if ($depth <= 0) {
+            throw new \ValueError('json_validate(): Argument #2 ($depth) must be greater than 0');
+        }
+        if ($depth > $maxDepth) {
+            throw new \ValueError(sprintf('json_validate(): Argument #2 ($depth) must be less than %d', $maxDepth));
+        }
+        json_decode($json, true, $depth, $flags);
+        return \JSON_ERROR_NONE === json_last_error();
+    };
+    return fn($value) => $jsonValidate($value);
+}",
+        );
     }
 
     #[test]
