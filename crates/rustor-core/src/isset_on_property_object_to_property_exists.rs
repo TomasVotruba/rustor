@@ -3,7 +3,8 @@
 //! be declared in the same file without `__isset()` - with a parent or traits only for a declared property
 //! read inside it - or in another scanned file with a known chain of parents, none using a trait or
 //! declaring `__isset()`, so nothing unseen can declare the property or answer isset. A negated `!isset($a->x, $a->y)` becomes `$a->x === null || $a->y ===
-//! null`. A property the file unsets is skipped, as reading it after the unset throws or warns.
+//! null`. A property the file or another scanned file unsets is skipped, as reading it after the unset throws or
+//! warns.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -91,7 +92,13 @@ impl Rule for IssetOnPropertyObjectToPropertyExists {
                 };
                 let mut parts = Vec::new();
                 for variable in isset.vars.iter().flatten() {
-                    let check = if property_name(variable).is_some_and(|name| unset_properties.contains(name)) {
+                    let check = if property_name(variable).is_some_and(|name| {
+                        unset_properties.contains(name)
+                            || self
+                                .signatures
+                                .as_ref()
+                                .is_some_and(|signatures| signatures.unsets_property(name))
+                    }) {
                         None
                     } else {
                         self.resolve_check(variable, scope, &resolver, &imports, &classes)
@@ -842,6 +849,19 @@ mod tests {
             "<?php class A extends B { public function run() { return $this->x !== null || isset($this->typed) || isset($this->other); } }",
         );
         assert_rule(&rule, magic, magic);
+    }
+
+    #[test]
+    fn skips_a_property_another_scanned_file_unsets() {
+        let mut collector = Collector::new();
+        let source = "<?php final class Node { public ?array $decoded = null; public function run() { return isset($this->decoded); } }";
+        with_root(source, |_, root| collector.collect(root));
+        with_root(
+            "<?php final class Reader { public function run(array $list) { unset($list[0]->decoded); } }",
+            |_, root| collector.collect(root),
+        );
+        let rule = IssetOnPropertyObjectToPropertyExists::with_collector(Arc::new(collector));
+        assert_rule(&rule, source, source);
     }
 
     #[test]

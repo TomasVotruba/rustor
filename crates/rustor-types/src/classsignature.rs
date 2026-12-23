@@ -241,6 +241,8 @@ pub struct Collector {
     /// constant name as declared -> the scalar `const` gives it, None when declared twice with
     /// different types, by `define()` or with another value
     constant_scalars: HashMap<String, Option<ConstantScalar>>,
+    /// The names of the properties some `unset()` removes from an object, in any collected file
+    unset_properties: HashSet<String>,
     /// The classes Composer autoloads, read on demand when a class is not collected
     vendor: Option<vendor::Vendor>,
 }
@@ -322,6 +324,7 @@ impl Collector {
             }
         }
         self.namespaced_constants.extend(other.namespaced_constants);
+        self.unset_properties.extend(other.unset_properties);
         for (name, scalar) in other.constant_scalars {
             self.record_constant(&name, scalar);
         }
@@ -347,6 +350,15 @@ impl Collector {
                 Node::ExprFunctionCall(call) => {
                     if let Some(name) = defined_constant(call) {
                         self.record_constant(&name, None);
+                    }
+                }
+                Node::StmtUnset(unset) => {
+                    for variable in unset.vars.iter().flatten() {
+                        if let Node::ExprPropertyFetch(fetch) = variable
+                            && let Some(name) = identifier_name(fetch.prop.as_ref())
+                        {
+                            self.unset_properties.insert(name.to_string());
+                        }
                     }
                 }
                 Node::StmtTrait(declaration) => {
@@ -409,6 +421,11 @@ impl Collector {
             }
             true
         });
+    }
+
+    /// Whether an `unset()` in any collected file removes a property of this name from an object.
+    pub fn unsets_property(&self, property_name: &str) -> bool {
+        self.unset_properties.contains(property_name)
     }
 
     /// The name a class is declared with and the file it was collected from; None when the class is not
