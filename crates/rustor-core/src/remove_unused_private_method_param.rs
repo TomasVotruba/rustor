@@ -2,7 +2,8 @@
 //! argument at every call in the class: each a plain `$this->name()`,
 //! `self::name()` or `static::name()` call, or a call on a receiver natively
 //! typed as the class. A call on any other receiver keeps its arguments, so
-//! only trailing params are dropped then. A class where the method may be
+//! only trailing params are dropped then; in a final class, a receiver whose
+//! `@param` tag names other classes does not count. A class where the method may be
 //! reached any other way, or a method whose body may read its arguments
 //! without naming them, is left alone.
 
@@ -13,9 +14,10 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::doctrine::last_name_part;
 use rustor_base::rule::internal::scope;
-use rustor_base::rule::internal::types::{FileTypes, Types};
+use rustor_base::rule::internal::types::{self, FileTypes, Types};
 use rustor_base::rule::internal::{classscope, nodeutil, nodewalk, paramremove, sideeffect};
 
 /// Picks the parameters of a method to drop: their positions and names.
@@ -35,6 +37,7 @@ impl Rule for RemoveUnusedPrivateMethodParam {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let imports = docclass::collect(root);
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = &*node else {
@@ -48,7 +51,7 @@ impl Rule for RemoveUnusedPrivateMethodParam {
             {
                 return true;
             }
-            changed |= remove_private_method_params(arena, node, paramremove::unused_params);
+            changed |= remove_private_method_params(arena, node, &imports, paramremove::unused_params);
             true
         });
         changed
@@ -60,6 +63,7 @@ impl Rule for RemoveUnusedPrivateMethodParam {
 pub(crate) fn remove_private_method_params<'a>(
     arena: &'a Arena,
     class_node: &mut Node<'a>,
+    imports: &Imports,
     select: ParamSelector,
 ) -> bool {
     let count = match &*class_node {
@@ -68,7 +72,7 @@ pub(crate) fn remove_private_method_params<'a>(
     };
     let mut changed = false;
     for index in 0..count {
-        changed |= remove_params(arena, class_node, index, select);
+        changed |= remove_params(arena, class_node, imports, index, select);
     }
     changed
 }
@@ -83,8 +87,14 @@ fn private_method<'t, 'a>(class: &'t StmtClass<'a>, index: usize) -> Option<&'t 
 
 /// Drops the parameters the selector picks from the private method at the
 /// statement index, with the matching argument at every call in the class.
-fn remove_params<'a>(arena: &'a Arena, class_node: &mut Node<'a>, index: usize, select: ParamSelector) -> bool {
-    let Some((sites, unused, unused_names)) = plan(class_node, index, select) else {
+fn remove_params<'a>(
+    arena: &'a Arena,
+    class_node: &mut Node<'a>,
+    imports: &Imports,
+    index: usize,
+    select: ParamSelector,
+) -> bool {
+    let Some((sites, unused, unused_names)) = plan(class_node, imports, index, select) else {
         return false;
     };
     nodewalk::inspect_mut(class_node, &mut |node| {
@@ -126,6 +136,7 @@ fn remove_params<'a>(arena: &'a Arena, class_node: &mut Node<'a>, index: usize, 
 /// private method at the statement index.
 fn plan(
     class_node: &Node<'_>,
+    imports: &Imports,
     index: usize,
     select: ParamSelector,
 ) -> Option<(HashSet<usize>, Vec<usize>, HashSet<String>)> {
@@ -141,7 +152,7 @@ fn plan(
     if unused.is_empty() {
         return None;
     }
-    let (sites, other_receiver) = collect_call_sites(class_node, name)?;
+    let (sites, other_receiver) = collect_call_sites(class_node, imports, name)?;
     // a call through another receiver keeps its arguments, which stays valid
     // only when the dropped params are the trailing ones
     let param_count = method.params.as_ref().map_or(0, |params| params.len());
@@ -181,12 +192,16 @@ fn call_arguments<'t, 'a>(node: &'t Node<'a>) -> &'t [Node<'a>] {
 /// Every `$this->name()`, `self::name()` and `static::name()` call in the
 /// class, and whether the name is also called through another receiver. None
 /// when the name is reached any other way: a string or inside a nested class.
-fn collect_call_sites<'t, 'a>(class_node: &'t Node<'a>, name: &str) -> Option<(Vec<&'t Node<'a>>, bool)> {
+fn collect_call_sites<'t, 'a>(
+    class_node: &'t Node<'a>,
+    imports: &Imports,
+    name: &str,
+) -> Option<(Vec<&'t Node<'a>>, bool)> {
     let Node::StmtClass(root) = class_node else {
         return None;
     };
     let name = name.to_lowercase();
-    let own_receivers = own_receiver_calls(class_node, &name);
+    let (own_receivers, foreign_receivers) = receiver_calls(class_node, imports, &name);
     let root_name = attributes_resolved_name(&root.attributes).unwrap_or_default();
     let matches = |method: Option<&Node<'_>>| {
         nodeutil::identifier_name(method).is_some_and(|called| called.eq_ignore_ascii_case(&name))
@@ -201,16 +216,16 @@ fn collect_call_sites<'t, 'a>(class_node: &'t Node<'a>, name: &str) -> Option<(V
         match node {
             Node::StmtClass(_) if !std::ptr::eq(node, class_node) => nested_classes.push(node),
             Node::ExprMethodCall(call) if matches(call.method.as_ref()) => {
-                if !call.var.as_ref().is_some_and(is_this) && !own_receivers.contains(&address(node)) {
-                    other_receiver = true;
-                } else {
+                if call.var.as_ref().is_some_and(is_this) || own_receivers.contains(&address(node)) {
                     sites.push(node);
+                } else if !foreign_receivers.contains(&address(node)) {
+                    other_receiver = true;
                 }
             }
             Node::ExprNullsafeMethodCall(call) if matches(call.method.as_ref()) => {
                 if own_receivers.contains(&address(node)) {
                     sites.push(node);
-                } else {
+                } else if !foreign_receivers.contains(&address(node)) {
                     other_receiver = true;
                 }
             }
@@ -292,16 +307,19 @@ fn is_trailing(indexes: &[usize], count: usize) -> bool {
 }
 
 /// The `$other->name()` calls whose receiver is natively typed as the class
-/// itself, so they reach its private method.
-fn own_receiver_calls(class_node: &Node<'_>, name: &str) -> HashSet<usize> {
+/// itself, so they reach its private method, and in a final class those whose
+/// receiver the `@param` tag types as unrelated classes, as Rector reads it.
+fn receiver_calls(class_node: &Node<'_>, imports: &Imports, name: &str) -> (HashSet<usize>, HashSet<usize>) {
     let mut calls = HashSet::new();
+    let mut foreign = HashSet::new();
     let Node::StmtClass(class) = class_node else {
-        return calls;
+        return (calls, foreign);
     };
     let Some(class_name) = attributes_resolved_name(&class.attributes) else {
-        return calls;
+        return (calls, foreign);
     };
     let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+    let is_final = classscope::has_final_modifier(class);
     let resolver = Types::new(FileTypes::alone(class_node), None);
     scope::walk(class_node, &mut |node, scope| {
         let (receiver, method) = match node {
@@ -325,9 +343,18 @@ fn own_receiver_calls(class_node: &Node<'_>, name: &str) -> HashSet<usize> {
             && only.strip_prefix('\\').unwrap_or(only).eq_ignore_ascii_case(class_name)
         {
             calls.insert(address(node));
+        } else if is_final
+            && let Some(classes) = types::doc_param_classes(receiver, scope, imports)
+            && classes.iter().all(|doc_class| {
+                !doc_class.eq_ignore_ascii_case(class_name)
+                    && !resolver.is_subtype(doc_class, class_name)
+                    && !resolver.is_subtype(class_name, doc_class)
+            })
+        {
+            foreign.insert(address(node));
         }
     });
-    calls
+    (calls, foreign)
 }
 
 /// Whether a string literal may name the method, as a plain `'name'` callable
@@ -868,6 +895,32 @@ final class SomeClass
             "<?php\nclass SomeClass\n{\n    public function run($other)\n    {\n        $this->map(1, 2);\n        return $other->map(1, 2);\n    }\n\n    private function map($unused, $value)\n    {\n        return $value;\n    }\n}",
             "<?php\nclass SomeClass\n{\n    public function run($other)\n    {\n        $this->map(1, 2);\n        return $other->map(1, 2);\n    }\n\n    private function map($unused, $value)\n    {\n        return $value;\n    }\n}",
         );
+    }
+
+    #[test]
+    fn drops_a_leading_param_when_a_docblock_types_the_other_receiver_as_another_class() {
+        check(
+            "<?php\nfinal class SomeClass\n{\n    /** @param \\DateTime $doc */\n    public function run($doc)\n    {\n        $this->map(1, 2);\n        return $doc->map(1, 2);\n    }\n\n    private function map($unused, $value)\n    {\n        return $value;\n    }\n}",
+            "<?php\nfinal class SomeClass\n{\n    /** @param \\DateTime $doc */\n    public function run($doc)\n    {\n        $this->map(2);\n        return $doc->map(1, 2);\n    }\n\n    private function map($value)\n    {\n        return $value;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_leading_param_when_the_docblock_typed_receiver_may_be_rewritten() {
+        let source = "<?php\nfinal class SomeClass\n{\n    /** @param \\DateTime $doc */\n    public function run($doc)\n    {\n        $doc = make();\n        $this->map(1, 2);\n        return $doc->map(1, 2);\n    }\n\n    private function map($unused, $value)\n    {\n        return $value;\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_leading_param_of_a_non_final_class_with_a_docblock_typed_receiver() {
+        let source = "<?php\nclass SomeClass\n{\n    /** @param \\DateTime $doc */\n    public function run($doc)\n    {\n        $this->map(1, 2);\n        return $doc->map(1, 2);\n    }\n\n    private function map($unused, $value)\n    {\n        return $value;\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_leading_param_when_the_docblock_names_an_interface_of_the_class() {
+        let source = "<?php\nfinal class SomeClass implements Mapper\n{\n    /** @param Mapper $doc */\n    public function run($doc)\n    {\n        $this->map(1, 2);\n        return $doc->map(1, 2);\n    }\n\n    private function map($unused, $value)\n    {\n        return $value;\n    }\n}";
+        check(source, source);
     }
 
     #[test]

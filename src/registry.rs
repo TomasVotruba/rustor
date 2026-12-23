@@ -355,7 +355,7 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             )),
         ),
         Box::new(remove_unused_promoted_property::RemoveUnusedPromotedProperty),
-        Box::new(remove_unused_variable_assign::RemoveUnusedVariableAssign),
+        Box::new(remove_unused_variable_assign::RemoveUnusedVariableAssign::with_collector(signatures())),
         Box::new(remove_unused_closure_use::RemoveUnusedClosureUse),
         Box::new(remove_duplicated_array_key::RemoveDuplicatedArrayKey::new()),
         Box::new(simplify_if_else_with_same_content::SimplifyIfElseWithSameContent),

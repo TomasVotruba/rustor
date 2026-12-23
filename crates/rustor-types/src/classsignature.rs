@@ -1092,7 +1092,7 @@ fn top_level_members(type_text: &str) -> Vec<&str> {
 }
 
 /// The docblock types that are never a class name.
-const DOC_KEYWORDS: [&str; 20] = [
+pub(crate) const DOC_KEYWORDS: [&str; 20] = [
     "null", "mixed", "array", "iterable", "callable", "object", "bool", "boolean", "int", "integer", "float", "double",
     "string", "void", "false", "true", "self", "static", "never", "resource",
 ];
