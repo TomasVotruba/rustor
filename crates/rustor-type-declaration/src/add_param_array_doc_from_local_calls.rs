@@ -584,7 +584,7 @@ final class SomeClass
     }
 
     /**
-     * @param array<int|string> $items
+     * @param int[]|string[] $items
      */
     private function run(array $items)
     {
@@ -594,7 +594,7 @@ final class SomeClass
     }
 
     #[test]
-    fn keeps_a_list_of_mixed_objects_one_array() {
+    fn splits_a_list_of_mixed_objects_into_arrays() {
         assert_rule(
             &AddParamArrayDocFromLocalCalls,
             r#"<?php
@@ -620,7 +620,7 @@ final class SomeClass
     }
 
     /**
-     * @param array<\FirstField|\SecondField> $fields
+     * @param \FirstField[]|\SecondField[] $fields
      */
     private function run(array $fields)
     {
