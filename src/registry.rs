@@ -189,7 +189,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(expects_param_to_mock_object::ExpectsParamToMockObject),
         Box::new(explicit_mock_expects_call::ExplicitMockExpectsCall),
         Box::new(explicit_php_error_api::ExplicitPhpErrorApi),
-        Box::new(expression_create_mock_to_create_stub::ExpressionCreateMockToCreateStub),
+        Box::new(expression_create_mock_to_create_stub::ExpressionCreateMockToCreateStub::with_collector(Arc::clone(&data.signatures))),
         Box::new(flip_assert::FlipAssert),
         Box::new(get_mock_builder_to_create_mock::GetMockBuilderToCreateMock),
         Box::new(get_mock_to_create_mock::GetMockToCreateMock),
