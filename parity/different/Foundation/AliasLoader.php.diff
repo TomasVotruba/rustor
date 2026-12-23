@@ -5,8 +5,9 @@
       *
       * @param  string  $alias
 -     * @return string
-      */
+-     */
 -    protected function ensureFacadeExists($alias)
++     */
 +    protected function ensureFacadeExists($alias): string
      {
          if (is_file($path = storage_path('framework/cache/facade-'.sha1($alias).'.php'))) {

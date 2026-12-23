@@ -1,28 +1,6 @@
 --- a/src/Illuminate/Database/Query/Grammars/PostgresGrammar.php
 +++ b/src/Illuminate/Database/Query/Grammars/PostgresGrammar.php
-@@ -70,9 +70,8 @@
-      * Compile a bitwise operator where clause.
-      *
-      * @param  array  $where
--     * @return string
-      */
--    protected function whereBitwise(Builder $query, $where)
-+    protected function whereBitwise(Builder $query, $where): string
-     {
-         $value = $this->parameter($where['value']);
- 
-@@ -356,9 +355,8 @@
-      * Compile the lock into SQL.
-      *
-      * @param  bool|string  $value
--     * @return string
-      */
--    protected function compileLock(Builder $query, $value)
-+    protected function compileLock(Builder $query, $value): string
-     {
-         if (! is_string($value)) {
-             return $value ? 'for update' : 'for share';
-@@ -369,6 +367,8 @@
+@@ -367,6 +367,8 @@
  
      /**
       * Get the lock value for updating rows without blocking foreign key checks.
@@ -31,19 +9,7 @@
       */
      public function getNoKeyUpdateLock(): string
      {
-@@ -385,10 +385,8 @@
- 
-     /**
-      * Compile an insert or ignore statement with a returning clause into SQL.
--     *
--     * @return string
-      */
--    public function compileInsertOrIgnoreReturning(Builder $query, array $values, array $returning, ?array $uniqueBy)
-+    public function compileInsertOrIgnoreReturning(Builder $query, array $values, array $returning, ?array $uniqueBy): string
-     {
-         $insert = $this->compileInsert($query, $values);
- 
-@@ -667,6 +665,8 @@
+@@ -663,6 +665,8 @@
  
      /**
       * Compile a query to get the number of open connections for a database.
@@ -52,14 +18,3 @@
       */
      public function compileThreadCount(): string
      {
-@@ -699,9 +699,8 @@
-      * Wrap the given JSON selector for boolean values.
-      *
-      * @param  string  $value
--     * @return string
-      */
--    protected function wrapJsonBooleanSelector($value)
-+    protected function wrapJsonBooleanSelector($value): string
-     {
-         $selector = str_replace(
-             '->>', '->',

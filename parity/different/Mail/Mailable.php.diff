@@ -1,17 +1,6 @@
 --- a/src/Illuminate/Mail/Mailable.php
 +++ b/src/Illuminate/Mail/Mailable.php
-@@ -781,9 +781,8 @@
-      *
-      * @param  object|array|string  $address
-      * @param  string|null  $name
--     * @return array|\Illuminate\Support\Collection
-      */
--    protected function addressesToArray($address, $name)
-+    protected function addressesToArray($address, $name): \Illuminate\Support\Collection|array
-     {
-         if (! is_array($address) && ! $address instanceof Collection) {
-             $address = is_string($name) ? [['name' => $name, 'email' => $address]] : [$address];
-@@ -846,7 +845,7 @@
+@@ -845,7 +845,7 @@
              return true;
          }
  
@@ -20,7 +9,7 @@
              if (! isset($expected['name'])) {
                  return $actual['address'] == $expected['address'];
              }
-@@ -1056,10 +1055,9 @@
+@@ -1055,10 +1055,9 @@
       * Determine if the mailable has the given envelope attachment.
       *
       * @param  \Illuminate\Mail\Attachment  $attachment
@@ -32,16 +21,7 @@
      {
          if (! method_exists($this, 'envelope')) {
              return false;
-@@ -1352,7 +1350,7 @@
-      * @param  string|null  $name
-      * @return string
-      */
--    private function formatAssertionRecipient($address, $name = null)
-+    private function formatAssertionRecipient($address, $name = null): string|false
-     {
-         if (! is_string($address)) {
-             $address = json_encode($address);
-@@ -1377,7 +1375,7 @@
+@@ -1376,7 +1375,7 @@
              return 'none';
          }
  
@@ -50,16 +30,7 @@
              $formatted = $recipient['address'];
              if (! empty($recipient['name'])) {
                  $formatted .= ' ('.$recipient['name'].')';
-@@ -1460,7 +1458,7 @@
-      */
-     public function assertSeeInOrderInHtml($strings, $escape = true): static
-     {
--        $strings = $escape ? array_map(function ($string) {
-+        $strings = $escape ? array_map(function ($string): string {
-             return EncodedHtmlString::convert($string, withQuote: true);
-         }, $strings) : $strings;
- 
-@@ -1882,6 +1880,7 @@
+@@ -1881,6 +1880,7 @@
      /**
       * Dynamically bind parameters to the message.
       *

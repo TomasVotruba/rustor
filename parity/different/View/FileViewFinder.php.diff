@@ -1,28 +1,18 @@
 --- a/src/Illuminate/View/FileViewFinder.php
 +++ b/src/Illuminate/View/FileViewFinder.php
-@@ -98,7 +98,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    protected function parseNamespaceSegments($name)
-+    protected function parseNamespaceSegments($name): array
-     {
-         $segments = explode(static::HINT_PATH_DELIMITER, $name);
- 
-@@ -118,11 +118,10 @@
+@@ -81,8 +81,9 @@
+      * Get the path to a template with a named path.
       *
       * @param  string  $name
-      * @param  string|string[]  $paths
--     * @return string
-      *
-      * @throws \InvalidArgumentException
-      */
--    protected function findInPaths($name, $paths)
-+    protected function findInPaths($name, $paths): string
+-     */
+-    protected function findNamespacedView($name): string
++     * @return string
++     */
++    protected function findNamespacedView($name)
      {
-         foreach ((array) $paths as $path) {
-             foreach ($this->getPossibleViewFiles($name) as $file) {
-@@ -145,7 +144,7 @@
+         [$namespace, $view] = $this->parseNamespaceSegments($name);
+ 
+@@ -143,7 +144,7 @@
       */
      protected function getPossibleViewFiles($name): array
      {

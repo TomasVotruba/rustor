@@ -4,10 +4,11 @@
  
      /**
       * Get the DSN string for a DbLib connection.
+-     */
+-    protected function getDblibDsn(array $config): string
 +     *
 +     * @return string
-      */
--    protected function getDblibDsn(array $config): string
++     */
 +    protected function getDblibDsn(array $config)
      {
          return $this->buildConnectString('dblib', array_merge([
@@ -16,23 +17,12 @@
  
      /**
       * Get the DSN string for a SqlSrv connection.
+-     */
+-    protected function getSqlSrvDsn(array $config): string
 +     *
 +     * @return string
-      */
--    protected function getSqlSrvDsn(array $config): string
++     */
 +    protected function getSqlSrvDsn(array $config)
      {
          $arguments = [
              'Server' => $this->buildHostString($config, ','),
-@@ -221,10 +225,8 @@
- 
-     /**
-      * Get the available PDO drivers.
--     *
--     * @return array
-      */
--    protected function getAvailableDrivers()
-+    protected function getAvailableDrivers(): array
-     {
-         return PDO::getAvailableDrivers();
-     }

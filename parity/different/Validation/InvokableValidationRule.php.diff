@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Validation/InvokableValidationRule.php
++++ b/src/Illuminate/Validation/InvokableValidationRule.php
+@@ -62,7 +62,7 @@
+      *
+      * @param  \Illuminate\Contracts\Validation\ValidationRule|\Illuminate\Contracts\Validation\InvokableRule  $invokable
+      */
+-    public static function make($invokable): \Illuminate\Validation\InvokableValidationRule
++    public static function make($invokable): self
+     {
+         if ($invokable->implicit ?? false) {
+             return new class($invokable) extends InvokableValidationRule implements ImplicitRule {
+@@ -94,7 +94,7 @@
+             ? 'validate'
+             : '__invoke';
+ 
+-        $this->invokable->{$method}($attribute, $value, function ($attribute, $message = null) {
++        $this->invokable->{$method}($attribute, $value, function ($attribute, $message = null): \Illuminate\Translation\PotentiallyTranslatedString {
+             $this->failed = true;
+ 
+             return $this->pendingPotentiallyTranslatedString($attribute, $message);

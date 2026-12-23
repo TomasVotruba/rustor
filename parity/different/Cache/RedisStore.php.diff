@@ -1,48 +1,19 @@
 --- a/src/Illuminate/Cache/RedisStore.php
 +++ b/src/Illuminate/Cache/RedisStore.php
-@@ -50,25 +50,20 @@
-     protected $lockConnection;
- 
-     /**
--     * The classes that should be allowed during unserialization.
--     *
--     * @var array|bool|null
--     */
--    protected $serializableClasses;
--
--    /**
-      * Create a new Redis store.
-      *
-      * @param  string  $prefix
-      * @param  string  $connection
-      * @param  array|bool|null  $serializableClasses
-      */
--    public function __construct(Redis $redis, $prefix = '', $connection = 'default', $serializableClasses = null)
-+    public function __construct(Redis $redis, $prefix = '', $connection = 'default', /**
-+     * The classes that should be allowed during unserialization.
-+     */
-+    protected $serializableClasses = null)
-     {
-         $this->redis = $redis;
-         $this->setPrefix($prefix);
-         $this->setConnection($connection);
--        $this->serializableClasses = $serializableClasses;
-     }
- 
-     /**
-@@ -90,10 +85,8 @@
+@@ -89,10 +89,8 @@
       * Retrieve multiple items from the cache by key.
       *
       * Items not found in the cache will have a null value.
 -     *
 -     * @return array
-      */
+-     */
 -    public function many(array $keys)
++     */
 +    public function many(array $keys): array
      {
          if ($keys === []) {
              return [];
-@@ -122,11 +115,9 @@
+@@ -121,11 +119,9 @@
      /**
       * Retrieve multiple items using a pipeline of individual reads.
       *
@@ -55,7 +26,7 @@
      {
          if (count($keys) < 2) {
              return $keys === [] ? [] : $this->manyAlias($keys);
-@@ -177,7 +168,7 @@
+@@ -176,7 +172,7 @@
          $connection = $this->connection();
  
          return (bool) $connection->setex(
@@ -64,7 +35,7 @@
          );
      }
  
-@@ -213,7 +204,7 @@
+@@ -212,7 +208,7 @@
  
          foreach ($serializedValues as $key => $value) {
              $result = (bool) $connection->setex(
@@ -73,7 +44,7 @@
              );
  
              $manyResult = is_null($manyResult) ? $result : $result && $manyResult;
-@@ -234,22 +225,14 @@
+@@ -233,22 +229,14 @@
      {
          $results = $connection->idempotentPipeline(function ($pipeline) use ($serializedValues, $seconds): void {
              foreach ($serializedValues as $key => $value) {
@@ -98,7 +69,7 @@
      }
  
      /**
-@@ -259,7 +242,7 @@
+@@ -258,7 +246,7 @@
       *
       * @internal
       */
@@ -107,7 +78,7 @@
      {
          $connection = $this->connection();
  
-@@ -296,7 +279,7 @@
+@@ -295,7 +283,7 @@
          $connection = $this->connection();
  
          return (bool) $connection->eval(
@@ -116,7 +87,7 @@
          );
      }
  
-@@ -307,7 +290,7 @@
+@@ -306,7 +294,7 @@
       * @param  mixed  $value
       * @return int
       */
@@ -125,7 +96,7 @@
      {
          return $this->connection()->incrby($this->prefix.$key, $value);
      }
-@@ -319,7 +302,7 @@
+@@ -318,7 +306,7 @@
       * @param  mixed  $value
       * @return int
       */
@@ -134,7 +105,7 @@
      {
          return $this->connection()->decrby($this->prefix.$key, $value);
      }
-@@ -365,7 +348,7 @@
+@@ -364,7 +352,7 @@
       * @param  string  $owner
       * @return \Illuminate\Contracts\Cache\Lock
       */
@@ -143,7 +114,7 @@
      {
          return $this->lock($name, 0, $owner);
      }
-@@ -378,7 +361,7 @@
+@@ -377,7 +365,7 @@
       */
      public function touch($key, $seconds): bool
      {

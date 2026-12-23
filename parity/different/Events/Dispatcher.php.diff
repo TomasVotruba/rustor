@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Events/Dispatcher.php
 +++ b/src/Illuminate/Events/Dispatcher.php
-@@ -557,11 +557,10 @@
-      * Determine if the event handler class should be queued.
-      *
-      * @param  class-string  $class
--     * @return bool
-      *
-      * @phpstan-assert-if-true class-string<\Illuminate\Contracts\Queue\ShouldQueue> $class
-      */
--    protected function handlerShouldBeQueued($class)
-+    protected function handlerShouldBeQueued($class): bool
-     {
-         try {
-             return (new ReflectionClass($class))->implementsInterface(
-@@ -628,10 +627,9 @@
+@@ -627,10 +627,9 @@
       * Determine if the event handler wants to be queued.
       *
       * @param  class-string  $class
@@ -25,7 +12,7 @@
      {
          $instance = $this->container->make($class);
  
-@@ -647,12 +645,11 @@
+@@ -646,12 +645,11 @@
       *
       * @param  string  $class
       * @param  string  $method
@@ -39,24 +26,16 @@
      {
          [$listener, $job] = $this->createListenerAndJob($class, $method, $arguments);
  
-@@ -826,10 +823,8 @@
+@@ -825,10 +823,8 @@
  
      /**
       * Get the queue implementation from the resolver.
 -     *
 -     * @return \Illuminate\Contracts\Queue\Queue
-      */
+-     */
 -    protected function resolveQueue()
++     */
 +    protected function resolveQueue(): \Illuminate\Contracts\Queue\Queue
      {
          return call_user_func($this->queueResolver);
-     }
-@@ -852,7 +847,7 @@
-      *
-      * @return \Illuminate\Database\DatabaseTransactionsManager|null
-      */
--    protected function resolveTransactionManager()
-+    protected function resolveTransactionManager(): mixed
-     {
-         return call_user_func($this->transactionManagerResolver);
      }

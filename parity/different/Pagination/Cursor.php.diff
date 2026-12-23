@@ -1,32 +1,6 @@
 --- a/src/Illuminate/Pagination/Cursor.php
 +++ b/src/Illuminate/Pagination/Cursor.php
-@@ -17,21 +17,16 @@
-     protected $parameters;
- 
-     /**
--     * Determine whether the cursor points to the next or previous set of items.
--     *
--     * @var bool
--     */
--    protected $pointsToNextItems;
--
--    /**
-      * Create a new cursor instance.
-      *
-      * @param  bool  $pointsToNextItems
-      */
--    public function __construct(array $parameters, $pointsToNextItems = true)
-+    public function __construct(array $parameters, /**
-+     * Determine whether the cursor points to the next or previous set of items.
-+     */
-+    protected $pointsToNextItems = true)
-     {
-         $this->parameters = $parameters;
--        $this->pointsToNextItems = $pointsToNextItems;
-     }
- 
-     /**
-@@ -82,8 +77,6 @@
+@@ -79,8 +79,6 @@
  
      /**
       * Get the array representation of the cursor.
@@ -35,7 +9,7 @@
       */
      public function toArray(): array
      {
-@@ -104,9 +97,8 @@
+@@ -101,9 +99,8 @@
       * Get a cursor instance from the encoded string representation.
       *
       * @param  string|null  $encodedString

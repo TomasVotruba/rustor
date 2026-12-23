@@ -5,8 +5,9 @@
       *
       * @param  array  $files
 -     * @return array
-      */
+-     */
 -    protected function mergeFilesWithInput(array $input, $files)
++     */
 +    protected function mergeFilesWithInput(array $input, $files): array
      {
          foreach ($files as $key => $value) {

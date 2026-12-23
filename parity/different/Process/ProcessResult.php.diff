@@ -1,0 +1,60 @@
+--- a/src/Illuminate/Process/ProcessResult.php
++++ b/src/Illuminate/Process/ProcessResult.php
+@@ -25,20 +25,16 @@
+ 
+     /**
+      * Get the original command executed by the process.
+-     *
+-     * @return string
+      */
+-    public function command()
++    public function command(): string
+     {
+         return $this->process->getCommandLine();
+     }
+ 
+     /**
+      * Determine if the process was successful.
+-     *
+-     * @return bool
+      */
+-    public function successful()
++    public function successful(): bool
+     {
+         return $this->process->isSuccessful();
+     }
+@@ -53,20 +49,16 @@
+ 
+     /**
+      * Get the exit code of the process.
+-     *
+-     * @return int|null
+      */
+-    public function exitCode()
++    public function exitCode(): ?int
+     {
+         return $this->process->getExitCode();
+     }
+ 
+     /**
+      * Get the standard output of the process.
+-     *
+-     * @return string
+      */
+-    public function output()
++    public function output(): string
+     {
+         if ($this->process->isOutputDisabled()) {
+             return '';
+@@ -85,10 +77,8 @@
+ 
+     /**
+      * Get the error output of the process.
+-     *
+-     * @return string
+      */
+-    public function errorOutput()
++    public function errorOutput(): string
+     {
+         if ($this->process->isOutputDisabled()) {
+             return '';

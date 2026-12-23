@@ -1,18 +1,23 @@
 --- a/src/Illuminate/Database/PostgresConnection.php
 +++ b/src/Illuminate/Database/PostgresConnection.php
-@@ -98,10 +98,10 @@
+@@ -152,7 +152,7 @@
       *
-      * @return string
+      * @return \Illuminate\Database\Query\Grammars\PostgresGrammar
       */
--    public function getLastCommitId()
-+    public function getLastCommitId(): mixed
+-    protected function getDefaultQueryGrammar(): \Illuminate\Database\Query\Grammars\PostgresGrammar
++    protected function getDefaultQueryGrammar(): \Illuminate\Database\Query\Grammars\Grammar
      {
-         // Avoid pg_current_wal_insert_lsn() since it may point to a position a replica can never reach...
--        return $this->usingWritePdo(fn () => $this->scalar('select pg_current_wal_lsn()'));
-+        return $this->usingWritePdo(fn (): mixed => $this->scalar('select pg_current_wal_lsn()'));
+         return new QueryGrammar($this);
      }
- 
-     /**
+@@ -162,7 +162,7 @@
+      *
+      * @return \Illuminate\Database\Schema\PostgresBuilder
+      */
+-    public function getSchemaBuilder(): \Illuminate\Database\Schema\PostgresBuilder
++    public function getSchemaBuilder(): \Illuminate\Database\Schema\Builder
+     {
+         if (is_null($this->schemaGrammar)) {
+             $this->useDefaultSchemaGrammar();
 @@ -173,6 +173,8 @@
  
      /**
@@ -22,3 +27,12 @@
       */
      protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\PostgresGrammar
      {
+@@ -192,7 +194,7 @@
+      *
+      * @return \Illuminate\Database\Query\Processors\PostgresProcessor
+      */
+-    protected function getDefaultPostProcessor(): \Illuminate\Database\Query\Processors\PostgresProcessor
++    protected function getDefaultPostProcessor(): \Illuminate\Database\Query\Processors\Processor
+     {
+         return new PostgresProcessor;
+     }

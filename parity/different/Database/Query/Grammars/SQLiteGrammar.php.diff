@@ -4,9 +4,10 @@
       * Compile a "where date" clause.
       *
       * @param  array  $where
-+     * @return string
-      */
+-     */
 -    protected function whereDate(Builder $query, $where): string
++     * @return string
++     */
 +    protected function whereDate(Builder $query, $where)
      {
          return $this->dateBasedWhere('%Y-%m-%d', $query, $where);
@@ -15,9 +16,10 @@
       * Compile a "where day" clause.
       *
       * @param  array  $where
-+     * @return string
-      */
+-     */
 -    protected function whereDay(Builder $query, $where): string
++     * @return string
++     */
 +    protected function whereDay(Builder $query, $where)
      {
          return $this->dateBasedWhere('%d', $query, $where);
@@ -26,9 +28,10 @@
       * Compile a "where month" clause.
       *
       * @param  array  $where
-+     * @return string
-      */
+-     */
 -    protected function whereMonth(Builder $query, $where): string
++     * @return string
++     */
 +    protected function whereMonth(Builder $query, $where)
      {
          return $this->dateBasedWhere('%m', $query, $where);
@@ -37,9 +40,10 @@
       * Compile a "where year" clause.
       *
       * @param  array  $where
-+     * @return string
-      */
+-     */
 -    protected function whereYear(Builder $query, $where): string
++     * @return string
++     */
 +    protected function whereYear(Builder $query, $where)
      {
          return $this->dateBasedWhere('%Y', $query, $where);
@@ -48,22 +52,11 @@
       * Compile a "where time" clause.
       *
       * @param  array  $where
-+     * @return string
-      */
+-     */
 -    protected function whereTime(Builder $query, $where): string
++     * @return string
++     */
 +    protected function whereTime(Builder $query, $where)
      {
          return $this->dateBasedWhere('%H:%M:%S', $query, $where);
      }
-@@ -268,10 +273,8 @@
- 
-     /**
-      * Compile an insert or ignore statement with a returning clause into SQL.
--     *
--     * @return string
-      */
--    public function compileInsertOrIgnoreReturning(Builder $query, array $values, array $returning, ?array $uniqueBy)
-+    public function compileInsertOrIgnoreReturning(Builder $query, array $values, array $returning, ?array $uniqueBy): string
-     {
-         $insert = $this->compileInsert($query, $values);
- 

@@ -11,10 +11,10 @@
           */
 -        private readonly ?string $path = null,
 +        private ?string $path = null,
-     )
-     {
+     ) {
      }
-@@ -147,7 +147,7 @@
+ 
+@@ -146,7 +146,7 @@
       *
       * @return array
       */

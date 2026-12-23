@@ -1,52 +1,13 @@
 --- a/src/Illuminate/Cache/StorageStore.php
 +++ b/src/Illuminate/Cache/StorageStore.php
-@@ -26,32 +26,22 @@
-     protected $directory;
- 
-     /**
--     * A string that should be prepended to keys.
--     *
--     * @var string
--     */
--    protected $prefix;
--
--    /**
--     * The classes that should be allowed during unserialization.
--     *
--     * @var array|bool|null
--     */
--    protected $serializableClasses;
--
--    /**
-      * Create a new storage cache store instance.
-      *
-      * @param  string  $directory
-      * @param  string  $prefix
-      * @param  array|bool|null  $serializableClasses
-      */
--    public function __construct(Filesystem $disk, $directory = '', $prefix = '', $serializableClasses = null)
-+    public function __construct(Filesystem $disk, $directory = '', /**
-+     * A string that should be prepended to keys.
-+     */
-+    protected $prefix = '', /**
-+     * The classes that should be allowed during unserialization.
-+     */
-+    protected $serializableClasses = null)
-     {
-         $this->disk = $disk;
-         $this->directory = trim($directory, '/');
--        $this->prefix = $prefix;
--        $this->serializableClasses = $serializableClasses;
-     }
- 
-     /**
-@@ -191,8 +181,9 @@
+@@ -185,8 +185,9 @@
       * Retrieve an item and expiry time from the cache by key.
       *
       * @param  string  $key
-+     * @return array
-      */
+-     */
 -    protected function getPayload($key): array
++     * @return array
++     */
 +    protected function getPayload($key)
      {
          $path = $this->path($key);

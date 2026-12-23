@@ -9,12 +9,3 @@
      {
          $query = tap($this->prunable(), function ($query) use ($chunkSize): void {
              $query->when(! $query->getQuery()->limit, function ($query) use ($chunkSize): void {
-@@ -44,7 +44,7 @@
-      *
-      * @throws \LogicException
-      */
--    public function prunable(): never
-+    public function prunable()
-     {
-         throw new LogicException('Please implement the prunable method on your model.');
-     }

@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Foundation/Console/ModelMakeCommand.php
 +++ b/src/Illuminate/Foundation/Console/ModelMakeCommand.php
-@@ -252,11 +252,10 @@
-      * Build the class with the given name.
-      *
-      * @param  string  $name
--     * @return string
-      *
-      * @throws \Illuminate\Contracts\Filesystem\FileNotFoundException
-      */
--    protected function buildClass($name)
-+    protected function buildClass($name): string
-     {
-         $replace = $this->buildFactoryReplacements();
- 
-@@ -270,7 +269,7 @@
+@@ -269,7 +269,7 @@
       *
       * @return array<string, string>
       */

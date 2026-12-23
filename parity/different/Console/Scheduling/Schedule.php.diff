@@ -4,9 +4,10 @@
       * Add a new callback event to the schedule.
       *
       * @param  string|callable  $callback
-+     * @return \Illuminate\Console\Scheduling\CallbackEvent
-      */
+-     */
 -    public function call($callback, array $parameters = []): \Illuminate\Console\Scheduling\CallbackEvent
++     * @return \Illuminate\Console\Scheduling\CallbackEvent
++     */
 +    public function call($callback, array $parameters = [])
      {
          $this->events[] = $event = new CallbackEvent(
@@ -15,9 +16,10 @@
       * @param  object|string  $job
       * @param  \UnitEnum|string|null  $queue
       * @param  \UnitEnum|string|null  $connection
-+     * @return \Illuminate\Console\Scheduling\CallbackEvent
-      */
+-     */
 -    public function job($job, $queue = null, $connection = null): \Illuminate\Console\Scheduling\CallbackEvent
++     * @return \Illuminate\Console\Scheduling\CallbackEvent
++     */
 +    public function job($job, $queue = null, $connection = null)
      {
          $jobName = $job;
@@ -26,9 +28,10 @@
       * Add a new command event to the schedule.
       *
       * @param  string  $command
-+     * @return \Illuminate\Console\Scheduling\Event
-      */
+-     */
 -    public function exec($command, array $parameters = []): \Illuminate\Console\Scheduling\Event
++     * @return \Illuminate\Console\Scheduling\Event
++     */
 +    public function exec($command, array $parameters = [])
      {
          if ($parameters !== []) {

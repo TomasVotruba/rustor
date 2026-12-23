@@ -4,10 +4,11 @@
  
      /**
       * Create new DynamoDb Client instance.
+-     */
+-    protected function newDynamodbClient(array $config): \Aws\DynamoDb\DynamoDbClient
 +     *
 +     * @return \Aws\DynamoDb\DynamoDbClient
-      */
--    protected function newDynamodbClient(array $config): \Aws\DynamoDb\DynamoDbClient
++     */
 +    protected function newDynamodbClient(array $config)
      {
          $dynamoConfig = [

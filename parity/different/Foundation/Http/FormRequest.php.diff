@@ -1,47 +1,24 @@
 --- a/src/Illuminate/Foundation/Http/FormRequest.php
 +++ b/src/Illuminate/Foundation/Http/FormRequest.php
-@@ -383,7 +383,7 @@
+@@ -291,11 +291,9 @@
+     /**
+      * Handle a failed validation attempt.
       *
-      * @return array<string, string>
+-     * @return void
+-     *
+      * @throws \Illuminate\Validation\ValidationException
       */
--    public function messages(): array
-+    public function messages()
+-    protected function failedValidation(Validator $validator)
++    protected function failedValidation(Validator $validator): never
      {
-         return [];
-     }
-@@ -393,7 +393,7 @@
-      *
-      * @return array<string, string>
-      */
--    public function attributes(): array
-+    public function attributes()
-     {
-         return [];
-     }
-@@ -440,7 +440,7 @@
-      *
-      * @return $this
-      */
--    public function setValidator(Validator $validator): static
-+    public function setValidator(Validator $validator)
-     {
-         $this->validator = $validator;
+         $exception = $validator->getException();
  
-@@ -452,7 +452,7 @@
-      *
-      * @return $this
+@@ -405,7 +403,7 @@
+      * @param  array<int, string>  $properties
+      * @return \ReflectionClass<\Illuminate\Foundation\Http\FormRequest>|null
       */
--    public function setRedirector(Redirector $redirector): static
-+    public function setRedirector(Redirector $redirector)
+-    protected function nearestClassWithAttribute(array $attributes, array $properties = [])
++    protected function nearestClassWithAttribute(array $attributes, array $properties = []): ?\ReflectionClass
      {
-         $this->redirector = $redirector;
- 
-@@ -464,7 +464,7 @@
-      *
-      * @return $this
-      */
--    public function setContainer(Container $container): static
-+    public function setContainer(Container $container)
-     {
-         $this->container = $container;
+         $reflection = new ReflectionClass($this);
  

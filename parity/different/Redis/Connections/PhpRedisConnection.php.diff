@@ -54,49 +54,50 @@
       * @param  mixed  $cursor
 -     * @param  array  $options
 -     * @return mixed
-      */
+-     */
 -    public function scan($cursor, $options = [])
++     */
 +    public function scan($cursor, array $options = []): false|array
      {
          $result = $this->client->scan($cursor,
              $options['match'] ?? '*',
-@@ -336,10 +330,8 @@
+@@ -336,9 +330,8 @@
       *
       * @param  string  $key
       * @param  mixed  $cursor
 -     * @param  array  $options
--     * @return mixed
-      */
--    public function zscan($key, $cursor, $options = [])
+-     */
+-    public function zscan($key, $cursor, $options = []): false|array
++     */
 +    public function zscan($key, $cursor, array $options = []): false|array
      {
          $result = $this->client->zscan($key, $cursor,
              $options['match'] ?? '*',
-@@ -358,10 +350,8 @@
+@@ -357,9 +350,8 @@
       *
       * @param  string  $key
       * @param  mixed  $cursor
 -     * @param  array  $options
--     * @return mixed
-      */
--    public function hscan($key, $cursor, $options = [])
+-     */
+-    public function hscan($key, $cursor, $options = []): false|array
++     */
 +    public function hscan($key, $cursor, array $options = []): false|array
      {
          $result = $this->client->hscan($key, $cursor,
              $options['match'] ?? '*',
-@@ -380,10 +370,8 @@
+@@ -378,9 +370,8 @@
       *
       * @param  string  $key
       * @param  mixed  $cursor
 -     * @param  array  $options
--     * @return mixed
-      */
--    public function sscan($key, $cursor, $options = [])
+-     */
+-    public function sscan($key, $cursor, $options = []): false|array
++     */
 +    public function sscan($key, $cursor, array $options = []): false|array
      {
          $result = $this->client->sscan($key, $cursor,
              $options['match'] ?? '*',
-@@ -481,7 +469,7 @@
+@@ -478,7 +469,7 @@
       * @param  \Redis  $pipeline
       * @return array|false
       */

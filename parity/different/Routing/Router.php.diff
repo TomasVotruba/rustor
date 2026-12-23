@@ -12,9 +12,10 @@
       *
       * @param  string  $name
       * @param  string  $controller
-+     * @return \Illuminate\Routing\PendingResourceRegistration
-      */
+-     */
 -    public function apiResource($name, $controller, array $options = []): \Illuminate\Routing\PendingResourceRegistration
++     * @return \Illuminate\Routing\PendingResourceRegistration
++     */
 +    public function apiResource($name, $controller, array $options = [])
      {
          $only = ['index', 'show', 'store', 'update', 'destroy'];
@@ -23,9 +24,10 @@
       *
       * @param  string  $name
       * @param  string  $controller
-+     * @return \Illuminate\Routing\PendingSingletonResourceRegistration
-      */
+-     */
 -    public function apiSingleton($name, $controller, array $options = []): \Illuminate\Routing\PendingSingletonResourceRegistration
++     * @return \Illuminate\Routing\PendingSingletonResourceRegistration
++     */
 +    public function apiSingleton($name, $controller, array $options = [])
      {
          $only = ['store', 'show', 'update', 'destroy'];
@@ -44,31 +46,19 @@
      {
          $default = fn () => ImplicitRouteBinding::resolveForRoute($this->container, $route);
  
-@@ -970,11 +972,10 @@
-      * @param  string  $key
-      * @param  string  $value
-      * @param  \Illuminate\Routing\Route  $route
--     * @return mixed
-      *
-      * @throws \Illuminate\Database\Eloquent\ModelNotFoundException<\Illuminate\Database\Eloquent\Model>
-      */
--    protected function performBinding($key, $value, $route)
-+    protected function performBinding($key, $value, $route): mixed
-     {
-         return call_user_func($this->binders[$key], $value, $route);
-     }
-@@ -1280,8 +1281,9 @@
+@@ -1279,8 +1281,9 @@
       * Alias for the "currentRouteNamed" method.
       *
       * @param  mixed  ...$patterns
-+     * @return bool
-      */
+-     */
 -    public function is(...$patterns): bool
++     * @return bool
++     */
 +    public function is(...$patterns)
      {
          return $this->currentRouteNamed(...$patterns);
      }
-@@ -1427,6 +1429,7 @@
+@@ -1426,6 +1429,7 @@
      /**
       * Dynamically handle calls into the router instance.
       *
@@ -76,7 +66,7 @@
       * @return mixed
       */
      public function __call(string $method, array $parameters)
-@@ -1447,6 +1450,6 @@
+@@ -1446,6 +1450,6 @@
              return (new RouteRegistrar($this))->{$method}(...$parameters);
          }
  

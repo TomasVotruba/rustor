@@ -4,9 +4,10 @@
       * Creates a subquery and parse it.
       *
       * @param  \Closure|\Illuminate\Database\Query\Builder|\Illuminate\Database\Eloquent\Builder<*>|string  $query
-+     * @return array
-      */
+-     */
 -    protected function createSub($query): array
++     * @return array
++     */
 +    protected function createSub($query)
      {
          // If the given query is a Closure, we will execute it while passing in a new
@@ -42,41 +43,32 @@
              return is_string($column) && ($aliasPosition = stripos($column, ' as ')) !== false
                  ? substr($column, 0, $aliasPosition)
                  : $column;
-@@ -4164,9 +4164,8 @@
-      *
-      * @param  string  $function
-      * @param  array  $columns
--     * @return float|int
-      */
--    public function numericAggregate($function, $columns = ['*'])
-+    public function numericAggregate($function, $columns = ['*']): int|float
-     {
-         $result = $this->aggregate($function, $columns);
- 
-@@ -4283,8 +4282,9 @@
+@@ -4282,8 +4282,9 @@
       *
       * @param  non-empty-array<non-empty-string>  $returning
       * @param  non-empty-string|non-empty-array<non-empty-string>|null  $uniqueBy
-+     * @return \Illuminate\Support\Collection
-      */
+-     */
 -    public function insertOrIgnoreReturning(array $values, array $returning = ['*'], array|string|null $uniqueBy = null): \Illuminate\Support\Collection
++     * @return \Illuminate\Support\Collection
++     */
 +    public function insertOrIgnoreReturning(array $values, array $returning = ['*'], array|string|null $uniqueBy = null)
      {
          if (empty($values)) {
              return new Collection;
-@@ -4620,10 +4620,8 @@
+@@ -4619,10 +4620,8 @@
  
      /**
       * Get a new instance of the query builder.
 -     *
--     * @return \Illuminate\Database\Query\Builder
-      */
+-     * @return static
+-     */
 -    public function newQuery()
++     */
 +    public function newQuery(): static
      {
          return new static($this->connection, $this->grammar, $this->processor);
      }
-@@ -4646,7 +4644,7 @@
+@@ -4645,7 +4644,7 @@
      public function getColumns(): array
      {
          return ! is_null($this->columns)
@@ -85,19 +77,20 @@
              : [];
      }
  
-@@ -4913,10 +4911,8 @@
+@@ -4912,10 +4911,8 @@
  
      /**
       * Clone the query.
 -     *
 -     * @return static
-      */
+-     */
 -    public function clone()
++     */
 +    public function clone(): static
      {
          return clone $this;
      }
-@@ -5001,6 +4997,7 @@
+@@ -5000,6 +4997,7 @@
      /**
       * Handle dynamic method calls into the method.
       *

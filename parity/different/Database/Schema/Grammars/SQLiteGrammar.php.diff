@@ -8,88 +8,67 @@
       */
      public function compileTableExists($schema, $table): string
      {
-@@ -392,9 +393,11 @@
-     /**
-      * Compile a spatial index key command.
-      *
-+     * @return void
-+     *
-      * @throws \RuntimeException
-      */
--    public function compileSpatialIndex(Blueprint $blueprint, Fluent $command): never
-+    public function compileSpatialIndex(Blueprint $blueprint, Fluent $command)
-     {
-         throw new RuntimeException('The database driver in use does not support spatial indexes.');
-     }
-@@ -489,8 +492,10 @@
+@@ -491,8 +492,10 @@
  
      /**
       * Compile a drop unique key command.
+-     */
+-    public function compileDropUnique(Blueprint $blueprint, Fluent $command): string
 +     *
 +     * @return string
-      */
--    public function compileDropUnique(Blueprint $blueprint, Fluent $command): string
++     */
 +    public function compileDropUnique(Blueprint $blueprint, Fluent $command)
      {
          return $this->compileDropIndex($blueprint, $command);
      }
-@@ -511,9 +516,11 @@
-     /**
-      * Compile a drop spatial index command.
-      *
-+     * @return void
-+     *
-      * @throws \RuntimeException
-      */
--    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command): never
-+    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command)
-     {
-         throw new RuntimeException('The database driver in use does not support spatial indexes.');
-     }
-@@ -767,8 +774,10 @@
+@@ -771,8 +774,10 @@
  
      /**
       * Create the column definition for a date-time type.
+-     */
+-    protected function typeDateTime(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeDateTime(Fluent $column): string
++     */
 +    protected function typeDateTime(Fluent $column)
      {
          return $this->typeTimestamp($column);
      }
-@@ -779,8 +788,10 @@
+@@ -783,8 +788,10 @@
       * Note: "SQLite does not have a storage class set aside for storing dates and/or times."
       *
       * @link https://www.sqlite.org/datatype3.html
+-     */
+-    protected function typeDateTimeTz(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeDateTimeTz(Fluent $column): string
++     */
 +    protected function typeDateTimeTz(Fluent $column)
      {
          return $this->typeDateTime($column);
      }
-@@ -795,8 +806,10 @@
+@@ -799,8 +806,10 @@
  
      /**
       * Create the column definition for a time (with time zone) type.
+-     */
+-    protected function typeTimeTz(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeTimeTz(Fluent $column): string
++     */
 +    protected function typeTimeTz(Fluent $column)
      {
          return $this->typeTime($column);
      }
-@@ -815,16 +828,20 @@
+@@ -819,16 +828,20 @@
  
      /**
       * Create the column definition for a timestamp (with time zone) type.
+-     */
+-    protected function typeTimestampTz(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeTimestampTz(Fluent $column): string
++     */
 +    protected function typeTimestampTz(Fluent $column)
      {
          return $this->typeTimestamp($column);
@@ -97,36 +76,25 @@
  
      /**
       * Create the column definition for a year type.
+-     */
+-    protected function typeYear(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeYear(Fluent $column): string
++     */
 +    protected function typeYear(Fluent $column)
      {
          if ($column->useCurrent) {
              $column->default(new Expression("(CAST(strftime('%Y', 'now') AS INTEGER))"));
-@@ -875,8 +892,10 @@
+@@ -879,8 +892,10 @@
  
      /**
       * Create the column definition for a spatial Geography type.
+-     */
+-    protected function typeGeography(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeGeography(Fluent $column): string
++     */
 +    protected function typeGeography(Fluent $column)
      {
          return $this->typeGeometry($column);
-     }
-@@ -884,9 +903,11 @@
-     /**
-      * Create the column definition for a generated, computed column type.
-      *
-+     * @return void
-+     *
-      * @throws \RuntimeException
-      */
--    protected function typeComputed(Fluent $column): never
-+    protected function typeComputed(Fluent $column)
-     {
-         throw new RuntimeException('This database driver requires a type, see the virtualAs / storedAs modifiers.');
      }

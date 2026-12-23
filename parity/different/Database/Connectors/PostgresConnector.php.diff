@@ -5,9 +5,11 @@
       *
       * @param  \PDO  $connection
 -     * @param  array  $config
-      * @return void
-      */
+-     * @return void
+-     */
 -    protected function configureSearchPath($connection, $config)
++     * @return void
++     */
 +    protected function configureSearchPath($connection, array $config)
      {
          if (isset($config['search_path']) || isset($config['schema'])) {
@@ -18,8 +20,9 @@
       * Format the search path for the DSN.
 -     *
 -     * @param  array  $searchPath
-      */
+-     */
 -    protected function quoteSearchPath($searchPath): string
++     */
 +    protected function quoteSearchPath(array $searchPath): string
      {
          return count($searchPath) === 1 ? '"'.$searchPath[0].'"' : '"'.implode('", "', $searchPath).'"';

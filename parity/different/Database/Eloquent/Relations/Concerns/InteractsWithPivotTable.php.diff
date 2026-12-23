@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Database/Eloquent/Relations/Concerns/InteractsWithPivotTable.php
 +++ b/src/Illuminate/Database/Eloquent/Relations/Concerns/InteractsWithPivotTable.php
-@@ -95,7 +95,7 @@
-      * @param  bool  $detaching
-      * @return array{attached: array, detached: array, updated: array}
-      */
--    public function sync($ids, $detaching = true)
-+    public function sync($ids, $detaching = true): array
-     {
-         $changes = [
-             'attached' => [], 'detached' => [], 'updated' => [],
 @@ -546,7 +546,7 @@
      protected function detachUsingCustomClass($ids)
      {

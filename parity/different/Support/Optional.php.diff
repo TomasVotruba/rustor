@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Support/Optional.php
 +++ b/src/Illuminate/Support/Optional.php
-@@ -102,6 +102,7 @@
+@@ -103,6 +103,7 @@
      /**
       * Dynamically pass a method to the underlying object.
       *

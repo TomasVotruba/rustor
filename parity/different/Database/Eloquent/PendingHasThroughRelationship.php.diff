@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Database/Eloquent/PendingHasThroughRelationship.php
 +++ b/src/Illuminate/Database/Eloquent/PendingHasThroughRelationship.php
-@@ -94,6 +94,7 @@
+@@ -93,6 +93,7 @@
      /**
       * Handle dynamic method calls into the model.
       *

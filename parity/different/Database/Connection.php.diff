@@ -1,52 +1,18 @@
 --- a/src/Illuminate/Database/Connection.php
 +++ b/src/Illuminate/Database/Connection.php
-@@ -276,10 +276,8 @@
- 
-     /**
-      * Get the default query grammar instance.
--     *
--     * @return \Illuminate\Database\Query\Grammars\Grammar
-      */
--    protected function getDefaultQueryGrammar()
-+    protected function getDefaultQueryGrammar(): \Illuminate\Database\Query\Grammars\Grammar
-     {
-         return new QueryGrammar($this);
-     }
-@@ -312,20 +310,16 @@
- 
-     /**
-      * Get the default post processor instance.
--     *
--     * @return \Illuminate\Database\Query\Processors\Processor
-      */
--    protected function getDefaultPostProcessor()
-+    protected function getDefaultPostProcessor(): \Illuminate\Database\Query\Processors\Processor
-     {
-         return new Processor;
-     }
- 
-     /**
-      * Get a schema builder instance for the connection.
--     *
--     * @return \Illuminate\Database\Schema\Builder
-      */
--    public function getSchemaBuilder()
-+    public function getSchemaBuilder(): \Illuminate\Database\Schema\Builder
-     {
-         if (is_null($this->schemaGrammar)) {
-             $this->useDefaultSchemaGrammar();
-@@ -362,9 +356,8 @@
+@@ -356,9 +356,8 @@
       * @param  string  $query
       * @param  array  $bindings
       * @param  bool  $useReadPdo
 -     * @return mixed
-      */
+-     */
 -    public function selectOne($query, $bindings = [], $useReadPdo = true)
++     */
 +    public function selectOne($query, $bindings = [], $useReadPdo = true): mixed
      {
          $records = $this->select($query, $bindings, $useReadPdo);
  
-@@ -481,7 +474,7 @@
+@@ -475,7 +474,7 @@
       * @param  bool  $useReadPdo
       * @return \Generator<int, \stdClass>
       */
@@ -55,7 +21,7 @@
      {
          $statement = $this->run($query, $bindings, function ($query, $bindings) use ($useReadPdo) {
              if ($this->pretending()) {
-@@ -633,7 +626,7 @@
+@@ -627,7 +626,7 @@
       */
      public function unprepared($query)
      {
@@ -64,40 +30,20 @@
              if ($this->pretending()) {
                  return true;
              }
-@@ -755,10 +748,8 @@
+@@ -749,10 +748,8 @@
  
      /**
       * Prepare the query bindings for execution.
 -     *
 -     * @return array
-      */
+-     */
 -    public function prepareBindings(array $bindings)
++     */
 +    public function prepareBindings(array $bindings): array
      {
          $grammar = $this->getQueryGrammar();
  
-@@ -864,10 +855,8 @@
- 
-     /**
-      * Determine if the given database exception was caused by a unique constraint violation.
--     *
--     * @return bool
-      */
--    protected function isUniqueConstraintError(Exception $exception)
-+    protected function isUniqueConstraintError(Exception $exception): bool
-     {
-         return false;
-     }
-@@ -1069,7 +1058,7 @@
-      *
-      * @throws \Illuminate\Database\LostConnectionException
-      */
--    public function reconnect()
-+    public function reconnect(): mixed
-     {
-         if (is_callable($this->reconnector)) {
-             return call_user_func($this->reconnector, $this);
-@@ -1211,7 +1200,7 @@
+@@ -1203,7 +1200,7 @@
       * @param  string  $value
       * @return string
       */
@@ -106,18 +52,7 @@
      {
          return $this->getReadPdo()->quote($value);
      }
-@@ -1220,9 +1209,8 @@
-      * Escape a boolean value for safe SQL embedding.
-      *
-      * @param  bool  $value
--     * @return string
-      */
--    protected function escapeBool($value)
-+    protected function escapeBool($value): string
-     {
-         return $value ? '1' : '0';
-     }
-@@ -1255,7 +1243,7 @@
+@@ -1246,7 +1243,7 @@
       *
       * @param  bool  $value
       */

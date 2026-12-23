@@ -13,9 +13,10 @@
       *
       * @param  string  $key
       * @param  mixed  $value
-+     * @return bool
-      */
+-     */
 -    public function forever($key, $value): bool
++     * @return bool
++     */
 +    public function forever($key, $value)
      {
          return $this->put($key, $value, Carbon::now()->addYears(5)->getTimestamp());

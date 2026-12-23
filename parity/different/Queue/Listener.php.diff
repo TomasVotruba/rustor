@@ -1,40 +1,6 @@
 --- a/src/Illuminate/Queue/Listener.php
 +++ b/src/Illuminate/Queue/Listener.php
-@@ -57,20 +57,16 @@
- 
-     /**
-      * Get the PHP binary.
--     *
--     * @return string
-      */
--    protected function phpBinary()
-+    protected function phpBinary(): string
-     {
-         return php_binary();
-     }
- 
-     /**
-      * Get the Artisan binary.
--     *
--     * @return string
-      */
--    protected function artisanBinary()
-+    protected function artisanBinary(): string
-     {
-         return artisan_binary();
-     }
-@@ -99,8 +95,9 @@
-      *
-      * @param  string  $connection
-      * @param  string  $queue
-+     * @return \Symfony\Component\Process\Process
-      */
--    public function makeProcess($connection, $queue, ListenerOptions $options): \Symfony\Component\Process\Process
-+    public function makeProcess($connection, $queue, ListenerOptions $options)
-     {
-         $command = $this->createCommand(
-             $connection,
-@@ -155,7 +152,7 @@
+@@ -151,7 +151,7 @@
              "--sleep={$options->sleep}",
              "--tries={$options->maxTries}",
              $options->force ? '--force' : null,

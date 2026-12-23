@@ -4,9 +4,10 @@
       * @param  string[]  $migrations
       * @param  string[]  $paths
       * @param  bool  $pretend
-+     * @return array
-      */
+-     */
 -    protected function resetMigrations(array $migrations, array $paths, $pretend = false): array
++     * @return array
++     */
 +    protected function resetMigrations(array $migrations, array $paths, $pretend = false)
      {
          // Since the getRan method that retrieves the migration name just gives us the

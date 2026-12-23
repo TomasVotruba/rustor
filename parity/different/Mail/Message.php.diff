@@ -4,9 +4,10 @@
       *
       * @param  string  $address
       * @param  string|null  $name
-+     * @return \Symfony\Component\Mime\Address
-      */
+-     */
 -    protected function createAddress($address, $name = null): \Symfony\Component\Mime\Address
++     * @return \Symfony\Component\Mime\Address
++     */
 +    protected function createAddress($address, $name = null)
      {
          $this->ensureAddressIsSafe($address);

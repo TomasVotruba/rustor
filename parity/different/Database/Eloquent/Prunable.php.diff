@@ -13,12 +13,3 @@
      {
          $total = 0;
  
-@@ -53,7 +51,7 @@
-      *
-      * @throws \LogicException
-      */
--    public function prunable(): never
-+    public function prunable()
-     {
-         throw new LogicException('Please implement the prunable method on your model.');
-     }

@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Routing/RouteParameterBinder.php
++++ b/src/Illuminate/Routing/RouteParameterBinder.php
+@@ -45,8 +45,9 @@
+      * Get the parameter matches for the path portion of the URI.
+      *
+      * @param  \Illuminate\Http\Request  $request
++     * @return array
+      */
+-    protected function bindPathParameters($request): array
++    protected function bindPathParameters($request)
+     {
+         $path = '/'.ltrim($request->decodedPath(), '/');
+ 

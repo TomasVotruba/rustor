@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Cache/Repository.php
 +++ b/src/Illuminate/Cache/Repository.php
-@@ -171,7 +171,7 @@
-         );
- 
-         return (new Collection($values))
--            ->map(fn ($value, $key) => $this->handleManyResult($keys, $key, $value))
-+            ->map(fn ($value, $key): mixed => $this->handleManyResult($keys, $key, $value))
-             ->all();
-     }
- 
 @@ -192,12 +192,11 @@
      /**
       * Handle a result for the "many" method.

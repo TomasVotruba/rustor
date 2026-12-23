@@ -1,82 +1,19 @@
 --- a/src/Illuminate/Http/Request.php
 +++ b/src/Illuminate/Http/Request.php
-@@ -87,7 +87,7 @@
-      *
-      * @return $this
-      */
--    public function instance(): static
-+    public function instance()
+@@ -94,8 +94,10 @@
+ 
+     /**
+      * Get the request method.
+-     */
+-    public function method(): string
++     *
++     * @return string
++     */
++    public function method()
      {
-         return $this;
+         return $this->getMethod();
      }
-@@ -114,16 +114,20 @@
- 
-     /**
-      * Get the root URL for the application.
-+     *
-+     * @return string
-      */
--    public function root(): string
-+    public function root()
-     {
-         return rtrim($this->getSchemeAndHttpHost().$this->getBaseUrl(), '/');
-     }
- 
-     /**
-      * Get the URL (no query string) for the request.
-+     *
-+     * @return string
-      */
--    public function url(): string
-+    public function url()
-     {
-         return rtrim(preg_replace('/\?.*/', '', $this->getUri()), '/');
-     }
-@@ -144,8 +148,10 @@
- 
-     /**
-      * Get the full URL for the request with the added query string parameters.
-+     *
-+     * @return string
-      */
--    public function fullUrlWithQuery(array $query): string
-+    public function fullUrlWithQuery(array $query)
-     {
-         $question = $this->getBaseUrl().$this->getPathInfo() === '/' ? '/?' : '?';
- 
-@@ -173,8 +179,10 @@
- 
-     /**
-      * Get the current path info for the request.
-+     *
-+     * @return string
-      */
--    public function path(): string
-+    public function path()
-     {
-         $pattern = trim($this->getPathInfo(), '/');
- 
-@@ -183,8 +191,10 @@
- 
-     /**
-      * Get the current decoded path info for the request.
-+     *
-+     * @return string
-      */
--    public function decodedPath(): string
-+    public function decodedPath()
-     {
-         return rawurldecode($this->path());
-     }
-@@ -203,12 +213,14 @@
- 
-     /**
-      * Get all of the segments for the request path.
-+     *
-+     * @return array
-      */
--    public function segments(): array
-+    public function segments()
+@@ -204,7 +206,7 @@
      {
          $segments = explode('/', $this->decodedPath());
  
@@ -85,98 +22,101 @@
              return $value !== '';
          }));
      }
-@@ -229,8 +241,9 @@
-      * Determine if the route name matches a given pattern.
-      *
-      * @param  mixed  ...$patterns
-+     * @return bool
-      */
--    public function routeIs(...$patterns): bool
-+    public function routeIs(...$patterns)
-     {
-         return $this->route() && $this->route()->named(...$patterns);
-     }
-@@ -289,16 +302,20 @@
+@@ -245,32 +247,40 @@
  
      /**
-      * Determine if the request is the result of a PJAX call.
+      * Get the host name.
+-     */
+-    public function host(): string
 +     *
-+     * @return bool
-      */
--    public function pjax(): bool
-+    public function pjax()
-     {
-         return $this->headers->get('X-PJAX') == true;
-     }
- 
-     /**
-      * Determine if the request is the result of a prefetch call.
-+     *
-+     * @return bool
-      */
--    public function prefetch(): bool
-+    public function prefetch()
-     {
-         return strcasecmp($this->server->get('HTTP_X_MOZ') ?? '', 'prefetch') === 0 ||
-                strcasecmp($this->headers->get('Purpose') ?? '', 'prefetch') === 0 ||
-@@ -400,7 +417,7 @@
-      *
-      * @return $this
-      */
--    public function replace(array $input): static
-+    public function replace(array $input)
-     {
-         $this->getInputSource()->replace($input);
- 
-@@ -510,8 +527,10 @@
- 
-     /**
-      * Create an Illuminate request from a Symfony instance.
-+     *
-+     * @return static
-      */
--    public static function createFromBase(SymfonyRequest $request): static
-+    public static function createFromBase(SymfonyRequest $request)
-     {
-         $newRequest = new static(
-             $request->query->all(), $request->request->all(), $request->attributes->all(),
-@@ -660,9 +679,11 @@
-     /**
-      * Get a unique fingerprint for the request / route / IP address.
-      *
 +     * @return string
++     */
++    public function host()
+     {
+         return $this->getHost();
+     }
+ 
+     /**
+      * Get the HTTP host being requested.
+-     */
+-    public function httpHost(): string
 +     *
-      * @throws \RuntimeException
-      */
--    public function fingerprint(): string
-+    public function fingerprint()
++     * @return string
++     */
++    public function httpHost()
      {
-         if (! $route = $this->route()) {
-             throw new RuntimeException('Unable to generate fingerprint. Route unavailable.');
-@@ -680,7 +701,7 @@
-      * @param  \Symfony\Component\HttpFoundation\InputBag  $json
-      * @return $this
-      */
--    public function setJson($json): static
-+    public function setJson($json)
-     {
-         $this->json = $json;
+         return $this->getHttpHost();
+     }
  
-@@ -704,7 +725,7 @@
+     /**
+      * Get the scheme and HTTP host.
+-     */
+-    public function schemeAndHttpHost(): string
++     *
++     * @return string
++     */
++    public function schemeAndHttpHost()
+     {
+         return $this->getSchemeAndHttpHost();
+     }
+ 
+     /**
+      * Determine if the request is the result of an AJAX call.
+-     */
+-    public function ajax(): bool
++     *
++     * @return bool
++     */
++    public function ajax()
+     {
+         return $this->isXmlHttpRequest();
+     }
+@@ -295,24 +305,30 @@
+ 
+     /**
+      * Determine if the request is over HTTPS.
+-     */
+-    public function secure(): bool
++     *
++     * @return bool
++     */
++    public function secure()
+     {
+         return $this->isSecure();
+     }
+ 
+     /**
+      * Get the client IP address.
+-     */
+-    public function ip(): ?string
++     *
++     * @return string|null
++     */
++    public function ip()
+     {
+         return $this->getClientIp();
+     }
+ 
+     /**
+      * Get the client IP addresses.
+-     */
+-    public function ips(): array
++     *
++     * @return array
++     */
++    public function ips()
+     {
+         return $this->getClientIps();
+     }
+@@ -612,9 +628,8 @@
+      * Get the user making the request.
       *
-      * @return $this
-      */
--    public function setUserResolver(Closure $callback): static
-+    public function setUserResolver(Closure $callback)
+      * @param  string|null  $guard
+-     * @return mixed
+-     */
+-    public function user($guard = null)
++     */
++    public function user($guard = null): mixed
      {
-         $this->userResolver = $callback;
- 
-@@ -728,7 +749,7 @@
-      *
-      * @return $this
-      */
--    public function setRouteResolver(Closure $callback): static
-+    public function setRouteResolver(Closure $callback)
-     {
-         $this->routeResolver = $callback;
- 
+         return call_user_func($this->getUserResolver(), $guard);
+     }

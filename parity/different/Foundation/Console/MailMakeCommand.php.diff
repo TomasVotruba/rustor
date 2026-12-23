@@ -9,12 +9,3 @@
       */
      public function handle(): void
      {
-@@ -139,7 +141,7 @@
-      * @param  string  $name
-      * @return string
-      */
--    protected function buildClass($name)
-+    protected function buildClass($name): string|array
-     {
-         $class = str_replace(
-             '{{ subject }}',

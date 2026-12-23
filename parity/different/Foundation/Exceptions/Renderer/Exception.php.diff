@@ -9,33 +9,25 @@
                  return (string) realpath($path);
              }, array_values(ClassLoader::getRegisteredLoaders())[0]->getClassMap());
  
-@@ -170,7 +170,7 @@
-      *
-      * @return array<int, array{is_vendor: bool, frames: array<int, Frame>}>
-      */
--    public function frameGroups()
-+    public function frameGroups(): array
-     {
-         $groups = [];
+@@ -135,7 +135,7 @@
+             }
  
+             $trace = array_values(array_filter(
+-                $trace, fn ($trace): bool => isset($trace['file']),
++                $trace, fn (array $trace): bool => isset($trace['file']),
+             ));
+ 
+             if (($trace[1]['class'] ?? '') === HandleExceptions::class) {
 @@ -214,10 +214,8 @@
  
      /**
       * Get the request's body parameters.
 -     *
 -     * @return string|null
-      */
+-     */
 -    public function requestBody()
++     */
 +    public function requestBody(): ?string
      {
          if (empty($payload = $this->request()->all())) {
              return null;
-@@ -251,7 +249,7 @@
-      *
-      * @return string|null
-      */
--    public function applicationRouteParametersContext()
-+    public function applicationRouteParametersContext(): string|false|null
-     {
-         $parameters = $this->request()->route()?->parameters();
- 

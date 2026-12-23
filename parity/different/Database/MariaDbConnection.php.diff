@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Database/MariaDbConnection.php
 +++ b/src/Illuminate/Database/MariaDbConnection.php
-@@ -47,7 +47,7 @@
-      */
-     public function getLastCommitId()
-     {
--        $gtid = $this->usingWritePdo(fn () => $this->selectOne('select @@log_bin as log_bin, @@gtid_binlog_pos as gtid_binlog_pos'));
-+        $gtid = $this->usingWritePdo(fn (): mixed => $this->selectOne('select @@log_bin as log_bin, @@gtid_binlog_pos as gtid_binlog_pos'));
- 
-         if (! $gtid->log_bin) {
-             throw new RuntimeException("The MariaDB configuration 'log_bin = ON' is required to retrieve the last commit ID.");
 @@ -143,7 +143,7 @@
       *
       * @return \Illuminate\Database\Query\Grammars\MariaDbGrammar
@@ -27,6 +18,24 @@
      {
          if (is_null($this->schemaGrammar)) {
              $this->useDefaultSchemaGrammar();
+@@ -167,7 +167,7 @@
+      *
+      * @return \Illuminate\Database\Schema\Grammars\MariaDbGrammar
+      */
+-    protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\MariaDbGrammar
++    protected function getDefaultSchemaGrammar(): \Illuminate\Database\Schema\Grammars\MySqlGrammar
+     {
+         return new SchemaGrammar($this);
+     }
+@@ -177,7 +177,7 @@
+      *
+      * @return \Illuminate\Database\Schema\MariaDbSchemaState
+      */
+-    public function getSchemaState(?Filesystem $files = null, ?callable $processFactory = null): \Illuminate\Database\Schema\MariaDbSchemaState
++    public function getSchemaState(?Filesystem $files = null, ?callable $processFactory = null): \Illuminate\Database\Schema\MySqlSchemaState
+     {
+         return new MariaDbSchemaState($this, $files, $processFactory);
+     }
 @@ -187,7 +187,7 @@
       *
       * @return \Illuminate\Database\Query\Processors\MariaDbProcessor

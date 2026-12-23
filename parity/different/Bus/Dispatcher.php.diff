@@ -8,12 +8,3 @@
       */
      public function batch($jobs): \Illuminate\Bus\PendingBatch
      {
-@@ -302,7 +303,7 @@
-     public function dispatchAfterResponse($command, $handler = null): void
-     {
-         if (! $this->allowsDispatchingAfterResponses) {
--            rescue(fn () => $this->dispatchSync($command), report: true);
-+            rescue(fn (): mixed => $this->dispatchSync($command), report: true);
- 
-             return;
-         }

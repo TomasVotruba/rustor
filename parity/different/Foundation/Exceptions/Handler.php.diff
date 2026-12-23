@@ -22,10 +22,11 @@
  
      /**
       * Create the context array for logging the given exception.
+-     */
+-    public function contextForException(Throwable $e): array
 +     *
 +     * @return array
-      */
--    public function contextForException(Throwable $e): array
++     */
 +    public function contextForException(Throwable $e)
      {
          return $this->buildExceptionContext($e);
@@ -39,26 +40,27 @@
      {
          return match (true) {
              $e instanceof BackedEnumCaseNotFoundException => new NotFoundHttpException($e->getMessage(), $e),
-@@ -917,8 +919,10 @@
- 
-     /**
-      * Create a Symfony response for the given exception.
-+     *
-+     * @return \Symfony\Component\HttpFoundation\Response
-      */
--    protected function convertExceptionToResponse(Throwable $e): \Symfony\Component\HttpFoundation\Response
-+    protected function convertExceptionToResponse(Throwable $e)
+@@ -963,8 +965,9 @@
+      * Render an exception to a string using Symfony.
+      *
+      * @param  bool  $debug
+-     */
+-    protected function renderExceptionWithSymfony(Throwable $e, $debug): string
++     * @return string
++     */
++    protected function renderExceptionWithSymfony(Throwable $e, $debug)
      {
-         return new SymfonyResponse(
-             $this->renderExceptionContent($e),
-@@ -1011,10 +1015,8 @@
+         $renderer = new HtmlErrorRenderer($debug);
+ 
+@@ -1010,10 +1013,8 @@
  
      /**
       * Get the view used to render HTTP exceptions.
 -     *
 -     * @return string|null
-      */
+-     */
 -    protected function getHttpExceptionView(HttpExceptionInterface $e)
++     */
 +    protected function getHttpExceptionView(HttpExceptionInterface $e): ?string
      {
          $view = 'errors::'.$e->getStatusCode();

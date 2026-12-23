@@ -1,32 +1,6 @@
 --- a/src/Illuminate/Database/Eloquent/Factories/Relationship.php
 +++ b/src/Illuminate/Database/Eloquent/Factories/Relationship.php
-@@ -17,21 +17,16 @@
-     protected $factory;
- 
-     /**
--     * The relationship name.
--     *
--     * @var string
--     */
--    protected $relationship;
--
--    /**
-      * Create a new child relationship instance.
-      *
-      * @param  string  $relationship
-      */
--    public function __construct(Factory $factory, $relationship)
-+    public function __construct(Factory $factory, /**
-+     * The relationship name.
-+     */
-+    protected $relationship)
-     {
-         $this->factory = $factory;
--        $this->relationship = $relationship;
-     }
- 
-     /**
-@@ -61,9 +56,8 @@
+@@ -58,9 +58,8 @@
       * Specify the model instances to always use when creating relationships.
       *
       * @param  \Illuminate\Support\Collection  $recycle

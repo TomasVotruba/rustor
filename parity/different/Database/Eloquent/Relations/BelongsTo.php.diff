@@ -1,57 +1,6 @@
 --- a/src/Illuminate/Database/Eloquent/Relations/BelongsTo.php
 +++ b/src/Illuminate/Database/Eloquent/Relations/BelongsTo.php
-@@ -31,27 +31,6 @@
-     protected $child;
- 
-     /**
--     * The foreign key of the parent model.
--     *
--     * @var string
--     */
--    protected $foreignKey;
--
--    /**
--     * The associated key on the parent model.
--     *
--     * @var string
--     */
--    protected $ownerKey;
--
--    /**
--     * The name of the relationship.
--     *
--     * @var string
--     */
--    protected $relationName;
--
--    /**
-      * Create a new belongs to relationship instance.
-      *
-      * @param  \Illuminate\Database\Eloquent\Builder<TRelatedModel>  $query
-@@ -60,12 +39,17 @@
-      * @param  string  $ownerKey
-      * @param  string  $relationName
-      */
--    public function __construct(Builder $query, Model $child, $foreignKey, $ownerKey, $relationName)
-+    public function __construct(Builder $query, Model $child, /**
-+     * The foreign key of the parent model.
-+     */
-+    protected $foreignKey, /**
-+     * The associated key on the parent model.
-+     */
-+    protected $ownerKey, /**
-+     * The name of the relationship.
-+     */
-+    protected $relationName)
-     {
--        $this->ownerKey = $ownerKey;
--        $this->relationName = $relationName;
--        $this->foreignKey = $foreignKey;
--
-         // In the underlying base relationship class, this variable is referred to as
-         // the "parent" since most relationships are not inversed. But, since this
-         // one is we will create a "child" variable for much better readability.
-@@ -146,7 +130,7 @@
+@@ -135,7 +135,7 @@
      }
  
      /** @inheritDoc */

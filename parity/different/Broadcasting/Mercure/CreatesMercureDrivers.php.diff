@@ -24,8 +24,9 @@
       * Get the end-to-end channel encrypter for the given Mercure configuration.
 -     *
 -     * @return \Illuminate\Broadcasting\Mercure\ChannelEncrypter|null
-      */
+-     */
 -    protected function mercureChannelEncrypter(array $config)
++     */
 +    protected function mercureChannelEncrypter(array $config): ?\Illuminate\Broadcasting\Mercure\ChannelEncrypter
      {
          if (empty($config['encryption_key'])) {

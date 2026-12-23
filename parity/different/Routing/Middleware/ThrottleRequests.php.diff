@@ -9,18 +9,7 @@
                  return (object) [
                      'key' => self::$shouldHashKeys ? md5($limiterName.$limit->key) : $limiterName.':'.$limit->key,
                      'maxAttempts' => $limit->maxAttempts,
-@@ -229,9 +229,8 @@
-      * @param  string  $key
-      * @param  int  $maxAttempts
-      * @param  callable|null  $responseCallback
--     * @return \Illuminate\Http\Exceptions\ThrottleRequestsException|\Illuminate\Http\Exceptions\HttpResponseException
-      */
--    protected function buildException($request, $key, $maxAttempts, $responseCallback = null)
-+    protected function buildException($request, $key, $maxAttempts, $responseCallback = null): \Illuminate\Http\Exceptions\HttpResponseException|\Illuminate\Http\Exceptions\ThrottleRequestsException
-     {
-         $retryAfter = $this->getTimeUntilNextRetry($key);
- 
-@@ -252,7 +251,7 @@
+@@ -251,7 +251,7 @@
       * @param  string  $key
       * @return int
       */

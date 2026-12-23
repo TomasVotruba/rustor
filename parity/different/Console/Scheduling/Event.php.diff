@@ -13,27 +13,29 @@
      {
          $this->skippedBecauseOverlapping = false;
  
-@@ -150,10 +148,8 @@
- 
-     /**
-      * Determine if the event should skip because another process is overlapping.
--     *
--     * @return bool
-      */
--    public function shouldSkipDueToOverlapping()
-+    public function shouldSkipDueToOverlapping(): bool
-     {
-         return $this->withoutOverlapping && ! $this->mutex->create($this);
-     }
-@@ -199,6 +195,7 @@
-     /**
+@@ -177,10 +175,11 @@
       * Run the command process.
       *
-+     * @param  \Illuminate\Contracts\Container\Container  $container
-      * @return int
+      * @param  \Illuminate\Contracts\Container\Container  $container
++     * @return int
+      *
+      * @throws \Throwable
       */
-     protected function execute(array $container)
-@@ -218,13 +215,13 @@
+-    protected function start($container): int
++    protected function start($container)
+     {
+         try {
+             $this->callBeforeCallbacks($container);
+@@ -195,6 +194,8 @@
+ 
+     /**
+      * Run the command process.
++     *
++     * @param  \Illuminate\Contracts\Container\Container  $container
+      */
+     protected function execute(array $container): int
+     {
+@@ -213,13 +214,13 @@
          );
  
          if (! laravel_cloud() || $this->runInBackground) {
@@ -49,16 +51,20 @@
          } finally {
              if ($socket !== STDOUT) {
                  fclose($socket);
-@@ -348,7 +345,7 @@
+@@ -310,8 +311,10 @@
+ 
+     /**
+      * Determine if the Cron expression passes.
+-     */
+-    protected function expressionPasses(): bool
++     *
++     * @return bool
++     */
++    protected function expressionPasses()
      {
-         $this->lastChecked = Date::now();
+         $date = Date::now();
  
--        return array_all($this->filters, fn ($callback) => $this->callEventCallback($app, $callback))
-+        return array_all($this->filters, fn ($callback): mixed => $this->callEventCallback($app, $callback))
-             && array_all($this->rejects, fn ($callback): bool => ! $this->callEventCallback($app, $callback));
-     }
- 
-@@ -857,7 +854,7 @@
+@@ -850,7 +853,7 @@
       */
      public function createMutexNameUsing(Closure|string $mutexName): static
      {

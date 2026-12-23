@@ -14,12 +14,11 @@
      }
  
 -    /** @inheritDoc */
--    public function processIndexes($results)
 +    /**
 +     * @inheritDoc
 +     * @return mixed[]
 +     */
-+    public function processIndexes($results): array
+     public function processIndexes($results): array
      {
          $primaryCount = 0;
  

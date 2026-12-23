@@ -36,15 +36,3 @@
      {
          $expression = $this->formatCronExpression($convertedExpression ?? $event->expression, $expressionSpacing);
  
-@@ -333,10 +330,8 @@
- 
-     /**
-      * Get the file and line number for the event closure.
--     *
--     * @return string
-      */
--    private function getClosureLocation(CallbackEvent $event)
-+    private function getClosureLocation(CallbackEvent $event): string
-     {
-         $callback = (new ReflectionClass($event))->getProperty('callback')->getValue($event);
- 

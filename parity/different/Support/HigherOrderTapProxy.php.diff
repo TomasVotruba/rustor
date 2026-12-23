@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Support/HigherOrderTapProxy.php
 +++ b/src/Illuminate/Support/HigherOrderTapProxy.php
-@@ -24,6 +24,7 @@
+@@ -23,6 +23,7 @@
      /**
       * Dynamically pass method calls to the target.
       *

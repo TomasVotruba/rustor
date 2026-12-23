@@ -20,9 +20,10 @@
       * Return a bag of attributes that have keys starting with the given value / pattern.
       *
       * @param  string|string[]  $needles
-+     * @return static
-      */
+-     */
 -    public function whereStartsWith($needles): static
++     * @return static
++     */
 +    public function whereStartsWith($needles)
      {
          return $this->filter(function ($value, $key) use ($needles) {
@@ -31,9 +32,10 @@
       * Return a bag of attributes with keys that do not start with the given value / pattern.
       *
       * @param  string|string[]  $needles
-+     * @return static
-      */
+-     */
 -    public function whereDoesntStartWith($needles): static
++     * @return static
++     */
 +    public function whereDoesntStartWith($needles)
      {
          return $this->filter(function ($value, $key) use ($needles): bool {
@@ -42,9 +44,10 @@
       * Only include the given attribute from the attribute array.
       *
       * @param  mixed  $keys
-+     * @return static
-      */
+-     */
 -    public function onlyProps($keys): static
++     * @return static
++     */
 +    public function onlyProps($keys)
      {
          return $this->only(static::extractPropNames($keys));
@@ -53,9 +56,10 @@
       * Exclude the given attribute from the attribute array.
       *
       * @param  mixed  $keys
-+     * @return static
-      */
+-     */
 -    public function exceptProps($keys): static
++     * @return static
++     */
 +    public function exceptProps($keys)
      {
          return $this->except(static::extractPropNames($keys));
@@ -64,9 +68,10 @@
       * Conditionally merge classes into the attribute bag.
       *
       * @param  mixed  $classList
-+     * @return static
-      */
+-     */
 -    public function class($classList): static
++     * @return static
++     */
 +    public function class($classList)
      {
          $classList = Arr::wrap($classList);
@@ -75,9 +80,10 @@
       * Conditionally merge styles into the attribute bag.
       *
       * @param  mixed  $styleList
-+     * @return static
-      */
+-     */
 -    public function style($styleList): static
++     * @return static
++     */
 +    public function style($styleList)
      {
          $styleList = Arr::wrap($styleList);

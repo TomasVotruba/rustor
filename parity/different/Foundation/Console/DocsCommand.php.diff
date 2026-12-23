@@ -4,10 +4,11 @@
  
      /**
       * The URL to the documentation page.
+-     */
+-    protected function url(): string
 +     *
 +     * @return string
-      */
--    protected function url(): string
++     */
 +    protected function url()
      {
          if ($this->isSearching()) {
@@ -16,10 +17,11 @@
  
      /**
       * Determine if the user requested a specific page when calling the command.
+-     */
+-    protected function didNotRequestPage(): bool
 +     *
 +     * @return bool
-      */
--    protected function didNotRequestPage(): bool
++     */
 +    protected function didNotRequestPage()
      {
          return $this->argument('page') === null;
@@ -28,39 +30,66 @@
  
      /**
       * Determine if the user requested a specific section when calling the command.
+-     */
+-    protected function didNotRequestSection(): bool
 +     *
 +     * @return bool
-      */
--    protected function didNotRequestSection(): bool
++     */
 +    protected function didNotRequestSection()
      {
          return $this->argument('section') === null;
      }
-@@ -454,8 +460,10 @@
+@@ -397,16 +403,19 @@
+      * The available sections for the page.
+      *
+      * @param  string  $page
+-     */
+-    public function sectionsFor($page): \Illuminate\Support\Collection
++     * @return \Illuminate\Support\Collection
++     */
++    public function sectionsFor($page)
+     {
+         return new Collection($this->pages()[$page]['sections']);
+     }
+ 
+     /**
+      * The pages available to open.
+-     */
+-    public function pages(): \Illuminate\Support\Collection
++     *
++     * @return \Illuminate\Support\Collection
++     */
++    public function pages()
+     {
+         return new Collection($this->docs()['pages']);
+     }
+@@ -451,8 +460,10 @@
  
      /**
       * Determine the version of the docs to open.
+-     */
+-    protected function version(): string
 +     *
 +     * @return string
-      */
--    protected function version(): string
++     */
 +    protected function version()
      {
          return Str::before($this->version ?? $this->laravel->version(), '.').'.x';
      }
-@@ -472,8 +480,10 @@
+@@ -469,8 +480,10 @@
  
      /**
       * Determine if the command is intended to perform a search.
+-     */
+-    protected function isSearching(): bool
 +     *
 +     * @return bool
-      */
--    protected function isSearching(): bool
++     */
 +    protected function isSearching()
      {
          return ($_SERVER['argv'][2] ?? null) === '--';
      }
-@@ -484,7 +494,7 @@
+@@ -481,7 +494,7 @@
       * @param  string  $version
       * @return $this
       */
@@ -69,7 +98,7 @@
      {
          $this->version = $version;
  
-@@ -497,7 +507,7 @@
+@@ -494,7 +507,7 @@
       * @param  callable|null  $opener
       * @return $this
       */
@@ -78,7 +107,7 @@
      {
          $this->urlOpener = $opener;
  
-@@ -510,7 +520,7 @@
+@@ -507,7 +520,7 @@
       * @param  string  $family
       * @return $this
       */
