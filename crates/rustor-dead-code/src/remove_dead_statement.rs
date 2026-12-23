@@ -4,12 +4,13 @@
 //! operators that run no user code are kept, each as its own statement. A
 //! property fetch, `&&`, `||`, `??` and a statement carrying a comment stay,
 //! so does a string conversion of what may be an object, as it runs __toString().
+//! A lone read of an own property that cannot run code or throw goes.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Identifier, IntoNode, Node, StmtNop, Vec};
+use php_parser::ast::{Arena, Identifier, IntoNode, Node, StmtClass, StmtNop, Vec};
 use php_parser::token::Token;
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
@@ -17,8 +18,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, name_text, node_id};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, expression_statements, inspect, leading_token, remove_statements, rewrite_statements,
     set_leading_trivia, token_text,
@@ -61,6 +61,8 @@ impl Rule for RemoveDeadStatement {
 struct Analysis {
     /// The subscripted expressions proven to hold an object
     objects: HashSet<usize>,
+    /// The `$this->property` and `self::$property` reads that run no code and cannot throw
+    quiet_property_reads: HashSet<usize>,
     types: Rc<TypeMap>,
 }
 
@@ -68,7 +70,11 @@ impl Analysis {
     fn new<'a>(root: &Node<'a>, context: &FileContext<'a>, types: Rc<TypeMap>) -> Self {
         let resolver = LazyResolver::cached(root, context);
         let mut objects = HashSet::new();
+        let mut quiet_property_reads = HashSet::new();
         inspect(root, &mut |node| {
+            if let Node::StmtClass(class) = node {
+                collect_quiet_property_reads(class, &mut quiet_property_reads);
+            }
             if let Node::ExprArrayDimFetch(dim_fetch) = node
                 && let Some(var) = &dim_fetch.var
                 && resolver.kind(var) == Kind::Object
@@ -77,7 +83,11 @@ impl Analysis {
             }
             true
         });
-        Analysis { objects, types }
+        Analysis {
+            objects,
+            quiet_property_reads,
+            types,
+        }
     }
 
     /// Unwraps the statements that only need their calls kept and drops those
@@ -161,7 +171,8 @@ impl Analysis {
 
     /// Whether a statement does nothing and carries no comment.
     fn is_removable(&self, statement: &Node<'_>, expr: Option<&Node<'_>>) -> bool {
-        comment_text(statement).is_empty() && self.is_dead(expr)
+        comment_text(statement).is_empty()
+            && (self.is_dead(expr) || expr.is_some_and(|node| self.quiet_property_reads.contains(&node_id(node))))
     }
 
     /// The addresses of the parts of an expression that must still run once
@@ -373,6 +384,89 @@ impl Analysis {
             }
             _ => false,
         }
+    }
+}
+
+/// Collects the reads of the class's own properties, in its methods, that run no code and cannot throw: of a
+/// property without a get hook and with a default value, an untyped or a promoted one. Like Rector, which keeps
+/// a read that may call __get(), it skips a class with a parent, a trait or a __get() method.
+fn collect_quiet_property_reads(class: &StmtClass<'_>, reads: &mut HashSet<usize>) {
+    if class.extends.is_some() {
+        return;
+    }
+    let members = class.stmts.as_deref().unwrap_or_default();
+    // the name and whether the property is static, of each quiet property
+    let mut quiet: HashSet<(&str, bool)> = HashSet::new();
+    for member in members {
+        match member {
+            Node::StmtTraitUse(_) => return,
+            Node::StmtClassMethod(method) => {
+                if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__get")) {
+                    return;
+                }
+                for param in method.params.as_deref().unwrap_or_default() {
+                    if let Node::Parameter(param) = param
+                        && param.modifiers.as_ref().is_some_and(|modifiers| !modifiers.is_empty())
+                        && param.hooks.is_none()
+                        && let Some(name) = variable_name(param.var.as_ref())
+                    {
+                        quiet.insert((name, false));
+                    }
+                }
+            }
+            Node::StmtPropertyList(list) if list.hooks.is_none() => {
+                let is_static = has_modifier_in(list.modifiers.as_deref(), "static");
+                for property in list.props.as_deref().unwrap_or_default() {
+                    if let Node::StmtProperty(property) = property
+                        && (list.r#type.is_none() || property.expr.is_some())
+                        && let Some(name) = variable_name(property.var.as_ref())
+                    {
+                        quiet.insert((name, is_static));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if quiet.is_empty() {
+        return;
+    }
+    for member in members {
+        let Node::StmtClassMethod(method) = member else {
+            continue;
+        };
+        let Some(body) = &method.stmt else {
+            continue;
+        };
+        inspect(body, &mut |node| {
+            let read = match node {
+                // `$this` there is another object
+                Node::StmtClass(_) => return false,
+                Node::ExprPropertyFetch(fetch) => {
+                    variable_name(fetch.var.as_ref()) == Some("this")
+                        && identifier_name(fetch.prop.as_ref()).is_some_and(|name| quiet.contains(&(name, false)))
+                }
+                Node::ExprStaticPropertyFetch(fetch) => {
+                    fetch.class.as_ref().is_some_and(|class| {
+                        let class = identifier_name(Some(class)).map_or_else(|| name_text(class), str::to_string);
+                        class.eq_ignore_ascii_case("self") || class.eq_ignore_ascii_case("static")
+                    }) && variable_name(fetch.prop.as_ref()).is_some_and(|name| quiet.contains(&(name, true)))
+                }
+                _ => false,
+            };
+            if read {
+                reads.insert(node_id(node));
+            }
+            true
+        });
+    }
+}
+
+/// The name of a plain variable, without the `$`.
+fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
+    match node {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref())?.strip_prefix('$'),
+        _ => None,
     }
 }
 
@@ -682,6 +776,115 @@ $a = 1;
             "<?php
 $var = 5;",
         );
+    }
+
+    #[test]
+    fn drops_a_read_of_an_own_initialized_untyped_or_promoted_property() {
+        check(
+            "<?php
+final class SomeClass
+{
+    public array $groups = [];
+    private $untyped;
+    private static array $items = [];
+
+    public function __construct(private string $name)
+    {
+    }
+
+    public function run()
+    {
+        $this->groups;
+        $this->untyped;
+        $this->name;
+        self::$items;
+        static::$items;
+        return $this->groups;
+    }
+}",
+            "<?php
+final class SomeClass
+{
+    public array $groups = [];
+    private $untyped;
+    private static array $items = [];
+
+    public function __construct(private string $name)
+    {
+    }
+
+    public function run()
+    {
+        return $this->groups;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_property_read_that_may_throw_or_run_code() {
+        let source = "<?php
+final class Uninitialized
+{
+    private string $name;
+    private static array $items;
+    public array $loaded {
+        get => ['first'];
+    }
+
+    public function run()
+    {
+        $this->name;
+        self::$items;
+        $this->loaded;
+        $this->undeclared;
+        $other->name;
+        new class {
+            public function run()
+            {
+                $this->name;
+            }
+        };
+    }
+}
+
+final class WithGetMagic
+{
+    public ?array $groups = null;
+
+    public function __get(string $name)
+    {
+        return $this->groups = ['Default'];
+    }
+
+    public function run()
+    {
+        $this->groups;
+    }
+}
+
+final class WithParent extends Base
+{
+    public array $groups = [];
+
+    public function run()
+    {
+        $this->groups;
+    }
+}
+
+final class WithTrait
+{
+    use SomeTrait;
+
+    public array $groups = [];
+
+    public function run()
+    {
+        $this->groups;
+    }
+}";
+        check(source, source);
     }
 
     #[test]
