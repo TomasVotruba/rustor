@@ -306,6 +306,7 @@ final class Env
             (": ?string", "return preg_replace('/a/', '', trim($field));"),
             (": int|false", "return filesize($field);"),
             (": mixed", "return unserialize($field);"),
+            (": string|false", "return base64_decode($field, true);"),
             (
                 ": mixed",
                 "if ($field) {\n            return unserialize($field);\n        }\n        return unserialize('');",
@@ -319,7 +320,7 @@ final class Env
     fn leaves_calls_typed_by_their_arguments_or_mixed_with_others() {
         for body in [
             "return max($field, 1);",
-            "return base64_decode($field, true);",
+            "return base64_decode($field, $field);",
             "return call_user_func($field);",
             "return strtr(...);",
             "if ($field) {\n            return unserialize($field);\n        }\n        return strlen($field);",

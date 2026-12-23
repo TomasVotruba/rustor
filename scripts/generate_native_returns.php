@@ -64,7 +64,8 @@ file_put_contents($directory . '/rector.php', <<<'PHP'
 return Rector\Config\RectorConfig::configure()
     ->withPaths([__DIR__ . '/src'])
     ->withPhpVersion(Rector\ValueObject\PhpVersion::PHP_84)
-    ->withPreparedSets(typeDeclarations: true);
+    ->withPreparedSets(typeDeclarations: true)
+    ->withoutParallel();
 PHP);
 
 $command = sprintf('%s process --no-progress-bar --clear-cache --config %s', escapeshellarg((string) realpath($rector)), escapeshellarg($directory . '/rector.php'));

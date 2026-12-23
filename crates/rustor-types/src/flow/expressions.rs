@@ -8,6 +8,7 @@ use super::facts::Facts;
 use super::{Atom, Env, Flow, Place, Type, join};
 use crate::classsignature::ConstantScalar;
 use crate::funccall::single_name_part;
+use crate::nativefunction;
 use crate::nodeutil::{identifier_name, node_id, text};
 
 /// A binary operator on numbers.
@@ -406,6 +407,12 @@ impl<'a> Flow<'a, '_> {
                 })
             }
             Node::ExprStaticCall(call) => self.static_call(call),
+            // PHPStan reads an item of a list of strings as a string, whether the key exists or not
+            Node::ExprArrayDimFetch(fetch)
+                if fetch.dim.is_some() && fetch.var.as_ref().is_some_and(nativefunction::returns_string_list) =>
+            {
+                self.children(expr, Atom::String.into())
+            }
             Node::ExprYield(_) | Node::ExprYieldFrom(_) => {
                 self.children(expr, Type::never());
                 None

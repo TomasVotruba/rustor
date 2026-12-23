@@ -197,6 +197,9 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
     if name == "pathinfo" {
         return pathinfo_type(call.args.as_deref().unwrap_or_default());
     }
+    if name == "str_word_count" {
+        return str_word_count_type(call.args.as_deref().unwrap_or_default());
+    }
     let type_name = return_type_of(&name)?;
     // `strlen(...)` is a first-class callable, yielding a Closure rather than a call result
     if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
@@ -251,6 +254,55 @@ fn pathinfo_type(args: &[Node<'_>]) -> Option<&'static str> {
     (positional && names_part).then_some("string")
 }
 
+/// The positional arguments, None when one is named, unpacked or a placeholder.
+fn positional<'t, 'a>(args: &'t [Node<'a>]) -> Option<Vec<&'t Node<'a>>> {
+    args.iter()
+        .map(|argument| match argument {
+            Node::Argument(argument)
+                if argument.name.is_none() && argument.variadic_tkn.is_none() && argument.placeholder_tkn.is_none() =>
+            {
+                argument.expr.as_ref()
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Types a strict `base64_decode()` of a string that is not a literal, whose validity PHPStan would check, as
+/// `string|false`. PHPStan types a call that is not strict as `string`, a local holding it by the native
+/// `string|false`, so that one is left out.
+fn base64_decode_type(args: &[Node<'_>]) -> Option<&'static str> {
+    match positional(args)?[..] {
+        [subject, strict] if is_constant(strict, "true") && string_value(subject).is_none() => Some("string|false"),
+        _ => None,
+    }
+}
+
+/// Types `str_word_count()` as PHPStan does: `int` for the word count, by default or with the format 0.
+fn str_word_count_type(args: &[Node<'_>]) -> Option<&'static str> {
+    let is_zero = |format: &Node<'_>| matches!(format, Node::ScalarLnumber(int) if text(int.value) == "0");
+    match positional(args)?[..] {
+        [_] => Some("int"),
+        [_, format] | [_, format, _] if is_zero(format) => Some("int"),
+        _ => None,
+    }
+}
+
+/// Whether the node calls a native function returning a list of strings, whose every item is a string:
+/// `explode()`, `str_split()` and `mb_str_split()`.
+pub fn returns_string_list(expr: &Node<'_>) -> bool {
+    let Node::ExprFunctionCall(call) = expr else {
+        return false;
+    };
+    let Some(part) = single_name_part(call.function.as_ref()) else {
+        return false;
+    };
+    ["explode", "str_split", "mb_str_split"]
+        .iter()
+        .any(|name| text(part.value).eq_ignore_ascii_case(name))
+        && positional(call.args.as_deref().unwrap_or_default()).is_some_and(|args| !args.is_empty())
+}
+
 /// The union a known native function's PHP 8.0+ signature declares, members
 /// in the order Rector prints them, by lowercased name.
 fn union_return_type_of(name: &str) -> Option<&'static str> {
@@ -271,7 +323,11 @@ pub fn union_return_type(expr: &Node<'_>) -> Option<&'static str> {
         return None;
     };
     let part = single_name_part(call.function.as_ref())?;
-    let type_name = union_return_type_of(&text(part.value).to_ascii_lowercase())?;
+    let name = text(part.value).to_ascii_lowercase();
+    if name == "base64_decode" {
+        return base64_decode_type(call.args.as_deref().unwrap_or_default());
+    }
+    let type_name = union_return_type_of(&name)?;
     // `strpos(...)` is a first-class callable and `strpos(?)` a partial application
     let closure = call.args.iter().flatten().any(|argument| {
         matches!(argument, Node::Argument(argument)
@@ -456,7 +512,10 @@ pub fn constant_type(name: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Function, Parameter, constant_type, lookup, parameters, return_type};
+    use super::{
+        Function, Parameter, call_return_type, constant_type, lookup, parameters, return_type, returns_string_list,
+        union_return_type,
+    };
     use crate::testing::with_expression;
 
     #[test]
@@ -517,8 +576,65 @@ mod tests {
             ("pathinfo(path: $p, flags: PATHINFO_DIRNAME)", None),
             ("$f($a)", None),
             ("$a->strlen($b)", None),
+            ("str_word_count($s)", Some("int")),
+            ("str_word_count($s, 0, 'ab')", Some("int")),
+            ("str_word_count($s, 1)", None),
+            ("str_word_count($s, $format)", None),
+            ("str_word_count(...)", None),
+            ("base64_decode($s)", None),
         ] {
             assert_eq!(with_expression(expression, return_type), expected, "{expression}");
+        }
+    }
+
+    #[test]
+    fn types_a_strict_base64_decode_by_its_argument() {
+        for (expression, expected) in [
+            ("base64_decode($s, true)", Some("string|false")),
+            ("\\BASE64_DECODE($s, \\true)", Some("string|false")),
+            ("base64_decode('YQ==', true)", None),
+            ("base64_decode($s, false)", None),
+            ("base64_decode($s, $strict)", None),
+            ("base64_decode($s)", None),
+            ("base64_decode(string: $s, strict: true)", None),
+        ] {
+            assert_eq!(with_expression(expression, union_return_type), expected, "{expression}");
+        }
+    }
+
+    #[test]
+    fn knows_the_functions_of_the_php_8_stubs() {
+        for (expression, expected) in [
+            ("mb_convert_case($s, MB_CASE_TITLE)", Some("string")),
+            ("mb_str_pad($s, 10)", Some("string")),
+            ("finfo_file($finfo, $path)", Some("string|false")),
+            ("date_create($time)", Some(r"\DateTime|false")),
+        ] {
+            assert_eq!(with_expression(expression, call_return_type), expected, "{expression}");
+        }
+        assert!(lookup("mb_convert_case").is_some());
+        assert!(parameters("html_entity_decode").is_some());
+        // language constructs to the parser
+        assert_eq!(lookup("exit"), None);
+        assert_eq!(lookup("die"), None);
+    }
+
+    #[test]
+    fn tells_the_calls_returning_a_list_of_strings() {
+        for (expression, expected) in [
+            ("explode(',', $s)", true),
+            ("\\EXPLODE(',', $s, 2)", true),
+            ("str_split($s)", true),
+            ("mb_str_split($s)", true),
+            ("explode(...)", false),
+            ("preg_split('/,/', $s)", false),
+            ("App\\explode(',', $s)", false),
+        ] {
+            assert_eq!(
+                with_expression(expression, returns_string_list),
+                expected,
+                "{expression}"
+            );
         }
     }
 

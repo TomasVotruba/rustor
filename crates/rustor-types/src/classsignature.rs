@@ -453,6 +453,60 @@ impl Collector {
         self.functions.get(&normalize(function_fqn))?.as_ref()
     }
 
+    /// The project function a called name reaches, as PHP resolves it: the namespaced function, else the global one
+    /// of an unqualified name. None for a native function.
+    pub fn called_function(&self, name: &Node<'_>) -> Option<&Method> {
+        let resolved = resolved_name(name)?;
+        let resolved = resolved.strip_prefix('\\').unwrap_or(resolved);
+        let target = if self.functions.contains_key(&normalize(resolved)) {
+            resolved
+        } else {
+            let Node::Name(name) = name else {
+                return None;
+            };
+            let [Node::NamePart(part)] = name.parts.as_deref().unwrap_or_default() else {
+                return None;
+            };
+            text(part.value)
+        };
+        if !target.contains('\\') && crate::nativefunction::lookup(target).is_some() {
+            return None;
+        }
+        self.function(target)
+    }
+
+    /// A declared type with each class member another class member of the union is an ancestor of left out, as
+    /// PHPStan joins them: `\Base|\Child` is `\Base`, and `\Base|\Child|null` is `?\Base`, as Rector prints it.
+    pub fn absorb_subtypes(&self, source: &str) -> String {
+        if source.contains(['(', '&', '?']) {
+            return source.to_string();
+        }
+        let members: Vec<&str> = source.split('|').collect();
+        let classes: Vec<&str> = members
+            .iter()
+            .copied()
+            .filter(|member| member.starts_with('\\'))
+            .collect();
+        let kept: Vec<&str> = members
+            .iter()
+            .copied()
+            .filter(|member| {
+                !member.starts_with('\\')
+                    || !classes
+                        .iter()
+                        .any(|other| !other.eq_ignore_ascii_case(member) && self.is_subtype_of(member, other))
+            })
+            .collect();
+        match kept[..] {
+            [class, null] | [null, class]
+                if kept.len() < members.len() && class.starts_with('\\') && null.eq_ignore_ascii_case("null") =>
+            {
+                format!("?{class}")
+            }
+            _ => kept.join("|"),
+        }
+    }
+
     fn collect_function(&mut self, node: &StmtFunction<'_>) {
         let Some(name) = attributes_resolved_name(&node.attributes) else {
             return;
@@ -2690,6 +2744,57 @@ mod tests {
             collector.collect(&root);
         }
         collector
+    }
+
+    /// The return type of the function each call of the source reaches, `-` for none, in source order.
+    fn called_return_types(collector: &Collector, source: &str) -> Vec<String> {
+        crate::testing::with_root(source, |_, root| {
+            let mut found = Vec::new();
+            inspect(root, &mut |node| {
+                if let Node::ExprFunctionCall(call) = node {
+                    let called = call.function.as_ref().and_then(|name| collector.called_function(name));
+                    found.push(called.map_or("-".to_string(), |called| called.return_type.source.clone()));
+                }
+                true
+            });
+            found
+        })
+    }
+
+    #[test]
+    fn resolves_a_called_function_as_php_does() {
+        let collector = collect(&[
+            "<?php\nif (! function_exists('helper')) {\n    function helper(): string { return ''; }\n}\nfunction shadowed(): int { return 1; }",
+            "<?php\nnamespace App;\nfunction shadowed(): bool { return true; }\nfunction own(): float { return 1.0; }",
+        ]);
+        assert_eq!(
+            called_return_types(
+                &collector,
+                "<?php\nnamespace App;\nhelper(); \\helper(); shadowed(); \\shadowed(); own(); Other\\own(); strlen('a'); missing();",
+            ),
+            ["string", "string", "bool", "int", "float", "-", "-", "-"]
+        );
+        assert_eq!(
+            called_return_types(&collector, "<?php\nhelper(); shadowed(); App\\own(); own();"),
+            ["string", "int", "float", "-"]
+        );
+    }
+
+    #[test]
+    fn absorbs_a_class_member_of_a_union_into_its_ancestor() {
+        let collector = collect(&["<?php\nnamespace App;\nclass Base {}\nclass Child extends Base {}\nclass Other {}"]);
+        for (source, expected) in [
+            (r"\App\Base|\App\Child", r"\App\Base"),
+            (r"\App\Child|\App\Base|string", r"\App\Base|string"),
+            (r"\App\Child|\App\Other", r"\App\Child|\App\Other"),
+            (r"\App\Child|\Throwable", r"\App\Child|\Throwable"),
+            (r"\App\Child|\App\Base|null", r"?\App\Base"),
+            (r"\App\Child|null", r"\App\Child|null"),
+            (r"?\App\Child", r"?\App\Child"),
+            ("string|int", "string|int"),
+        ] {
+            assert_eq!(collector.absorb_subtypes(source), expected, "{source}");
+        }
     }
 
     #[test]
