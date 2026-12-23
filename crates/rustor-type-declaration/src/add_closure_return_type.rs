@@ -55,7 +55,7 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
     Members, Php, Scope, TypeResolver, array_map_items, arrow_function_scopes, declared_members, function_call_type,
-    is_never_null, object_parameter_types, parameter_types, render, untyped_parameters,
+    is_never_null, is_object_cast_array, object_parameter_types, parameter_types, render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -219,8 +219,18 @@ impl Rule for AddClosureReturnType {
                 scopes.in_trait.contains(&address),
                 &resolver,
             );
+            // only `true` returned is `true` from PHP 8.2
+            let only_true = php.php82
+                && returns
+                    .iter()
+                    .all(|node| node.expr.as_ref().is_some_and(boolexpr::is_true));
+            let object_casts = returns
+                .iter()
+                .all(|node| node.expr.as_ref().is_some_and(is_object_cast_array));
             let type_name = match narrowed {
                 Some(narrowed) => narrowed,
+                None if only_true => Some("true".to_string()),
+                None if object_casts => Some("\\stdClass".to_string()),
                 None => classifier
                     .resolve_returns(&returns)
                     .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
@@ -2365,6 +2375,22 @@ class Tree
     }
 
     #[test]
+    fn types_only_true_as_true_on_php_82() {
+        let source =
+            "<?php\n$callback = function ($a) {\n    if ($a) {\n        return true;\n    }\n    return true;\n};";
+        check_on(
+            Some(Version::new(8, 2)),
+            source,
+            "<?php\n$callback = function ($a): true {\n    if ($a) {\n        return true;\n    }\n    return true;\n};",
+        );
+        check_on(
+            Some(Version::new(8, 1)),
+            source,
+            "<?php\n$callback = function ($a): bool {\n    if ($a) {\n        return true;\n    }\n    return true;\n};",
+        );
+    }
+
+    #[test]
     fn types_a_returned_local_assigned_a_new_once() {
         check(
             "<?php\nnamespace App;\n\nI18n::setTranslator('default', function () use ($messages) {\n    $package = new Package('default');\n    $package->setMessages($messages);\n\n    return $package;\n});",
@@ -2452,6 +2478,22 @@ class Tree
         check(
             &closure("", "return (string) $item;"),
             &closure(": string", "return (string) $item;"),
+        );
+    }
+
+    #[test]
+    fn types_an_array_literal_cast_to_object_as_std_class() {
+        check(
+            &closure("", "return (object) ['item' => $item];"),
+            &closure(": \\stdClass", "return (object) ['item' => $item];"),
+        );
+    }
+
+    #[test]
+    fn types_a_json_encode_throwing_on_error_as_string() {
+        check(
+            &closure("", "return json_encode($item, JSON_THROW_ON_ERROR);"),
+            &closure(": string", "return json_encode($item, JSON_THROW_ON_ERROR);"),
         );
     }
 

@@ -210,6 +210,9 @@ fn resolve_native_call_return(
 }
 
 fn native_call_return_type(expr: &Node<'_>) -> Option<&'static str> {
+    if nativefunction::is_json_encode_throwing(expr) {
+        return Some("string");
+    }
     nativefunction::return_type(expr)
         .or_else(|| nativefunction::union_return_type(expr))
         .or_else(|| is_bool_function_call(expr).then_some("bool"))
@@ -307,6 +310,11 @@ final class Env
             (": int|false", "return filesize($field);"),
             (": mixed", "return unserialize($field);"),
             (": string|false", "return base64_decode($field, true);"),
+            (
+                ": string",
+                "return json_encode($field, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);",
+            ),
+            (": string|false", "return json_encode($field, JSON_PRETTY_PRINT);"),
             (
                 ": mixed",
                 "if ($field) {\n            return unserialize($field);\n        }\n        return unserialize('');",

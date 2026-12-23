@@ -38,6 +38,7 @@ pub fn returned_members<'a>(
         None => context.object_types(root, signatures),
     };
     let types = context.types(root, signatures);
+    let replacements = super::replacecall::returned_replacement_types(root, context, signatures, Some(&types));
     let inferrer = Inferrer {
         natives,
         objects,
@@ -63,7 +64,9 @@ pub fn returned_members<'a>(
                 }
                 // the flow pass first, but for the subject types a replacing call returned on its own
                 _ => match nativefunction::replacing_return_type(expr) {
-                    Some(_) => None,
+                    Some(_) => replacements
+                        .get(&address(expr))
+                        .map(|type_name| type_members(type_name)),
                     None => types.get(expr).map(Type::members),
                 }
                 .or_else(|| inferrer.infer(expr, scope)),

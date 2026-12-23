@@ -1,5 +1,6 @@
-//! Types returned calls of the native functions that give back what they replace in: a string for a string, and the
-//! union the function declares for a subject PHPStan reads as `mixed`.
+//! Types returned calls of the native functions that give back what they replace in: a string for a string, an array
+//! for an array, both for a subject that may be either, and the union the function declares for a subject PHPStan
+//! reads as `mixed`.
 
 use crate::rule::internal::scope::{self, Scope};
 use std::collections::HashMap;
@@ -7,7 +8,7 @@ use std::collections::HashMap;
 use php_parser::ast::{ExprFunctionCall, Node, StmtClassMethod};
 
 use super::classscope;
-use super::flow::{Atom, TypeMap};
+use super::flow::{Atom, Type, TypeMap};
 use super::funccall::single_name_part;
 use super::methodreturn::{collect_returns, is_written, type_text};
 use super::nativetype::{ByValue, Kind, Options, Resolver};
@@ -19,8 +20,9 @@ use crate::classsignature::Collector;
 use crate::rector::FileContext;
 
 /// The type each method return of a replacing call has, when PHPStan reads its subject, docblocks included, as a
-/// string or as `mixed`: `string`, or `?string` for the `preg_*()` functions, for a string; the declared union, as
-/// `array|string`, for `mixed`. Keyed by the address of the returned expression.
+/// string, an array, either or `mixed`: `string`, or `?string` for the `preg_*()` functions, for a string; `array`
+/// for an array; `string|array`, with null for `preg_*()`, for either; the declared union, as `array|string`, for
+/// `mixed`. Keyed by the address of the returned expression.
 pub fn returned_replacement_types<'a>(
     root: &Node<'a>,
     context: &FileContext<'a>,
@@ -68,8 +70,19 @@ pub fn returned_replacement_types<'a>(
 /// What PHPStan reads a subject as.
 #[derive(Clone, Copy, PartialEq)]
 enum Subject {
-    String,
+    /// The parts of the subject PHPStan intersects with a string and with an array, at least one of them.
+    Known {
+        string: bool,
+        array: bool,
+    },
     Mixed,
+}
+
+impl Subject {
+    const STRING: Subject = Subject::Known {
+        string: true,
+        array: false,
+    };
 }
 
 struct Subjects<'s, 't, 'a> {
@@ -90,22 +103,19 @@ impl Subjects<'_, '_, '_> {
         let Node::ExprFunctionCall(call) = expr else {
             return None;
         };
-        let (subject_index, string_type, mixed_type) = replacing_function(call)?;
+        let replacing = replacing_function(call)?;
         let arguments = call.args.as_deref().unwrap_or_default();
         let positional = arguments.iter().all(|argument| {
             matches!(argument, Node::Argument(argument)
                 if argument.name.is_none() && argument.variadic_tkn.is_none() && argument.placeholder_tkn.is_none())
         });
-        let Some(Node::Argument(subject)) = arguments.get(subject_index) else {
+        let Some(Node::Argument(subject)) = arguments.get(replacing.subject) else {
             return None;
         };
         if !positional {
             return None;
         }
-        Some(match self.subject(subject.expr.as_ref()?, at)? {
-            Subject::String => string_type,
-            Subject::Mixed => mixed_type,
-        })
+        replacing.returns(self.subject(subject.expr.as_ref()?, at)?)
     }
 
     fn subject(&self, expr: &Node<'_>, at: Option<usize>) -> Option<Subject> {
@@ -114,13 +124,18 @@ impl Subjects<'_, '_, '_> {
             || self.resolver.nullable_kind(expr) == Kind::String
             || nativefunction::call_return_type(expr) == Some("string")
         {
-            return Some(Subject::String);
+            return Some(Subject::STRING);
         }
         match expr {
             Node::ExprBrackets(brackets) => self.subject(brackets.expr.as_ref()?, at),
-            // a replacing call on a `mixed` subject gives a union PHPStan reads differently
-            Node::ExprFunctionCall(_) => {
-                matches!(self.replacement_type(expr, at)?, "string" | "?string").then_some(Subject::String)
+            // a replacing call gives back the parts of its subject, but a union PHPStan reads differently for `mixed`
+            Node::ExprFunctionCall(call) => {
+                let replacing = replacing_function(call)?;
+                self.replacement_type(expr, at)?;
+                let Some(Node::Argument(subject)) = call.args.as_deref()?.get(replacing.subject) else {
+                    return None;
+                };
+                Some(self.subject(subject.expr.as_ref()?, at)?).filter(|subject| *subject != Subject::Mixed)
             }
             Node::ExprMethodCall(call) => {
                 let is_this = matches!(&call.var, Some(Node::ExprVariable(variable))
@@ -129,10 +144,13 @@ impl Subjects<'_, '_, '_> {
                 is_this.then(|| self.method_return(&self.scope.class_name, name))?
             }
             Node::ExprStaticCall(call) => {
-                let Some(Node::Name(_)) = &call.class else {
-                    return None;
-                };
-                let class = text(single_name_part(call.class.as_ref())?.value).to_ascii_lowercase();
+                let class = match &call.class {
+                    Some(Node::Name(_)) => text(single_name_part(call.class.as_ref())?.value),
+                    // `static` is no name
+                    Some(Node::Identifier(identifier)) => text(identifier.value),
+                    _ => return None,
+                }
+                .to_ascii_lowercase();
                 let class_name = match class.as_str() {
                     "self" | "static" => &self.scope.class_name,
                     "parent" => &self.scope.parent_name,
@@ -148,14 +166,22 @@ impl Subjects<'_, '_, '_> {
     /// A local holds what the flow pass proves, or else what its last write before the top-level statement
     /// left it, when no statement in between writes it or passes it to a call, which may take it by reference.
     fn variable(&self, expr: &Node<'_>, name: &str, at: Option<usize>) -> Option<Subject> {
-        if self.types.and_then(|types| types.get(expr)).is_some_and(|known| {
-            known.atoms().contains(&Atom::String)
-                && known
-                    .atoms()
-                    .iter()
-                    .all(|atom| matches!(atom, Atom::String | Atom::Null))
-        }) {
-            return Some(Subject::String);
+        // the flow pass reads a replacing call on `mixed` as either, which PHPStan reads as a string here
+        if let Some(known) = self
+            .types
+            .and_then(|types| types.get(expr))
+            .and_then(atoms_subject)
+            .filter(|known| {
+                !matches!(
+                    known,
+                    Subject::Known {
+                        string: true,
+                        array: true
+                    }
+                )
+            })
+        {
+            return Some(known);
         }
         if self.hidden_access {
             return None;
@@ -276,27 +302,124 @@ fn is_passed(node: &Node<'_>, name: &str) -> bool {
     found
 }
 
-/// The position of the subject, the type a string subject gives and the one a `mixed` subject gives.
-fn replacing_function(call: &ExprFunctionCall<'_>) -> Option<(usize, &'static str, &'static str)> {
+/// A replacing function: the position of its subject and what it gives back for each kind of subject.
+struct Replacing {
+    subject: usize,
+    string: &'static str,
+    /// None where PHPStan reads an array subject otherwise.
+    array: Option<&'static str>,
+    either: Option<&'static str>,
+    mixed: &'static str,
+}
+
+impl Replacing {
+    fn returns(&self, subject: Subject) -> Option<&'static str> {
+        match subject {
+            Subject::Known {
+                string: true,
+                array: false,
+            } => Some(self.string),
+            Subject::Known {
+                string: false,
+                array: true,
+            } => self.array,
+            Subject::Known { .. } => self.either,
+            Subject::Mixed => Some(self.mixed),
+        }
+    }
+}
+
+fn replacing_function(call: &ExprFunctionCall<'_>) -> Option<Replacing> {
     let name = text(single_name_part(call.function.as_ref())?.value).to_ascii_lowercase();
-    Some(match name.as_str() {
-        "str_replace" | "str_ireplace" => (2, "string", "array|string"),
-        "strtr" => (0, "string", "string"),
-        "substr_replace" => (0, "string", "string|array"),
-        "preg_replace" | "preg_replace_callback" => (2, "?string", "array|string|null"),
+    let (subject, string, array, either, mixed) = match name.as_str() {
+        "str_replace" | "str_ireplace" => (2, "string", Some("array"), Some("string|array"), "array|string"),
+        "strtr" => (0, "string", None, None, "string"),
+        "substr_replace" => (0, "string", Some("array"), Some("string|array"), "string|array"),
+        // an array subject gives no null
+        "preg_replace" | "preg_replace_callback" => (
+            2,
+            "?string",
+            Some("array"),
+            Some("string|array|null"),
+            "array|string|null",
+        ),
         _ => return None,
+    };
+    Some(Replacing {
+        subject,
+        string,
+        array,
+        either,
+        mixed,
     })
 }
 
-/// A string, alone or with null, or `mixed`.
+/// What a native or docblock type gives a subject: `mixed`, or the string and array parts PHPStan keeps of a union of
+/// strings, arrays and other scalars.
 fn type_subject(type_text: &str) -> Option<Subject> {
     let lowered = type_text.trim().to_ascii_lowercase();
     if lowered == "mixed" {
         return Some(Subject::Mixed);
     }
-    let members: Vec<&str> = lowered.trim_start_matches('?').split('|').map(str::trim).collect();
-    (members.contains(&"string") && members.iter().all(|member| matches!(*member, "string" | "null")))
-        .then_some(Subject::String)
+    let (mut string, mut array) = (false, false);
+    for member in top_level_members(lowered.trim_start_matches('?')) {
+        match member {
+            "string" | "non-empty-string" | "non-falsy-string" | "numeric-string" | "lowercase-string"
+            | "literal-string" | "class-string" => string = true,
+            "array" | "list" | "non-empty-array" | "non-empty-list" => array = true,
+            _ if member.ends_with("[]")
+                || [
+                    "array<",
+                    "list<",
+                    "non-empty-array<",
+                    "non-empty-list<",
+                    "array{",
+                    "list{",
+                ]
+                .iter()
+                .any(|prefix| member.starts_with(prefix)) =>
+            {
+                array = true;
+            }
+            _ if member.starts_with("class-string<") => string = true,
+            "null" | "int" | "float" | "bool" | "true" | "false" => {}
+            _ => return None,
+        }
+    }
+    (string || array).then_some(Subject::Known { string, array })
+}
+
+/// The members of a union, split at the `|` outside brackets.
+fn top_level_members(union: &str) -> Vec<&str> {
+    let mut members = Vec::new();
+    let (mut depth, mut start) = (0usize, 0);
+    for (index, character) in union.char_indices() {
+        match character {
+            '<' | '{' | '(' => depth += 1,
+            '>' | '}' | ')' => depth = depth.saturating_sub(1),
+            '|' if depth == 0 => {
+                members.push(union[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    members.push(union[start..].trim());
+    members
+}
+
+/// What the flow pass proves a subject holds, like [`type_subject`].
+fn atoms_subject(known: &Type) -> Option<Subject> {
+    let (mut string, mut array) = (false, false);
+    for atom in known.atoms() {
+        match atom {
+            Atom::String | Atom::ClassString(_) => string = true,
+            Atom::Array(_) => array = true,
+            Atom::Null | Atom::True | Atom::False | Atom::Int | Atom::IntRange(..) | Atom::Float => {}
+            _ => return None,
+        }
+    }
+    (string || array).then_some(Subject::Known { string, array })
 }
 
 #[cfg(test)]
@@ -337,6 +460,68 @@ mod tests {
                 "return substr_replace($a, 'b', 0);",
                 "string",
             ),
+            (
+                "$a",
+                "/** @param string|int $a */",
+                "return str_replace('a', 'b', $a);",
+                "string",
+            ),
+        ] {
+            assert_eq!(
+                returned_type(parameter, docblock, body),
+                Some(expected),
+                "{parameter} {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn types_an_array_subject_or_either() {
+        for (parameter, docblock, body, expected) in [
+            ("array $a", "", "return str_replace('a', 'b', $a);", "array"),
+            ("array $a", "", "return preg_replace('/a/', 'b', $a);", "array"),
+            (
+                "$a",
+                "/** @param string[] $a */",
+                "return preg_replace('/a/', 'b', $a);",
+                "array",
+            ),
+            (
+                "array|string $a",
+                "",
+                "return preg_replace('/a/', 'b', $a);",
+                "string|array|null",
+            ),
+            (
+                "array|string|null $a",
+                "",
+                "return str_replace('a', 'b', $a);",
+                "string|array",
+            ),
+            (
+                "$a",
+                "/** @param string|array $a */",
+                "return str_replace('a', 'b', $a);",
+                "string|array",
+            ),
+            (
+                "$a",
+                "/** @param string|array<string>|null $a */",
+                "return preg_replace('/a/', 'b', $a);",
+                "string|array|null",
+            ),
+            (
+                "$a",
+                "/** @param string|array $a */",
+                "return substr_replace($a, 'b', 0);",
+                "string|array",
+            ),
+            (
+                "array $a",
+                "",
+                "return str_replace('a', 'b', str_replace('c', 'd', $a));",
+                "array",
+            ),
         ] {
             assert_eq!(
                 returned_type(parameter, docblock, body),
@@ -350,12 +535,13 @@ mod tests {
     fn leaves_any_other_subject() {
         for (parameter, docblock, body) in [
             ("$a", "", "return str_replace('a', 'b', $a);"),
-            ("array $a", "", "return str_replace('a', 'b', $a);"),
+            ("array $a", "", "return strtr($a, []);"),
             (
                 "$a",
-                "/** @param string|array $a */",
+                "/** @param string|\\Stringable $a */",
                 "return str_replace('a', 'b', $a);",
             ),
+            ("int $a", "", "return str_replace('a', 'b', $a);"),
             (
                 "$a",
                 "/** @param string $a */",
@@ -421,6 +607,14 @@ mod tests {
                 "public function run($x) { return substr_replace($x, 'b', 0); }",
                 "string|array",
             ),
+            (
+                "public function run() { return str_replace('a', 'b', parent::docArray()); }",
+                "array",
+            ),
+            (
+                "public function run() { return preg_replace('/a/', 'b', static::docString()); }",
+                "?string",
+            ),
         ] {
             assert_eq!(returned_types(method), [expected], "{method}");
         }
@@ -429,7 +623,6 @@ mod tests {
     #[test]
     fn leaves_a_subject_of_another_or_an_unproven_type() {
         for method in [
-            "public function run() { return str_replace('a', 'b', parent::docArray()); }",
             "public function run($c) { $s = parent::docString(); if ($c) { $s = $this->undoc(); } return str_replace('a', 'b', $s); }",
             "public function run() { return str_replace('a', 'b', str_replace('c', 'd', $this->undoc())); }",
             "public function run() { $s = parent::docString(); preg_match('/a/', 'b', $s); return str_replace('a', 'b', $s); }",
