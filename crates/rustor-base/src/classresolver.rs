@@ -19,6 +19,7 @@ use crate::rule::internal::methodreturn::{always_returns, collect_returns};
 use crate::rule::internal::methodvoid::takes_void;
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
+use crate::rule::internal::propertywrite;
 
 /// A method a descendant class declares, as [`Registry::descendant_overrides`]
 /// reports it.
@@ -64,6 +65,8 @@ struct ClassData {
     trait_methods: HashSet<String>,
     /// Property names declared here (without $), promotion included.
     properties: HashSet<String>,
+    /// Property names a trait writes (without $).
+    written_properties: HashSet<String>,
     /// Property name -> "public"/"protected"/"private".
     property_visibility: HashMap<String, &'static str>,
     /// Property name -> native type with class names fully qualified, see [`classsignature::Type::source`];
@@ -154,7 +157,7 @@ impl Registry {
             match node {
                 Node::StmtClass(class) if !traits_only => self.collect_class(node, class),
                 Node::StmtInterface(interface) if !traits_only => self.collect_interface(interface),
-                Node::StmtTrait(declaration) => self.collect_trait(declaration),
+                Node::StmtTrait(declaration) => self.collect_trait(node, declaration),
                 Node::ExprNew(new) => {
                     if let Some(instantiated) = new.class.as_ref().and_then(resolved_name) {
                         self.instantiated.insert(key(instantiated));
@@ -207,8 +210,8 @@ impl Registry {
         self.add(interface_fqn, data);
     }
 
-    /// A trait keeps its property names and the traits it uses in turn.
-    fn collect_trait(&mut self, node: &StmtTrait<'_>) {
+    /// A trait keeps its property names, the ones it writes and the traits it uses in turn.
+    fn collect_trait(&mut self, trait_node: &Node<'_>, node: &StmtTrait<'_>) {
         let Some(trait_fqn) = attributes_resolved_name(&node.attributes) else {
             return;
         };
@@ -224,6 +227,7 @@ impl Registry {
                 .collect(),
             traits: trait_fqns(stmts),
             properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
+            written_properties: propertywrite::collect(trait_node).counts.into_keys().collect(),
             typed_abstract_methods: stmts
                 .iter()
                 .filter_map(|stmt| match stmt {
@@ -304,6 +308,15 @@ impl Registry {
     pub fn trait_declares_property(&self, class_fqn: &str, property_name: &str) -> bool {
         self.any_used_trait(class_fqn, &mut HashSet::new(), &|data| {
             data.properties.contains(property_name)
+        })
+    }
+
+    /// Whether a trait used by the class, directly or through another trait,
+    /// writes a property of the name (without $), as Rector's
+    /// `PropertyManipulator::hasTraitWithSamePropertyOrWritten()` checks.
+    pub fn trait_writes_property(&self, class_fqn: &str, property_name: &str) -> bool {
+        self.any_used_trait(class_fqn, &mut HashSet::new(), &|data| {
+            data.written_properties.contains(property_name)
         })
     }
 
@@ -1793,6 +1806,30 @@ class Child extends Base
 }"#,
         );
         assert_eq!(registry.descendant_declares_method("Base", "log"), (true, true));
+    }
+
+    #[test]
+    fn trait_writes_property() {
+        let registry = registry(
+            r#"<?php
+trait Naming
+{
+    public function rename()
+    {
+        $this->name = 'other';
+    }
+}
+trait Named
+{
+    use Naming;
+}
+class Person
+{
+    use Named;
+}"#,
+        );
+        assert!(registry.trait_writes_property("Person", "name"));
+        assert!(!registry.trait_writes_property("Person", "other"));
     }
 
     #[test]

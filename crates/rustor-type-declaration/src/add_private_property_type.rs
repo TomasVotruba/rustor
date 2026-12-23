@@ -251,8 +251,11 @@ impl Typer<'_> {
             if is_doctrine_mapped_property(list) {
                 continue;
             }
-            // a used trait declaring the same property must match it exactly
-            if class_fqn.is_some_and(|class_fqn| self.class_registry.trait_declares_property(class_fqn, name)) {
+            // a used trait declaring the same property must match it exactly, one writing it may store anything
+            if class_fqn.is_some_and(|class_fqn| {
+                self.class_registry.trait_declares_property(class_fqn, name)
+                    || self.class_registry.trait_writes_property(class_fqn, name)
+            }) {
                 continue;
             }
             let is_static = has_modifier(list.modifiers.as_deref(), "static");
@@ -2972,6 +2975,38 @@ final class Person
     private $name = '';
 
     private $count = 0;
+}";
+        check(source, &source.replace("private $count", "private int $count"));
+    }
+
+    #[test]
+    fn leaves_a_property_a_used_trait_writes_untouched() {
+        let source = "<?php
+trait Naming
+{
+    public function rename()
+    {
+        $this->name = new stdClass;
+    }
+}
+
+final class Person
+{
+    use Naming;
+
+    private $name = 'John';
+
+    private $count = 0;
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
 }";
         check(source, &source.replace("private $count", "private int $count"));
     }

@@ -166,8 +166,6 @@ rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureAutoImportN
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureSkipAfterDefined/skip_after_defined.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/ReturnTypeFromStrictTypedCallRector/Fixture/skip_external_function_caller.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/ReturnTypeFromStrictTypedCallRector/FixturePhp80/pathinfo_return.php.inc
-rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/StrictArrayParamDimFetchRector/Fixture/with_closure.php.inc
-rector-src/rules-tests/TypeDeclaration/Rector/Class_/PropertyTypeFromStrictSetterGetterRector/Fixture/skip_used_by_trait.php.inc
 rector-src/rules-tests/TypeDeclaration/TypeGuardedClasses/Fixture/skip_child_of_guarded.php.inc
 rector-src/rules-tests/TypeDeclaration/TypeGuardedClasses/Fixture/skip_guarded_trait.php.inc
 rector-src/tests/Issues/AnnotationToAttributeRenameAutoImport/Fixture/already_attributed.php.inc
