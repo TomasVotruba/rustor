@@ -971,15 +971,25 @@ mod tests {
     }
 
     #[test]
-    fn keeps_method_calls_on_rebound_nullable_or_unknown_params() {
-        let source = "<?php\nnamespace App;\nfunction run(MetaSearchProviderInterface $a, MetaSearchProviderInterface $b, ?MetaSearchProviderInterface $c, Unknown $d) {\n    $a = other();\n    fill($b);\n    return $a->getSortOrder() == 1 || $b->getSortOrder() == 1 || $c->getSortOrder() == 1 || $d->getSortOrder() == 1;\n}";
+    fn keeps_method_calls_on_rebound_or_unknown_params() {
+        let source = "<?php\nnamespace App;\nfunction run(MetaSearchProviderInterface $a, MetaSearchProviderInterface $b, Unknown $d) {\n    $a = other();\n    fill($b);\n    return $a->getSortOrder() == 1 || $b->getSortOrder() == 1 || $d->getSortOrder() == 1;\n}";
         assert_rule(&with_provider(), source, source);
     }
 
     #[test]
-    fn keeps_a_nullable_return_type_and_a_default() {
-        let source = "<?php\nnamespace App;\nfunction run(MetaSearchProviderInterface $a, MetaSearchProviderInterface $b = null) {\n    return $a->getLabel() == 1 || $b->getSortOrder() == 1;\n}";
+    fn keeps_a_nullable_return_type() {
+        let source =
+            "<?php\nnamespace App;\nfunction run(MetaSearchProviderInterface $a) {\n    return $a->getLabel() == 1;\n}";
         assert_rule(&with_provider(), source, source);
+    }
+
+    #[test]
+    fn rewrites_method_calls_on_nullable_params_by_their_class() {
+        assert_rule(
+            &with_provider(),
+            "<?php\nnamespace App;\nfunction run(?MetaSearchProviderInterface $a, MetaSearchProviderInterface $b = null) {\n    return $a->getSortOrder() == 1 || $b->getSortOrder() != 1;\n}",
+            "<?php\nnamespace App;\nfunction run(?MetaSearchProviderInterface $a, MetaSearchProviderInterface $b = null) {\n    return $a->getSortOrder() === 1 || $b->getSortOrder() !== 1;\n}",
+        );
     }
 
     /// Runs the rule with the signatures of the project files and the source itself.

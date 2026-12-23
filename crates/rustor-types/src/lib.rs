@@ -18,6 +18,8 @@ pub mod scope;
 #[cfg(any(test, feature = "testing"))]
 #[allow(clippy::expect_used, clippy::panic)]
 pub mod testing;
+#[cfg(test)]
+mod tests;
 pub mod tokens;
 pub mod types;
 pub mod variablescope;

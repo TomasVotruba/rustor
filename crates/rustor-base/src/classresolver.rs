@@ -107,6 +107,13 @@ impl Registry {
             .declares_or_inherits_method(class_fqn, method_name)
     }
 
+    /// See [`Collector::interfaces_may_type_method`]; true without the signatures of the project.
+    pub fn interfaces_may_type_method(&self, interface_fqns: &[&str], method_name: &str) -> bool {
+        self.signatures
+            .as_ref()
+            .is_none_or(|signatures| signatures.interfaces_may_type_method(interface_fqns, method_name))
+    }
+
     /// Records every class, interface and trait declared under root, and every
     /// name instantiated with `new`. The names must be resolved already.
     /// Variadic methods get no parameter names, so calls to them never match.
@@ -612,7 +619,7 @@ impl Registry {
     }
 
     /// Whether the class is the ancestor itself, extends it or implements it,
-    /// through any number of collected declarations. A lower bound: false only
+    /// through any number of collected or vendor declarations. A lower bound: false only
     /// means "not provable from the collected files".
     pub fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
         if class_fqn.is_empty() || ancestor_fqn.is_empty() {
@@ -629,7 +636,11 @@ impl Registry {
             return false;
         }
         let Some(data) = self.unambiguous(class_fqn) else {
-            return false;
+            // a vendor class, or one of the known vendor stubs
+            return match self.signatures() {
+                Some(signatures) => signatures.is_subtype_of(class_fqn, ancestor_fqn),
+                None => Collector::new().is_subtype_of(class_fqn, ancestor_fqn),
+            };
         };
         if !data.parent.is_empty() && self.is_subtype_of_seen(&data.parent, ancestor_fqn, seen) {
             return true;

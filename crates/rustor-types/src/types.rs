@@ -6,12 +6,15 @@ use std::rc::Rc;
 use php_parser::ast::{Node, is_reserved_type};
 use php_parser::visitor::nsresolver::resolved_name;
 
-use crate::classsignature::{Collector, type_of};
+use crate::classsignature::{Collector, DOC_KEYWORDS, type_of};
 use crate::declarations::Declarations;
-use crate::docclass::ClassHierarchy;
+use crate::docblock;
+use crate::docclass::{ClassHierarchy, Imports};
 use crate::flow::{Atom, Type, TypeMap};
-use crate::nodeutil::{name_text, text};
+use crate::nodeutil::{identifier_name, name_text, node_id, text};
+use crate::nodewalk::inspect;
 use crate::scope::{Scope, class_like_name, normalize};
+use crate::variablescope::has_hidden_access_in_scope;
 
 /// The flow pass and the declarations of one tree, read once and shared by the rules until one changes it.
 #[derive(Clone)]
@@ -171,6 +174,86 @@ fn named_class(name_node: &Node<'_>, scope: &Scope<'_, '_>) -> Option<String> {
     (!is_reserved_type(name)).then(|| normalize(name).to_string())
 }
 
+/// The classes besides null the `@param` tag of the enclosing method or function gives a variable, as PHPStan reads
+/// it with docblocks: for a parameter without a native type or a default, which the function only calls methods or
+/// reads properties on. None when the tag names anything else than classes.
+pub fn doc_param_classes(expr: &Node<'_>, scope: &Scope<'_, '_>, imports: &Imports) -> Option<Vec<String>> {
+    let Node::ExprVariable(variable) = expr else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    let function = scope.function?;
+    let (params, carrier) = match function {
+        Node::StmtClassMethod(method) => (method.params.as_deref(), docblock::method_leading_token(method)),
+        Node::StmtFunction(declared) => (declared.params.as_deref(), docblock::function_leading_token(declared)),
+        _ => return None,
+    };
+    let param = params.unwrap_or_default().iter().find_map(|param| match param {
+        Node::Parameter(param) if param.var.as_ref().and_then(variable_name) == Some(name) => Some(param),
+        _ => None,
+    })?;
+    if param.r#type.is_some() || param.default_value.is_some() || param.ampersand_tkn.is_some() {
+        return None;
+    }
+    let (_, doc) = docblock::doc_comment(carrier)?;
+    if doc.contains("@phpstan-param") || doc.contains("@psalm-param") {
+        return None;
+    }
+    let parsed = docblock::parse(doc);
+    let [tag] = &parsed.params.iter().filter(|tag| tag.name == name).collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let mut classes = Vec::new();
+    for member in tag.r#type.split('|') {
+        let member = member.strip_prefix('?').unwrap_or(member);
+        let lowered = member.to_lowercase();
+        if lowered == "null" {
+            continue;
+        }
+        if !member.starts_with('\\') && DOC_KEYWORDS.contains(&lowered.as_str()) {
+            return None;
+        }
+        classes.push(imports.resolve(member)?);
+    }
+    (!classes.is_empty() && only_called_on(function, name)).then_some(classes)
+}
+
+fn variable_name<'a>(node: &Node<'a>) -> Option<&'a str> {
+    match node {
+        Node::ExprVariable(variable) => identifier_name(variable.name.as_ref()),
+        _ => None,
+    }
+}
+
+/// Whether the function names the variable, besides its parameter, only as the object of a method call or a property
+/// fetch, so nothing writes it.
+fn only_called_on(function: &Node<'_>, name: &str) -> bool {
+    if has_hidden_access_in_scope(function) {
+        return false;
+    }
+    let mut objects = std::collections::HashSet::new();
+    let mut variables = Vec::new();
+    inspect(function, &mut |node| {
+        let object = match node {
+            Node::ExprMethodCall(call) => call.var.as_ref(),
+            Node::ExprNullsafeMethodCall(call) => call.var.as_ref(),
+            Node::ExprPropertyFetch(fetch) => fetch.var.as_ref(),
+            Node::ExprNullsafePropertyFetch(fetch) => fetch.var.as_ref(),
+            Node::Parameter(param) => param.var.as_ref(),
+            Node::ExprVariable(_) if variable_name(node) == Some(name) => {
+                variables.push(node_id(node));
+                None
+            }
+            _ => None,
+        };
+        if let Some(object) = object.filter(|object| variable_name(object) == Some(name)) {
+            objects.insert(node_id(object));
+        }
+        true
+    });
+    variables.iter().all(|variable| objects.contains(variable))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +287,82 @@ mod tests {
                 .object_types(expr, scope)
                 .map_or("-".to_string(), |names| names.join("|"))
         })
+    }
+
+    /// The `@param` classes of the object of each returned property fetch, `-` for none.
+    fn doc_classes(source: &str) -> Vec<String> {
+        with_root(
+            &format!("<?php\nnamespace App;\nuse Other\\Lock;\n{source}"),
+            |_, root| {
+                let imports = crate::docclass::collect(root);
+                let mut answers = Vec::new();
+                walk(root, &mut |node, scope| {
+                    if let Node::StmtReturn(statement) = node
+                        && let Some(Node::ExprPropertyFetch(fetch)) = &statement.expr
+                        && let Some(object) = &fetch.var
+                    {
+                        answers.push(
+                            doc_param_classes(object, scope, &imports).map_or("-".to_string(), |names| names.join("|")),
+                        );
+                    }
+                });
+                answers
+            },
+        )
+    }
+
+    #[test]
+    fn doc_param_classes_of_a_parameter() {
+        let cases = [
+            (
+                "/** @param Lock $lock */ function run($lock) { return $lock->id; }",
+                "Other\\Lock",
+            ),
+            (
+                "/** @param \\DateTime|null $lock */ function run($lock) { return $lock->id; }",
+                "DateTime",
+            ),
+            (
+                "/** @param Item $lock */ function run($lock) { $lock->close(); return $lock->id; }",
+                "App\\Item",
+            ),
+            (
+                "/** @param Lock|string $lock */ function run($lock) { return $lock->id; }",
+                "-",
+            ),
+            (
+                "/** @param Lock[] $lock */ function run($lock) { return $lock->id; }",
+                "-",
+            ),
+            (
+                "/** @param Lock $lock */ function run(Lock $lock) { return $lock->id; }",
+                "-",
+            ),
+            (
+                "/** @param Lock $lock */ function run($lock = null) { return $lock->id; }",
+                "-",
+            ),
+            (
+                "/** @param Lock $lock */ function run($lock) { $lock = make(); return $lock->id; }",
+                "-",
+            ),
+            (
+                "/** @param Lock $lock */ function run($lock) { fill($lock); return $lock->id; }",
+                "-",
+            ),
+            (
+                "/** @param Lock $lock */ function run($lock) { extract([]); return $lock->id; }",
+                "-",
+            ),
+            (
+                "/** @param Lock $lock @phpstan-param Item $lock */ function run($lock) { return $lock->id; }",
+                "-",
+            ),
+            ("function run($lock) { return $lock->id; }", "-"),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(doc_classes(source), [expected], "{source}");
+        }
     }
 
     #[test]

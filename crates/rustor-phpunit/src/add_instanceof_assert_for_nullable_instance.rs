@@ -1,30 +1,22 @@
 //! Adds `$this->assertInstanceOf(Foo::class, $foo)` before a test first calls a
-//! method on a variable that holds `?Foo`, so a null fails the test with a clear
-//! message rather than a call on null. Only a variable assigned once from a
-//! `$this` method of the class declaring a nullable class return type counts, or
-//! from a method of an already asserted variable's class that the project
-//! declares with a nullable class return type.
+//! method on a variable assigned a method call returning `?Foo`, so a null fails
+//! the test with a clear message rather than a call on null. Each assignment is
+//! asserted once.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Node, StmtClass, Vec};
+use php_parser::ast::{Arena, Node, StmtClassMethod, Vec};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::{Config, parse};
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
-use rustor_base::rule::internal::nodewalk::{clone, indentation, inspect, inspect_mut, set_leading_trivia, token_text};
-use rustor_base::rule::internal::phpunit::{AddedAsserts, assign_count, extends_test_case, variable_name};
+use rustor_base::rule::internal::nodewalk::{indentation, inspect, inspect_mut, set_leading_trivia};
+use rustor_base::rule::internal::phpunit::{AddedAsserts, each_test_method_mut, variable_name};
 use rustor_base::rule::internal::tokens;
-
-/// Types that are no class, so a nullable one has nothing to assert.
-const BUILTIN_TYPES: [&str; 17] = [
-    "null", "mixed", "void", "never", "false", "true", "bool", "int", "float", "string", "array", "iterable",
-    "callable", "object", "self", "static", "parent",
-];
 
 /// Asserts the instance of nullable objects before calling methods on them.
 #[derive(Default)]
@@ -37,8 +29,7 @@ impl AddInstanceofAssertForNullableInstance {
         Self::default()
     }
 
-    /// Also reads the return types of methods declared in other files, for a
-    /// call on an asserted variable.
+    /// Also reads the return types of methods declared in other files.
     pub fn with_collector(collector: Arc<Collector>) -> Self {
         AddInstanceofAssertForNullableInstance {
             collector: Some(collector),
@@ -52,14 +43,14 @@ impl Rule for AddInstanceofAssertForNullableInstance {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let types = context.types(root, self.collector.as_deref());
         let mut changed = false;
-        inspect_mut(root, &mut |node| {
-            if let Node::StmtClass(class) = node
-                && extends_test_case(class)
+        each_test_method_mut(root, &mut |node| {
+            if let Node::StmtClassMethod(method) = node
+                && !has_modifier(method, "static")
             {
-                self.refactor_class(context.arena, class, &mut changed);
+                refactor_method(context.arena, method, &types, &mut changed);
             }
-            true
         });
         changed
     }
@@ -68,123 +59,51 @@ impl Rule for AddInstanceofAssertForNullableInstance {
 /// Maps a variable name to the class it holds, fully qualified.
 type Classes = HashMap<String, String>;
 
-impl AddInstanceofAssertForNullableInstance {
-    fn refactor_class<'a>(&self, arena: &'a Arena, class: &mut StmtClass<'a>, changed: &mut bool) {
-        let nullable_methods = nullable_methods(class);
-        if nullable_methods.is_empty() {
-            return;
-        }
-        for statement in class.stmts.iter_mut().flatten() {
-            let Node::StmtClassMethod(method) = statement else {
-                continue;
-            };
-            if has_modifier(method, "static") {
-                continue;
-            }
-            let Some(body @ Node::StmtStmtList(_)) = &mut method.stmt else {
-                continue;
-            };
-            // the inserted asserts assign nothing, so the original body counts the same
-            let original = clone(arena, body);
-            let seeds = Seeds {
-                body: &original,
-                nullable_methods: &nullable_methods,
-                collector: self.collector.as_deref(),
-            };
-            if let Node::StmtStmtList(list) = body {
-                add_asserts_to(arena, &mut list.stmts, &seeds, changed);
-            }
-            inspect_mut(body, &mut |node| match node {
-                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) | Node::StmtFunction(_) => false,
-                Node::StmtForeach(foreach) => {
-                    if let Some(Node::StmtStmtList(list)) = &mut foreach.stmt {
-                        add_asserts_to(arena, &mut list.stmts, &seeds, changed);
-                    }
-                    true
-                }
-                _ => true,
-            });
-        }
+fn refactor_method<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, types: &TypeMap, changed: &mut bool) {
+    let Some(body @ Node::StmtStmtList(_)) = &mut method.stmt else {
+        return;
+    };
+    if let Node::StmtStmtList(list) = body {
+        add_asserts_to(arena, &mut list.stmts, types, changed);
     }
+    inspect_mut(body, &mut |node| match node {
+        Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) | Node::StmtFunction(_) => false,
+        Node::StmtForeach(foreach) => {
+            if let Some(Node::StmtStmtList(list)) = &mut foreach.stmt {
+                add_asserts_to(arena, &mut list.stmts, types, changed);
+            }
+            true
+        }
+        _ => true,
+    });
 }
 
-/// Maps, lowercased, the class methods declaring a nullable class return type
-/// to that class, fully qualified.
-fn nullable_methods(class: &StmtClass<'_>) -> HashMap<String, String> {
-    let mut methods = HashMap::new();
-    for statement in class.stmts.iter().flatten() {
-        let Node::StmtClassMethod(method) = statement else {
-            continue;
-        };
-        let Some(name) = identifier_name(method.name.as_ref()) else {
-            continue;
-        };
-        if let Some(class_name) = method.return_type.as_ref().and_then(nullable_class) {
-            methods.insert(name.to_lowercase(), class_name);
-        }
-    }
-    methods
-}
-
-/// Reads `?Foo`, `Foo|null` or `null|Foo`.
-fn nullable_class(return_type: &Node<'_>) -> Option<String> {
-    match return_type {
-        Node::Nullable(nullable) => class_name(nullable.expr.as_ref()?),
-        Node::Union(union) => {
-            let [first, second] = union.types.as_deref()? else {
-                return None;
-            };
-            if token_text(first).eq_ignore_ascii_case("null") {
-                return class_name(second);
-            }
-            if token_text(second).eq_ignore_ascii_case("null") {
-                return class_name(first);
-            }
-            None
-        }
+/// The class of a `Foo|null` type.
+fn nullable_class(types: &TypeMap, expr: &Node<'_>) -> Option<String> {
+    match types.get(expr)?.atoms() {
+        [Atom::Null, Atom::Class(class_name)] | [Atom::Class(class_name), Atom::Null] => Some(class_name.to_string()),
         _ => None,
     }
-}
-
-fn class_name(type_node: &Node<'_>) -> Option<String> {
-    if !matches!(
-        type_node,
-        Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
-    ) {
-        return None;
-    }
-    if BUILTIN_TYPES.contains(&token_text(type_node).to_lowercase().as_str()) {
-        return None;
-    }
-    let resolved = resolved_name(type_node).filter(|resolved| !resolved.is_empty())?;
-    Some(resolved.strip_prefix('\\').unwrap_or(resolved).to_string())
-}
-
-/// What tells a variable holds a nullable value.
-struct Seeds<'s, 'a> {
-    body: &'s Node<'a>,
-    nullable_methods: &'s HashMap<String, String>,
-    collector: Option<&'s Collector>,
 }
 
 fn add_asserts_to<'a>(
     arena: &'a Arena,
     statements: &mut Option<Vec<'a, Node<'a>>>,
-    seeds: &Seeds<'_, 'a>,
+    types: &TypeMap,
     changed: &mut bool,
 ) {
     if let Some(list) = statements.take() {
-        *statements = Some(add_asserts(arena, list, seeds, changed));
+        *statements = Some(add_asserts(arena, list, types, changed));
     }
 }
 
 /// Walks a statement list made only of expression statements, as Rector
 /// requires, and inserts the assertion before the first statement calling a
-/// method on each nullable variable.
+/// method on each nullable variable since its assignment.
 fn add_asserts<'a>(
     arena: &'a Arena,
     statements: Vec<'a, Node<'a>>,
-    seeds: &Seeds<'_, 'a>,
+    types: &TypeMap,
     changed: &mut bool,
 ) -> Vec<'a, Node<'a>> {
     if statements.len() < 2
@@ -196,7 +115,6 @@ fn add_asserts<'a>(
     }
 
     let mut pending = Classes::new();
-    let mut asserted = Classes::new();
     let mut added = AddedAsserts::default();
     let mut result = Vec::with_capacity_in(statements.len(), arena);
     for statement in statements {
@@ -217,78 +135,41 @@ fn add_asserts<'a>(
             result.push(statement);
             continue;
         }
-        for name in called_variables(expr) {
-            let Some(class_name) = pending.remove(&name) else {
-                continue;
-            };
+        let mut asserts = std::vec::Vec::new();
+        for name in called_variables(expr, types) {
+            if let Some(class_name) = pending.remove(&name) {
+                asserts.push((name, class_name));
+            }
+        }
+
+        // a write replaces what the variable held, so each assignment is asserted once
+        if let Node::ExprAssign(assign) = expr
+            && let Some(name) = assign.var.as_ref().and_then(variable_name)
+        {
+            pending.remove(name);
+            if let Some(class_name) = nullable_seed(assign.expr.as_ref(), types) {
+                pending.insert(name.to_string(), class_name);
+            }
+        }
+        for (name, class_name) in asserts {
             if let Some(assert) = assert_instance_of(arena, &class_name, &name, &statement) {
                 result.push(assert);
                 *changed = true;
                 added.add(&name, &class_name);
-                asserted.insert(name, class_name);
             }
         }
-
-        // the variable holds the nullable value from the next statement on
-        let seed = nullable_seed(expr, seeds, &asserted);
         added.forget_assigned(&statement);
         result.push(statement);
-        if let Some((name, class_name)) = seed
-            && assign_count(seeds.body, &name) == Some(1)
-        {
-            pending.insert(name, class_name);
-        }
     }
     result
 }
 
-/// Matches `$name = $this->method()` where the method returns a nullable
-/// class, or `$name = $other->method()` on an asserted variable whose class
-/// declares the method with a nullable class return type.
-fn nullable_seed(expr: &Node<'_>, seeds: &Seeds<'_, '_>, asserted: &Classes) -> Option<(String, String)> {
-    let Node::ExprAssign(assign) = expr else {
+/// The class of a method call returning `Foo|null`.
+fn nullable_seed(value: Option<&Node<'_>>, types: &TypeMap) -> Option<String> {
+    let call @ Node::ExprMethodCall(_) = value? else {
         return None;
     };
-    let name = variable_name(assign.var.as_ref()?).filter(|name| *name != "this")?;
-    let Some(Node::ExprMethodCall(call)) = &assign.expr else {
-        return None;
-    };
-    let receiver = variable_name(call.var.as_ref()?)?;
-    let method = identifier_name(call.method.as_ref())?;
-    let first_class_callable = call.args.iter().flatten().any(|argument| {
-        matches!(argument, Node::Argument(argument) if argument.variadic_tkn.is_some() && argument.expr.is_none())
-    });
-    if first_class_callable {
-        return None;
-    }
-    let class_name = if receiver != "this" {
-        declared_nullable_class(seeds.collector, asserted.get(receiver)?, method)?
-    } else {
-        seeds.nullable_methods.get(&method.to_lowercase())?.clone()
-    };
-    Some((name.to_string(), class_name))
-}
-
-/// Reads the nullable class a project method declares as its return type,
-/// `?\Foo`, `\Foo|null` or `null|\Foo`.
-fn declared_nullable_class(collector: Option<&Collector>, class_name: &str, method_name: &str) -> Option<String> {
-    if class_name.is_empty() {
-        return None;
-    }
-    let method = collector?.method(class_name, method_name)?;
-    let return_type = method.return_type.source.as_str();
-    let return_type = match return_type.strip_prefix('?') {
-        Some(nullable) => nullable,
-        None => match return_type.split('|').collect::<std::vec::Vec<_>>().as_slice() {
-            [first, second] if first.eq_ignore_ascii_case("null") => second,
-            [first, second] if second.eq_ignore_ascii_case("null") => first,
-            _ => return None,
-        },
-    };
-    if !return_type.starts_with('\\') || return_type.contains(['&', '(', ')']) {
-        return None;
-    }
-    Some(return_type[1..].to_string())
+    nullable_class(types, call)
 }
 
 /// The variable of an `assertInstanceOf(X, $name)` call.
@@ -310,49 +191,51 @@ fn asserted_instance_name<'a>(expr: &Node<'a>) -> Option<&'a str> {
 
 /// The variables a statement surely calls a method on, in evaluation order -
 /// not inside a closure or a branch that may not run.
-fn called_variables(expr: &Node<'_>) -> std::vec::Vec<String> {
+fn called_variables(expr: &Node<'_>, types: &TypeMap) -> std::vec::Vec<String> {
     let mut names = std::vec::Vec::new();
-    walk_calls(Some(expr), &mut names);
+    walk_calls(Some(expr), types, &mut names);
     names
 }
 
-fn walk_calls(node: Option<&Node<'_>>, names: &mut std::vec::Vec<String>) {
+fn walk_calls(node: Option<&Node<'_>>, types: &TypeMap, names: &mut std::vec::Vec<String>) {
     let Some(node) = node else {
         return;
     };
     inspect(node, &mut |child| match child {
         Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => false,
         Node::ExprTernary(typed) => {
-            walk_calls(typed.cond.as_ref(), names);
+            walk_calls(typed.cond.as_ref(), types, names);
             false
         }
         Node::ExprBinaryCoalesce(typed) => {
-            walk_calls(typed.left.as_ref(), names);
+            walk_calls(typed.left.as_ref(), types, names);
             false
         }
         Node::ExprBinaryBooleanAnd(typed) => {
-            walk_calls(typed.left.as_ref(), names);
+            walk_calls(typed.left.as_ref(), types, names);
             false
         }
         Node::ExprBinaryBooleanOr(typed) => {
-            walk_calls(typed.left.as_ref(), names);
+            walk_calls(typed.left.as_ref(), types, names);
             false
         }
         Node::ExprBinaryLogicalAnd(typed) => {
-            walk_calls(typed.left.as_ref(), names);
+            walk_calls(typed.left.as_ref(), types, names);
             false
         }
         Node::ExprBinaryLogicalOr(typed) => {
-            walk_calls(typed.left.as_ref(), names);
+            walk_calls(typed.left.as_ref(), types, names);
             false
         }
         Node::ExprMatch(typed) => {
-            walk_calls(typed.expr.as_ref(), names);
+            walk_calls(typed.expr.as_ref(), types, names);
             false
         }
         Node::ExprMethodCall(typed) => {
-            if let Some(name) = typed.var.as_ref().and_then(variable_name)
+            if let Some(var) = typed.var.as_ref()
+                && let Some(name) = variable_name(var)
                 && name != "this"
+                && nullable_class(types, var).is_some()
             {
                 names.push(name.to_string());
             }
@@ -826,8 +709,9 @@ final class DateTimeTypeTest extends TestCase
     }
 
     #[test]
-    fn skips_a_call_on_a_property() {
-        let source = r#"<?php
+    fn asserts_a_call_on_a_property() {
+        check(
+            r#"<?php
 final class DateType
 {
     public function marshal($value): ?\DateTimeInterface
@@ -842,10 +726,117 @@ final class DateTimeTypeTest extends TestCase
 
     public function testMarshal(): void
     {
-        $expected = new DateTime($value);
         $result = $this->type->marshal($value);
         $this->assertEquals('UTC', $result->getTimezone()->getName());
-        $this->assertEquals($expected, $result->addHours(2));
+    }
+}"#,
+            r#"<?php
+final class DateType
+{
+    public function marshal($value): ?\DateTimeInterface
+    {
+        return null;
+    }
+}
+
+final class DateTimeTypeTest extends TestCase
+{
+    private DateType $type;
+
+    public function testMarshal(): void
+    {
+        $result = $this->type->marshal($value);
+        $this->assertInstanceOf(\DateTimeInterface::class, $result);
+        $this->assertEquals('UTC', $result->getTimezone()->getName());
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn asserts_once_per_assignment() {
+        check(
+            r#"<?php
+final class ReassignTest extends TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->getSomeObject();
+        $value = $someObject->getSomeMethod();
+        $this->assertSame(1, $someObject->getSomeMethod());
+
+        $someObject = $this->getSomeObject();
+        $this->assertSame(1, $someObject->getSomeMethod());
+    }
+
+    private function getSomeObject(): ?SomeClass
+    {
+        return null;
+    }
+}"#,
+            r#"<?php
+final class ReassignTest extends TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->getSomeObject();
+        $this->assertInstanceOf(\SomeClass::class, $someObject);
+        $value = $someObject->getSomeMethod();
+        $this->assertSame(1, $someObject->getSomeMethod());
+
+        $someObject = $this->getSomeObject();
+        $this->assertInstanceOf(\SomeClass::class, $someObject);
+        $this->assertSame(1, $someObject->getSomeMethod());
+    }
+
+    private function getSomeObject(): ?SomeClass
+    {
+        return null;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn asserts_a_native_nullable_return_in_a_test_trait() {
+        check(
+            r#"<?php
+namespace App\Tests;
+
+trait InTrait
+{
+    public function test(\Throwable $e)
+    {
+        $p = $e->getPrevious();
+        $p->getMessage();
+    }
+}"#,
+            r#"<?php
+namespace App\Tests;
+
+trait InTrait
+{
+    public function test(\Throwable $e)
+    {
+        $p = $e->getPrevious();
+        $this->assertInstanceOf(\Throwable::class, $p);
+        $p->getMessage();
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_non_test_method_of_a_trait_outside_tests() {
+        let source = r#"<?php
+namespace App;
+
+trait SomeTrait
+{
+    public function run(\Throwable $e)
+    {
+        $p = $e->getPrevious();
+        $p->getMessage();
     }
 }"#;
         check(source, source);

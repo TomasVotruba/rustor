@@ -587,3 +587,26 @@ fn narrows_by_assert() {
         ["\\A"]
     );
 }
+
+#[test]
+fn types_a_call_on_a_nullable_object_by_its_class() {
+    assert_eq!(
+        returned(
+            "class A { public function name(): string { return ''; } }
+            function run(?A $a) { return $a->name(); }"
+        ),
+        ["string", "string"]
+    );
+}
+
+#[test]
+fn keeps_a_nullable_call_repeated_only_in_assignments() {
+    assert_eq!(
+        returned(
+            "class A { public function next(): ?A { return null; } }
+            function run(A $a) { $b = $a->next(); $b = $a->next(); return $b; }
+            function checked(A $a) { $b = $a->next(); if ($a->next()) { return $b; } return $a->next(); }"
+        ),
+        ["null", "\\A|null", "-", "-"]
+    );
+}

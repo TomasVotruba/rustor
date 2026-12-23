@@ -8,15 +8,20 @@
 //! the assignment ends the body. A side-effect-free last write of a plain local
 //! read before goes too, as does a closure calling nothing. In a direct PHPUnit
 //! test case an unused `$this->createMock()`/`createStub()` goes entirely. A
-//! body that may reach the variable by a computed name is left alone.
+//! body that may reach the variable by a computed name is left alone, so is a
+//! value of a class declaring or inheriting `__destruct()`.
 
 use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, Vec as ArenaVec};
 use php_parser::token::Token;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::{docblock, funccall, nodeutil, nodewalk, sideeffect, variablescope};
 
 /// Built-ins that return a scalar, an array or false, never an object or a
@@ -75,7 +80,19 @@ const NO_DISCARD_NAMES: &[&str] = &[
 ];
 
 /// Removes assignments to a variable nothing reads.
-pub struct RemoveUnusedVariableAssign;
+#[derive(Default)]
+pub struct RemoveUnusedVariableAssign {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl RemoveUnusedVariableAssign {
+    /// Reads the return types and destructors of the scanned classes from their signatures.
+    pub fn with_collector(signatures: Arc<Collector>) -> Self {
+        RemoveUnusedVariableAssign {
+            signatures: Some(signatures),
+        }
+    }
+}
 
 impl Rule for RemoveUnusedVariableAssign {
     fn name(&self) -> &'static str {
@@ -87,6 +104,10 @@ impl Rule for RemoveUnusedVariableAssign {
             test_case_methods: test_case_methods(root),
             has_no_discard: has_no_discard_attribute(root),
             has_destructor: declares_destructor(root),
+            destructible: self
+                .signatures
+                .as_deref()
+                .map(|signatures| (signatures, context.types(root, Some(signatures)))),
         };
         let arena = context.arena;
         let mut changed = false;
@@ -129,13 +150,15 @@ impl Rule for RemoveUnusedVariableAssign {
     }
 }
 
-struct Remover {
+struct Remover<'s> {
     test_case_methods: HashSet<usize>,
     has_no_discard: bool,
     has_destructor: bool,
+    /// The signatures and the types of the file, to find a value whose class has a destructor.
+    destructible: Option<(&'s Collector, Rc<TypeMap>)>,
 }
 
-impl Remover {
+impl Remover<'_> {
     /// The indexes of the body statements to drop, and of those to turn into
     /// their bare value.
     fn plan(&self, function: &Node<'_>) -> (HashSet<usize>, Vec<usize>) {
@@ -168,6 +191,9 @@ impl Remover {
                 continue;
             }
             let value = assign.expr.as_ref();
+            if value.is_some_and(|value| self.has_destructor_method(value)) {
+                continue;
+            }
             let only_mention = variablescope::count_variable(function, name) == 1;
             if sideeffect::pure(value) || value.is_some_and(is_closure) {
                 let droppable = if only_mention {
@@ -227,6 +253,18 @@ impl Remover {
             }
         }
         (dropped, replaced)
+    }
+
+    /// Whether the value is an object of a single class declaring or inheriting `__destruct()`, which the variable
+    /// keeps alive until the end of the function.
+    fn has_destructor_method(&self, value: &Node<'_>) -> bool {
+        let Some((signatures, types)) = &self.destructible else {
+            return false;
+        };
+        let Some([Atom::Class(class)]) = types.get(value).map(|known| known.atoms()) else {
+            return false;
+        };
+        signatures.declares_or_inherits_method(class, "__destruct") == Some(true)
     }
 }
 
@@ -666,11 +704,55 @@ fn has_jump(node: &Node<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveUnusedVariableAssign;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&RemoveUnusedVariableAssign, source, expected);
+        assert_rule(&RemoveUnusedVariableAssign::default(), source, expected);
+    }
+
+    /// Like [`check`], with the signatures of the source and of another scanned file.
+    fn check_with_signatures(scanned: &str, source: &str, expected: &str) {
+        let mut collector = Collector::new();
+        with_root(scanned, |_, root| collector.collect(root));
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &RemoveUnusedVariableAssign::with_collector(Arc::new(collector)),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn keeps_an_object_whose_class_in_another_file_declares_a_destructor() {
+        let source = "<?php\nfinal class Runner\n{\n    public function run()\n    {\n        $lock = $this->createLock();\n\n        echo 'foobar';\n    }\n\n    private function createLock(): SomeLock\n    {\n        return new SomeLock();\n    }\n}";
+        check_with_signatures(
+            "<?php\nclass SomeLock\n{\n    public function __destruct()\n    {\n    }\n}",
+            source,
+            source,
+        );
+    }
+
+    #[test]
+    fn keeps_an_object_whose_parent_declares_a_destructor() {
+        let source = "<?php\nfunction run()\n{\n    $lock = new ChildLock();\n\n    echo 'foobar';\n}";
+        check_with_signatures(
+            "<?php\nclass SomeLock\n{\n    public function __destruct()\n    {\n    }\n}\nclass ChildLock extends SomeLock\n{\n}",
+            source,
+            source,
+        );
+    }
+
+    #[test]
+    fn keeps_the_call_of_an_object_without_a_destructor() {
+        check_with_signatures(
+            "<?php\nclass SomeLock\n{\n}",
+            "<?php\nfinal class Runner\n{\n    public function run()\n    {\n        $lock = $this->createLock();\n\n        echo 'foobar';\n    }\n\n    private function createLock(): SomeLock\n    {\n        return new SomeLock();\n    }\n}",
+            "<?php\nfinal class Runner\n{\n    public function run()\n    {\n        $this->createLock();\n\n        echo 'foobar';\n    }\n\n    private function createLock(): SomeLock\n    {\n        return new SomeLock();\n    }\n}",
+        );
     }
 
     #[test]
@@ -1793,7 +1875,7 @@ final class ClosureWithAssign
     #[test]
     fn drops_the_var_tag_naming_the_removed_variable() {
         assert_rule(
-            &RemoveUnusedVariableAssign,
+            &RemoveUnusedVariableAssign::default(),
             "<?php\nclass Foo\n{\n    public function run()\n    {\n        /** @var \\stdClass $module */\n        $module = $this->getModule('space');\n\n        return 5;\n    }\n}",
             "<?php\nclass Foo\n{\n    public function run()\n    {\n        $this->getModule('space');\n\n        return 5;\n    }\n}",
         );

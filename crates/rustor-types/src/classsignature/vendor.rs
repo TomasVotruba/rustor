@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use elsa::sync::FrozenMap;
 use php_parser::ast::{Arena, Node};
@@ -103,12 +104,27 @@ fn collect(file: &Path) -> Option<Collector> {
 
 /// Hands the parsed file, names resolved, to visit; none when it does not parse.
 pub fn with_file(file: &Path, visit: impl FnOnce(&Node<'_>)) -> Option<()> {
-    let source = fs::read(file).ok()?;
+    with_source(&fs::read(file).ok()?, visit)
+}
+
+/// The vendor classes known when the project does not install them, read on the first lookup.
+pub(super) fn stub_class(key: &str) -> Option<&'static Class> {
+    static STUBS: OnceLock<HashMap<String, Class>> = OnceLock::new();
+    STUBS
+        .get_or_init(|| {
+            let mut collector = Collector::new();
+            with_source(include_bytes!("stubs.php"), |root| collector.collect(root));
+            collector.classes
+        })
+        .get(key)
+}
+
+fn with_source(source: &[u8], visit: impl FnOnce(&Node<'_>)) -> Option<()> {
     let arena = Arena::new();
     let config = Config {
         version: Some(Version::new(8, 4)),
     };
-    let result = parse(&arena, &source, config).ok()?;
+    let result = parse(&arena, source, config).ok()?;
     if !result.errors.is_empty() {
         return None;
     }
@@ -364,5 +380,27 @@ mod tests {
         collector.autoload_vendor(&project.0);
         let method = collector.method("Yii", "all").expect("all");
         assert_eq!(method.return_type.text, "array");
+    }
+
+    #[test]
+    fn knows_the_vendor_stubs_without_a_vendor_directory() {
+        let collector = Collector::new();
+        assert!(collector.is_subtype_of("PhpParser\\Node\\Stmt\\If_", "PhpParser\\Node"));
+        assert!(!collector.is_subtype_of("PhpParser\\Node", "PhpParser\\Node\\Stmt\\If_"));
+        let presenter = "Nette\\Application\\UI\\Presenter";
+        assert_eq!(collector.ancestor_declares_method(presenter, "letItGo"), Some(false));
+        assert_eq!(
+            collector.ancestor_declares_method(presenter, "getPresenter"),
+            Some(true)
+        );
+        // written in from the trait SmartObject
+        assert_eq!(collector.ancestor_declares_method(presenter, "__isset"), Some(true));
+        let create_mock = collector
+            .method("PHPUnit\\Framework\\TestCase", "createMock")
+            .expect("createMock");
+        assert_eq!(
+            create_mock.return_type.text,
+            "phpunit\\framework\\mockobject\\mockobject"
+        );
     }
 }

@@ -269,9 +269,17 @@ impl Collector {
         self.vendor = vendor::Vendor::read(project_root);
     }
 
-    /// The class or interface by lowercased name, collected or else autoloaded.
+    /// The class or interface by lowercased name: collected, else autoloaded, else one of the known vendor stubs.
     fn class(&self, key: &str) -> Option<&Class> {
-        self.classes.get(key).or_else(|| self.vendor.as_ref()?.class(key))
+        self.classes
+            .get(key)
+            .or_else(|| self.vendor.as_ref()?.class(key))
+            .or_else(|| vendor::stub_class(key).filter(|_| !nativeclass::exists(key)))
+    }
+
+    /// Like [`Collector::class`], also a native interface the stubs declare, for what is above a class.
+    fn ancestor_class(&self, key: &str) -> Option<&Class> {
+        self.class(key).or_else(|| vendor::stub_class(key))
     }
 
     /// Folds in a collector of files that come after the ones collected here, as if collected here.
@@ -1092,7 +1100,7 @@ fn top_level_members(type_text: &str) -> Vec<&str> {
 }
 
 /// The docblock types that are never a class name.
-const DOC_KEYWORDS: [&str; 20] = [
+pub(crate) const DOC_KEYWORDS: [&str; 20] = [
     "null", "mixed", "array", "iterable", "callable", "object", "bool", "boolean", "int", "integer", "float", "double",
     "string", "void", "false", "true", "self", "static", "never", "resource",
 ];
@@ -1885,7 +1893,7 @@ impl Collector {
             if name == own {
                 continue;
             }
-            let declaration = self.class(&name)?;
+            let declaration = self.ancestor_class(&name)?;
             if declaration.uses_traits {
                 return None;
             }
@@ -1942,6 +1950,30 @@ impl Collector {
             .is_some_and(|method| method.is_abstract)
     }
 
+    /// Whether an interface named, or one above it, may give the method a native return type a class implementing
+    /// them must keep: one is outside the scanned files, under a `vendor` directory, or declares the method typed.
+    pub fn interfaces_may_type_method(&self, interface_fqns: &[&str], method_name: &str) -> bool {
+        let method_key = method_name.to_lowercase();
+        interface_fqns.iter().any(|interface_fqn| {
+            let Some(ancestry) = self.ancestry(interface_fqn) else {
+                return true;
+            };
+            ancestry.iter().any(|name| {
+                let Some(declaration) = self.classes.get(name).filter(|declaration| declaration.is_interface) else {
+                    return true;
+                };
+                declaration
+                    .file
+                    .as_deref()
+                    .is_some_and(|file| file.components().any(|part| part.as_os_str() == "vendor"))
+                    || declaration
+                        .methods
+                        .get(&method_key)
+                        .is_some_and(|method| !method.return_type.text.is_empty())
+            })
+        })
+    }
+
     /// The lowercased fully qualified names of the class or interface itself
     /// and every class and interface above it. None when any of them is
     /// unknown or declared twice.
@@ -1952,7 +1984,7 @@ impl Collector {
             if ancestry.contains(&name) {
                 continue;
             }
-            if let Some(declaration) = self.class(&name) {
+            if let Some(declaration) = self.ancestor_class(&name) {
                 if declaration.ambiguous {
                     return None;
                 }

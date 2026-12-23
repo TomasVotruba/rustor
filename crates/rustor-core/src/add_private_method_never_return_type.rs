@@ -6,8 +6,8 @@
 //! cannot be proven, in an abstract class or a trait, when a lone `throw` in an extensible class may be a placeholder
 //! a child replaces, and, as Rector's
 //! ClassMethodReturnTypeOverrideGuard, when a parent or interface may declare
-//! the method, unless a collected parent declares it without a native return type. The function mode
-//! types functions, which cannot be overridden, replacing a `void` too.
+//! the method, unless a collected parent, or every scanned interface, declares it without a native return type. The
+//! function mode types functions, which cannot be overridden, replacing a `void` too.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -244,15 +244,16 @@ fn is_parent_guarded(
     if !has_parent_class_method(method, Some(owner), registry) {
         return false;
     }
-    if class
-        .implements
-        .as_deref()
-        .is_some_and(|implements| !implements.is_empty())
-    {
-        return true;
+    let method_name = identifier_name(method.name.as_ref());
+    if let Some(implements) = class.implements.as_deref().filter(|implements| !implements.is_empty()) {
+        // an interface declaring the method without a native return type leaves the class free to narrow it
+        let names: Option<Vec<&str>> = implements.iter().map(resolved_name).collect();
+        return class.extends.is_some()
+            || names
+                .zip(method_name)
+                .is_none_or(|(names, method_name)| registry.interfaces_may_type_method(&names, method_name));
     }
     let parent = class.extends.as_ref().and_then(resolved_name);
-    let method_name = identifier_name(method.name.as_ref());
     let (Some(parent), Some(method_name)) = (parent, method_name) else {
         return true;
     };
@@ -275,7 +276,12 @@ fn is_lone_throw(method: &StmtClassMethod<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use php_parser::version::Version;
+    use rustor_base::classresolver::Registry;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::with_root;
 
     use super::AddPrivateMethodNeverReturnType;
     use rustor_base::testing::assert_rule;
@@ -1278,6 +1284,38 @@ function fail(): int
         for (source, expected) in cases {
             assert_rule(&AddPrivateMethodNeverReturnType::function(None), source, expected);
         }
+    }
+
+    #[test]
+    fn types_a_method_its_scanned_interface_leaves_untyped() {
+        let interfaces = "<?php\ninterface Runnable\n{\n    public function run();\n}\ninterface Typed\n{\n    public function run(): int;\n}";
+        let check = |source: &str, expected: &str| {
+            let mut registry = Registry::new();
+            let mut signatures = Collector::new();
+            for collected in [interfaces, source] {
+                with_root(collected, |_, root| {
+                    registry.collect(root);
+                    signatures.collect(root);
+                });
+            }
+            registry.set_signatures(Arc::new(signatures));
+            assert_rule(
+                &AddPrivateMethodNeverReturnType::public_protected_with_registry(None, Arc::new(registry)),
+                source,
+                expected,
+            );
+        };
+        let body = "\n    public function run()\n    {\n        throw new Exception();\n    }\n};";
+        let typed = "\n    public function run(): never\n    {\n        throw new Exception();\n    }\n};";
+        check(
+            &format!("<?php\nnew class implements Runnable {{{body}"),
+            &format!("<?php\nnew class implements Runnable {{{typed}"),
+        );
+        // a native return type of the interface holds
+        let source = format!("<?php\nnew class implements Typed {{{body}");
+        check(&source, &source);
+        let source = format!("<?php\nnew class implements Unknown {{{body}");
+        check(&source, &source);
     }
 
     #[test]

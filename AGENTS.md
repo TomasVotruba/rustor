@@ -28,6 +28,8 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 - `context.object_types(root, registry)` gives the classes of an object, what a class name refers to and whether one
   class is a subtype of another. Where no exact type is known, it answers with the declared one.
 - `scope::walk` visits each node with its `Scope`: the class-like and the function around it.
+- Without a `vendor/` directory, class lookups fall back to the vendor stubs in `classsignature/stubs.php`. To add a
+  class there, edit and run `scripts/generate_vendor_stubs.php`.
 
 ## Rust specifics
 

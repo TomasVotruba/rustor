@@ -367,7 +367,8 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprFunctionCall(call) => self.function_call(expr, call),
             Node::ExprMethodCall(call) => {
-                let object = self.optional(call.var.as_ref());
+                // PHPStan reads a call on a nullable object by the object's class
+                let object = self.optional(call.var.as_ref()).map(|object| object.without_null());
                 let variable = variable_name(call.var.as_ref());
                 self.method_call(object.as_ref(), variable, call.method.as_ref(), call.args.as_deref())
             }

@@ -14,7 +14,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::file_registry;
-use rustor_base::rule::internal::{nodeutil, nodewalk, paramremove, variablescope};
+use rustor_base::rule::internal::{docclass, nodeutil, nodewalk, paramremove, variablescope};
 
 const TEST_CASE_CLASSES: &[&str] = &["PHPUnit\\Framework\\TestCase", "PHPUnit_Framework_TestCase"];
 
@@ -56,6 +56,7 @@ impl Rule for RemoveTestsOverriddenPrivateMethodParam {
             }
         };
         let arena = context.arena;
+        let imports = docclass::collect(root);
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = &*node else {
@@ -68,7 +69,7 @@ impl Rule for RemoveTestsOverriddenPrivateMethodParam {
             {
                 return true;
             }
-            changed |= remove_private_method_params(arena, node, overridden_param_indexes);
+            changed |= remove_private_method_params(arena, node, &imports, overridden_param_indexes);
             true
         });
         changed
