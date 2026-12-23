@@ -1123,6 +1123,33 @@ mod tests {
         );
     }
 
+    /// craftcms/cms `src/translations/el/app.php`: the key names the class with single separators, the value with
+    /// doubled ones, `\\craft\\services\\Images`, which is no class name and stays as written.
+    #[test]
+    fn keeps_a_name_with_doubled_separators_in_the_value() {
+        let mut registry = Registry::new();
+        with_root("<?php namespace craft\\services; class Images {}", |_, root| {
+            registry.collect(root)
+        });
+        let rule = ClassStringToClassConstant::with_registry(Some(Version::new(8, 2)), Arc::new(registry));
+        assert_rule(
+            &rule,
+            r"<?php return ['See \\craft\\services\\Images::loadImage()' => 'Δείτε \\\\craft\\\\services\\\\Images::loadImage()'];",
+            r"<?php return ['See \\' . \craft\services\Images::class . '::loadImage()' => 'Δείτε \\\\craft\\\\services\\\\Images::loadImage()'];",
+        );
+    }
+
+    #[test]
+    fn keeps_a_double_quoted_name_with_doubled_separators() {
+        let mut registry = Registry::new();
+        with_root("<?php namespace craft\\services; class Images {}", |_, root| {
+            registry.collect(root)
+        });
+        let rule = ClassStringToClassConstant::with_registry(Some(Version::new(8, 2)), Arc::new(registry));
+        let source = r#"<?php return "See \\\\craft\\\\services\\\\Images::loadImage()";"#;
+        assert_rule(&rule, source, source);
+    }
+
     /// Stands in for the downgrade package's enum collector: the enums a file
     /// declares, by fully qualified name.
     struct DeclaredEnums(HashSet<String>);
