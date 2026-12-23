@@ -149,7 +149,6 @@ rector-src/tests/Issues/AutoImport/Fixture/fixture.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/fqcn_current_same_class.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/long_namespace_in_class_name.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/no_namespace_with_strict_types.php.inc
-rector-src/tests/Issues/BlankLineAfterReplacedImports/Fixture/more_imports.php.inc
 rector-src/tests/Issues/ChangeSwitchTernary/Fixture/fixture.php.inc
 rector-src/tests/Issues/ClassAttributeStringClassName/Fixture/discriminator_map.php.inc
 rector-src/tests/Issues/ClassReflectionRefresh/Fixture/add_trait_once.php.inc

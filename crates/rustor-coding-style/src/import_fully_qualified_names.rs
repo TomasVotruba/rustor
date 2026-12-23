@@ -5,7 +5,7 @@
 //! classes. Configured with remove_unused_imports, it then drops unused imports
 //! and repeats until the file settles.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{Arena, IntoNode, Name, NameFullyQualified, NamePart, Node, StmtUse, StmtUseList, Vec};
@@ -182,7 +182,8 @@ impl ImportFullyQualifiedNames {
             return false;
         }
 
-        let mut names_to_add = BTreeSet::new();
+        // in the order the names are met, code first, as Rector adds its pending imports
+        let mut names_to_add: std::vec::Vec<String> = std::vec::Vec::new();
         let mut add_import = |fully_qualified: &str, short_name: &str| {
             let existing = collector.existing_use_names.get(&short_name.to_lowercase());
             if existing.is_some_and(|existing| existing.eq_ignore_ascii_case(fully_qualified))
@@ -193,7 +194,9 @@ impl ImportFullyQualifiedNames {
             if namespace_name.is_empty() && !fully_qualified.contains('\\') {
                 return;
             }
-            names_to_add.insert(fully_qualified.to_string());
+            if !names_to_add.iter().any(|name| name == fully_qualified) {
+                names_to_add.push(fully_qualified.to_string());
+            }
         };
 
         let mut replaced = HashSet::new();
@@ -617,10 +620,10 @@ fn new_use_statement<'a>(arena: &'a Arena, fully_qualified: &str) -> Node<'a> {
     .node(arena)
 }
 
-/// Adds one `use` per name, sorted, at the head of the `use` block, ahead of the
+/// Adds one `use` per name, in the given order, at the head of the `use` block, ahead of the
 /// imports already there. The block opens with a blank line; every later import
 /// sits on the next line.
-fn insert_use_statements<'a>(arena: &'a Arena, root: &mut Node<'a>, block_start: usize, names: &BTreeSet<String>) {
+fn insert_use_statements<'a>(arena: &'a Arena, root: &mut Node<'a>, block_start: usize, names: &[String]) {
     if names.is_empty() {
         return;
     }
@@ -951,7 +954,7 @@ class Controller
     }
 
     #[test]
-    fn imports_return_type_and_new_one_use_per_name_sorted() {
+    fn imports_return_type_and_new_one_use_per_name_in_written_order() {
         check(
             r#"<?php
 
@@ -968,8 +971,8 @@ class Controller
 
 namespace App;
 
-use Made\Thing;
 use Other\Result;
+use Made\Thing;
 
 class Controller
 {
@@ -1303,8 +1306,8 @@ class Product
 
 namespace App;
 
-use Doctrine\ORM\Mapping\Column;
 use Doctrine\ORM\Mapping\Entity;
+use Doctrine\ORM\Mapping\Column;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 #[Entity]
@@ -1562,8 +1565,8 @@ class Repository
 
 namespace App;
 
-use App\Entity\Company;
 use App\Entity\Lead;
+use App\Entity\Company;
 
 class Repository
 {
