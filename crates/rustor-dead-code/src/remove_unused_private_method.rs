@@ -9,6 +9,7 @@ mod foreign;
 use std::collections::HashSet;
 
 use php_parser::ast::{Node, StmtClass};
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
@@ -93,7 +94,7 @@ fn uses_trait_or_magic_call(class: &StmtClass<'_>) -> bool {
 }
 
 /// The lowercased method names the class body reaches: literal calls, string
-/// literals (and the method part of a `'self::name'` string) and every
+/// literals (and the method part of a `'self::name'` string on this class) and every
 /// `@dataProvider` tag in its comments. None when a call or a callable array
 /// has a computed name.
 fn collect_used_names(class_node: &Node<'_>) -> Option<HashSet<String>> {
@@ -101,10 +102,22 @@ fn collect_used_names(class_node: &Node<'_>) -> Option<HashSet<String>> {
     if methodusage::collect(Some(class_node), &mut names) || has_dynamic_callable_array(class_node) {
         return None;
     }
+    nodewalk::inspect(class_node, &mut |node| {
+        if let Node::ScalarEncapsedStringPart(part) = node {
+            names.insert(nodeutil::text(part.value).to_string());
+        }
+        true
+    });
+    let class_name = match class_node {
+        Node::StmtClass(class) => attributes_resolved_name(&class.attributes).unwrap_or_default(),
+        _ => "",
+    };
     let mut used_names = HashSet::new();
     for name in names {
         let lowered = name.to_lowercase();
-        if let Some(index) = lowered.rfind("::") {
+        if let Some(index) = lowered.rfind("::")
+            && is_callable_class_part(&lowered[..index], class_name)
+        {
             used_names.insert(lowered[index + 2..].to_string());
         }
         used_names.insert(lowered);
@@ -113,6 +126,18 @@ fn collect_used_names(class_node: &Node<'_>) -> Option<HashSet<String>> {
         used_names.insert(provider.to_lowercase());
     }
     Some(used_names)
+}
+
+/// Whether the lowercased class part of a `'Class::method'` string names the
+/// class: empty (an expression before it), `self`, `static` or a full or
+/// partial class name.
+fn is_callable_class_part(class_part: &str, class_name: &str) -> bool {
+    let class_part = class_part.replace("\\\\", "\\");
+    let class_part = class_part.trim_start_matches('\\');
+    if matches!(class_part, "" | "self" | "static") {
+        return true;
+    }
+    format!("\\{}", class_name.to_lowercase()).ends_with(&format!("\\{class_part}"))
 }
 
 /// The method names `@dataProvider name` tags name.
@@ -364,6 +389,20 @@ final class SomeController
         check(
             "<?php\nclass SomeClass\n{\n    public function run($items)\n    {\n        return array_map('self::used', $items);\n    }\n\n    private static function used($item)\n    {\n    }\n}",
             "<?php\nclass SomeClass\n{\n    public function run($items)\n    {\n        return array_map('self::used', $items);\n    }\n\n    private static function used($item)\n    {\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_method_used_as_an_interpolated_or_namespaced_callable_string() {
+        let source = "<?php\nnamespace App;\n\nfinal class SomeClass\n{\n    public function run($items, $class)\n    {\n        array_map(\"{$class}::first\", $items);\n        return array_map(__NAMESPACE__ . '\\\\SomeClass::second', $items);\n    }\n\n    private static function first($item)\n    {\n    }\n\n    private static function second($item)\n    {\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_method_only_named_in_a_callable_string_of_another_class() {
+        check(
+            "<?php\nfinal class SomeClass\n{\n    public function run($items)\n    {\n        return array_map('OtherClass::process', $items);\n    }\n\n    private static function process($item)\n    {\n    }\n}",
+            "<?php\nfinal class SomeClass\n{\n    public function run($items)\n    {\n        return array_map('OtherClass::process', $items);\n    }\n}",
         );
     }
 
