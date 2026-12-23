@@ -146,6 +146,7 @@ rector-src/rules-tests/DeadCode/Rector/ClassMethod/RemoveUnusedPrivateMethodRect
 rector-src/rules-tests/DeadCode/Rector/ClassMethod/RemoveUnusedPromotedPropertyRector/Fixture/skip_echoed_included_file.php.inc
 rector-src/rules-tests/DeadCode/Rector/ClassMethod/RemoveUnusedPromotedPropertyRector/Fixture/skip_used_in_included_file.php.inc
 rector-src/rules-tests/DeadCode/Rector/For_/RemoveDeadLoopRector/Fixture/unused_loop_variable_in_block.php.inc
+rector-src/rules-tests/DeadCode/Rector/If_/RemoveAlwaysTrueIfConditionRector/Fixture/variable_not_changed_in_loop.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadIfBlockRector/Fixture/skip_multi_elseif_with_binaryop.php.inc
 rector-src/rules-tests/DeadCode/Rector/Property/RemoveUnusedPrivatePropertyRector/Fixture/skip_returned_included_file.php.inc
 rector-src/rules-tests/DeadCode/Rector/Property/RemoveUnusedPrivatePropertyRector/Fixture/skip_used_in_included_file.php.inc
