@@ -175,7 +175,6 @@ rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureAutoImportN
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureAutoImportNames/rename_class_not_inside_namespace.php.inc
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureSkipAfterDefined/skip_after_defined.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ArrowFunction/AddArrowFunctionReturnTypeRector/Fixture/skip_docblock_array_shape_type.php.inc
-rector-src/rules-tests/TypeDeclaration/Rector/ArrowFunction/AddArrowFunctionReturnTypeRector/Fixture/str_replace_on_mixed.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/AddParamTypeBasedOnPHPUnitDataProviderRector/Fixture/check_all_providers.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/AddParamTypeBasedOnPHPUnitDataProviderRector/Fixture/check_all_providers_using_attribute.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/AddParamTypeBasedOnPHPUnitDataProviderRector/Fixture/check_all_providers_using_attribute_and_phpdoc.php.inc
@@ -183,8 +182,6 @@ rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/AddParamTypeBasedOnPHP
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/AddParamTypeBasedOnPHPUnitDataProviderRector/Fixture/many_scalars_using_attribute.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/AddReturnTypeFromTryCatchTypeRector/Fixture/skip_if_no_catch.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/BoolReturnTypeFromBooleanConstAndStrictReturnsRector/Fixture/skip_only_strict.php.inc
-rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/ReturnNeverTypeRector/Fixture/do_not_change_parent_anonymous_class_method.php.inc
-rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/ReturnNeverTypeRector/Fixture/from_anonymous.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/ReturnTypeFromReturnNewRector/FixturePhp74/return_static.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/ReturnTypeFromStrictNativeCallRector/Fixture/native_method_call_returning_union.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/ClassMethod/ReturnTypeFromStrictTypedCallRector/FixturePhp80/pathinfo_return.php.inc

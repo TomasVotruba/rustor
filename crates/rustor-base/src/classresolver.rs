@@ -107,6 +107,13 @@ impl Registry {
             .declares_or_inherits_method(class_fqn, method_name)
     }
 
+    /// See [`Collector::interfaces_may_type_method`]; true without the signatures of the project.
+    pub fn interfaces_may_type_method(&self, interface_fqns: &[&str], method_name: &str) -> bool {
+        self.signatures
+            .as_ref()
+            .is_none_or(|signatures| signatures.interfaces_may_type_method(interface_fqns, method_name))
+    }
+
     /// Records every class, interface and trait declared under root, and every
     /// name instantiated with `new`. The names must be resolved already.
     /// Variadic methods get no parameter names, so calls to them never match.

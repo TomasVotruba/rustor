@@ -112,6 +112,7 @@ impl Rule for AddArrowFunctionReturnType {
         let captured = captured_variables(root);
         let items = array_map_items(root);
         let replacement_callbacks = replacement_callbacks(root);
+        let passed = passed_arrow_functions(root);
         let no_scope = Scope::default();
         let flow = context.types(root, self.collector.as_deref());
 
@@ -132,6 +133,7 @@ impl Rule for AddArrowFunctionReturnType {
                             .expr
                             .as_ref()
                             .is_some_and(|expr| is_never_null(expr, &flow)),
+                        passed: passed.contains(&address),
                     },
                     self.collector.as_deref(),
                 ) && (type_name == "string" || !replacement_callbacks.contains(&address))
@@ -166,6 +168,8 @@ struct KnownVariables<'k> {
     items: Option<&'k MappedItems>,
     /// Set when a check on the path, `if ($value === null) { return; }`, rules null out.
     never_null: bool,
+    /// Set when the arrow function is passed to a call, which may tell PHPStan what its parameters get.
+    passed: bool,
 }
 
 /// Whether the flow pass proves the value is not null.
@@ -229,6 +233,9 @@ fn arrow_function_type(
     if let Some(items) = known.items {
         items.type_parameter(&mut resolver.untyped_parameters, &mut resolver.parameter_types);
     }
+    if !known.passed && replaces_in_mixed(expr, &resolver) {
+        return render(&Members::from(["array".to_string(), "string".to_string()]), php);
+    }
     let mut members = resolver.resolve(expr)?;
     if known.never_null && members.len() > 1 {
         members.remove("null");
@@ -252,6 +259,35 @@ impl MappedItems {
             types.insert(self.parameter.clone(), "string".to_string());
         }
     }
+}
+
+/// Whether the expression is `str_replace()` or `str_ireplace()` on an untyped parameter, which PHPStan reads as
+/// mixed and types the call as it declares, `array|string`.
+fn replaces_in_mixed(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> bool {
+    let Node::ExprFunctionCall(call) = expr else {
+        return false;
+    };
+    let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
+        return false;
+    };
+    let name = text(part.value).to_ascii_lowercase();
+    resolver.static_allowed
+        && (name == "str_replace" || name == "str_ireplace")
+        && subject(call, 2).is_some_and(|subject| resolver.is_untyped_parameter(subject))
+}
+
+/// The arrow functions, by address, passed to a call as an argument.
+fn passed_arrow_functions(root: &Node<'_>) -> HashSet<usize> {
+    let mut passed = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::Argument(argument) = node
+            && let Some(Node::ExprArrowFunction(arrow_function)) = &argument.expr
+        {
+            passed.insert(std::ptr::from_ref::<ExprArrowFunction<'_>>(arrow_function) as usize);
+        }
+        true
+    });
+    passed
 }
 
 /// The arrow functions, by address, passed to `preg_replace_callback()` or in the array of
@@ -1819,9 +1855,10 @@ class NodeBuilder implements NodeParentInterface
                 "fn (string $part) => str_replace('/', '%2f', urldecode($part))",
                 "fn (string $part): string => str_replace('/', '%2f', urldecode($part))",
             ),
+            // PHPStan reads the subject as mixed
             (
                 "fn ($part) => str_ireplace('/', '%2f', $part)",
-                "fn ($part) => str_ireplace('/', '%2f', $part)",
+                "fn ($part): array|string => str_ireplace('/', '%2f', $part)",
             ),
             (
                 "fn (int|string $field) => preg_replace('/(\\.\\d+)+$/', '', (string) $field)",
@@ -1988,6 +2025,10 @@ class NodeBuilder implements NodeParentInterface
             (
                 "array_map(fn ($name) => str_replace('a', 'b', $name), $names)",
                 "array_map(fn ($name) => str_replace('a', 'b', $name), $names)",
+            ),
+            (
+                "run(fn ($name) => str_replace('a', 'b', $name))",
+                "run(fn ($name) => str_replace('a', 'b', $name))",
             ),
             (
                 "$reformattedLanguages = array_map(static fn ($language) => str_replace('-', '_', $language), array_keys($files))",

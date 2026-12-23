@@ -1942,6 +1942,30 @@ impl Collector {
             .is_some_and(|method| method.is_abstract)
     }
 
+    /// Whether an interface named, or one above it, may give the method a native return type a class implementing
+    /// them must keep: one is outside the scanned files, under a `vendor` directory, or declares the method typed.
+    pub fn interfaces_may_type_method(&self, interface_fqns: &[&str], method_name: &str) -> bool {
+        let method_key = method_name.to_lowercase();
+        interface_fqns.iter().any(|interface_fqn| {
+            let Some(ancestry) = self.ancestry(interface_fqn) else {
+                return true;
+            };
+            ancestry.iter().any(|name| {
+                let Some(declaration) = self.classes.get(name).filter(|declaration| declaration.is_interface) else {
+                    return true;
+                };
+                declaration
+                    .file
+                    .as_deref()
+                    .is_some_and(|file| file.components().any(|part| part.as_os_str() == "vendor"))
+                    || declaration
+                        .methods
+                        .get(&method_key)
+                        .is_some_and(|method| !method.return_type.text.is_empty())
+            })
+        })
+    }
+
     /// The lowercased fully qualified names of the class or interface itself
     /// and every class and interface above it. None when any of them is
     /// unknown or declared twice.
