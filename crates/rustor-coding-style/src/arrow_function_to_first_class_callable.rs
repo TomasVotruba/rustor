@@ -277,6 +277,25 @@ array_map(\var_dump(
     }
 
     #[test]
+    fn keeps_a_builtin_function_in_an_arrow_function_kept_as_a_value() {
+        let source = r#"<?php
+class Runner {
+    public function run(?\Closure $normalize, string $type) {
+        $options = ['choice_label' => static fn ($choice) => ucfirst($choice)];
+        $translate = $normalize ? $normalize(...) : static fn ($message, $parameters) => strtr($message, $parameters);
+        $trimmed = ($normalize ?? static fn ($value) => trim($value))(' value ', 'e');
+        $normalize ??= static fn ($value) => trim($value);
+        $format = match ($type) {
+            default => static fn ($value) => trim($value),
+        };
+        yield static fn ($value) => trim($value);
+        return static fn () => static fn ($value) => trim($value);
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
     fn keeps_a_by_reference_builtin_and_an_arrow_function_handed_to_a_method() {
         check(
             r#"<?php

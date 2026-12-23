@@ -38,6 +38,8 @@ pub struct Override {
 
 #[derive(Debug, Default)]
 struct ClassData {
+    /// Fully qualified name as declared, without a leading separator.
+    name: String,
     /// Fully qualified parent name, empty when none.
     parent: String,
     /// Fully qualified names implemented, or extended by an interface.
@@ -238,8 +240,9 @@ impl Registry {
         self.add(trait_fqn, data);
     }
 
-    fn add(&mut self, fqn: &str, data: ClassData) {
+    fn add(&mut self, fqn: &str, mut data: ClassData) {
         self.invalidate();
+        data.name = fqn.strip_prefix('\\').unwrap_or(fqn).to_string();
         let fqn = key(fqn);
         match self.classes.get_mut(&fqn) {
             Some(existing) => existing.ambiguous = true,
@@ -731,6 +734,11 @@ impl Registry {
     /// Whether the name was declared exactly once.
     pub fn is_unique(&self, class_fqn: &str) -> bool {
         self.unambiguous(class_fqn).is_some()
+    }
+
+    /// The name of a class declared exactly once, spelled as declared.
+    pub fn declared_name(&self, class_fqn: &str) -> Option<&str> {
+        self.unambiguous(class_fqn).map(|data| data.name.as_str())
     }
 
     /// Whether the class is the target of a `new` anywhere in the collected

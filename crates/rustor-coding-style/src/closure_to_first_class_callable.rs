@@ -130,6 +130,19 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_builtin_function_in_a_closure_kept_as_a_value() {
+        let source = r#"<?php
+class Runner {
+    public function run() {
+        return ['choice_label' => static function ($choice) {
+            return ucfirst($choice);
+        }];
+    }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
     fn converts_a_forwarding_closure() {
         check(
             r#"<?php

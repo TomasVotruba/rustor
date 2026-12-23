@@ -92,9 +92,6 @@ rector-src/rules-tests/Arguments/Rector/ClassMethod/ArgumentAdderRector/Fixture/
 rector-src/rules-tests/CodeQuality/Rector/Isset_/IssetOnPropertyObjectToPropertyExistsRector/Fixture/skip_non_private_property.php.inc
 rector-src/rules-tests/CodeQuality/Rector/Ternary/UnnecessaryTernaryExpressionRector/Fixture/skip_nan_unsafe_comparison.php.inc
 rector-src/rules-tests/CodingStyle/Rector/ArrowFunction/ArrowFunctionDelegatingCallToFirstClassCallableRector/Fixture/event_handler_named_call.php.inc
-rector-src/rules-tests/CodingStyle/Rector/ArrowFunction/ArrowFunctionDelegatingCallToFirstClassCallableRector/Fixture/skip_native_function_with_unknown_caller.php.inc
-rector-src/rules-tests/CodingStyle/Rector/Assign/SplitDoubleAssignRector/Fixture/use_prev_assign_var_expr_with_assigned_var.php.inc
-rector-src/rules-tests/CodingStyle/Rector/Closure/ClosureDelegatingCallToFirstClassCallableRector/Fixture/skip_native_function_with_unknown_caller.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/already_with_use.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/attribute_already_with_use.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/double_import.php.inc
@@ -144,12 +141,8 @@ rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRe
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureNonNamespaced/skip_non_coumpond.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureRoot/import_root_namespace_classes_disabled.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadIfBlockRector/Fixture/skip_multi_elseif_with_binaryop.php.inc
-rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadInstanceOfRector/Fixture/include_and_with_assign.php.inc
-rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadInstanceOfRector/Fixture/negated_with_assign.php.inc
-rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadInstanceOfRector/Fixture/with_assign.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/other_class_method_reference_concat.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_class_in_other_messages.php.inc
-rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_incorrect_class_case.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_invalid_method_reference.php.inc
 rector-src/rules-tests/Php71/Rector/FuncCall/RemoveExtraParametersRector/Fixture/skip_phpstan_phar.php.inc
 rector-src/rules-tests/Php73/Rector/FuncCall/ArrayKeyFirstLastRector/Fixture/key_called_multiple_times.php.inc
@@ -351,7 +344,6 @@ rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed.php
 rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed_parenthesized.php.inc
 rector-src/tests/Issues/PrintStringNowDocUnderAttributeTarget/Fixture/fixture.php.inc
 rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
-rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachToArrayAllInCase/narrow_switch_true_case.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
 rector-src/tests/Issues/SplitMultiAssignRemovePrivate/Fixture/multi_assign_extract.php.inc
 rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowed_call_in_ternary.php.inc

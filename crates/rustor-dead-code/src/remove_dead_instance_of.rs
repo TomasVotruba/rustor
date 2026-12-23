@@ -9,20 +9,32 @@
 //! imply is dead. A local assigned `new A` or `$cond ? new A : new B` by a
 //! top-level statement, and written nowhere else, narrows the same way. Only
 //! an `if` without elseif or else is touched; traits are left alone.
+//!
+//! A check on an assign, `($var = expr) instanceof Foo`, whose value the flow
+//! pass proves is always a `Foo`, keeps only the assign: in front of the body,
+//! alone for a negated check, or in front of the `if` that keeps the rest of
+//! an `&&`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{ExprInstanceOf, ExprVariable, Node, StmtIf};
+use php_parser::ast::{
+    Arena, ExprInstanceOf, ExprVariable, IntoNode, Node, StmtExpression, StmtIf, StmtStmtList, Vec as ArenaVec,
+};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::blankline::collapse_before;
 use rustor_base::rule::internal::deadinstanceof::{class_name, implies, match_condition};
+use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::ifunwrap::{self, Branch};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
-    comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_comments,
+    comment_text, indentation, inspect, inspect_mut, leading_token, reindent, rewrite_statements, set_leading_trivia,
+    token_comments,
 };
+use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// Removes instanceof checks a parameter type already guarantees.
@@ -37,6 +49,18 @@ pub struct RemoveDeadInstanceOf {
 struct Dead {
     branches: HashMap<usize, Branch>,
     left_operands: HashSet<usize>,
+    assigns: HashMap<usize, AssignCheck>,
+}
+
+/// How an `if` checks an assign that always holds an instance of the class.
+#[derive(Clone, Copy, PartialEq)]
+enum AssignCheck {
+    /// `if (($var = expr) instanceof Foo)`: the body runs after the assign.
+    Plain,
+    /// `if (! ($var = expr) instanceof Foo)`: only the assign runs.
+    Negated,
+    /// `if (($var = expr) instanceof Foo && rest)`: the assign runs before `if (rest)`.
+    And,
 }
 
 /// A top-level `$var = new A;` or `$var = $cond ? new A : new B;`, with the
@@ -157,6 +181,31 @@ impl RemoveDeadInstanceOf {
         }
     }
 
+    /// Records the `if`s checking an assign whose native type is always the
+    /// checked class, outside traits.
+    fn collect_assign_checks(&self, root: &Node<'_>, context: &FileContext<'_>, dead: &mut Dead) {
+        let mut candidates: Vec<(usize, AssignCheck, &ExprInstanceOf<'_>)> = Vec::new();
+        inspect(root, &mut |node| match node {
+            Node::StmtTrait(_) => false,
+            Node::StmtIf(if_node) => {
+                if let Some((check, instance_of)) = assign_check(if_node) {
+                    candidates.push((address(if_node), check, instance_of));
+                }
+                true
+            }
+            _ => true,
+        });
+        if candidates.is_empty() {
+            return;
+        }
+        let types = context.object_types(root, self.registry());
+        for (if_address, check, instance_of) in candidates {
+            if is_assign_of_checked_class(&types, instance_of) {
+                dead.assigns.insert(if_address, check);
+            }
+        }
+    }
+
     /// Narrows a variable from the `new` it is assigned at the top level, when
     /// no other statement of the body writes it, through the checks that
     /// follow the assignment.
@@ -220,9 +269,14 @@ impl Rule for RemoveDeadInstanceOf {
             }
             true
         });
+        self.collect_assign_checks(root, context, &mut dead);
 
         let arena = context.arena;
         let mut changed = false;
+        if !dead.assigns.is_empty() {
+            move_assigns(arena, root, &dead.assigns, &mut dead.branches);
+            changed = true;
+        }
         if !dead.left_operands.is_empty() {
             inspect_mut(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
@@ -249,6 +303,234 @@ impl Rule for RemoveDeadInstanceOf {
         });
         true
     }
+}
+
+/// Reads an `if` without elseif or else, safe to unwrap, as a check on an
+/// assign: plain, negated, or the left operand of an `&&`.
+fn assign_check<'t, 'a>(if_node: &'t StmtIf<'a>) -> Option<(AssignCheck, &'t ExprInstanceOf<'a>)> {
+    if has_other_branch(if_node) || if_node.colon_tkn.is_some() {
+        return None;
+    }
+    if let Some((instance_of, negated)) = match_condition(if_node.cond.as_ref()) {
+        if assign_of(instance_of).is_none() || !is_unwrappable(if_node) {
+            return None;
+        }
+        let check = if negated {
+            AssignCheck::Negated
+        } else {
+            AssignCheck::Plain
+        };
+        return Some((check, instance_of));
+    }
+    let Some(Node::ExprBinaryBooleanAnd(boolean_and)) = &if_node.cond else {
+        return None;
+    };
+    let Some(left @ Node::ExprInstanceOf(instance_of)) = &boolean_and.left else {
+        return None;
+    };
+    assign_of(instance_of)?;
+    let right = boolean_and.right.as_ref()?;
+    if !comment_text(left).is_empty()
+        || !token_comments(boolean_and.op_tkn).is_empty()
+        || !token_comments(leading_token(right)).is_empty()
+    {
+        return None;
+    }
+    Some((AssignCheck::And, instance_of))
+}
+
+/// The assign an instanceof checks, looking through its brackets.
+fn assign_of<'t, 'a>(instance_of: &'t ExprInstanceOf<'a>) -> Option<&'t Node<'a>> {
+    let mut expr = instance_of.expr.as_ref()?;
+    while let Node::ExprBrackets(brackets) = expr {
+        expr = brackets.expr.as_ref()?;
+    }
+    matches!(expr, Node::ExprAssign(_)).then_some(expr)
+}
+
+/// Whether the `if` may give way to its body: no comment in the condition and
+/// a body declaring nothing, as the unwrapping requires.
+fn is_unwrappable(if_node: &StmtIf<'_>) -> bool {
+    if !token_comments(if_node.open_parenthesis_tkn).is_empty()
+        || if_node.cond.as_ref().is_some_and(|cond| !comment_text(cond).is_empty())
+        || !token_comments(if_node.close_parenthesis_tkn).is_empty()
+    {
+        return false;
+    }
+    let statements = match if_node.stmt.as_ref() {
+        Some(Node::StmtStmtList(block)) => {
+            if !token_comments(block.open_curly_bracket_tkn).is_empty() {
+                return false;
+            }
+            block.stmts.as_deref().unwrap_or_default()
+        }
+        Some(statement) => std::slice::from_ref(statement),
+        None => return false,
+    };
+    !statements.iter().any(|statement| {
+        leading_token(statement).is_none()
+            || matches!(
+                statement,
+                Node::StmtFunction(_)
+                    | Node::StmtClass(_)
+                    | Node::StmtInterface(_)
+                    | Node::StmtTrait(_)
+                    | Node::StmtEnum(_)
+            )
+    })
+}
+
+/// Whether the assigned value is natively always an instance of the checked class.
+fn is_assign_of_checked_class(types: &Types<'_>, instance_of: &ExprInstanceOf<'_>) -> bool {
+    let (Some(Node::ExprAssign(assign)), Some(checked)) =
+        (assign_of(instance_of), class_name(instance_of.class.as_ref()))
+    else {
+        return false;
+    };
+    let Some(value) = assign.expr.as_ref() else {
+        return false;
+    };
+    let Some(known) = assign_of(instance_of)
+        .and_then(|node| types.get(node))
+        .or_else(|| types.get(value))
+    else {
+        return false;
+    };
+    match known.atoms() {
+        [Atom::Class(name)] => !name.contains('@') && types.is_subtype(name, &checked),
+        _ => false,
+    }
+}
+
+/// Takes the assign out of the checks found dead: into the body of a plain or
+/// negated check, which then gives way to it, or in front of the `if` of an `&&`.
+fn move_assigns<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    assigns: &HashMap<usize, AssignCheck>,
+    branches: &mut HashMap<usize, Branch>,
+) {
+    inspect_mut(root, &mut |node| {
+        let outer_indent = indentation(node);
+        let Node::StmtIf(if_node) = node else {
+            return true;
+        };
+        let check = assigns.get(&address(if_node)).copied();
+        if !matches!(check, Some(AssignCheck::Plain | AssignCheck::Negated)) {
+            return true;
+        }
+        let Some(mut assign) = take_assign(arena, if_node.cond.as_mut()) else {
+            return true;
+        };
+        if check == Some(AssignCheck::Negated) {
+            set_leading_trivia(
+                arena,
+                &mut assign,
+                tokens::whitespace(arena, &format!("\n{outer_indent}")),
+            );
+            if_node.stmt = Some(assign);
+        } else {
+            let mut statements = match if_node.stmt.take() {
+                Some(Node::StmtStmtList(block)) => block.stmts.take().unwrap_or_else(|| ArenaVec::new_in(arena)),
+                Some(statement) => {
+                    let mut statements = ArenaVec::new_in(arena);
+                    statements.push(statement);
+                    statements
+                }
+                None => ArenaVec::new_in(arena),
+            };
+            let inner_indent = statements.first().map_or_else(|| outer_indent.clone(), indentation);
+            reindent(arena, &mut assign, &outer_indent, &inner_indent);
+            set_leading_trivia(
+                arena,
+                &mut assign,
+                tokens::whitespace(arena, &format!("\n{inner_indent}")),
+            );
+            statements.insert(0, assign);
+            if_node.stmt = Some(
+                StmtStmtList {
+                    stmts: Some(statements),
+                    ..Default::default()
+                }
+                .node(arena),
+            );
+        }
+        branches.insert(address(if_node), Branch::Body);
+        true
+    });
+    rewrite_statements(root, &mut |statements| {
+        let mut index = 0;
+        while index < statements.len() {
+            let outer_indent = indentation(&statements[index]);
+            let Node::StmtIf(if_node) = &mut statements[index] else {
+                index += 1;
+                continue;
+            };
+            if assigns.get(&address(if_node)) != Some(&AssignCheck::And) {
+                index += 1;
+                continue;
+            }
+            let Some(Node::ExprBinaryBooleanAnd(boolean_and)) = &mut if_node.cond else {
+                index += 1;
+                continue;
+            };
+            let (Some(mut left), Some(mut right)) = (boolean_and.left.take(), boolean_and.right.take()) else {
+                index += 1;
+                continue;
+            };
+            set_leading_trivia(
+                arena,
+                &mut right,
+                leading_token(&left).and_then(|token| token.free_floating),
+            );
+            if_node.cond = Some(right);
+            let Some(mut assign) = take_assign(arena, Some(&mut left)) else {
+                index += 1;
+                continue;
+            };
+            set_leading_trivia(arena, &mut assign, if_node.if_tkn.and_then(|token| token.free_floating));
+            if let Some(if_tkn) = if_node.if_tkn {
+                if_node.if_tkn = Some(tokens::with_trivia(
+                    arena,
+                    if_tkn,
+                    tokens::whitespace(arena, &format!("\n{outer_indent}")),
+                ));
+            }
+            // spaced the way php-parser prints a statement turned into two
+            if index > 0 {
+                collapse_before(arena, &mut assign);
+            } else if index + 1 < statements.len() {
+                collapse_before(arena, &mut statements[index + 1]);
+            }
+            statements.insert(index, assign);
+            index += 2;
+        }
+    });
+}
+
+/// Takes the assign out of an instanceof condition, as a statement of its own.
+fn take_assign<'a>(arena: &'a Arena, condition: Option<&mut Node<'a>>) -> Option<Node<'a>> {
+    let mut condition = condition?;
+    let instance_of = loop {
+        match condition {
+            Node::ExprBrackets(typed) => condition = typed.expr.as_mut()?,
+            Node::ExprBooleanNot(typed) => condition = typed.expr.as_mut()?,
+            Node::ExprInstanceOf(typed) => break typed,
+            _ => return None,
+        }
+    };
+    let mut expr = instance_of.expr.take()?;
+    while let Node::ExprBrackets(brackets) = expr {
+        expr = brackets.expr.take()?;
+    }
+    Some(
+        StmtExpression {
+            expr: Some(expr),
+            semi_colon_tkn: Some(tokens::char_token(arena, b';')),
+            ..Default::default()
+        }
+        .node(arena),
+    )
 }
 
 fn address(if_node: &StmtIf<'_>) -> usize {
@@ -683,6 +965,21 @@ class SomeClass
         check(
             "<?php\nfunction run(Node|Other $var)\n{\n    goto end;\n    if ($var instanceof Node) {\n        return 1;\n    }\n    end:\n    if ($var instanceof Other) {\n        return 2;\n    }\n}",
             "<?php\nfunction run(Node|Other $var)\n{\n    goto end;\n    if ($var instanceof Node) {\n        return 1;\n    }\n    end:\n    if ($var instanceof Other) {\n        return 2;\n    }\n}",
+        );
+    }
+    #[test]
+    fn keeps_only_the_assign_of_a_check_on_an_assign_that_always_holds() {
+        check(
+            "<?php\nclass Make\n{\n    public function run($names)\n    {\n        if (($date = $this->create()) instanceof \\DateTime) {\n            echo $date->format('Y');\n        }\n        foreach ($names as $name) {\n            if (! ($other = $this->create()) instanceof \\DateTime) {\n                continue;\n            }\n\n            echo $other->format('Y');\n        }\n        if (($third = $this->create()) instanceof \\DateTime && $third->format('Y') === '2020') {\n            echo 1;\n        }\n    }\n\n    private function create(): \\DateTime\n    {\n        return new \\DateTime();\n    }\n}",
+            "<?php\nclass Make\n{\n    public function run($names)\n    {\n        $date = $this->create();\n        echo $date->format('Y');\n        foreach ($names as $name) {\n            $other = $this->create();\n\n            echo $other->format('Y');\n        }\n        $third = $this->create();\n        if ($third->format('Y') === '2020') {\n            echo 1;\n        }\n    }\n\n    private function create(): \\DateTime\n    {\n        return new \\DateTime();\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_check_on_an_assign_that_may_be_null() {
+        check(
+            "<?php\nclass Make\n{\n    public function run()\n    {\n        if (! ($date = $this->create()) instanceof \\DateTime) {\n            return;\n        }\n    }\n\n    private function create(): ?\\DateTime\n    {\n        return null;\n    }\n}",
+            "<?php\nclass Make\n{\n    public function run()\n    {\n        if (! ($date = $this->create()) instanceof \\DateTime) {\n            return;\n        }\n    }\n\n    private function create(): ?\\DateTime\n    {\n        return null;\n    }\n}",
         );
     }
 }

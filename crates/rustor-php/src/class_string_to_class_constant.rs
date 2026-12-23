@@ -35,14 +35,14 @@ use rustor_base::rule::internal::nodewalk::{inspect, replace};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
 /// Answers whether a fully qualified name is an enum the project declares,
-/// with the scalar type its cases share.
+/// with its name spelled as declared.
 pub trait EnumLookup: Send + Sync {
-    fn scalar_type(&self, class_name: &str) -> Option<String>;
+    fn declared_name(&self, class_name: &str) -> Option<String>;
 }
 
 impl EnumLookup for EnumCollector {
-    fn scalar_type(&self, class_name: &str) -> Option<String> {
-        EnumCollector::scalar_type(self, class_name).map(str::to_string)
+    fn declared_name(&self, class_name: &str) -> Option<String> {
+        EnumCollector::declared_name(self, class_name).map(str::to_string)
     }
 }
 
@@ -104,23 +104,25 @@ impl ClassStringToClassConstant {
         })
     }
 
-    /// Whether the run has evidence that a name is a class: the file declares
-    /// or imports it, or the project registry resolves it to exactly one
-    /// declaration.
-    fn is_known(&self, class_name: &str, known_names: &HashSet<String>) -> bool {
-        if known_names.contains(&class_name.to_lowercase()) {
-            return true;
-        }
-        if self
-            .enums
-            .as_ref()
-            .is_some_and(|enums| enums.scalar_type(class_name).is_some())
-        {
-            return true;
-        }
-        self.class_registry
-            .as_ref()
-            .is_some_and(|class_registry| class_registry.is_unique(class_name))
+    /// Whether the run has evidence that a name is a class, spelled as
+    /// declared: the file declares or imports it, or the project registry
+    /// resolves it to exactly one declaration. A name written in another case
+    /// stays a string, as Rector compares it with the declared name.
+    fn is_known(&self, class_name: &str, known_names: &KnownNames) -> bool {
+        let key = class_name.to_lowercase();
+        let declared_name = known_names
+            .declared
+            .get(&key)
+            .cloned()
+            .or_else(|| {
+                self.class_registry
+                    .as_ref()
+                    .and_then(|class_registry| class_registry.declared_name(class_name))
+                    .map(str::to_string)
+            })
+            .or_else(|| self.enums.as_ref().and_then(|enums| enums.declared_name(class_name)))
+            .or_else(|| known_names.imported.get(&key).cloned());
+        declared_name.is_some_and(|declared_name| declared_name == class_name)
     }
 
     /// Plans the rewrite of each string the file has evidence is a class name.
@@ -164,7 +166,7 @@ impl ClassStringToClassConstant {
         string: &ScalarString<'_>,
         parent: &Node<'_>,
         enclosing_class: &str,
-        known_names: &HashSet<String>,
+        known_names: &KnownNames,
     ) -> Option<Plan> {
         let literal = literal_text(string)?;
         let (class_name, member) = literal.strip_prefix('\\').unwrap_or(&literal).split_once("::")?;
@@ -208,7 +210,7 @@ impl ClassStringToClassConstant {
         &self,
         string: &ScalarString<'_>,
         enclosing_class: &str,
-        known_names: &HashSet<String>,
+        known_names: &KnownNames,
     ) -> Option<std::vec::Vec<Piece>> {
         if string.minus_tkn.is_some() {
             return None;
@@ -324,7 +326,7 @@ impl Rule for ClassStringToClassConstant {
 
 /// What the file vouches for, gathered before any rewrite.
 struct Facts<'n> {
-    known_names: HashSet<String>,
+    known_names: KnownNames,
     is_a_arguments: HashSet<usize>,
     enclosing_classes: HashMap<usize, &'n str>,
 }
@@ -526,14 +528,23 @@ fn last_name_part<'a>(node: Option<&Node<'a>>) -> &'a str {
     }
 }
 
-/// The fully qualified names the file itself vouches for - every type it
-/// declares and every class it imports - lowercased, since PHP matches class
-/// names without regard to case.
-fn collect_known_names(root: &Node<'_>) -> HashSet<String> {
-    let mut names = HashSet::new();
-    let mut add = |name: &str| {
+/// The fully qualified names the file itself vouches for, keyed lowercased,
+/// since PHP matches class names without regard to case, each with its
+/// spelling.
+#[derive(Default)]
+struct KnownNames {
+    /// The types the file declares.
+    declared: HashMap<String, String>,
+    /// The classes the file imports.
+    imported: HashMap<String, String>,
+}
+
+fn collect_known_names(root: &Node<'_>) -> KnownNames {
+    let mut names = KnownNames::default();
+    let add = |names: &mut HashMap<String, String>, name: &str| {
+        let name = name.strip_prefix('\\').unwrap_or(name);
         if !name.is_empty() {
-            names.insert(name.strip_prefix('\\').unwrap_or(name).to_lowercase());
+            names.entry(name.to_lowercase()).or_insert_with(|| name.to_string());
         }
     };
     inspect(root, &mut |node| {
@@ -541,7 +552,7 @@ fn collect_known_names(root: &Node<'_>) -> HashSet<String> {
             // an anonymous class has no resolved name and is skipped
             Node::StmtClass(_) | Node::StmtInterface(_) | Node::StmtTrait(_) | Node::StmtEnum(_) => {
                 if let Some(name) = resolved_name(node) {
-                    add(name);
+                    add(&mut names.declared, name);
                 }
             }
             // only a plain class import counts: `use function` and `use
@@ -551,7 +562,10 @@ fn collect_known_names(root: &Node<'_>) -> HashSet<String> {
                     if let Node::StmtUse(declaration) = use_node
                         && declaration.r#type.is_none()
                     {
-                        add(&declaration.r#use.as_ref().map(name_text).unwrap_or_default());
+                        add(
+                            &mut names.imported,
+                            &declaration.r#use.as_ref().map(name_text).unwrap_or_default(),
+                        );
                     }
                 }
             }
@@ -562,7 +576,7 @@ fn collect_known_names(root: &Node<'_>) -> HashSet<String> {
                         && declaration.r#type.is_none()
                     {
                         let name = declaration.r#use.as_ref().map(name_text).unwrap_or_default();
-                        add(&format!("{prefix}\\{name}"));
+                        add(&mut names.imported, &format!("{prefix}\\{name}"));
                     }
                 }
             }
@@ -1019,11 +1033,9 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_spelling_the_string_used() {
-        check(
-            "<?php use App\\Order; $class = 'app\\order';",
-            "<?php use App\\Order; $class = \\app\\order::class;",
-        );
+    fn keeps_a_name_spelled_in_another_case_than_imported() {
+        let source = "<?php use App\\Order; $class = 'app\\order';";
+        check(source, source);
     }
 
     #[test]
@@ -1098,14 +1110,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn keeps_a_class_name_written_in_another_case() {
+        let mut registry = Registry::new();
+        with_root("<?php namespace App; class Order {}", |_, root| registry.collect(root));
+        let rule = ClassStringToClassConstant::with_registry(Some(Version::new(8, 0)), Arc::new(registry));
+        let source = "<?php return ['App\\order', 'App\\ORDER::run', 'Unknown App\\order'];";
+        assert_rule(&rule, source, source);
+        check(
+            "<?php namespace App; class Order {} return ['App\\order', 'App\\Order'];",
+            "<?php namespace App; class Order {} return ['App\\order', \\App\\Order::class];",
+        );
+    }
+
     /// Stands in for the downgrade package's enum collector: the enums a file
-    /// declares, by lowercased fully qualified name.
+    /// declares, by fully qualified name.
     struct DeclaredEnums(HashSet<String>);
 
     impl EnumLookup for DeclaredEnums {
-        fn scalar_type(&self, class_name: &str) -> Option<String> {
-            let key = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();
-            self.0.contains(&key).then(String::new)
+        fn declared_name(&self, class_name: &str) -> Option<String> {
+            let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+            self.0
+                .iter()
+                .find(|name| name.eq_ignore_ascii_case(class_name))
+                .cloned()
         }
     }
 
@@ -1117,7 +1145,7 @@ mod tests {
                 if let Node::StmtEnum(_) = node
                     && let Some(name) = resolved_name(node)
                 {
-                    enums.insert(name.strip_prefix('\\').unwrap_or(name).to_lowercase());
+                    enums.insert(name.strip_prefix('\\').unwrap_or(name).to_string());
                 }
                 true
             });

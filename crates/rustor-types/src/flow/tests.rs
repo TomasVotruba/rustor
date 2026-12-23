@@ -237,6 +237,17 @@ fn follows_switch() {
 }
 
 #[test]
+fn narrows_by_switch_true_cases() {
+    assert_eq!(
+        returned(
+            "class A {} class B {} function run(object $value) { switch (true) { case $value instanceof A: return $value;
+            case $value instanceof B: return $value; default: return $value; } }"
+        ),
+        ["\\A", "\\B", "object"]
+    );
+}
+
+#[test]
 fn joins_match_arms() {
     assert_eq!(
         returned(
