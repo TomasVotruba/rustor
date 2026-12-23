@@ -2627,6 +2627,10 @@ impl ClassHierarchy for Collector {
     }
 }
 
+/// The native type of the literal a class constant declared anywhere in the project holds, by the class's fully
+/// qualified name and the constant name.
+pub type ConstantLookup = std::sync::Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
+
 #[cfg(test)]
 mod tests {
     use php_parser::ast::Arena;

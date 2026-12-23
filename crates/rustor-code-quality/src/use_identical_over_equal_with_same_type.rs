@@ -20,15 +20,16 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::literalvalue::is_non_numeric_string;
 
-use crate::add_type_to_const::ConstantLookup;
+use rustor_base::classsignature::ConstantLookup;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
-use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewalk, phpstring, tokens};
+use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewalk, tokens};
 
 /// The PHP constants holding a string.
 const STRING_CONSTANTS: [&str; 6] = [
@@ -701,25 +702,6 @@ fn is_class_name_fetch(fetch: &ExprClassConstFetch<'_>) -> bool {
     identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
 }
 
-/// Whether an expression is a string PHP never reads as a number: a literal
-/// that does not parse as one, or a class name.
-pub(crate) fn is_non_numeric_string(expr: &Node<'_>) -> bool {
-    match expr {
-        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(is_non_numeric_string),
-        Node::ExprClassConstFetch(fetch) => is_class_name_fetch(fetch),
-        // it returns one of a few words
-        Node::ExprFunctionCall(call) => funccall::single_name_part(call.function.as_ref())
-            .is_some_and(|part| text(part.value).eq_ignore_ascii_case("gettype")),
-        Node::ScalarString(literal) => {
-            let Some((value, _)) = phpstring::decode(literal.value.unwrap_or_default()) else {
-                return false;
-            };
-            !parses_as_float(&String::from_utf8_lossy(&value))
-        }
-        _ => false,
-    }
-}
-
 /// The kind of `(new NativeClass(...))->method()`.
 fn new_native_method_kind(call: &ExprMethodCall<'_>) -> Option<Kind> {
     if is_first_class_callable(slice(&call.args)) {
@@ -739,49 +721,14 @@ fn new_native_method_kind(call: &ExprMethodCall<'_>) -> Option<Kind> {
     )?)
 }
 
-/// Whether text parses like Go's `strconv.ParseFloat` after trimming spaces: a
-/// decimal or hexadecimal float, an infinity or NaN, in range.
-fn parses_as_float(text: &str) -> bool {
-    let trimmed = text.trim();
-    let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    let lower = unsigned.to_ascii_lowercase();
-    if lower == "inf" || lower == "infinity" || lower == "nan" {
-        return true;
-    }
-    if let Some(hex) = lower.strip_prefix("0x") {
-        return parses_as_hex_float(hex);
-    }
-    if !unsigned
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'))
-    {
-        return false;
-    }
-    trimmed.parse::<f64>().is_ok_and(f64::is_finite)
-}
-
-/// Whether text after `0x` is a hexadecimal float, which requires a `p` exponent.
-fn parses_as_hex_float(hex: &str) -> bool {
-    let hex = hex.replace('_', "");
-    let Some((mantissa, exponent)) = hex.split_once('p') else {
-        return false;
-    };
-    let digits = mantissa.replacen('.', "", 1);
-    let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-    !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && !exponent.is_empty()
-        && exponent.bytes().all(|byte| byte.is_ascii_digit())
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use super::UseIdenticalOverEqualWithSameType;
-    use crate::add_type_to_const::ConstantLookup;
     use php_parser::version::Version;
     use rustor_base::classsignature::Collector;
+    use rustor_base::classsignature::ConstantLookup;
     use rustor_base::testing::{assert_rule, with_root};
 
     const PROVIDER: &str = "<?php\nnamespace App;\ninterface MetaSearchProviderInterface {\n    public function getSortOrder(): int;\n    public function getLabel(): ?int;\n}";

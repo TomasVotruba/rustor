@@ -23,7 +23,7 @@ use rustor_base::rule::internal::nodewalk::{
 };
 use rustor_base::rule::internal::{funccall, tokens};
 
-use crate::split_double_assign::has_side_effect;
+use rustor_base::rule::internal::sideeffect::has_side_effect;
 
 /// Replaces a null-guarded assignment with `??=`.
 #[derive(Default)]

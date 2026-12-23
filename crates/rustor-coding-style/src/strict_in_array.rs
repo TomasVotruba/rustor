@@ -21,7 +21,7 @@ use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::{funccall, literalvariable, methodreturn, variablescope};
 
-use crate::use_identical_over_equal_with_same_type::is_non_numeric_string;
+use rustor_base::rule::internal::literalvalue::is_non_numeric_string;
 
 /// Replaces `in_array($value, ['a', 'b'])` with `in_array($value, ['a', 'b'], true)` for a `string $value`.
 #[derive(Default)]

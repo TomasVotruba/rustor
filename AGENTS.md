@@ -12,7 +12,11 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 - Source: reco `rector/rule/<package>/<dir>/rule.go` and `rule_test.go`.
 - Target: `crates/rustor-<package>/src/<snake case of Name()>.rs`, declared in that crate's `lib.rs` (keep the list
-  sorted). Each rule set is its own crate, depending only on `rustor-base`.
+  sorted). Each rule set is its own crate, depending only on `rustor-base`, never on another rule crate: a helper two
+  crates share moves to `rustor-base`. Rector core rules go by their Rector package: `rustor-type-declaration`
+  (TypeDeclaration, TypeDeclarationDocblocks), `rustor-code-quality` (CodeQuality, EarlyReturn, Renaming, Removing,
+  Transform, ...), `rustor-dead-code` (DeadCode, Privatization, Visibility), `rustor-coding-style` (CodingStyle and
+  the docblock cleanups), `rustor-php` (Php52 to Php86) and `rustor-carbon`.
   The struct implements `crate::rector::Rule` and returns the same `name()` as Go's `Name()`.
 - Behavior must match Go exactly: same edge cases, same printed output.
   One exception: a changed call in a chain keeps its own line, never joined to the call before.

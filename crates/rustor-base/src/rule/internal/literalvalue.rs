@@ -7,7 +7,7 @@ use php_parser::visitor::dumper::go_quote;
 use php_parser::{Config, parse};
 
 use super::funccall::single_name_part;
-use super::nodeutil::text;
+use super::nodeutil::{identifier_name, text};
 use super::phpstring;
 
 /// A PHP value: key compares two values strictly, code is the literal
@@ -274,6 +274,27 @@ pub fn from_json(raw: &serde_json::Value) -> Result<Value, String> {
             }
             Ok(array.value())
         }
+    }
+}
+
+/// Whether an expression is a string PHP never reads as a number: a literal
+/// that does not parse as one, or a class name.
+pub fn is_non_numeric_string(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(is_non_numeric_string),
+        Node::ExprClassConstFetch(fetch) => {
+            identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
+        }
+        // it returns one of a few words
+        Node::ExprFunctionCall(call) => single_name_part(call.function.as_ref())
+            .is_some_and(|part| text(part.value).eq_ignore_ascii_case("gettype")),
+        Node::ScalarString(literal) => {
+            let Some((value, _)) = phpstring::decode(literal.value.unwrap_or_default()) else {
+                return false;
+            };
+            !phpstring::parses_as_float(&String::from_utf8_lossy(&value))
+        }
+        _ => false,
     }
 }
 

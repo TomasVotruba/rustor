@@ -241,6 +241,8 @@ Layout
   walking, docblocks, types, PHPUnit calls and mocks.
 - `crates/rustor-<package>/` - the rules of one set, one file per rule, e.g.
   `crates/rustor-phpunit/src/assert_not_operator.rs`. Each set is its own crate, so a change rebuilds only that set.
+  The Rector core rules are split by Rector package: type-declaration, code-quality, dead-code, coding-style, php
+  and carbon.
 - `src/cli/` - the `rustor` command, `src/set.rs` - the sets, `src/registry.rs` - builds the rules with project data.
 
 Development

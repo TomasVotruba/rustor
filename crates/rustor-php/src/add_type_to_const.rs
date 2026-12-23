@@ -10,7 +10,6 @@
 //! count as final.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use php_parser::ast::{ExprClassConstFetch, Node, StmtClass, StmtClassConstList, StmtConstant};
 use php_parser::token::TokenId;
@@ -24,9 +23,7 @@ use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identif
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_text};
 use rustor_base::rule::internal::tokens;
 
-/// The native type of the literal a class constant declared anywhere in the project holds, by the class's fully
-/// qualified name and the constant name.
-pub type ConstantLookup = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
+pub use rustor_base::classsignature::ConstantLookup;
 
 /// Types class constants from their literal values.
 #[derive(Default)]
@@ -348,6 +345,8 @@ fn numeric_type(operand: Option<&Node<'_>>) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use rustor_base::testing::assert_rule;
 

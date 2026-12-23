@@ -283,6 +283,41 @@ fn double_quoted_escape(character: u8) -> Option<&'static str> {
     })
 }
 
+/// Whether text parses like Go's `strconv.ParseFloat` after trimming spaces: a
+/// decimal or hexadecimal float, an infinity or NaN, in range.
+pub fn parses_as_float(text: &str) -> bool {
+    let trimmed = text.trim();
+    let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    let lower = unsigned.to_ascii_lowercase();
+    if lower == "inf" || lower == "infinity" || lower == "nan" {
+        return true;
+    }
+    if let Some(hex) = lower.strip_prefix("0x") {
+        return parses_as_hex_float(hex);
+    }
+    if !unsigned
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'e' | b'E' | b'+' | b'-'))
+    {
+        return false;
+    }
+    trimmed.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+/// Whether text after `0x` is a hexadecimal float, which requires a `p` exponent.
+fn parses_as_hex_float(hex: &str) -> bool {
+    let hex = hex.replace('_', "");
+    let Some((mantissa, exponent)) = hex.split_once('p') else {
+        return false;
+    };
+    let digits = mantissa.replacen('.', "", 1);
+    let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && !exponent.is_empty()
+        && exponent.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

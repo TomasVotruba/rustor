@@ -5,8 +5,9 @@ use php_parser::ast::{Arena, ExprAssign, IntoNode, Node, StmtExpression, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::{
-    clone, comment_text, indentation, inspect, leading_token, rewrite_statements, set_leading_trivia, token_comments,
+    clone, comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia, token_comments,
 };
+use rustor_base::rule::internal::sideeffect::has_side_effect;
 use rustor_base::rule::internal::{blankline, tokens};
 
 /// Splits chained assignments to variables and properties. A literal value is
@@ -165,52 +166,6 @@ fn is_target(node: Option<&Node<'_>>) -> bool {
         Some(Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_)) => true,
         _ => false,
     }
-}
-
-/// Whether the value holds, at any depth, a call, a write or a construct that must not run twice.
-pub(crate) fn has_side_effect(node: &Node<'_>) -> bool {
-    let mut found = false;
-    inspect(node, &mut |child| {
-        found |= matches!(
-            child,
-            Node::ExprFunctionCall(_)
-                | Node::ExprMethodCall(_)
-                | Node::ExprNullsafeMethodCall(_)
-                | Node::ExprStaticCall(_)
-                | Node::ExprNew(_)
-                | Node::ExprClone(_)
-                | Node::ExprAssign(_)
-                | Node::ExprAssignBitwiseAnd(_)
-                | Node::ExprAssignBitwiseOr(_)
-                | Node::ExprAssignBitwiseXor(_)
-                | Node::ExprAssignCoalesce(_)
-                | Node::ExprAssignConcat(_)
-                | Node::ExprAssignDiv(_)
-                | Node::ExprAssignMinus(_)
-                | Node::ExprAssignMod(_)
-                | Node::ExprAssignMul(_)
-                | Node::ExprAssignPlus(_)
-                | Node::ExprAssignPow(_)
-                | Node::ExprAssignReference(_)
-                | Node::ExprAssignShiftLeft(_)
-                | Node::ExprAssignShiftRight(_)
-                | Node::ExprPreInc(_)
-                | Node::ExprPreDec(_)
-                | Node::ExprPostInc(_)
-                | Node::ExprPostDec(_)
-                | Node::ExprYield(_)
-                | Node::ExprYieldFrom(_)
-                | Node::ExprInclude(_)
-                | Node::ExprIncludeOnce(_)
-                | Node::ExprRequire(_)
-                | Node::ExprRequireOnce(_)
-                | Node::ExprEval(_)
-                | Node::ExprPrint(_)
-                | Node::ExprShellExec(_)
-        );
-        !found
-    });
-    found
 }
 
 /// Accepts values that read no variable and evaluate the same each time.

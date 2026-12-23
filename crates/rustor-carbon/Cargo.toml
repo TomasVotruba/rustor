@@ -1,0 +1,16 @@
+[package]
+name = "rustor-carbon"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+php_parser.workspace = true
+rustor-base.workspace = true
+
+[dev-dependencies]
+rustor-base = { workspace = true, features = ["testing"] }
