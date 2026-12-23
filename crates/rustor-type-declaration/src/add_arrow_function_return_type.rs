@@ -15,7 +15,8 @@
 //! of a named class, and a project function. An item of `explode()` and the other
 //! lists of strings is a string, and `$value ?: throw ...` the value without `false`
 //! and `null`. `throw` types as `never` on PHP 8.1+, `null` alone on 8.2+.
-//! A union of several non-null types needs PHP 8.0+, as do `static` and `mixed`.
+//! A union of several non-null types needs PHP 8.0+, as does `static`. A `mixed`
+//! type is left out, it tells nothing new.
 //! Requires PHP 7.4+.
 
 use std::collections::{HashMap, HashSet};
@@ -927,15 +928,15 @@ impl<const N: usize> From<[String; N]> for Members {
 /// Joins the member types into a declaration: `T`, `?T`, or a union in their
 /// order with null last. A union of several non-null types needs PHP 8.0+. A
 /// class-relative keyword is only rendered on its own, and `object` beside a
-/// class name is a redundant union PHP rejects. `mixed` (8.0+), `never` (8.1+),
-/// and `null`, `false` or `true` (8.2+) stand only on their own.
+/// class name is a redundant union PHP rejects. `never` (8.1+), and `null`,
+/// `false` or `true` (8.2+) stand only on their own. `mixed` tells nothing new,
+/// so it gives no declaration, as in Rector.
 pub(crate) fn render(members: &Members, php: Php) -> Option<String> {
     if members.contains("mixed") || members.contains("never") || members.contains("void") {
         let [member] = members.iter().collect::<Vec<_>>()[..] else {
             return None;
         };
         return match member.as_str() {
-            "mixed" if php.php80 => Some(member.clone()),
             "never" if php.php81 => Some(member.clone()),
             _ => None,
         };
@@ -1623,10 +1624,10 @@ class NodeBuilder implements NodeParentInterface
                 "fn () => KeyRecipient::load()",
                 "fn (): \\App\\KeyRecipient => KeyRecipient::load()",
             ),
-            // native mixed
+            // native mixed tells nothing new
             (
                 "fn (Item $item) => $item->anything()",
-                "fn (Item $item): mixed => $item->anything()",
+                "fn (Item $item) => $item->anything()",
             ),
             // a declared union keeps its order, null last
             (
@@ -1680,7 +1681,7 @@ class NodeBuilder implements NodeParentInterface
             ),
             (
                 "fn ($value) => json_decode($value)",
-                "fn ($value): mixed => json_decode($value)",
+                "fn ($value) => json_decode($value)",
             ),
             (
                 "fn ($value) => strpos($value, 'a')",
@@ -1730,10 +1731,7 @@ class NodeBuilder implements NodeParentInterface
                 "fn (): \\stdClass => json_decode('{\"mock\":true}')",
             ),
             ("fn () => json_decode('[1]')", "fn () => json_decode('[1]')"),
-            (
-                "fn ($json) => json_decode($json)",
-                "fn ($json): mixed => json_decode($json)",
-            ),
+            ("fn ($json) => json_decode($json)", "fn ($json) => json_decode($json)"),
             (
                 "fn (array $parts) => str_replace('/', '%2f', $parts)",
                 "fn (array $parts) => str_replace('/', '%2f', $parts)",
