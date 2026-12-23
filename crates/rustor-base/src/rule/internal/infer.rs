@@ -31,6 +31,27 @@ pub fn returned_members<'a>(
     class_registry: Option<&crate::classresolver::Registry>,
     signatures: Option<&Collector>,
 ) -> HashMap<usize, Members> {
+    infer_returned(root, context, class_registry, signatures, false)
+}
+
+/// Like [`returned_members`], a method found on the class the receiver's `@var` names, as Rector's
+/// `ReflectionResolver` reads the receiver with `getType()`.
+pub fn returned_members_documented<'a>(
+    root: &Node<'a>,
+    context: &FileContext<'a>,
+    class_registry: Option<&crate::classresolver::Registry>,
+    signatures: Option<&Collector>,
+) -> HashMap<usize, Members> {
+    infer_returned(root, context, class_registry, signatures, true)
+}
+
+fn infer_returned<'a>(
+    root: &Node<'a>,
+    context: &FileContext<'a>,
+    class_registry: Option<&crate::classresolver::Registry>,
+    signatures: Option<&Collector>,
+    documented_receivers: bool,
+) -> HashMap<usize, Members> {
     let natives = nativetype::Resolver::cached_with(root, context, ByValue::None, nativetype::Options::STRICT_RETURNS)
         .with_cached_narrowing(root, context);
     let objects = match class_registry {
@@ -44,6 +65,7 @@ pub fn returned_members<'a>(
         objects,
         signatures,
         types: &types,
+        documented_receivers,
     };
     let mut members = HashMap::new();
     scope::walk(root, &mut |node, scope| {
@@ -87,6 +109,8 @@ struct Inferrer<'t, 'a, 'r> {
     objects: Types<'r>,
     signatures: Option<&'r Collector>,
     types: &'r TypeMap,
+    /// Whether a method call's receiver reads the `@var` of the properties.
+    documented_receivers: bool,
 }
 
 impl<'t, 'a> Inferrer<'t, 'a, '_> {
@@ -289,7 +313,10 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
     fn declared_return(&self, object: &Node<'_>, method: Option<&Node<'_>>, scope: &Scope<'t, 'a>) -> Option<Members> {
         let signatures = self.signatures?;
         let method_name = identifier_name(method)?;
-        let class_names = self.objects.object_types(object, scope)?;
+        let class_names = match self.documented_receivers {
+            true => self.objects.documented_object_types(object, scope)?,
+            false => self.objects.object_types(object, scope)?,
+        };
         let [class_name] = class_names.as_slice() else {
             return None;
         };
