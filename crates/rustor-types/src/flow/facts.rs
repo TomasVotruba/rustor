@@ -26,6 +26,8 @@ pub struct Facts<'a> {
     narrowed_properties: HashSet<&'a str>,
     /// How often the body calls each function or method. PHPStan narrows a repeated call by the checks of the first.
     calls: HashMap<String, usize>,
+    /// How often it calls one only to assign the result in a statement, where nothing checks the call.
+    assigned_calls: HashMap<String, usize>,
 }
 
 impl<'a> Facts<'a> {
@@ -66,10 +68,11 @@ impl<'a> Facts<'a> {
         self.narrowed_properties.contains(property)
     }
 
+    /// Whether a call is repeated and one of them may be checked.
     pub fn repeats_call(&self, name: &str) -> bool {
-        self.calls
-            .get(&name.to_ascii_lowercase())
-            .is_some_and(|&count| count > 1)
+        let name = name.to_ascii_lowercase();
+        let count = self.calls.get(&name).copied().unwrap_or_default();
+        count > 1 && count > self.assigned_calls.get(&name).copied().unwrap_or_default()
     }
 
     fn read(&mut self, node: &Node<'a>) {
@@ -100,23 +103,27 @@ impl<'a> Facts<'a> {
                     });
                 }
             }
+            Node::StmtExpression(statement) => {
+                if let Some(Node::ExprAssign(assign)) = &statement.expr
+                    && let Some(call) = &assign.expr
+                    && let Some(name) = call_name(call)
+                {
+                    *self.assigned_calls.entry(name.to_ascii_lowercase()).or_default() += 1;
+                }
+            }
             Node::ExprAssign(assign) => self.write_property(assign.var.as_ref()),
             Node::ExprAssignCoalesce(assign) => self.write_property(assign.var.as_ref()),
             Node::ExprInstanceOf(check) => self.write_property(check.expr.as_ref()),
-            Node::ExprFunctionCall(call) => {
-                if let Some(part) = single_name_part(call.function.as_ref()) {
-                    self.count(text(part.value));
+            Node::ExprFunctionCall(_)
+            | Node::ExprMethodCall(_)
+            | Node::ExprNullsafeMethodCall(_)
+            | Node::ExprStaticCall(_) => {
+                if let Some(name) = call_name(node) {
+                    *self.calls.entry(name.to_ascii_lowercase()).or_default() += 1;
                 }
             }
-            Node::ExprMethodCall(call) => self.count(identifier_name(call.method.as_ref()).unwrap_or_default()),
-            Node::ExprNullsafeMethodCall(call) => self.count(identifier_name(call.method.as_ref()).unwrap_or_default()),
-            Node::ExprStaticCall(call) => self.count(identifier_name(call.call.as_ref()).unwrap_or_default()),
             _ => {}
         }
-    }
-
-    fn count(&mut self, name: &str) {
-        *self.calls.entry(name.to_ascii_lowercase()).or_default() += 1;
     }
 
     /// Stops tracking the variable an expression writes to, `$items` for `$items['key']`.
@@ -142,5 +149,16 @@ impl<'a> Facts<'a> {
             Some(Node::ExprBrackets(brackets)) => self.write_property(brackets.expr.as_ref()),
             _ => {}
         }
+    }
+}
+
+/// The name a call is counted by: the function, or the method whatever its object.
+fn call_name<'a>(node: &Node<'a>) -> Option<&'a str> {
+    match node {
+        Node::ExprFunctionCall(call) => single_name_part(call.function.as_ref()).map(|part| text(part.value)),
+        Node::ExprMethodCall(call) => Some(identifier_name(call.method.as_ref()).unwrap_or_default()),
+        Node::ExprNullsafeMethodCall(call) => Some(identifier_name(call.method.as_ref()).unwrap_or_default()),
+        Node::ExprStaticCall(call) => Some(identifier_name(call.call.as_ref()).unwrap_or_default()),
+        _ => None,
     }
 }

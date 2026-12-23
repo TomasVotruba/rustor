@@ -37,15 +37,10 @@ rector-downgrade-php/tests/Issues/DowngradeThrowNullsafe/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/IssueDowngradeMixedType/Fixture/do_not_add_newline_before_open_tag.php.inc
 rector-pest/tests/ComposerBased/Fixture/pest_2_to_5.php.inc
 rector-pest/tests/ComposerBasedPest3/Fixture/skip_covers_nothing_on_pest_3.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/ClassMethod/AddInstanceofAssertForNullableArgumentRector/Fixture/nullable_arg_in_trait.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/ClassMethod/AddInstanceofAssertForNullableInstanceRector/Fixture/assert_once_per_assign.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/ClassMethod/AddInstanceofAssertForNullableInstanceRector/Fixture/in_trait.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/ClassMethod/AddInstanceofAssertForNullableInstanceRector/Fixture/reassign_between.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture2_array.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture3_different_values.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture4_test_annotation.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/AssertCompareOnCountableWithMethodToAssertCountRector/Fixture/count.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/repeated_same.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/variable_arguments.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/will_return_on_consecutive_calls.php.inc
@@ -89,7 +84,6 @@ rector-phpunit/tests/ComposerBased/Fixture/backup_static_properties.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/remove_override_final_construct.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/version_bound_method_renames.php.inc
 rector-phpunit/tests/Issues/AnnotationParsing/Fixture/some_test.php.inc
-rector-phpunit/tests/Issues/DoubleInstanceofAssert/Fixture/call_then_pass.php.inc
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
 rector-phpunit/tests/Issues/RectorOrder/Fixture/some_test.php.inc
 rector-src/rules-tests/Arguments/Rector/ClassMethod/ArgumentAdderRector/Fixture/keep_attribute_on_partial_param.php.inc

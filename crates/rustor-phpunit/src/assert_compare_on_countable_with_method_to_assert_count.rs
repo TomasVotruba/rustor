@@ -7,9 +7,11 @@
 //! receiver is proven Countable.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::funccall;
@@ -38,7 +40,23 @@ enum Counted {
 }
 
 /// Replaces a compared count with assertCount() or assertNotCount().
-pub struct AssertCompareOnCountableWithMethodToAssertCount;
+#[derive(Default)]
+pub struct AssertCompareOnCountableWithMethodToAssertCount {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl AssertCompareOnCountableWithMethodToAssertCount {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Also reads the classes of the project, for a receiver declared in another file.
+    pub fn with_signatures(signatures: Arc<Collector>) -> Self {
+        AssertCompareOnCountableWithMethodToAssertCount {
+            signatures: Some(signatures),
+        }
+    }
+}
 
 impl Rule for AssertCompareOnCountableWithMethodToAssertCount {
     fn name(&self) -> &'static str {
@@ -50,7 +68,10 @@ impl Rule for AssertCompareOnCountableWithMethodToAssertCount {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let decisions = decide(root, context);
+        let decisions = match self.signatures.as_deref() {
+            Some(signatures) => decide(root, &context.object_types(root, Some(signatures))),
+            None => decide(root, &context.file_object_types(root)),
+        };
         if decisions.is_empty() {
             return false;
         }
@@ -92,8 +113,7 @@ fn take_counted<'a>(mut expression: Node<'a>, counted: Counted) -> (Option<Node<
 }
 
 /// The new name and the counted part of every call to rewrite, keyed by the call's address.
-fn decide(root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, (&'static str, Counted)> {
-    let resolver = context.file_object_types(root);
+fn decide(root: &Node<'_>, resolver: &Types<'_>) -> HashMap<usize, (&'static str, Counted)> {
     let mut decisions = HashMap::new();
     walk(root, &mut |node, scope| {
         let in_test_case = matches!(scope.class_like, Some(Node::StmtClass(class)) if extends_test_case(class));
@@ -125,7 +145,7 @@ fn decide(root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, (&'stati
         let Some(counted) = positional[1]
             .expr
             .as_ref()
-            .and_then(|expr| counted_expr(expr, &resolver, scope))
+            .and_then(|expr| counted_expr(expr, resolver, scope))
         else {
             return;
         };
@@ -194,13 +214,30 @@ fn call_key(node: &Node<'_>) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::AssertCompareOnCountableWithMethodToAssertCount;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
+
+    #[test]
+    fn unwraps_a_countable_declared_in_another_file() {
+        let mut collector = Collector::new();
+        with_root(
+            "<?php\nnamespace App;\nclass Collection implements \\Countable\n{\n    public function count(): int\n    {\n        return 0;\n    }\n}",
+            |_, root| collector.collect(root),
+        );
+        assert_rule(
+            &AssertCompareOnCountableWithMethodToAssertCount::with_signatures(Arc::new(collector)),
+            "<?php\nnamespace App;\nfinal class CountTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $collection = new Collection();\n        $this->assertSame(5, $collection->count());\n    }\n}",
+            "<?php\nnamespace App;\nfinal class CountTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $collection = new Collection();\n        $this->assertCount(5, $collection);\n    }\n}",
+        );
+    }
 
     #[test]
     fn unwraps_a_proven_countable() {
         assert_rule(
-            &AssertCompareOnCountableWithMethodToAssertCount,
+            &AssertCompareOnCountableWithMethodToAssertCount::new(),
             "<?php\nnamespace App;\nclass Collection implements \\Countable\n{\n    public function count(): int\n    {\n        return 0;\n    }\n}\nfinal class CountTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $collection = new Collection();\n        $this->assertSame(5, $collection->count());\n        \\PHPUnit\\Framework\\TestCase::assertSame(5, $collection->count());\n        self::assertNotEquals(6, $collection->count());\n    }\n}",
             "<?php\nnamespace App;\nclass Collection implements \\Countable\n{\n    public function count(): int\n    {\n        return 0;\n    }\n}\nfinal class CountTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $collection = new Collection();\n        $this->assertCount(5, $collection);\n        \\PHPUnit\\Framework\\TestCase::assertCount(5, $collection);\n        self::assertNotCount(6, $collection);\n    }\n}",
         );
@@ -209,7 +246,7 @@ mod tests {
     #[test]
     fn unwraps_count_and_sizeof() {
         assert_rule(
-            &AssertCompareOnCountableWithMethodToAssertCount,
+            &AssertCompareOnCountableWithMethodToAssertCount::new(),
             "<?php\nfinal class DirectCountCall extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $items = [1, 2, 3];\n        $this->assertSame(3, count($items));\n        $this->assertNotEquals($count, sizeof($items), 'third argument');\n    }\n}",
             "<?php\nfinal class DirectCountCall extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $items = [1, 2, 3];\n        $this->assertCount(3, $items);\n        $this->assertNotCount($count, $items, 'third argument');\n    }\n}",
         );
@@ -218,7 +255,7 @@ mod tests {
     #[test]
     fn keeps_iterator_count_of_a_possible_generator() {
         assert_rule(
-            &AssertCompareOnCountableWithMethodToAssertCount,
+            &AssertCompareOnCountableWithMethodToAssertCount::new(),
             "<?php\nfinal class SkipGenerator extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(\\Iterator $iterator)\n    {\n        $this->assertSame(10, iterator_count($this->get()));\n        $this->assertSame(10, iterator_count($something));\n        $this->assertSame(10, iterator_count($iterator));\n    }\n\n    private function get(): \\Generator\n    {\n        yield 1;\n    }\n}",
             "<?php\nfinal class SkipGenerator extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(\\Iterator $iterator)\n    {\n        $this->assertSame(10, iterator_count($this->get()));\n        $this->assertSame(10, iterator_count($something));\n        $this->assertSame(10, iterator_count($iterator));\n    }\n\n    private function get(): \\Generator\n    {\n        yield 1;\n    }\n}",
         );
@@ -227,7 +264,7 @@ mod tests {
     #[test]
     fn unwraps_iterator_count_of_a_proven_non_generator() {
         assert_rule(
-            &AssertCompareOnCountableWithMethodToAssertCount,
+            &AssertCompareOnCountableWithMethodToAssertCount::new(),
             "<?php\nfinal class IteratorTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(\\ArrayIterator $iterator)\n    {\n        $this->assertSame(10, iterator_count($iterator));\n    }\n}",
             "<?php\nfinal class IteratorTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(\\ArrayIterator $iterator)\n    {\n        $this->assertCount(10, $iterator);\n    }\n}",
         );
@@ -236,7 +273,7 @@ mod tests {
     #[test]
     fn keeps_an_unproven_count_method() {
         assert_rule(
-            &AssertCompareOnCountableWithMethodToAssertCount,
+            &AssertCompareOnCountableWithMethodToAssertCount::new(),
             "<?php\nfinal class UnknownTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test($collection)\n    {\n        $this->assertSame(5, $collection->count());\n    }\n}",
             "<?php\nfinal class UnknownTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test($collection)\n    {\n        $this->assertSame(5, $collection->count());\n    }\n}",
         );
@@ -245,7 +282,7 @@ mod tests {
     #[test]
     fn keeps_a_call_outside_a_test_case() {
         assert_rule(
-            &AssertCompareOnCountableWithMethodToAssertCount,
+            &AssertCompareOnCountableWithMethodToAssertCount::new(),
             "<?php\nfinal class SkipOnNonTestClass\n{\n    public function test()\n    {\n        $this->assertSame(5, count($items));\n        self::assertSame(5, count($items));\n    }\n}",
             "<?php\nfinal class SkipOnNonTestClass\n{\n    public function test()\n    {\n        $this->assertSame(5, count($items));\n        self::assertSame(5, count($items));\n    }\n}",
         );
