@@ -204,7 +204,7 @@ impl ClassStringToClassConstant {
     }
 
     /// Cuts each known class named inside a longer literal out of it, keeping
-    /// the rest as literals spelled exactly as before; none when the literal
+    /// the rest as new single-quoted literals, as Rector prints them; none when the literal
     /// names no known class or holds an escape other than `\\` and `\'`.
     fn embedded_pieces(
         &self,
@@ -224,15 +224,8 @@ impl ClassStringToClassConstant {
         let body = &raw[1..raw.len() - 1];
         let units = literal_units(body, quote)?;
         let decoded: std::vec::Vec<u8> = units.iter().map(|unit| unit.0).collect();
-        let literal = |from: usize, to: usize| -> Piece {
-            let mut text = body[units[from].1..units[to - 1].2].to_string();
-            // a lone backslash before the closing quote would escape it
-            if quote == b'\'' && text.ends_with('\\') && units[to - 1].2 - units[to - 1].1 == 1 {
-                text.push('\\');
-            }
-            let quote = quote as char;
-            Piece::Literal(format!("{quote}{text}{quote}"))
-        };
+        let literal =
+            |from: usize, to: usize| -> Option<Piece> { Some(Piece::Literal(single_quoted(&decoded[from..to])?)) };
         let mut pieces = std::vec::Vec::new();
         let mut literal_start = 0;
         let mut index = 0;
@@ -245,7 +238,7 @@ impl ClassStringToClassConstant {
             let is_self = !enclosing_class.is_empty() && class_name == enclosing_class;
             if !self.is_skipped(class_name) && (is_self || self.is_known(class_name, known_names)) {
                 if literal_start < index {
-                    pieces.push(literal(literal_start, index));
+                    pieces.push(literal(literal_start, index)?);
                 }
                 pieces.push(Piece::Class((!is_self).then(|| class_name.to_string())));
                 literal_start = end;
@@ -256,7 +249,7 @@ impl ClassStringToClassConstant {
             return None;
         }
         if literal_start < decoded.len() {
-            pieces.push(literal(literal_start, decoded.len()));
+            pieces.push(literal(literal_start, decoded.len())?);
         }
         Some(pieces)
     }
@@ -417,6 +410,28 @@ fn is_concatenable_slot(parent: &Node<'_>) -> bool {
             | Node::ExprYield(_)
             | Node::ExprArrowFunction(_)
     )
+}
+
+/// The text spelled as a single-quoted literal the way php-parser prints a new
+/// string: `'` escaped, `\\` doubled before `'`, `\\`, the end or after another `\\`.
+fn single_quoted(text: &[u8]) -> Option<String> {
+    let mut spelled = std::vec::Vec::with_capacity(text.len() + 2);
+    spelled.push(b'\'');
+    for (index, &byte) in text.iter().enumerate() {
+        let escape = match byte {
+            b'\'' => true,
+            b'\\' => {
+                matches!(text.get(index + 1), None | Some(b'\'' | b'\\')) || (index > 0 && text[index - 1] == b'\\')
+            }
+            _ => false,
+        };
+        if escape {
+            spelled.push(b'\\');
+        }
+        spelled.push(byte);
+    }
+    spelled.push(b'\'');
+    String::from_utf8(spelled).ok()
 }
 
 /// The units of a literal's body: each byte it stands for, with the span of
@@ -946,7 +961,15 @@ mod tests {
     fn cuts_a_class_out_of_a_double_quoted_message() {
         check(
             r#"<?php use App\Order; class OrderTest { function test() { $this->expectExceptionMessage("Class 'App\\Order' fails"); } }"#,
-            r#"<?php use App\Order; class OrderTest { function test() { $this->expectExceptionMessage("Class '" . \App\Order::class . "' fails"); } }"#,
+            r#"<?php use App\Order; class OrderTest { function test() { $this->expectExceptionMessage('Class \'' . \App\Order::class . '\' fails'); } }"#,
+        );
+    }
+
+    #[test]
+    fn prints_the_cut_parts_single_quoted() {
+        check(
+            r#"<?php use App\Order; echo "In App\\Order"; echo 'a\\b App\Order c\d';"#,
+            r#"<?php use App\Order; echo 'In ' . \App\Order::class; echo 'a\b ' . \App\Order::class . ' c\d';"#,
         );
     }
 
