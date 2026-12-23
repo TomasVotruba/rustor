@@ -1,6 +1,6 @@
 //! Drops a `true` operand of `&&`: `true && $a` and `$a && true` become `$a`.
 //! `&&` always yields a bool while `$a` may not, so the operand is cast to bool
-//! unless its native type proves it a bool, or the `&&` sits where only its
+//! unless its type, or the `@var` of a property, proves it a bool, or the `&&` sits where only its
 //! truthiness counts - a condition, or an operand of `!`, `&&` or `||`.
 
 use std::collections::HashSet;
@@ -9,6 +9,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{cast, is_true};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia};
@@ -80,14 +81,22 @@ fn is_all_true(expr: &Node<'_>) -> bool {
         if and.left.as_ref().is_some_and(is_all_true) && and.right.as_ref().is_some_and(is_all_true))
 }
 
-/// The `&&` operands whose native type is bool.
+/// The `&&` operands whose type is bool, a property fetch by its `@var` too, as Rector reads it.
 fn collect_bools<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
     let resolver = LazyResolver::cached(root, context);
+    let mut types = None;
+    let mut is_documented_bool = |operand: &Node<'_>| {
+        matches!(operand, Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))
+            && types
+                .get_or_insert_with(|| context.file_types_alone(root))
+                .documented(operand)
+                .is_some_and(Type::is_bool)
+    };
     let mut bools = HashSet::new();
     inspect(root, &mut |node| {
         if let Node::ExprBinaryBooleanAnd(and) = node {
             for operand in [and.left.as_ref(), and.right.as_ref()].into_iter().flatten() {
-                if resolver.kind(operand) == Kind::Bool {
+                if resolver.kind(operand) == Kind::Bool || is_documented_bool(operand) {
                     bools.insert(node_id(operand));
                 }
             }
@@ -248,5 +257,37 @@ final class CastNonBool
         let source = r"<?php
 $result = !$this->isBoolAssert && $expected;";
         check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_property_documented_as_a_bool_uncast() {
+        check(
+            r"<?php
+class SomeClass
+{
+    /** @var bool */
+    private $enabled = false;
+    /** @var int */
+    private $count = 0;
+
+    public function run()
+    {
+        return [$this->enabled && true, $this->count && true];
+    }
+}",
+            r"<?php
+class SomeClass
+{
+    /** @var bool */
+    private $enabled = false;
+    /** @var int */
+    private $count = 0;
+
+    public function run()
+    {
+        return [$this->enabled, (bool) $this->count];
+    }
+}",
+        );
     }
 }

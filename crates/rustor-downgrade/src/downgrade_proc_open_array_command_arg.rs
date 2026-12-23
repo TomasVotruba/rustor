@@ -7,6 +7,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::node_id;
+use rustor_base::rule::internal::flow::{Type, TypeMap};
 use rustor_base::rule::internal::funccall::{self, named, single_name_part};
 use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
@@ -32,8 +33,9 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
         let mut commands = HashSet::new();
         {
             let tree: &Node<'a> = root;
+            let types = context.file_types_alone(tree);
             scope::walk(tree, &mut |node, scope| {
-                if let Some(command) = command_to_wrap(node, tree, scope) {
+                if let Some(command) = command_to_wrap(node, tree, scope, &types) {
                     commands.insert(node_id(command));
                 }
             });
@@ -63,7 +65,12 @@ impl Rule for DowngradeProcOpenArrayCommandArg {
 }
 
 /// The first argument of a `proc_open()` call that may be an array.
-fn command_to_wrap<'t, 'a>(node: &'t Node<'a>, root: &'t Node<'a>, scope: &Scope<'t, 'a>) -> Option<&'t Node<'a>> {
+fn command_to_wrap<'t, 'a>(
+    node: &'t Node<'a>,
+    root: &'t Node<'a>,
+    scope: &Scope<'t, 'a>,
+    types: &TypeMap,
+) -> Option<&'t Node<'a>> {
     let Node::ExprFunctionCall(call) = node else {
         return None;
     };
@@ -79,7 +86,11 @@ fn command_to_wrap<'t, 'a>(node: &'t Node<'a>, root: &'t Node<'a>, scope: &Scope
         return None;
     }
     let command = argument.expr.as_ref()?;
-    if is_wrapped(command) || !sideeffect::pure(Some(command)) || is_string(command, root, scope) {
+    if is_wrapped(command)
+        || !sideeffect::pure(Some(command))
+        || is_string(command, root, scope)
+        || is_documented_string(command, types)
+    {
         return None;
     }
     Some(command)
@@ -164,6 +175,12 @@ fn is_string<'t, 'a>(command: &Node<'_>, root: &'t Node<'a>, scope: &Scope<'t, '
     }
 }
 
+/// Whether the command is a property fetch whose type, by its `@var` too, is a string, as Rector reads it.
+fn is_documented_string(command: &Node<'_>, types: &TypeMap) -> bool {
+    matches!(command, Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))
+        && types.documented(command).is_some_and(Type::is_string)
+}
+
 fn is_string_value(node: &Node<'_>) -> bool {
     matches!(
         node,
@@ -229,6 +246,12 @@ mod tests {
     #[test]
     fn leaves_an_already_wrapped_command_untouched() {
         let source = "<?php proc_open(is_array($command) ? implode(' ', array_map('escapeshellarg', $command)) : $command, $spec, $pipes);";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_documented_as_a_string_alone() {
+        let source = "<?php\nclass SomeClass\n{\n    /** @var string */\n    private $command = 'ls';\n\n    public function run()\n    {\n        return proc_open($this->command, $spec, $pipes);\n    }\n}";
         check(source, source);
     }
 }

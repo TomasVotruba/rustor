@@ -2,7 +2,8 @@
 //! one class or null into assertInstanceOf(): `$this->assertNotNull($user)`
 //! becomes `$this->assertInstanceOf(\App\User::class, $user)`. The class must be
 //! proven from the code: a nullable typed parameter, property or `$this` method
-//! return, or a local assigned only `new Foo` or `null`.
+//! return, a property documented so in its `@var`, or a local assigned only
+//! `new Foo` or `null`.
 
 use std::collections::HashMap;
 
@@ -67,8 +68,10 @@ fn nullable_classes(root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize
         else {
             return;
         };
-        if let (Some(key), Some((class_name, true))) = (call_key(node), resolver.nullable_object_type(argument, scope))
-        {
+        if let (Some(key), Some((class_name, true))) = (
+            call_key(node),
+            resolver.documented_nullable_object_type(argument, scope),
+        ) {
             classes.insert(key, class_name);
         }
     });
@@ -139,6 +142,15 @@ mod tests {
             &AssertEmptyNullableObjectToAssertInstanceof,
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new First() : new Second();\n        $this->assertNotNull($someObject);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new First() : new Second();\n        $this->assertNotNull($someObject);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn turns_assertnotnull_on_a_property_documented_as_nullable() {
+        assert_rule(
+            &AssertEmptyNullableObjectToAssertInstanceof,
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    /** @var User|null */\n    private $user;\n    public function test() {\n        $this->assertNotNull($this->user);\n    }\n}\n",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    /** @var User|null */\n    private $user;\n    public function test() {\n        $this->assertInstanceOf(\\User::class, $this->user);\n    }\n}\n",
         );
     }
 }

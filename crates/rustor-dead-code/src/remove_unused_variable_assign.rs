@@ -257,12 +257,12 @@ impl Remover<'_> {
     }
 
     /// Whether the value is an object of a single class declaring or inheriting `__destruct()`, which the variable
-    /// keeps alive until the end of the function.
+    /// keeps alive until the end of the function; a property reads as its `@var`.
     fn has_destructor_method(&self, value: &Node<'_>) -> bool {
         let Some((signatures, types)) = &self.destructible else {
             return false;
         };
-        let Some([Atom::Class(class)]) = types.get(value).map(|known| known.atoms()) else {
+        let Some([Atom::Class(class)]) = types.documented(value).map(|known| known.atoms()) else {
             return false;
         };
         signatures.declares_or_inherits_method(class, "__destruct") == Some(true)
@@ -1876,5 +1876,11 @@ final class ClosureWithAssign
             "<?php\nclass Foo\n{\n    public function run()\n    {\n        /** @var \\stdClass $module */\n        $module = $this->getModule('space');\n\n        return 5;\n    }\n}",
             "<?php\nclass Foo\n{\n    public function run()\n    {\n        $this->getModule('space');\n\n        return 5;\n    }\n}",
         );
+    }
+
+    #[test]
+    fn keeps_a_property_documented_as_an_object_with_a_destructor() {
+        let source = "<?php\nclass SomeLock\n{\n    public function __destruct()\n    {\n    }\n}\n\nfinal class Runner\n{\n    /** @var SomeLock */\n    private $lock;\n\n    public function run()\n    {\n        $lock = $this->lock;\n\n        echo 'foobar';\n    }\n}";
+        check_with_signatures("<?php", source, source);
     }
 }

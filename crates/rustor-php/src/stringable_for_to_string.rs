@@ -320,7 +320,7 @@ struct Context<'k, 'r, 't> {
     string_methods: HashSet<String>,
     members: &'k HashMap<usize, Member>,
     signatures: &'k Collector,
-    /// The native types the flow pass proves, narrowed by the checks before each return.
+    /// The types the flow pass proves, narrowed by the checks before each return, with the `@var` of properties.
     flow: &'k TypeMap,
     /// The class named by the `@var` of each natively typed property, PHPStan reads it as the narrower type.
     doc_classes: HashMap<String, String>,
@@ -514,7 +514,7 @@ fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
     }
     if context
         .flow
-        .get(expr)
+        .documented(expr)
         .is_some_and(|known| !known.is_never() && known.atoms().iter().all(|atom| *atom == Atom::String))
     {
         return true;
@@ -1143,6 +1143,14 @@ mod tests {
             &source
                 .replace("class SomeClass", "class SomeClass implements \\Stringable")
                 .replace("return $a", "return (string) $a"),
+        );
+    }
+
+    #[test]
+    fn skips_the_cast_of_a_property_documented_as_a_string() {
+        check(
+            "<?php\nclass SomeClass\n{\n    /** @var string */\n    private $name = '';\n\n    public function __toString()\n    {\n        return $this->name;\n    }\n}",
+            "<?php\nclass SomeClass implements \\Stringable\n{\n    /** @var string */\n    private $name = '';\n\n    public function __toString(): string\n    {\n        return $this->name;\n    }\n}",
         );
     }
 }

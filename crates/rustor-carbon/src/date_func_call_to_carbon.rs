@@ -8,8 +8,8 @@
 //! - `time() - 60 * 2` becomes `\Carbon\Carbon::now()->subMinutes(2)->getTimestamp()`
 //!
 //! Like Rector, the second `date()` argument must be proven an integer - an integer literal, `time()`, a
-//! Carbon `getTimestamp()` call, a variable holding one of those, or a parameter natively typed `int` and
-//! never rebound.
+//! Carbon `getTimestamp()` call, a variable holding one of those, a parameter natively typed `int` and
+//! never rebound, or a property typed `int`, by its `@var` too.
 
 use std::collections::HashSet;
 
@@ -18,6 +18,7 @@ use php_parser::ast::{Arena, ExprBinaryMinus, ExprFunctionCall, Node};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc;
 use rustor_base::rule::internal::carboncall;
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::literalvariable;
 use rustor_base::rule::internal::methodreturn;
@@ -46,6 +47,7 @@ impl Rule for DateFuncCallToCarbon {
     /// `date()` argument an integer.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let documented_dates = documented_int_dates(root, context);
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             let replacement = rewrite_call(arena, node);
@@ -53,7 +55,8 @@ impl Rule for DateFuncCallToCarbon {
             replacement
         });
 
-        let timestamp_dates = timestamp_dates(root);
+        let mut timestamp_dates = timestamp_dates(root);
+        timestamp_dates.extend(documented_dates);
         if timestamp_dates.is_empty() {
             return changed;
         }
@@ -126,6 +129,26 @@ fn rewrite_call<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
         return Some(carboncall::method_call(arena, parse, "getTimestamp", Vec::new()));
     }
     None
+}
+
+/// The `date()` calls whose second argument is a property fetch typed int, by its `@var` too, as Rector reads it.
+fn documented_int_dates(root: &Node<'_>, context: &FileContext<'_>) -> HashSet<usize> {
+    let mut types = None;
+    let mut dates = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        if let Some(call) = funccall::named(node, "date", 2)
+            && let Some(timestamp) = argument_expr(call, 1)
+            && matches!(timestamp, Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))
+            && types
+                .get_or_insert_with(|| context.file_types_alone(root))
+                .documented(timestamp)
+                .is_some_and(Type::is_int)
+        {
+            dates.insert(address(call));
+        }
+        true
+    });
+    dates
 }
 
 /// The `date()` calls whose second argument is proven an integer timestamp.
@@ -405,5 +428,13 @@ mod tests {
     fn keeps_first_class_callables() {
         let source = "<?php $date = date(...); $ago = time(...) - 2;";
         check(source, source);
+    }
+
+    #[test]
+    fn formats_a_property_documented_as_an_int() {
+        check(
+            "<?php class SomeClass { /** @var int */ private $time = 0; /** @var string */ private $day = ''; public function run() { return [date('Y', $this->time), date('Y', $this->day)]; } }",
+            r"<?php class SomeClass { /** @var int */ private $time = 0; /** @var string */ private $day = ''; public function run() { return [\Carbon\Carbon::createFromTimestamp($this->time)->format('Y'), date('Y', $this->day)]; } }",
+        );
     }
 }

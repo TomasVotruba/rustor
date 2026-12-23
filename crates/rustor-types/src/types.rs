@@ -135,6 +135,11 @@ impl<'r> Types<'r> {
         })
     }
 
+    /// [`Self::bound`] with the `@var` of the properties read, as PHPStan's `getType` reads it.
+    fn documented_bound(&self, expr: &Node<'_>) -> Option<&Type> {
+        self.documented(expr).or_else(|| self.bound(expr))
+    }
+
     /// Whether name is target, extends or implements it, or uses it as a trait, as far as the file and the project
     /// prove. False means "not proven".
     pub fn is_subtype(&self, name: &str, target: &str) -> bool {
@@ -159,6 +164,14 @@ impl<'r> Types<'r> {
                 class => named_class(class, scope).map(|name| vec![name]),
             },
             _ => None,
+        }
+    }
+
+    /// Like [`Self::object_types`], with the `@var` of the properties read, as PHPStan's `getType` reads it.
+    pub fn documented_object_types(&self, expr: &Node<'_>, scope: &Scope<'_, '_>) -> Option<Vec<String>> {
+        match self.documented(expr) {
+            Some(known) => class_names(known, scope),
+            None => self.object_types(expr, scope),
         }
     }
 
@@ -196,10 +209,18 @@ impl<'r> Types<'r> {
 
     /// The single named class an expression's value is an instance of, or null, and whether it may be null.
     pub fn nullable_object_type(&self, expr: &Node<'_>, scope: &Scope<'_, '_>) -> Option<(String, bool)> {
-        let known = self.bound(expr)?;
-        let [name] = <[String; 1]>::try_from(class_names(known, scope)?).ok()?;
-        (!is_anonymous_class(&name)).then(|| (name, known.atoms().contains(&Atom::Null)))
+        nullable_object_type(self.bound(expr)?, scope)
     }
+
+    /// Like [`Self::nullable_object_type`], with the `@var` of the properties read, as PHPStan's `getType` reads it.
+    pub fn documented_nullable_object_type(&self, expr: &Node<'_>, scope: &Scope<'_, '_>) -> Option<(String, bool)> {
+        nullable_object_type(self.documented_bound(expr)?, scope)
+    }
+}
+
+fn nullable_object_type(known: &Type, scope: &Scope<'_, '_>) -> Option<(String, bool)> {
+    let [name] = <[String; 1]>::try_from(class_names(known, scope)?).ok()?;
+    (!is_anonymous_class(&name)).then(|| (name, known.atoms().contains(&Atom::Null)))
 }
 
 /// The classes of a type besides null, `static` read as the class around it.

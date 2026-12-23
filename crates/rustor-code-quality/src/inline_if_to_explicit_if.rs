@@ -8,6 +8,7 @@ use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, StmtIf, StmtStmtLis
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Type, TypeMap};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     self, comment_text, indentation, leading_token, reindent, set_leading_trivia, token_comments, token_text,
@@ -27,6 +28,8 @@ impl Rule for InlineIfToExplicitIf {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let types = has_property_guard(root).then(|| context.file_types_alone(root));
+        let types = types.as_deref();
         // only a statement list: a braceless if body followed by an else would
         // hand that else to the new if
         let mut changed = false;
@@ -34,8 +37,8 @@ impl Rule for InlineIfToExplicitIf {
         nodewalk::rewrite_statements(root, &mut |statements| {
             for statement in statements.iter_mut() {
                 // a guard is taken apart even when building the if fails
-                changed |= guard(statement).is_some();
-                if let Some((replacement, close_curly)) = explicit_if(arena, statement) {
+                changed |= guard(statement, types).is_some();
+                if let Some((replacement, close_curly)) = explicit_if(arena, statement, types) {
                     *statement = replacement;
                     close_curlies.insert(close_curly);
                 }
@@ -105,8 +108,12 @@ fn trailing_comment_length(token: &Token<'_>) -> Option<usize> {
 }
 
 /// The if, with its closing brace.
-fn explicit_if<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<(Node<'a>, *const Token<'a>)> {
-    let negate = guard(node)?;
+fn explicit_if<'a>(
+    arena: &'a Arena,
+    node: &mut Node<'a>,
+    types: Option<&TypeMap>,
+) -> Option<(Node<'a>, *const Token<'a>)> {
+    let negate = guard(node, types)?;
     let indent = indentation(node);
     let statement_trivia = leading_token(node)?.free_floating;
     let Node::StmtExpression(expression) = node else {
@@ -173,7 +180,7 @@ fn explicit_if<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<(Node<'a>, *
 
 /// Whether the statement is a bool guard to rewrite, and if so whether its
 /// condition needs negating.
-fn guard(node: &Node<'_>) -> Option<bool> {
+fn guard(node: &Node<'_>, types: Option<&TypeMap>) -> Option<bool> {
     let Node::StmtExpression(expression) = node else {
         return None;
     };
@@ -183,7 +190,7 @@ fn guard(node: &Node<'_>) -> Option<bool> {
         Node::ExprBinaryBooleanOr(binary) => (binary.left.as_ref()?, true),
         _ => return None,
     };
-    if is_same_local_method_call_chain(expr) || !boolexpr::is_bool(left) {
+    if is_same_local_method_call_chain(expr) || !(boolexpr::is_bool(left) || is_documented_bool(left, types)) {
         return None;
     }
     // a comment inside the expression would end up in a different place
@@ -191,6 +198,35 @@ fn guard(node: &Node<'_>) -> Option<bool> {
         return None;
     }
     Some(negate)
+}
+
+/// Whether the expression is a property fetch whose type, by its `@var` too, is a bool, as Rector reads it.
+fn is_documented_bool(expr: &Node<'_>, types: Option<&TypeMap>) -> bool {
+    is_property_fetch(expr)
+        && types
+            .and_then(|types| types.documented(expr))
+            .is_some_and(Type::is_bool)
+}
+
+fn is_property_fetch(expr: &Node<'_>) -> bool {
+    matches!(expr, Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))
+}
+
+/// Whether a statement guards with a property fetch on the left, which only its type can prove a bool.
+fn has_property_guard(root: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtExpression(expression) = node {
+            let left = match expression.expr.as_ref() {
+                Some(Node::ExprBinaryBooleanAnd(binary)) => binary.left.as_ref(),
+                Some(Node::ExprBinaryBooleanOr(binary)) => binary.left.as_ref(),
+                _ => None,
+            };
+            found |= left.is_some_and(is_property_fetch);
+        }
+        !found
+    });
+    found
 }
 
 /// Whether the expression chains calls to one `$this` method, which reads as
@@ -382,6 +418,14 @@ mod tests {
         check(
             "<?php\nfunction run($userId) {\n    is_null($userId);\n}",
             "<?php\nfunction run($userId) {\n    is_null($userId);\n}",
+        );
+    }
+
+    #[test]
+    fn turns_a_guard_on_a_property_documented_as_a_bool() {
+        check(
+            "<?php\nclass SomeClass {\n    /** @var bool */\n    private $enabled = false;\n    /** @var int */\n    private $count = 0;\n    public function run() {\n        $this->enabled && $this->go();\n        $this->count && $this->go();\n    }\n}",
+            "<?php\nclass SomeClass {\n    /** @var bool */\n    private $enabled = false;\n    /** @var int */\n    private $count = 0;\n    public function run() {\n        if ($this->enabled) {\n            $this->go();\n        }\n        $this->count && $this->go();\n    }\n}",
         );
     }
 }

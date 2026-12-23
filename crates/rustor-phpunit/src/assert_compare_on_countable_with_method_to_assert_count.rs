@@ -185,7 +185,7 @@ fn counted_expr<'t, 'a>(expr: &Node<'_>, resolver: &Types<'_>, scope: &Scope<'t,
     {
         return None;
     }
-    let types = resolver.object_types(call.var.as_ref()?, scope)?;
+    let types = resolver.documented_object_types(call.var.as_ref()?, scope)?;
     resolver
         .all_subtypes(&types, "Countable")
         .then_some(Counted::MethodReceiver)
@@ -194,7 +194,7 @@ fn counted_expr<'t, 'a>(expr: &Node<'_>, resolver: &Types<'_>, scope: &Scope<'t,
 /// Whether an object is proven to be no Generator: none of its possible classes
 /// is Generator or an interface Generator implements.
 fn is_non_generator<'t, 'a>(expr: &Node<'_>, resolver: &Types<'_>, scope: &Scope<'t, 'a>) -> bool {
-    let Some(types) = resolver.object_types(expr, scope) else {
+    let Some(types) = resolver.documented_object_types(expr, scope) else {
         return false;
     };
     !types.is_empty()
@@ -285,6 +285,15 @@ mod tests {
             &AssertCompareOnCountableWithMethodToAssertCount::new(),
             "<?php\nfinal class SkipOnNonTestClass\n{\n    public function test()\n    {\n        $this->assertSame(5, count($items));\n        self::assertSame(5, count($items));\n    }\n}",
             "<?php\nfinal class SkipOnNonTestClass\n{\n    public function test()\n    {\n        $this->assertSame(5, count($items));\n        self::assertSame(5, count($items));\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn unwraps_a_property_documented_as_countable() {
+        assert_rule(
+            &AssertCompareOnCountableWithMethodToAssertCount::new(),
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /** @var \\Countable */\n    private $items;\n\n    public function test()\n    {\n        $this->assertSame(5, $this->items->count());\n    }\n}",
+            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /** @var \\Countable */\n    private $items;\n\n    public function test()\n    {\n        $this->assertCount(5, $this->items);\n    }\n}",
         );
     }
 }
