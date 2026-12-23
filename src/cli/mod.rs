@@ -22,7 +22,8 @@ use crate::importnames::{self, Convention, FileImports, ImportNames};
 use crate::rector::Rector;
 use crate::rectorconfig::{self, PackageConstraints, RectorConfig};
 use crate::rectorconfigured;
-use crate::rectorskip::{self, RuleSkips};
+use crate::rectorphp;
+use crate::rectorskip::RuleSkips;
 use crate::registry::ProjectCollector;
 use crate::set;
 
@@ -198,11 +199,19 @@ fn run_sets(
         project.autoload_vendor(&root);
     }
     let mut data = project.finish();
+    data.set_service_map(config.and_then(|config| config.service_map.clone()));
+    // without a config, root/rector.php still configures and skips the rules
+    let rector_php = match config {
+        Some(_) => None,
+        None => project_root
+            .as_deref()
+            .and_then(|root| rectorphp::read(&root.join("rector.php"))),
+    };
     let mut rule_names = rule_names.to_vec();
     let configured = match config {
         Some(config) => {
             let mut configured = Vec::new();
-            for rule in rectorconfigured::configured_rules(&config.file, &data) {
+            for rule in rectorconfigured::configured_rules(config, &data) {
                 match rule {
                     Ok(rule) => configured.push(rule),
                     // not run without its configuration either
@@ -216,7 +225,14 @@ fn run_sets(
             rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
             configured
         }
-        None => rectorconfigured::named_rules(project_root.as_deref(), &rule_names, &data)?,
+        None => {
+            let mut warnings = Vec::new();
+            let rules = rectorconfigured::named_rules(rector_php.as_ref(), &rule_names, &data, &mut warnings)?;
+            for warning in warnings {
+                eprintln!("warning: rector.php: {warning}");
+            }
+            rules
+        }
     };
     let mut rules = set::rules(set_names, &rule_names, configured, &data)?;
     if config.is_none()
@@ -251,10 +267,8 @@ fn run_sets(
     let known_rules: Vec<&'static str> = rules.iter().map(|rule| rule.name()).collect();
     let skips = match config {
         Some(config) => config.skips.resolve(&known_rules),
-        None => project_root
-            .as_deref()
-            .and_then(rectorskip::read)
-            .map(|skips| skips.resolve(&known_rules))
+        None => rector_php
+            .map(|rector_php| rector_php.skips.resolve(&known_rules))
             .unwrap_or_default(),
     };
     if !skips.is_empty() {

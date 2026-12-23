@@ -1,25 +1,24 @@
 //! Reads what a project's rector.php runs - paths, rules, sets, levels, PHP version and imports - so plain
-//! `rustor run` does what `vendor/bin/rector process` does. The config is not run, only read, see rectorskip.rs.
+//! `rustor run` does what `vendor/bin/rector process` does. The config is not run, only read, see rectorphp.rs.
 //! A call that changes the result and is not supported gives a warning.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+
 use ignore::WalkBuilder;
-use php_parser::ast::{Arena, Node};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::{resolve_names, resolved_name};
-use php_parser::{Config, parse};
 use serde_json::Value as Json;
 
 use rustor_base::rule::internal::fnmatch::fnmatch;
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::servicemap::ServiceMap;
 
 use crate::composer;
 use crate::importnames;
-use crate::rectorskip::{self, Reader, Skips, Value, normalize, short_name, variable_name};
+use crate::rectorphp::{self, Call, ConfiguredCall, Value};
+use crate::rectorskip::{self, Skips, normalize, short_name};
 use crate::registry::ProjectCollector;
 use crate::set;
 
@@ -238,7 +237,7 @@ const POLYFILLED_RULES: &[(&str, &str)] = &[
 ];
 
 /// Calls that do not change which files, rules or output Rector gives.
-const WITHOUT_EFFECT: &[&str] = &[
+pub(crate) const WITHOUT_EFFECT: &[&str] = &[
     "withCache",
     "withParallel",
     "withoutParallel",
@@ -275,6 +274,12 @@ pub struct RectorConfig {
     /// The namespaces to import instead of their classes.
     pub partial_imports: Vec<String>,
     pub skips: Skips,
+    /// The configured rules, read by rectorconfigured.rs.
+    pub(crate) configured: Vec<ConfiguredCall>,
+    /// The dumped container of `withSymfonyContainerXml()`.
+    pub symfony_container_xml: Option<PathBuf>,
+    /// The services of that container, None when it is missing or does not parse.
+    pub service_map: Option<Arc<ServiceMap>>,
     /// What the config asks for and rustor does not do.
     pub warnings: Vec<String>,
 }
@@ -305,19 +310,31 @@ fn find(cwd: &Path, paths: &[PathBuf]) -> Option<PathBuf> {
 fn read_file(file: &Path, cwd: &Path) -> Result<RectorConfig, String> {
     let root = file.parent().unwrap_or(cwd);
     let source = fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
-    let unparsed = || format!("{} does not parse", file.display());
-    let calls = read_calls(&source, root).ok_or_else(unparsed)?;
+    let rector_php = rectorphp::parse_source(&source, root);
+    if rector_php.has_errors {
+        return Err(format!("{} does not parse", file.display()));
+    }
     let mut selection = Selection {
         root: root.to_path_buf(),
-        warnings: calls.warnings,
+        warnings: rector_php.warnings.clone(),
         ..Selection::default()
     };
-    for call in &calls.calls {
+    for call in &rector_php.calls {
         selection.apply(call)?;
     }
     let mut config = selection.resolve()?;
     config.file = file.to_path_buf();
-    config.skips = rectorskip::parse_skips(&source, root).ok_or_else(unparsed)?;
+    config.warnings.extend(rector_php.loading_warning());
+    config.skips = rector_php.skips;
+    config.configured = rector_php.configured;
+    if let Some(container) = &config.symfony_container_xml {
+        match ServiceMap::load(container) {
+            Ok(service_map) => config.service_map = Some(Arc::new(service_map)),
+            Err(error) => config
+                .warnings
+                .push(format!("{error}, Symfony rules run without its services")),
+        }
+    }
     // shown relative in diffs, as paths given on the command line
     for path in &mut config.paths {
         if let Ok(relative) = path.strip_prefix(cwd) {
@@ -329,210 +346,6 @@ fn read_file(file: &Path, cwd: &Path) -> Result<RectorConfig, String> {
         }
     }
     Ok(config)
-}
-
-/// A method call on the config, arguments evaluated.
-#[derive(Debug, PartialEq)]
-struct Call {
-    name: String,
-    arguments: Vec<(Option<String>, Value)>,
-}
-
-impl Call {
-    /// The argument at the position or with the name.
-    fn argument(&self, position: usize, name: &str) -> Option<&Value> {
-        self.arguments
-            .iter()
-            .enumerate()
-            .find(|(index, (argument_name, _))| match argument_name {
-                Some(argument_name) => argument_name == name,
-                None => *index == position,
-            })
-            .map(|(_, (_, value))| value)
-    }
-}
-
-/// The calls on the config, in the order they run.
-#[derive(Default)]
-struct Calls {
-    reader: Reader,
-    config_variables: HashSet<String>,
-    calls: Vec<Call>,
-    warnings: Vec<String>,
-}
-
-fn read_calls(source: &[u8], root: &Path) -> Option<Calls> {
-    let arena = Arena::new();
-    let config = Config {
-        version: Some(Version::new(8, 4)),
-    };
-    let result = parse(&arena, source, config).ok()?;
-    if !result.errors.is_empty() {
-        return None;
-    }
-    let mut root_node = result.root?;
-    resolve_names(&arena, &mut root_node);
-    let mut calls = Calls::default();
-    calls.reader.dir = root.to_string_lossy().into_owned();
-    calls.visit(&root_node);
-    Some(calls)
-}
-
-impl Calls {
-    fn visit(&mut self, node: &Node<'_>) {
-        inspect(node, &mut |node| match node {
-            Node::ExprAssign(assign) => {
-                let Some(expr) = &assign.expr else {
-                    return true;
-                };
-                if self.is_config(expr) {
-                    self.visit(expr);
-                    if let Some(name) = variable_name(assign.var.as_ref()) {
-                        self.config_variables.insert(name.to_string());
-                    }
-                    return false;
-                }
-                match assign.var.as_ref() {
-                    // $paths[] = ... is not evaluated, the variable is no longer known
-                    Some(Node::ExprArrayDimFetch(fetch)) => self.forget(fetch.var.as_ref()),
-                    variable => {
-                        if let Some(name) = variable_name(variable) {
-                            let value = self.reader.evaluate(expr);
-                            self.reader.variables.insert(name.to_string(), value);
-                        }
-                    }
-                }
-                true
-            }
-            Node::ExprAssignPlus(assign) => {
-                self.forget(assign.var.as_ref());
-                true
-            }
-            Node::ExprAssignConcat(assign) => {
-                self.forget(assign.var.as_ref());
-                true
-            }
-            Node::StmtForeach(foreach) => {
-                let Some(body) = &foreach.stmt else {
-                    return false;
-                };
-                let items = foreach.expr.as_ref().map(|expr| self.reader.evaluate(expr));
-                match (items, variable_name(foreach.var.as_ref())) {
-                    (Some(Value::Array(items)), Some(item_name)) => {
-                        for (_, item) in items {
-                            self.reader.variables.insert(item_name.to_string(), item);
-                            self.visit(body);
-                        }
-                    }
-                    _ => self.skip_conditional(body, "foreach"),
-                }
-                false
-            }
-            Node::StmtIf(_) => {
-                self.skip_conditional(node, "if");
-                false
-            }
-            Node::StmtFor(_) | Node::StmtWhile(_) | Node::StmtDo(_) | Node::StmtSwitch(_) | Node::StmtTry(_) => {
-                self.skip_conditional(node, "a loop, switch or try");
-                false
-            }
-            Node::ExprTernary(_) | Node::ExprMatch(_) => {
-                self.skip_conditional(node, "a condition");
-                false
-            }
-            Node::Parameter(parameter) => {
-                if let (Some(class_name), Some(name)) = (
-                    parameter.r#type.as_ref().and_then(resolved_name),
-                    variable_name(parameter.var.as_ref()),
-                ) && class_name == r"Rector\Config\RectorConfig"
-                {
-                    self.config_variables.insert(name.to_string());
-                }
-                true
-            }
-            Node::ExprMethodCall(_) if self.is_config(node) => {
-                self.add_chain(node);
-                false
-            }
-            _ => true,
-        });
-    }
-
-    /// Whether the expression is the config: `RectorConfig::configure()`, a variable holding it or a call on it.
-    fn is_config(&self, expr: &Node<'_>) -> bool {
-        match expr {
-            Node::ExprMethodCall(call) => call.var.as_ref().is_some_and(|var| self.is_config(var)),
-            Node::ExprVariable(_) => variable_name(Some(expr)).is_some_and(|name| self.config_variables.contains(name)),
-            Node::ExprStaticCall(call) => {
-                call.class.as_ref().and_then(resolved_name) == Some(r"Rector\Config\RectorConfig")
-                    && identifier_name(call.call.as_ref()) == Some("configure")
-            }
-            _ => false,
-        }
-    }
-
-    /// Adds the calls of a chain, the innermost runs first.
-    fn add_chain(&mut self, node: &Node<'_>) {
-        let Node::ExprMethodCall(call) = node else {
-            return;
-        };
-        if let Some(var) = &call.var {
-            self.add_chain(var);
-        }
-        let arguments = call
-            .args
-            .iter()
-            .flatten()
-            .filter_map(|argument| match argument {
-                Node::Argument(argument) => {
-                    let value = match &argument.expr {
-                        Some(expr) if argument.variadic_tkn.is_none() => self.reader.evaluate(expr),
-                        _ => Value::Other,
-                    };
-                    Some((identifier_name(argument.name.as_ref()).map(str::to_string), value))
-                }
-                _ => None,
-            })
-            .collect();
-        self.calls.push(Call {
-            name: identifier_name(call.method.as_ref()).unwrap_or("?").to_string(),
-            arguments,
-        });
-    }
-
-    fn forget(&mut self, variable: Option<&Node<'_>>) {
-        if let Some(name) = variable_name(variable) {
-            self.reader.variables.insert(name.to_string(), Value::Other);
-        }
-    }
-
-    /// Warns about config calls in code that may not run, and forgets the variables it sets.
-    fn skip_conditional(&mut self, node: &Node<'_>, place: &str) {
-        let mut branch = Calls {
-            config_variables: self.config_variables.clone(),
-            ..Calls::default()
-        };
-        inspect(node, &mut |node| {
-            match node {
-                Node::ExprAssign(assign) => match assign.var.as_ref() {
-                    Some(Node::ExprArrayDimFetch(fetch)) => self.forget(fetch.var.as_ref()),
-                    variable => self.forget(variable),
-                },
-                Node::ExprMethodCall(_) if branch.is_config(node) => {
-                    branch.add_chain(node);
-                    return false;
-                }
-                _ => {}
-            }
-            true
-        });
-        for call in branch.calls {
-            if !WITHOUT_EFFECT.contains(&call.name.as_str()) {
-                self.warnings
-                    .push(format!("{}() inside {place} is not read", call.name));
-            }
-        }
-    }
 }
 
 /// What the calls select, before it is matched with the rules of rustor.
@@ -548,6 +361,7 @@ struct Selection {
     php_sets: Option<Option<Version>>,
     import_names: Option<bool>,
     partial_imports: Vec<String>,
+    symfony_container_xml: Option<PathBuf>,
     warnings: Vec<String>,
 }
 
@@ -678,6 +492,24 @@ impl Selection {
                         ));
                     }
                     Some(Value::Scalar(Json::Bool(false))) => self.import_names = Some(false),
+                    _ => self.unreadable(call),
+                }
+            }
+            "withSymfonyContainerXml" | "symfonyContainerXml" => {
+                let parameter = if call.name == "symfonyContainerXml" {
+                    "filePath"
+                } else {
+                    "symfonyContainerXmlFile"
+                };
+                match call.argument(0, parameter) {
+                    Some(Value::String(file)) if file.ends_with(".xml") || call.name == "symfonyContainerXml" => {
+                        self.symfony_container_xml = Some(PathBuf::from(file));
+                    }
+                    Some(Value::String(file)) => {
+                        return Err(format!(
+                            "rector.php: the dumped Symfony container must have \"xml\" suffix, \"{file}\" given"
+                        ));
+                    }
                     _ => self.unreadable(call),
                 }
             }
@@ -908,6 +740,9 @@ impl Selection {
             import_names: self.import_names,
             partial_imports: self.partial_imports,
             skips: Skips::default(),
+            configured: Vec::new(),
+            symfony_container_xml: self.symfony_container_xml,
+            service_map: None,
             warnings: self.warnings,
         })
     }
@@ -1202,6 +1037,7 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
                 "set SymfonySetList::ANNOTATIONS_TO_ATTRIBUTES is not run, it only configures rules, \
                  which is not supported",
                 "set SetList::OWN is not supported",
+                "loads other config files with import() or sets on line 11, rules configured there are not read",
             ]
         );
     }
@@ -1501,9 +1337,14 @@ return static function (RectorConfig $rectorConfig): void {
         assert_eq!(config.rules.last().map(String::as_str), Some("remove-dead-loop"));
         assert_eq!(config.php_version, Some(Version::new(8, 1)));
         assert_eq!(config.import_names, Some(true));
-        assert_eq!(
-            config.warnings.last().map(String::as_str),
-            Some("import() is not supported")
+        assert!(
+            config.warnings.ends_with(&[
+                "import() is not supported".to_string(),
+                "loads other config files with import() or sets on line 12, rules configured there are not read"
+                    .to_string(),
+            ]),
+            "{:?}",
+            config.warnings
         );
     }
 
@@ -1535,6 +1376,115 @@ return $config;",
                 "withCodingStyleLevel() inside if is not read",
                 "withPaths() is not fully read, write its arguments as plain values",
             ]
+        );
+    }
+
+    #[test]
+    fn reads_items_pushed_to_a_variable() {
+        let project = Project::new(
+            "push",
+            &[(
+                "rector.php",
+                "<?php
+use Rector\\Config\\RectorConfig;
+use Rector\\DeadCode\\Rector\\Assign\\RemoveUnusedVariableAssignRector;
+use Rector\\DeadCode\\Rector\\For_\\RemoveDeadLoopRector;
+
+$rules = [];
+array_push($rules, RemoveUnusedVariableAssignRector::class);
+$rules[] = RemoveDeadLoopRector::class;
+$skips = [__DIR__ . '/src/A.php'];
+array_push($skips, __DIR__ . '/src/B.php');
+
+return RectorConfig::configure()->withRules($rules)->withSkip($skips);",
+            )],
+        );
+        let config = project.read().expect("reads");
+        assert_eq!(config.rules, ["remove-unused-variable-assign", "remove-dead-loop"]);
+        let root = project.0.to_string_lossy();
+        assert_eq!(
+            config.skips.paths,
+            [format!("{root}/src/A.php"), format!("{root}/src/B.php")]
+        );
+        assert_eq!(config.warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn warns_about_skips_in_a_condition_and_reads_a_try() {
+        let project = Project::new(
+            "conditional-skip",
+            &[(
+                "rector.php",
+                "<?php
+use Rector\\Config\\RectorConfig;
+
+$config = RectorConfig::configure();
+if (getenv('CI')) {
+    $config->withSkip(['*/Generated/*']);
+}
+try {
+    $config->withDeadCodeLevel(0);
+} catch (Throwable) {
+    $config->withCodingStyleLevel(0);
+}
+
+return $config;",
+            )],
+        );
+        let config = project.read().expect("reads");
+        assert_eq!(config.skips.paths, ["*/Generated/*"]);
+        assert_eq!(config.rules, ["remove-unused-foreach-key"]);
+        assert_eq!(
+            config.warnings,
+            [
+                "withSkip() inside if is read as if it always runs",
+                "withCodingStyleLevel() inside catch is not read",
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_the_symfony_container() {
+        let container = r#"<?xml version="1.0" encoding="utf-8"?>
+<container xmlns="http://symfony.com/schema/dic/services">
+    <services><service id="some_name" class="App\SomeType"/></services>
+</container>"#;
+        let project = Project::new(
+            "container",
+            &[
+                (
+                    "rector.php",
+                    "<?php
+return Rector\\Config\\RectorConfig::configure()
+    ->withDeadCodeLevel(0)
+    ->withSymfonyContainerXml(__DIR__ . '/var/container.xml');",
+                ),
+                ("var/container.xml", container),
+            ],
+        );
+        let config = project.read().expect("reads");
+        assert_eq!(config.symfony_container_xml, Some(project.0.join("var/container.xml")));
+        let service_map = config.service_map.expect("loaded container");
+        assert_eq!(service_map.service_class("some_name"), Some(r"App\SomeType"));
+        assert_eq!(config.warnings, Vec::<String>::new());
+
+        fs::remove_file(project.0.join("var/container.xml")).expect("remove container");
+        let config = project.read().expect("reads");
+        assert!(config.service_map.is_none());
+        let [warning] = &config.warnings[..] else {
+            panic!("{:?}", config.warnings);
+        };
+        assert!(
+            warning.ends_with(
+                "container.xml: No such file or directory (os error 2), Symfony rules run without its services"
+            ),
+            "{warning}"
+        );
+
+        let error = configure("container-suffix", "->withSymfonyContainerXml('container.php')").expect_err("fails");
+        assert_eq!(
+            error,
+            r#"rector.php: the dumped Symfony container must have "xml" suffix, "container.php" given"#
         );
     }
 

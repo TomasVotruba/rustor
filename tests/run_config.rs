@@ -204,3 +204,41 @@ fn sets_and_rules_need_the_package_version() {
         }
     }
 }
+
+#[test]
+fn passes_the_symfony_container_to_the_rules() {
+    let services = "<?php\n\nuse Symfony\\Component\\DependencyInjection\\Loader\\Configurator\\ContainerConfigurator;\n\n\
+                    return static function (ContainerConfigurator $configurator): void {\n    \
+                    $configurator->services()->set('unique_name', App\\UniqueType::class);\n};\n";
+    let container = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<container xmlns=\"http://symfony.com/schema/dic/services\">\n  \
+                     <services>\n    <service id=\"unique_name\" class=\"App\\UniqueType\"/>\n  </services>\n</container>\n";
+    let config = "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/config'])\n    \
+                  ->withRules([\\Rector\\Symfony\\Configs\\Rector\\Closure\\ServiceSetStringNameToClassNameRector::class])\n    \
+                  ->withSymfonyContainerXml(__DIR__ . '/var/container.xml');\n";
+    for (name, files, expected) in [
+        (
+            "container",
+            vec![("var/container.xml", container)],
+            services.replace("'unique_name'", "'app\\uniquetype'"),
+        ),
+        ("no-container", Vec::new(), services.to_string()),
+    ] {
+        let mut files = files;
+        files.extend([("rector.php", config), ("config/services.php", services)]);
+        let root = project(name, &files);
+        let run = rustor(&root, &[]);
+        let summary = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert!(run.status.success(), "{name}: {summary}");
+        assert_eq!(
+            summary.contains("container.xml: No such file or directory"),
+            name == "no-container",
+            "{name}: {summary}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("config/services.php")).expect("read file"),
+            expected,
+            "{name}"
+        );
+        fs::remove_dir_all(&root).expect("remove directory");
+    }
+}

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
+use rustor_base::servicemap::ServiceMap;
 
 use crate::classresolver::Registry;
 use crate::classsignature::Collector;
@@ -102,6 +103,7 @@ impl ProjectCollector {
             member_accesses: Arc::new(self.member_accesses),
             reflection_writes: self.reflection_writes,
             php_version: self.php_version,
+            service_map: None,
         }
     }
 }
@@ -121,12 +123,18 @@ pub struct ProjectData {
     member_accesses: Arc<memberaccess::Collector>,
     reflection_writes: ReflectionWriteCollector,
     pub(crate) php_version: Option<Version>,
+    /// The services of the dumped Symfony container rector.php names.
+    service_map: Option<Arc<ServiceMap>>,
 }
 
 impl ProjectData {
     /// Replaces the PHP version, for rules built after it.
     pub fn set_php_version(&mut self, php_version: Option<Version>) {
         self.php_version = php_version;
+    }
+
+    pub fn set_service_map(&mut self, service_map: Option<Arc<ServiceMap>>) {
+        self.service_map = service_map;
     }
 }
 
@@ -531,6 +539,7 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
 /// The Symfony rules, gated by the PHP version of the project, package-gated rules off.
 pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     let registry = || Arc::clone(&data.registry);
+    let service_map = || data.service_map.clone();
     let signatures = || Arc::clone(&data.signatures);
     vec![
         Box::new(symfony::add_admin_recipients_provider_interface::AddAdminRecipientsProviderInterface::with_registry(registry())),
@@ -566,8 +575,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::constraint_url_option::ConstraintUrlOption::with_registry(registry())),
         Box::new(symfony::constraint_validator_validate_to_validate_in_context::ConstraintValidatorValidateToValidateInContext::with_registry(registry())),
         Box::new(symfony::container_builder_compile_env_argument::ContainerBuilderCompileEnvArgument::with_registry(registry())),
-        // rustor reads no container dump yet, so the rule has no service map and changes nothing
-        Box::new(symfony::container_get_name_to_type_in_tests::ContainerGetNameToTypeInTests::new(Some(registry()), None)),
+        Box::new(symfony::container_get_name_to_type_in_tests::ContainerGetNameToTypeInTests::new(Some(registry()), service_map())),
         Box::new(symfony::container_interface_service_to_service_container::ContainerInterfaceServiceToServiceContainer),
         Box::new(symfony::controller_get_by_type_to_constructor_injection::ControllerGetByTypeToConstructorInjection::with_version(registry(), None)),
         Box::new(symfony::convert_render_template_short_notation_to_bundle_syntax::ConvertRenderTemplateShortNotationToBundleSyntax::with_registry(registry())),
@@ -585,7 +593,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::root_node_tree_builder::RootNodeTreeBuilder::with_registry(registry())),
         Box::new(symfony::string_cast_debug_response::StringCastDebugResponse::with_registry(registry())),
         // rustor reads no container dump yet, so only the core form type names are known
-        Box::new(symfony::string_form_type_to_class::StringFormTypeToClass::with_registry(Some(registry()), None)),
+        Box::new(symfony::string_form_type_to_class::StringFormTypeToClass::with_registry(Some(registry()), service_map())),
         Box::new(symfony::string_to_array_argument_process::StringToArrayArgumentProcess::with_registry(registry())),
         Box::new(symfony::tagged_locator_to_autowire_locator::TaggedLocatorToAutowireLocator),
         Box::new(symfony::translatable_message_string_cast_to_get_message::TranslatableMessageStringCastToGetMessage::with_registry(registry())),
@@ -613,8 +621,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::security_attribute_to_is_granted_attribute::SecurityAttributeToIsGrantedAttribute),
         Box::new(symfony::serializer_attribute_getter_to_property::SerializerAttributeGetterToProperty::with_registry(registry())),
         Box::new(symfony::service_args_to_service_named_arg::ServiceArgsToServiceNamedArg::with_collector(signatures())),
-        // rustor reads no container dump yet, so the rule has no service map and changes nothing
-        Box::new(symfony::service_set_string_name_to_class_name::ServiceSetStringNameToClassName::new(None)),
+        Box::new(symfony::service_set_string_name_to_class_name::ServiceSetStringNameToClassName::new(service_map())),
         Box::new(symfony::service_setters_to_setters_autodiscovery::ServiceSettersToSettersAutodiscovery::with_collector(signatures())),
         Box::new(symfony::service_tags_to_defaults_autoconfigure::ServiceTagsToDefaultsAutoconfigure),
         Box::new(symfony::signalable_command_interface_return_type::SignalableCommandInterfaceReturnType),
@@ -635,14 +642,13 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::merge_method_annotation_to_route_annotation::MergeMethodAnnotationToRouteAnnotation),
         Box::new(symfony::merge_service_name_type::MergeServiceNameType),
         // rustor reads no container dump yet, so only the interface path applies, not container-tagged handlers
-        Box::new(symfony::message_handler_interface_to_attribute::MessageHandlerInterfaceToAttribute::with_registry(Some(registry()), None)),
+        Box::new(symfony::message_handler_interface_to_attribute::MessageHandlerInterfaceToAttribute::with_registry(Some(registry()), service_map())),
         Box::new(symfony::message_subscriber_interface_to_attribute::MessageSubscriberInterfaceToAttribute::new()),
         Box::new(symfony::email_mode_to_constant::EmailModeToConstant),
         Box::new(symfony::empty_base_path_to_root::EmptyBasePathToRoot),
         Box::new(symfony::enable_validation_attributes::EnableValidationAttributes),
         Box::new(symfony::error_names_property_to_constant::ErrorNamesPropertyToConstant::with_registry(registry())),
-        // rustor reads no container dump yet, so the rule has no service map and changes nothing
-        Box::new(symfony::event_listener_to_event_subscriber::EventListenerToEventSubscriber::new(data.php_version, Some(registry()), None)),
+        Box::new(symfony::event_listener_to_event_subscriber::EventListenerToEventSubscriber::new(data.php_version, Some(registry()), service_map())),
         Box::new(symfony::event_subscriber_method_return_void::EventSubscriberMethodReturnVoid::with_registry(registry(), signatures())),
         // reco converts only for a project proven to require symfony/framework-bundle, rustor reads no composer data
         Box::new(symfony::event_subscriber_to_attribute::EventSubscriberToAttribute::with_registry(false, registry())),
@@ -655,7 +661,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::get_helper_controller_to_service::GetHelperControllerToService::with_version(data.php_version)),
         Box::new(symfony::get_nested_exceptions_to_get_wrapped_exceptions::GetNestedExceptionsToGetWrappedExceptions::with_registry(registry())),
         // rustor reads no container dump yet, so only `SomeService::class` lookups resolve
-        Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(data.php_version, Some(registry()), None)),
+        Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(data.php_version, Some(registry()), service_map())),
         // Rector applies it only for a project on symfony/dependency-injection 8.2 or later, rustor reads no composer data
         Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType::for_dependency_injection(false)),
         Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType),
