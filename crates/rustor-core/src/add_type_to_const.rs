@@ -20,7 +20,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
-use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_text};
 use rustor_base::rule::internal::tokens;
 
@@ -81,7 +81,7 @@ impl Rule for AddTypeToConst {
                     && class.name.is_some()
                 {
                     let treated_as_final =
-                        self.treat_classes_as_final && !has_modifier(class.modifiers.as_deref(), "abstract");
+                        self.treat_classes_as_final && !has_modifier_in(class.modifiers.as_deref(), "abstract");
                     resolver.type_constants(class, treated_as_final, &mut decisions);
                 }
                 true
@@ -173,8 +173,8 @@ impl<'t, 'a> ConstantResolver<'t, 'a, '_> {
             return;
         }
 
-        let class_final = treated_as_final || has_modifier(class.modifiers.as_deref(), "final");
-        let class_abstract = has_modifier(class.modifiers.as_deref(), "abstract");
+        let class_final = treated_as_final || has_modifier_in(class.modifiers.as_deref(), "final");
+        let class_abstract = has_modifier_in(class.modifiers.as_deref(), "abstract");
         let inherits = class.extends.is_some()
             || class
                 .implements
@@ -188,11 +188,11 @@ impl<'t, 'a> ConstantResolver<'t, 'a, '_> {
             if list.r#type.is_some() {
                 continue;
             }
-            if !has_modifier(list.modifiers.as_deref(), "private") {
+            if !has_modifier_in(list.modifiers.as_deref(), "private") {
                 if inherits || class_abstract {
                     continue;
                 }
-                if !class_final && !has_modifier(list.modifiers.as_deref(), "final") {
+                if !class_final && !has_modifier_in(list.modifiers.as_deref(), "final") {
                     continue;
                 }
             }
@@ -348,12 +348,6 @@ fn numeric_type(operand: Option<&Node<'_>>) -> Option<&'static str> {
         Some(operand @ (Node::ScalarLnumber(_) | Node::ScalarDnumber(_))) => literal_type(Some(operand)),
         _ => None,
     }
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

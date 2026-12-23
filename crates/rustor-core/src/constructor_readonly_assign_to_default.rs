@@ -8,6 +8,7 @@ use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::tokens;
 
@@ -78,7 +79,7 @@ fn plan_moves(node: &Node<'_>) -> Option<Moves> {
         return None;
     };
     if class.name.is_none()
-        || !has_modifier(class.modifiers.as_deref(), "final")
+        || !has_modifier_in(class.modifiers.as_deref(), "final")
         || class.attr_groups.as_ref().is_some_and(|groups| !groups.is_empty())
     {
         return None;
@@ -349,20 +350,14 @@ fn find_readonly_property(class: &StmtClass<'_>, name: &[u8]) -> Option<(usize, 
 
 fn is_plain_readonly(property_list: &StmtPropertyList<'_>) -> bool {
     let modifiers = property_list.modifiers.as_deref();
-    has_modifier(modifiers, "readonly")
-        && !has_modifier(modifiers, "static")
+    has_modifier_in(modifiers, "readonly")
+        && !has_modifier_in(modifiers, "static")
         && property_list.r#type.is_some()
         && property_list
             .attr_groups
             .as_ref()
             .is_none_or(|groups| groups.is_empty())
         && property_list.hooks.is_none()
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        identifier_value(Some(modifier)).is_some_and(|value| value.eq_ignore_ascii_case(name.as_bytes()))
-    })
 }
 
 fn identifier_value<'a>(node: Option<&Node<'a>>) -> Option<&'a [u8]> {

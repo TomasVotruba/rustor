@@ -19,7 +19,9 @@ use rustor_base::classsignature::{self, Collector};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, move_leading_trivia, text};
+use rustor_base::rule::internal::nodeutil::{
+    has_modifier, has_modifier_in, identifier_name, move_leading_trivia, text,
+};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, token_text};
 use rustor_base::rule::internal::phpunit::extends_test_case;
 use rustor_base::rule::internal::tokens;
@@ -487,9 +489,7 @@ fn self_reference<'a>(reference: Option<&Node<'a>>) -> Option<String> {
 }
 
 fn is_final(class: &StmtClass<'_>) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
-    })
+    has_modifier_in(class.modifiers.as_deref(), "final")
 }
 
 fn variable_name<'a>(node: &Node<'a>) -> Option<&'a str> {

@@ -5,7 +5,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::classresolver::Registry;
 use crate::rule::internal::classscope::has_final_modifier;
-use crate::rule::internal::nodeutil::{identifier_name, text};
+use crate::rule::internal::nodeutil::{has_modifier_in, identifier_name, text};
 
 /// Whether changing a native type in the method's signature may break a related declaration: an ancestor or
 /// interface may declare the method, or a subclass may override it. An interface counts as free unless it extends
@@ -99,9 +99,6 @@ fn is_private(class: &StmtClass<'_>, method_name: &str) -> bool {
         let Some(Node::Identifier(name)) = method.name.as_ref() else {
             return false;
         };
-        text(name.value).eq_ignore_ascii_case(method_name)
-            && method.modifiers.iter().flatten().any(|modifier| {
-                matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("private"))
-            })
+        text(name.value).eq_ignore_ascii_case(method_name) && has_modifier_in(method.modifiers.as_deref(), "private")
     })
 }

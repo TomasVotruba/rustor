@@ -1,6 +1,7 @@
 //! Answers what the rules ask about types, for one file as it is: the type of an expression, the classes of an
 //! object, whether one is a subtype of another.
 
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use php_parser::ast::{Node, is_reserved_type};
@@ -16,48 +17,114 @@ use crate::nodewalk::inspect;
 use crate::scope::{Scope, class_like_name, normalize};
 use crate::variablescope::has_hidden_access_in_scope;
 
-/// The flow pass and the declarations of one tree, read once and shared by the rules until one changes it.
-#[derive(Clone)]
-pub struct FileTypes {
-    pub flow: Rc<TypeMap>,
-    declarations: Rc<Declarations>,
+/// The flow pass and the declarations of one tree, each walked on first use and shared by the rules until one changes
+/// the tree.
+#[derive(Clone, Default)]
+pub struct TypeCache {
+    flow: Rc<OnceCell<Rc<TypeMap>>>,
+    declarations: Rc<OnceCell<Declarations>>,
 }
 
-impl FileTypes {
-    pub fn of(root: &Node<'_>, signatures: Option<&Collector>) -> Self {
+/// A tree whose types are walked on first use; erases the lifetime of its nodes.
+trait Tree {
+    fn flow(&self, signatures: Option<&Collector>) -> TypeMap;
+    fn signatures(&self) -> Collector;
+    fn declarations(&self) -> Declarations;
+}
+
+impl Tree for Node<'_> {
+    fn flow(&self, signatures: Option<&Collector>) -> TypeMap {
+        TypeMap::of(self, signatures)
+    }
+
+    fn signatures(&self) -> Collector {
+        let mut signatures = Collector::new();
+        signatures.collect(self);
+        signatures
+    }
+
+    fn declarations(&self) -> Declarations {
+        Declarations::of(self)
+    }
+}
+
+/// The signatures the flow pass reads a tree with.
+#[derive(Clone, Copy)]
+enum Signatures<'r> {
+    Given(Option<&'r Collector>),
+    /// What the tree declares itself, collected on first use.
+    Alone,
+}
+
+/// The types of one tree, read with its signatures on first use.
+#[derive(Clone)]
+pub struct FileTypes<'r> {
+    cache: TypeCache,
+    tree: &'r dyn Tree,
+    signatures: Signatures<'r>,
+}
+
+impl<'r> FileTypes<'r> {
+    pub fn of(root: &'r Node<'_>, signatures: Option<&'r Collector>) -> Self {
         FileTypes {
-            flow: Rc::new(TypeMap::of(root, signatures)),
-            declarations: Rc::new(Declarations::of(root)),
+            cache: TypeCache::default(),
+            tree: root,
+            signatures: Signatures::Given(signatures),
         }
     }
 
     /// The types as the tree alone tells them, by the signatures it declares itself.
-    pub fn alone(root: &Node<'_>) -> Self {
-        let mut signatures = Collector::new();
-        signatures.collect(root);
-        FileTypes::of(root, Some(&signatures))
+    pub fn alone(root: &'r Node<'_>) -> Self {
+        FileTypes {
+            cache: TypeCache::default(),
+            tree: root,
+            signatures: Signatures::Alone,
+        }
+    }
+
+    /// The same types, walked into and read from cache.
+    pub fn with_cache(self, cache: TypeCache) -> Self {
+        FileTypes { cache, ..self }
+    }
+
+    pub fn cache(&self) -> &TypeCache {
+        &self.cache
+    }
+
+    /// The type of every expression the flow pass proves.
+    pub fn flow(&self) -> &Rc<TypeMap> {
+        self.cache.flow.get_or_init(|| {
+            Rc::new(match self.signatures {
+                Signatures::Given(signatures) => self.tree.flow(signatures),
+                Signatures::Alone => self.tree.flow(Some(&self.tree.signatures())),
+            })
+        })
+    }
+
+    fn declarations(&self) -> &Declarations {
+        self.cache.declarations.get_or_init(|| self.tree.declarations())
     }
 }
 
 /// The types of one file, with the class hierarchy of the project around it.
 pub struct Types<'r> {
-    file: FileTypes,
+    file: FileTypes<'r>,
     hierarchy: Option<&'r dyn ClassHierarchy>,
 }
 
 impl<'r> Types<'r> {
-    pub fn new(file: FileTypes, hierarchy: Option<&'r dyn ClassHierarchy>) -> Self {
+    pub fn new(file: FileTypes<'r>, hierarchy: Option<&'r dyn ClassHierarchy>) -> Self {
         Types { file, hierarchy }
     }
 
     /// The type of an expression the flow pass proves, narrowed by every check before it.
     pub fn get(&self, expr: &Node<'_>) -> Option<&Type> {
-        self.file.flow.get(expr)
+        self.file.flow().get(expr)
     }
 
     /// The type of an expression, or the widest one it may hold; the pass looks through the brackets of a condition.
     fn bound(&self, expr: &Node<'_>) -> Option<&Type> {
-        self.file.flow.bound(expr).or_else(|| match expr {
+        self.file.flow().bound(expr).or_else(|| match expr {
             Node::ExprBrackets(brackets) => self.bound(brackets.expr.as_ref()?),
             _ => None,
         })
@@ -66,7 +133,7 @@ impl<'r> Types<'r> {
     /// Whether name is target, extends or implements it, or uses it as a trait, as far as the file and the project
     /// prove. False means "not proven".
     pub fn is_subtype(&self, name: &str, target: &str) -> bool {
-        self.file.declarations.is_subtype(name, target, self.hierarchy)
+        self.file.declarations().is_subtype(name, target, self.hierarchy)
     }
 
     /// Whether names is not empty and every one is a subtype of target, the union case included.

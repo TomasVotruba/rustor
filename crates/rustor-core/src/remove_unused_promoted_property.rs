@@ -11,6 +11,7 @@ use php_parser::ast::{Arena, Node, Parameter, StmtClass};
 
 use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::{nodeutil, nodewalk, paramremove};
 
 /// Methods that reach or expose properties by a name the walk cannot see.
@@ -170,7 +171,7 @@ fn unused_private_promotion<'a>(node: &Node<'a>, property_names: &HashSet<String
     let Node::Parameter(parameter) = node else {
         return None;
     };
-    if parameter.hooks.is_some() || !has_modifier(parameter, "private") {
+    if parameter.hooks.is_some() || !has_modifier_in(parameter.modifiers.as_deref(), "private") {
         return None;
     }
     let name = parameter_name(node);
@@ -191,12 +192,6 @@ fn parameter_name<'a>(node: &Node<'a>) -> &'a str {
         return "";
     };
     nodeutil::identifier_name(variable.name.as_ref()).unwrap_or_default()
-}
-
-fn has_modifier(parameter: &Parameter<'_>, name: &str) -> bool {
-    parameter.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if nodeutil::text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 /// Drops the visibility and readonly modifiers, so the parameter no longer

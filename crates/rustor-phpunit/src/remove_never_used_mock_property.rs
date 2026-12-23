@@ -12,7 +12,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, remove_statements};
 use rustor_base::rule::internal::phpunit::{droppable_mock_arguments, extends_test_case};
 
@@ -241,7 +241,7 @@ fn chain_on_property<'t, 'a>(statement: &'t Node<'a>, property_name: &str) -> Op
 /// Whether only this class can reach the property: it is private, or no
 /// class extends this one and no parent declares it.
 fn owns_property(class: &StmtClass<'_>, list: &StmtPropertyList<'_>, property_name: &str, registry: &Registry) -> bool {
-    if has_modifier(list.modifiers.as_deref(), "private") {
+    if has_modifier_in(list.modifiers.as_deref(), "private") {
         return true;
     }
     let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
@@ -268,7 +268,7 @@ fn find_property_list<'t, 'a>(
             return None;
         };
         let props = list.props.as_deref().unwrap_or_default();
-        if list.hooks.is_some() || props.len() != 1 || has_modifier(list.modifiers.as_deref(), "static") {
+        if list.hooks.is_some() || props.len() != 1 || has_modifier_in(list.modifiers.as_deref(), "static") {
             return None;
         }
         let Node::StmtProperty(property) = &props[0] else {
@@ -345,12 +345,6 @@ fn uses_trait(class: &StmtClass<'_>) -> bool {
         .iter()
         .flatten()
         .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

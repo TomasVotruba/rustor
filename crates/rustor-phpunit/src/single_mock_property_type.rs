@@ -9,7 +9,7 @@ use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
-use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{MOCK_OBJECT_CLASS, extends_test_case};
 
@@ -93,7 +93,7 @@ fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, usize> {
             else {
                 continue;
             };
-            let private = has_modifier(property_list.modifiers.as_deref().unwrap_or_default(), "private");
+            let private = has_modifier_in(property_list.modifiers.as_deref(), "private");
             if !private || !only_mocks_assigned(class, property_list) {
                 continue;
             }
@@ -183,12 +183,6 @@ fn property_name<'a>(node: &Node<'a>) -> Option<&'a str> {
     };
     let name = identifier_name(variable.name.as_ref())?;
     Some(name.strip_prefix('$').unwrap_or(name))
-}
-
-fn has_modifier(modifiers: &[Node<'_>], name: &str) -> bool {
-    modifiers.iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

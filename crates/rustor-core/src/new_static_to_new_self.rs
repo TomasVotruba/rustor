@@ -5,7 +5,7 @@ use php_parser::ast::{Arena, Node, StmtClass};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::{has_final_modifier, keyword};
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token};
 
 /// Replaces `new static` with `new self` in a final class.
@@ -26,10 +26,7 @@ impl NewStaticToNewSelf {
     }
 
     fn treats_as_final(&self, class: &StmtClass<'_>) -> bool {
-        self.treat_classes_as_final
-            && !class.modifiers.iter().flatten().any(|modifier| {
-                matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-            })
+        self.treat_classes_as_final && !has_modifier_in(class.modifiers.as_deref(), "abstract")
     }
 }
 

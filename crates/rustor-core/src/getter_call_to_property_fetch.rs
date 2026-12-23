@@ -11,7 +11,7 @@ use php_parser::visitor::walk_mut::{for_each_child_mut, walk_mut};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, has_modifier_in, identifier, identifier_name};
 
 /// Replaces trivial getter calls with the property they return.
 pub struct GetterCallToPropertyFetch;
@@ -34,10 +34,7 @@ impl Rule for GetterCallToPropertyFetch {
 
 /// Whether no subclass can exist: the class is final, or anonymous.
 fn is_unextendable(class: &StmtClass<'_>) -> bool {
-    class.name.is_none()
-        || class.modifiers.iter().flatten().any(|modifier| {
-            matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
-        })
+    class.name.is_none() || has_modifier_in(class.modifiers.as_deref(), "final")
 }
 
 /// Maps the class's trivial getters to their property, then replaces the

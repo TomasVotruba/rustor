@@ -10,6 +10,7 @@ use php_parser::ast::{Arena, Node, StmtClass, StmtClassMethod};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::last_name_part;
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::{funccall, nodeutil, nodewalk, paramremove, variablescope};
 
 /// Functions that read a function's arguments without naming the parameter.
@@ -176,9 +177,7 @@ fn visit_used(node: &Node<'_>, used: &mut HashSet<String>, opaque: &mut bool) {
 }
 
 fn is_abstract(class: &StmtClass<'_>) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        nodeutil::identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("abstract"))
-    })
+    has_modifier_in(class.modifiers.as_deref(), "abstract")
 }
 
 /// Whether the class is marked `#[Attribute]`, whose constructor parameters

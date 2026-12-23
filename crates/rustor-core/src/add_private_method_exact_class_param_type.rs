@@ -15,7 +15,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass;
 use rustor_base::rule::internal::inferparam::nullable_call_result_check;
 use rustor_base::rule::internal::methodparam::{Call, type_parameters};
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 
 /// Types private method parameters with the class every call passes.
 #[derive(Default)]
@@ -39,10 +39,7 @@ impl AddPrivateMethodExactClassParamType {
     }
 
     fn treats_as_final(&self, class: &StmtClass<'_>) -> bool {
-        self.treat_classes_as_final
-            && !class.modifiers.iter().flatten().any(|modifier| {
-                matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-            })
+        self.treat_classes_as_final && !has_modifier_in(class.modifiers.as_deref(), "abstract")
     }
 }
 

@@ -9,6 +9,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use super::data_providers;
 use rustor_base::methodusage;
 use rustor_base::rule::internal::docclass::Imports;
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::types::{FileTypes, Types};
 use rustor_base::rule::internal::{docblock, localvalue, nodeutil, nodewalk};
@@ -32,9 +33,7 @@ pub(super) fn foreign_only_names(class_node: &Node<'_>, imports: &Imports) -> Ha
     {
         return HashSet::new();
     }
-    let is_final = class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if nodeutil::text(identifier.value).eq_ignore_ascii_case("final"))
-    });
+    let is_final = has_modifier_in(class.modifiers.as_deref(), "final");
     let Some(class_name) = attributes_resolved_name(&class.attributes) else {
         return HashSet::new();
     };

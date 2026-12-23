@@ -12,7 +12,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::{fully_qualified_name, text};
+use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier_in, text};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, token_text};
 use rustor_base::rule::internal::tokens;
 
@@ -102,9 +102,7 @@ impl Rule for AddOverrideAttributeToOverriddenProperties {
 }
 
 fn is_private(property_list: &StmtPropertyList<'_>) -> bool {
-    property_list.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("private"))
-    })
+    has_modifier_in(property_list.modifiers.as_deref(), "private")
 }
 
 /// Whether the property already carries `#[\Override]`.

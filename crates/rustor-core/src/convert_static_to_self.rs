@@ -15,7 +15,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token};
 
 /// Replaces `static::` with `self::` on members of a final class.
@@ -46,7 +46,7 @@ impl ConvertStaticToSelf {
     }
 
     fn treats_as_final(&self, class: &StmtClass<'_>) -> bool {
-        self.treat_classes_as_final && !has_modifier(class.modifiers.as_deref(), "abstract")
+        self.treat_classes_as_final && !has_modifier_in(class.modifiers.as_deref(), "abstract")
     }
 
     /// Whether the class is named, known once to the registry, and extended
@@ -55,7 +55,7 @@ impl ConvertStaticToSelf {
         let Some(class_registry) = &self.class_registry else {
             return false;
         };
-        if class.name.is_none() || has_modifier(class.modifiers.as_deref(), "abstract") {
+        if class.name.is_none() || has_modifier_in(class.modifiers.as_deref(), "abstract") {
             return false;
         }
         attributes_resolved_name(&class.attributes)
@@ -121,14 +121,14 @@ impl Members {
 fn member(modifiers: Option<&[Node<'_>]>, is_static: bool) -> Member {
     Member {
         is_static,
-        is_final: has_modifier(modifiers, "final"),
-        is_private: has_modifier(modifiers, "private"),
+        is_final: has_modifier_in(modifiers, "final"),
+        is_private: has_modifier_in(modifiers, "private"),
     }
 }
 
 fn collect_members(class: &StmtClass<'_>, treated_as_final: bool) -> Members {
     let mut declared = Members {
-        is_final_class: treated_as_final || has_modifier(class.modifiers.as_deref(), "final"),
+        is_final_class: treated_as_final || has_modifier_in(class.modifiers.as_deref(), "final"),
         ..Default::default()
     };
     for statement in class.stmts.iter().flatten() {
@@ -146,7 +146,7 @@ fn collect_members(class: &StmtClass<'_>, treated_as_final: bool) -> Members {
             }
             Node::StmtPropertyList(list) => {
                 let modifiers = list.modifiers.as_deref();
-                let flags = member(modifiers, has_modifier(modifiers, "static"));
+                let flags = member(modifiers, has_modifier_in(modifiers, "static"));
                 for property in list.props.iter().flatten() {
                     if let Node::StmtProperty(property) = property
                         && let Some(name) = variable_name(property.var.as_ref())
@@ -160,7 +160,7 @@ fn collect_members(class: &StmtClass<'_>, treated_as_final: bool) -> Members {
                     let modifiers = method.modifiers.as_deref();
                     declared.methods.insert(
                         name.to_lowercase(),
-                        member(modifiers, has_modifier(modifiers, "static")),
+                        member(modifiers, has_modifier_in(modifiers, "static")),
                     );
                 }
             }
@@ -225,12 +225,6 @@ fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
 
 fn is_static(class: Option<&Node<'_>>) -> bool {
     matches!(class, Some(Node::Identifier(identifier)) if text(identifier.value).eq_ignore_ascii_case("static"))
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

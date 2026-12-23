@@ -13,7 +13,7 @@ use php_parser::token::{Token, TokenId};
 use php_parser::visitor::leading::leading_token_mut;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, remove_statements, token_comments, token_text,
 };
@@ -128,8 +128,8 @@ fn inline_defaults<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
 /// changes.
 fn decide(class: &StmtClass<'_>) -> Option<(usize, Vec<Move>)> {
     // a child class may skip the constructor and rely on the declared default
-    if !has_modifier(class.modifiers.as_deref(), "final")
-        || has_modifier(class.modifiers.as_deref(), "readonly")
+    if !has_modifier_in(class.modifiers.as_deref(), "final")
+        || has_modifier_in(class.modifiers.as_deref(), "readonly")
         || has_hooks(class)
     {
         return None;
@@ -209,7 +209,7 @@ fn inline_assign<'t, 'a>(
     // the parent constructor may reach the property through an overridden
     // method, so it must be private and used nowhere but the constructor
     if after_parent_call
-        && (!has_modifier(list.modifiers.as_deref(), "private") || is_referenced_outside(class, constructor, name))
+        && (!has_modifier_in(list.modifiers.as_deref(), "private") || is_referenced_outside(class, constructor, name))
     {
         return None;
     }
@@ -447,7 +447,8 @@ fn find_property<'t, 'a>(
             if text(identifier.value).strip_prefix('$') != Some(name) {
                 continue;
             }
-            if has_modifier(list.modifiers.as_deref(), "static") || has_modifier(list.modifiers.as_deref(), "readonly")
+            if has_modifier_in(list.modifiers.as_deref(), "static")
+                || has_modifier_in(list.modifiers.as_deref(), "readonly")
             {
                 return None;
             }
@@ -460,12 +461,6 @@ fn find_property<'t, 'a>(
 fn has_hooks(class: &StmtClass<'_>) -> bool {
     class.stmts.iter().flatten().any(|statement| {
         matches!(statement, Node::StmtPropertyList(list) if list.hooks.is_some() || list.open_curly_bracket_tkn.is_some())
-    })
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
     })
 }
 

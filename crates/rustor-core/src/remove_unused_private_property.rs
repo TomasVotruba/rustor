@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::{doctrine, funccall, nodeutil, nodewalk};
 
 /// Functions that read every property of an object handed to them.
@@ -315,7 +316,7 @@ fn removable_property_name<'a>(statement: &Node<'a>) -> Option<&'a str> {
         return None;
     }
     let modifiers = property_list.modifiers.as_deref().unwrap_or_default();
-    if !has_modifier(modifiers, "private") || has_modifier(modifiers, "static") {
+    if !has_modifier_in(Some(modifiers), "private") || has_modifier_in(Some(modifiers), "static") {
         return None;
     }
     if has_annotation(&nodewalk::comment_text(statement)) {
@@ -337,12 +338,6 @@ fn has_annotation(text: &str) -> bool {
     text.as_bytes()
         .windows(2)
         .any(|pair| pair[0] == b'@' && (pair[1].is_ascii_uppercase() || pair[1] == b'\\'))
-}
-
-fn has_modifier(modifiers: &[Node<'_>], wanted: &str) -> bool {
-    modifiers
-        .iter()
-        .any(|modifier| nodeutil::identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case(wanted)))
 }
 
 fn has_method(class: &php_parser::ast::StmtClass<'_>, wanted: &str) -> bool {

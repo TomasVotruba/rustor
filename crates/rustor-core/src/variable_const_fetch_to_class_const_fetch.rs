@@ -11,7 +11,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
+use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier_in, identifier_name};
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::scope::{self, Scope};
 
@@ -163,25 +163,18 @@ fn is_plain_class_parameter(variable: &ExprVariable<'_>, scope: &Scope<'_, '_>) 
 /// Whether no subclass can redeclare the constant: the class is final, or it
 /// declares the constant final.
 fn is_declared_final(class: &StmtClass<'_>, constant: &str) -> bool {
-    if has_modifier(class.modifiers.as_deref(), "final") {
+    if has_modifier_in(class.modifiers.as_deref(), "final") {
         return true;
     }
     class.stmts.iter().flatten().any(|statement| {
         let Node::StmtClassConstList(constant_list) = statement else {
             return false;
         };
-        has_modifier(constant_list.modifiers.as_deref(), "final")
+        has_modifier_in(constant_list.modifiers.as_deref(), "final")
             && constant_list.consts.iter().flatten().any(|declared| {
                 matches!(declared, Node::StmtConstant(declared) if identifier_name(declared.name.as_ref()) == Some(constant))
             })
     })
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, modifier: &str) -> bool {
-    modifiers
-        .unwrap_or_default()
-        .iter()
-        .any(|vertex| identifier_name(Some(vertex)).is_some_and(|name| name.eq_ignore_ascii_case(modifier)))
 }
 
 #[cfg(test)]

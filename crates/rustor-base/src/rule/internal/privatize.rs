@@ -6,12 +6,7 @@ use php_parser::token::TokenId;
 use super::nodeutil::text;
 use super::tokens;
 
-/// Whether the modifiers hold the named one, case-insensitively.
-pub fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
-}
+pub use super::nodeutil::has_modifier_in as has_modifier;
 
 /// The visibility the modifiers declare, "public" when none, as PHP does.
 pub fn visibility(modifiers: Option<&[Node<'_>]>) -> &'static str {

@@ -25,7 +25,7 @@ use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nodeutil::{self, identifier_name, name_text, text};
+use rustor_base::rule::internal::nodeutil::{self, has_modifier_in, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::scope::{self, Scope};
@@ -454,7 +454,7 @@ fn find_property(class: &StmtClass<'_>, variable: &str) -> Option<PropertyDeclar
                     return Some(PropertyDeclaration {
                         nullable: nullable && list.hooks.is_none(),
                         public: is_public(modifiers),
-                        is_static: has_modifier(modifiers, "static"),
+                        is_static: has_modifier_in(Some(modifiers), "static"),
                     });
                 }
             }
@@ -489,13 +489,7 @@ fn is_null_constant(expr: &Node<'_>) -> bool {
 }
 
 fn is_public(modifiers: &[Node<'_>]) -> bool {
-    !has_modifier(modifiers, "private") && !has_modifier(modifiers, "protected")
-}
-
-fn has_modifier(modifiers: &[Node<'_>], wanted: &str) -> bool {
-    modifiers
-        .iter()
-        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case(wanted)))
+    !has_modifier_in(Some(modifiers), "private") && !has_modifier_in(Some(modifiers), "protected")
 }
 
 fn variable_name<'a>(node: Option<&Node<'a>>) -> &'a str {

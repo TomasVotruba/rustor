@@ -163,7 +163,7 @@ fn build<'a>(arena: &'a Arena, plan: &Plan, caller: Node<'a>) -> Option<Node<'a>
 struct Converter<'t, 'a, 'c> {
     root: &'t Node<'a>,
     collector: &'c Collector,
-    resolver: Types<'static>,
+    resolver: Types<'t>,
     /// The arrays the context rules out
     skipped: HashSet<usize>,
     /// The `$this` reads in a static method or closure, which have no object

@@ -73,7 +73,7 @@ fn decide(root: &Node<'_>) -> Decisions {
 }
 
 struct ClosureTyper<'t, 'a> {
-    resolver: Types<'static>,
+    resolver: Types<'t>,
     call_scopes: HashMap<usize, Scope<'t, 'a>>,
 }
 

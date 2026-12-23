@@ -14,7 +14,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::inferparam;
 use rustor_base::rule::internal::methodparam::type_parameters;
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 
 /// Types class and object private method parameters traced through scope.
 #[derive(Default)]
@@ -46,10 +46,7 @@ impl AddPrivateMethodInferredObjectParamType {
     }
 
     fn treats_as_final(&self, class: &StmtClass<'_>) -> bool {
-        self.treat_classes_as_final
-            && !class.modifiers.iter().flatten().any(|modifier| {
-                matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-            })
+        self.treat_classes_as_final && !has_modifier_in(class.modifiers.as_deref(), "abstract")
     }
 }
 

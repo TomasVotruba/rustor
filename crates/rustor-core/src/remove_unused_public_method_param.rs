@@ -14,6 +14,7 @@ use php_parser::ast::{Node, StmtClass, StmtClassMethod};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::{classscope, nodeutil, nodewalk, paramremove};
 
 const MESSAGE_HANDLER_ATTRIBUTE: &str = "symfony\\component\\messenger\\attribute\\asmessagehandler";
@@ -123,10 +124,7 @@ impl RemoveUnusedPublicMethodParam {
     }
 
     fn treats_as_final(&self, class: &StmtClass<'_>) -> bool {
-        self.treat_classes_as_final
-            && !class.modifiers.iter().flatten().any(|modifier| {
-                matches!(modifier, Node::Identifier(identifier) if nodeutil::text(identifier.value).eq_ignore_ascii_case("abstract"))
-            })
+        self.treat_classes_as_final && !has_modifier_in(class.modifiers.as_deref(), "abstract")
     }
 }
 

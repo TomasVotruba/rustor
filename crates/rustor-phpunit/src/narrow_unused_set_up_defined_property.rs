@@ -12,7 +12,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
-use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     inspect, inspect_mut, leading_token, remove_statements, replace, set_leading_trivia,
 };
@@ -100,7 +100,7 @@ fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
         if touches_scope_by_name(set_up_body) {
             return true;
         }
-        let is_final = has_modifier(class.modifiers.as_deref(), "final");
+        let is_final = has_modifier_in(class.modifiers.as_deref(), "final");
         let mut names = Vec::new();
         for statement in class.stmts.iter().flatten() {
             let Node::StmtPropertyList(property_list) = statement else {
@@ -110,10 +110,11 @@ fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
                 continue;
             };
             let modifiers = property_list.modifiers.as_deref();
-            if has_modifier(modifiers, "static") || property_list.hooks.is_some() {
+            if has_modifier_in(modifiers, "static") || property_list.hooks.is_some() {
                 continue;
             }
-            if !has_modifier(modifiers, "private") && (!is_final || !parent_leaves_property(class, &name, &registry)) {
+            if !has_modifier_in(modifiers, "private") && (!is_final || !parent_leaves_property(class, &name, &registry))
+            {
                 continue;
             }
             if used_outside(class, set_up, &name)
@@ -323,12 +324,6 @@ fn uses_trait(class: &StmtClass<'_>) -> bool {
         .iter()
         .flatten()
         .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
-}
-
-fn has_modifier(modifiers: Option<&[Node<'_>]>, name: &str) -> bool {
-    modifiers.unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

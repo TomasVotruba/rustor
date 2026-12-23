@@ -12,7 +12,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine;
 use rustor_base::rule::internal::mock::Collector;
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::tokens;
 
@@ -78,8 +78,8 @@ impl Rule for FinalizeClassesWithoutChildren {
             };
             if !class_registry.is_unique(class_fqn)
                 || class_registry.is_extended(class_fqn)
-                || has_modifier(class, "abstract")
-                || has_modifier(class, "final")
+                || has_modifier_in(class.modifiers.as_deref(), "abstract")
+                || has_modifier_in(class.modifiers.as_deref(), "final")
                 || doctrine::is_mapped(class)
                 || mock_collector.is_mocked(class_fqn)
             {
@@ -116,12 +116,6 @@ fn prepend_final<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
     );
     modifiers.extend(class.modifiers.take().into_iter().flatten());
     class.modifiers = Some(modifiers);
-}
-
-fn has_modifier(class: &StmtClass<'_>, name: &str) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

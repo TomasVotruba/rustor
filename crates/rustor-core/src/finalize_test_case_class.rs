@@ -12,7 +12,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::tokens;
 
@@ -62,7 +62,10 @@ impl Rule for FinalizeTestCaseClass {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if class.name.is_none() || has_modifier(class, "abstract") || has_modifier(class, "final") {
+            if class.name.is_none()
+                || has_modifier_in(class.modifiers.as_deref(), "abstract")
+                || has_modifier_in(class.modifiers.as_deref(), "final")
+            {
                 return true;
             }
             let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
@@ -111,12 +114,6 @@ fn prepend_final<'a>(arena: &'a php_parser::ast::Arena, class: &mut StmtClass<'a
     modifiers.push(final_identifier);
     modifiers.extend(class.modifiers.take().into_iter().flatten());
     class.modifiers = Some(modifiers);
-}
-
-fn has_modifier(class: &StmtClass<'_>, name: &str) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case(name))
-    })
 }
 
 #[cfg(test)]

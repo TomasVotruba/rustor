@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::{nodeutil, nodewalk};
 
 /// Methods that read constants by a name the walk cannot see, lowercased.
@@ -179,9 +180,7 @@ fn private_constant_name<'a>(statement: &Node<'a>) -> Option<&'a str> {
     let Node::StmtClassConstList(list) = statement else {
         return None;
     };
-    let is_private = list.modifiers.iter().flatten().any(|modifier| {
-        nodeutil::identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("private"))
-    });
+    let is_private = has_modifier_in(list.modifiers.as_deref(), "private");
     if !is_private {
         return None;
     }

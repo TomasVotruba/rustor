@@ -9,7 +9,7 @@ use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use php_parser::{Config, parse};
 
-use super::nodeutil::text;
+use super::nodeutil::{has_modifier_in, text};
 use super::tokens::{self, Trivia};
 
 /// The methods declared in the class body.
@@ -87,9 +87,7 @@ pub fn inherits_method(class: &StmtClass<'_>, method_name: &str, registry: Optio
 }
 
 fn is_final(class: &StmtClass<'_>) -> bool {
-    class.modifiers.as_deref().unwrap_or_default().iter().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("final"))
-    })
+    has_modifier_in(class.modifiers.as_deref(), "final")
 }
 
 /// Method modifiers in the order Rector prints them.

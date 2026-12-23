@@ -19,7 +19,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, name_part, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, has_modifier_in, identifier_name, name_part, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::tokens;
 
@@ -81,11 +81,7 @@ impl Rule for OptionalParametersAfterRequired {
         let mut final_by_class_method: HashMap<usize, bool> = HashMap::new();
         inspect(root, &mut |node| {
             if let Node::StmtClass(class) = node {
-                let is_final = self.proved_not_extended(class)
-                    || class.modifiers.iter().flatten().any(|modifier| {
-                        matches!(modifier, Node::Identifier(identifier)
-                            if text(identifier.value).eq_ignore_ascii_case("final"))
-                    });
+                let is_final = self.proved_not_extended(class) || has_modifier_in(class.modifiers.as_deref(), "final");
                 for statement in class.stmts.iter().flatten() {
                     if matches!(statement, Node::StmtClassMethod(_)) {
                         final_by_class_method.insert(address(statement), is_final);

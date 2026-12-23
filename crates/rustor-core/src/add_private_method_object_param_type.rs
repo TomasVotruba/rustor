@@ -12,7 +12,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodparam::{self, Call};
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::has_modifier_in;
 
 /// Types a private method parameter `object` from differing argument classes.
 #[derive(Default)]
@@ -64,9 +64,7 @@ impl Rule for AddPrivateMethodObjectParamType {
 }
 
 fn is_abstract(class: &StmtClass<'_>) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-    })
+    has_modifier_in(class.modifiers.as_deref(), "abstract")
 }
 
 /// `object` when every call resolves the argument at index to a class and at

@@ -23,7 +23,7 @@ use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token};
 use rustor_base::rule::internal::methodparam;
 use rustor_base::rule::internal::methodreturn::{body_write_count, type_text};
 use rustor_base::rule::internal::nativefunction::method_return_type;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, has_modifier_in, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
@@ -246,9 +246,7 @@ impl TestTyper<'_> {
 }
 
 fn is_abstract(class: &StmtClass<'_>) -> bool {
-    class.modifiers.iter().flatten().any(|modifier| {
-        matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-    })
+    has_modifier_in(class.modifiers.as_deref(), "abstract")
 }
 
 /// The providers of a test method, read from its `@dataProvider` tags and

@@ -13,7 +13,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use crate::docclass::{ClassHierarchy, Imports};
 use crate::funccall::single_name_part;
 use crate::nativeclass;
-use crate::nodeutil::{identifier_name, lists_modifier, name_text, text};
+use crate::nodeutil::{has_modifier_in, identifier_name, name_text, text};
 use crate::nodewalk::inspect;
 
 mod doctypes;
@@ -848,9 +848,7 @@ impl Collector {
         }
         declared.interfaces = resolved_list(node.implements.as_deref());
         declared.is_final = has_final(node.modifiers.as_deref());
-        declared.is_readonly = node.modifiers.iter().flatten().any(|modifier| {
-            matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("readonly"))
-        });
+        declared.is_readonly = has_modifier_in(node.modifiers.as_deref(), "readonly");
         declared.is_attribute = node.attr_groups.iter().flatten().any(|group| {
             matches!(group, Node::AttributeGroup(group) if group.attrs.iter().flatten().any(|attribute| {
                 matches!(attribute, Node::Attribute(attribute)
@@ -858,9 +856,7 @@ impl Collector {
             }))
         });
         declared.attribute_flags = attribute_marker_flags(node.attr_groups.as_deref().unwrap_or_default());
-        declared.is_abstract = node.modifiers.iter().flatten().any(|modifier| {
-            matches!(modifier, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("abstract"))
-        });
+        declared.is_abstract = has_modifier_in(node.modifiers.as_deref(), "abstract");
         let class_doc =
             crate::docblock::doc_comment(crate::docblock::class_leading_token(node)).map(|(_, comment)| comment);
         declared.entity_document = class_doc.is_some_and(is_entity_document);
@@ -2029,7 +2025,7 @@ fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyL
         .flatten()
         .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
     let prefix = if is_static { "::" } else { "" };
-    let is_private = lists_modifier(list.modifiers.as_deref(), "private");
+    let is_private = has_modifier_in(list.modifiers.as_deref(), "private");
     for property in list.props.iter().flatten() {
         if let Node::StmtProperty(property) = property
             && let Some(name) = property_name(property.var.as_ref())
@@ -2056,7 +2052,7 @@ fn record_hooked_properties(declared: &mut Class, list: &php_parser::ast::StmtPr
             declared
                 .hooked_properties
                 .insert(name.to_string(), type_of(list.r#type.as_ref()));
-            if lists_modifier(list.modifiers.as_deref(), "private") {
+            if has_modifier_in(list.modifiers.as_deref(), "private") {
                 declared.private_properties.insert(name.to_string());
             }
         }
@@ -2082,7 +2078,7 @@ fn record_promoted_properties(declared: &mut Class, params: &[Node<'_>]) {
             declared
                 .properties
                 .insert(name.to_string(), type_of(parameter.r#type.as_ref()));
-            if lists_modifier(parameter.modifiers.as_deref(), "private") {
+            if has_modifier_in(parameter.modifiers.as_deref(), "private") {
                 declared.private_properties.insert(name.to_string());
             }
             declared.initialized.insert(name.to_string());
