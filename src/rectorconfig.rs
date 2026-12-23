@@ -816,19 +816,14 @@ fn integer(value: &Value) -> Option<u64> {
     }
 }
 
-/// Reads `PhpVersion::PHP_82` or `80200`.
+/// Reads `PhpVersion::PHP_82`, `80200` or `PhpVersion::PHP_80 - 1`.
 fn php_version(value: &Value) -> Option<Version> {
     match value {
         Value::Scalar(_) => integer(value)
             .filter(|id| *id >= 50000)
             .map(|id| Version::new(id / 10000, id / 100 % 100)),
-        Value::Constant(class_name, name) if short_name(class_name) == "PhpVersion" => {
-            let version = name.strip_prefix("PHP_")?;
-            let (major, minor) = version.split_at_checked(1)?;
-            match version {
-                "10" => Some(Version::new(10, 0)),
-                _ => Some(Version::new(major.parse().ok()?, minor.parse().ok()?)),
-            }
+        Value::Constant(class_name, name) => {
+            rectorphp::php_version_id(class_name, name).map(|id| Version::new(id / 10000, id / 100 % 100))
         }
         _ => None,
     }
@@ -1290,6 +1285,8 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
             let config = configure(name, &calls).expect("reads");
             assert_eq!(config.php_version, Some(Version::new(7, 4)));
         }
+        let config = configure("php-version-minus", "->withPhpVersion(PhpVersion::PHP_80 - 1)").expect("reads");
+        assert_eq!(config.php_version, Some(Version::new(7, 99)));
     }
 
     #[test]

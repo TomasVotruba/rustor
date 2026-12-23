@@ -7,8 +7,8 @@
 //! parameter narrowed by an `is_*()` or `instanceof` check, a `match` as
 //! that of its arms but the throwing ones, and `$param ?? $fallback`
 //! as the parameter's type, joined with the fallback's when the parameter is
-//! nullable. A key fetch `$item['key']` on the parameter of an array_map()
-//! callback types from the shape a `@param` tag gives the mapped items. Calls type
+//! nullable. A key fetch on a parameter stays untyped, as Rector reads only native
+//! types, not the shape a `@param` tag gives. Calls type
 //! from the native return type they declare, as Rector reads it: a native function,
 //! a method of a native class, or a project method called on a typed parameter,
 //! `$this`, `new Foo()` or the class result of another call, and a static method
@@ -20,8 +20,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
-    ExprArrayDimFetch, ExprArrowFunction, ExprClosure, ExprConstFetch, ExprFunctionCall, ExprMatch, ExprMethodCall,
-    ExprNew, ExprPropertyFetch, ExprStaticCall, Node,
+    ExprArrowFunction, ExprClosure, ExprConstFetch, ExprFunctionCall, ExprMatch, ExprMethodCall, ExprNew,
+    ExprPropertyFetch, ExprStaticCall, Node,
 };
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
@@ -31,7 +31,6 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::class_name;
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
-use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn::{
@@ -41,9 +40,6 @@ use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
-
-/// The shape value types a key fetch is typed with.
-const SHAPE_SCALARS: [&str; 4] = ["int", "float", "string", "bool"];
 
 /// The built-in types a declared return type may name, lowercased.
 const BUILTIN_TYPES: [&str; 12] = [
@@ -108,7 +104,6 @@ impl Rule for AddArrowFunctionReturnType {
         };
         let in_class_like = class_like_arrow_functions(root);
         let scopes = arrow_function_scopes(root);
-        let shapes = callback_shapes(root);
         let captured = captured_variables(root);
         let items = array_map_items(root);
         let replacement_callbacks = replacement_callbacks(root);
@@ -126,7 +121,6 @@ impl Rule for AddArrowFunctionReturnType {
                     php,
                     scopes.get(&address).unwrap_or(&no_scope),
                     &KnownVariables {
-                        shape: shapes.get(&address),
                         captured: captured.get(&address),
                         items: items.get(&address),
                         never_null: arrow_function
@@ -163,7 +157,6 @@ impl Rule for AddArrowFunctionReturnType {
 
 /// What the surroundings of an arrow function tell of the variables it reads.
 struct KnownVariables<'k> {
-    shape: Option<&'k HashMap<String, String>>,
     captured: Option<&'k Captured>,
     items: Option<&'k MappedItems>,
     /// Set when a check on the path, `if ($value === null) { return; }`, rules null out.
@@ -197,8 +190,6 @@ fn arrow_function_type(
         object_parameters: object_parameter_types(params, &|name| is_written(expr, name)),
         relative_allowed,
         static_allowed: php.php80,
-        shape_parameter: String::new(),
-        shape: HashMap::new(),
         class: scope.class.clone(),
         this_class: (scope.this_bound && arrow_function.static_tkn.is_none())
             .then(|| scope.class.clone())
@@ -225,10 +216,6 @@ fn arrow_function_type(
                 resolver.object_parameters.insert(name.clone(), type_name.clone());
             }
         }
-    }
-    if let Some(shape) = known.shape {
-        resolver.shape_parameter = first_untyped_parameter(arrow_function);
-        resolver.shape = shape.clone();
     }
     if let Some(items) = known.items {
         items.type_parameter(&mut resolver.untyped_parameters, &mut resolver.parameter_types);
@@ -409,9 +396,6 @@ pub(crate) struct TypeResolver<'c> {
     pub(crate) object_parameters: HashMap<String, String>,
     pub(crate) relative_allowed: bool,
     pub(crate) static_allowed: bool,
-    /// Named with its `$`, receives an array of the shape; empty when none.
-    pub(crate) shape_parameter: String,
-    pub(crate) shape: HashMap<String, String>,
     /// The named class or enum the arrow function is declared in.
     pub(crate) class: Option<String>,
     /// The class `$this` is an instance of, when bound.
@@ -457,11 +441,6 @@ impl TypeResolver<'_> {
                 return Some(Members::from([parameter_type.to_string()]));
             }
             Node::ExprConstFetch(node) if is_null(node) => return Some(Members::from(["null".to_string()])),
-            Node::ExprArrayDimFetch(node) => {
-                if let Some(type_name) = self.shape_key_type(node) {
-                    return Some(Members::from([type_name.to_string()]));
-                }
-            }
             Node::ExprNew(node) => return Some(Members::from([self.classify_new(node)?])),
             Node::ExprThrow(_) => return Some(Members::from(["never".to_string()])),
             Node::ExprMethodCall(call) => return self.method_call_type(call),
@@ -841,22 +820,6 @@ impl TypeResolver<'_> {
             }
             _ => None,
         }
-    }
-
-    /// Types `$item['key']` on the arrow function's first parameter when it
-    /// receives a known shape holding a scalar under that key.
-    fn shape_key_type(&self, fetch: &ExprArrayDimFetch<'_>) -> Option<&str> {
-        if self.shape_parameter.is_empty() {
-            return None;
-        }
-        let Some(Node::ExprVariable(variable)) = &fetch.var else {
-            return None;
-        };
-        if identifier_name(variable.name.as_ref())? != self.shape_parameter {
-            return None;
-        }
-        let key = funccall::plain_string(fetch.dim.as_ref()?)?;
-        self.shape.get(key).map(String::as_str)
     }
 }
 
@@ -1299,27 +1262,6 @@ fn collect_scopes(node: &Node<'_>, class: &str, this_bound: bool, scopes: &mut H
     });
 }
 
-/// The name of an arrow function's first parameter when it is untyped, by
-/// value, not variadic and never written, else empty.
-fn first_untyped_parameter(arrow_function: &ExprArrowFunction<'_>) -> String {
-    let Some(Node::Parameter(parameter)) = arrow_function.params.as_deref().unwrap_or_default().first() else {
-        return String::new();
-    };
-    if parameter.r#type.is_some() || parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
-        return String::new();
-    }
-    let Some(Node::ExprVariable(variable)) = &parameter.var else {
-        return String::new();
-    };
-    let Some(name) = identifier_name(variable.name.as_ref()) else {
-        return String::new();
-    };
-    if arrow_function.expr.as_ref().is_some_and(|expr| is_written(expr, name)) {
-        return String::new();
-    }
-    name.to_string()
-}
-
 /// An integer literal, possibly signed or in brackets.
 fn is_integer_literal(node: &Node<'_>) -> bool {
     match node {
@@ -1472,175 +1414,6 @@ fn class_like_arrow_functions(root: &Node<'_>) -> HashSet<usize> {
         true
     });
     arrow_functions
-}
-
-/// Each arrow function, by address, passed to `array_map(fn, $items)`, with the
-/// array shape its first parameter receives: the items of an `$items` parameter
-/// documented as an array of one shape. Only the scalar-valued, required keys
-/// of the shape are kept.
-fn callback_shapes(root: &Node<'_>) -> HashMap<usize, HashMap<String, String>> {
-    let mut shapes = HashMap::new();
-    inspect(root, &mut |node| {
-        let (params, body, comment) = match node {
-            Node::StmtClassMethod(function) => (
-                function.params.as_deref(),
-                function.stmt.as_ref().map(std::slice::from_ref),
-                docblock::doc_comment(docblock::method_leading_token(function)),
-            ),
-            Node::StmtFunction(function) => (
-                function.params.as_deref(),
-                Some(function.stmts.as_deref().unwrap_or_default()),
-                docblock::doc_comment(docblock::function_leading_token(function)),
-            ),
-            _ => return true,
-        };
-        let (Some(body), Some((_, comment))) = (body, comment) else {
-            return true;
-        };
-        if comment.is_empty() {
-            return true;
-        }
-        let params = params.unwrap_or_default();
-        for statement in body {
-            inspect(statement, &mut |child| match child {
-                Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_) => false,
-                Node::ExprFunctionCall(_) => {
-                    if let Some((callback, shape)) = array_map_shape(child, params, body, comment) {
-                        shapes.insert(callback, shape);
-                    }
-                    true
-                }
-                _ => true,
-            });
-        }
-        true
-    });
-    shapes
-}
-
-/// Reads `array_map(fn ($item) => ..., $items)` over a parameter the function
-/// never writes.
-fn array_map_shape(
-    call: &Node<'_>,
-    params: &[Node<'_>],
-    body: &[Node<'_>],
-    comment: &str,
-) -> Option<(usize, HashMap<String, String>)> {
-    let call = funccall::named(call, "array_map", 2)?;
-    let argument_expr = |index: usize| match call.args.as_deref()?.get(index)? {
-        Node::Argument(argument) => argument.expr.as_ref(),
-        _ => None,
-    };
-    let Some(Node::ExprArrowFunction(callback)) = argument_expr(0) else {
-        return None;
-    };
-    let Some(Node::ExprVariable(items)) = argument_expr(1) else {
-        return None;
-    };
-    let name = identifier_name(items.name.as_ref())?;
-    if !is_plain_parameter(params, name) || body.iter().any(|statement| is_written(statement, name)) {
-        return None;
-    }
-    let shape = item_shape(param_tag_type(comment, name)?)?;
-    Some((std::ptr::from_ref::<ExprArrowFunction<'_>>(callback) as usize, shape))
-}
-
-/// Whether a parameter of that name exists, by value, not variadic, and
-/// native-typed `array` or untyped.
-fn is_plain_parameter(params: &[Node<'_>], name: &str) -> bool {
-    for parameter in params {
-        let Node::Parameter(parameter) = parameter else {
-            continue;
-        };
-        let Some(Node::ExprVariable(variable)) = &parameter.var else {
-            continue;
-        };
-        if identifier_name(variable.name.as_ref()) != Some(name) {
-            continue;
-        }
-        if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
-            return false;
-        }
-        let Some(type_node) = &parameter.r#type else {
-            return true;
-        };
-        return identifier_name(Some(type_node)).is_some_and(|type_name| type_name.eq_ignore_ascii_case("array"));
-    }
-    false
-}
-
-/// The whole type of the `@param` tag naming the variable, spaces inside a
-/// generic or shape included.
-fn param_tag_type<'c>(comment: &'c str, name: &str) -> Option<&'c str> {
-    for line in comment.split('\n') {
-        let Some((_, rest)) = line.split_once("@param ") else {
-            continue;
-        };
-        let Some((type_text, after)) = rest.split_once(name) else {
-            continue;
-        };
-        if !after.is_empty() && !after.starts_with(' ') {
-            continue;
-        }
-        return Some(type_text.trim());
-    }
-    None
-}
-
-/// Reads the shape of the items of `array<K, array{...}>`, `array<array{...}>`,
-/// `list<array{...}>` or `array{...}[]`.
-fn item_shape(type_text: &str) -> Option<HashMap<String, String>> {
-    let inner = if type_text.ends_with("}[]") && type_text.starts_with("array{") {
-        type_text.strip_suffix("[]")?
-    } else if type_text.starts_with("array<") || type_text.starts_with("list<") {
-        let open = type_text.find('<')?;
-        let arguments = type_text[open + 1..].strip_suffix('>')?;
-        let parts = split_top_level(arguments, ',');
-        if parts.is_empty() || parts.len() > 2 || (parts.len() == 2 && type_text.starts_with("list<")) {
-            return None;
-        }
-        parts[parts.len() - 1].trim()
-    } else {
-        return None;
-    };
-
-    let body = inner.strip_prefix("array{")?.strip_suffix('}')?;
-    let mut shape = HashMap::new();
-    for entry in split_top_level(body, ',') {
-        let Some((key, value)) = entry.split_once(':') else {
-            continue;
-        };
-        let key = key.trim();
-        if key.is_empty() || key.ends_with('?') || key.contains(['{', '}', '<', '>', '|', '\'', '"']) {
-            continue;
-        }
-        let value = value.trim();
-        if SHAPE_SCALARS.contains(&value) {
-            shape.insert(key.to_string(), value.to_string());
-        }
-    }
-    (!shape.is_empty()).then_some(shape)
-}
-
-/// Splits text on a separator outside any `<>`, `{}` or `()`.
-fn split_top_level(text: &str, separator: char) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let (mut depth, mut start) = (0, 0);
-    for (index, character) in text.char_indices() {
-        match character {
-            '<' | '{' | '(' => depth += 1,
-            '>' | '}' | ')' => depth -= 1,
-            _ if character == separator && depth == 0 => {
-                parts.push(&text[start..index]);
-                start = index + character.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    if !text[start..].trim().is_empty() {
-        parts.push(&text[start..]);
-    }
-    parts
 }
 
 #[cfg(test)]
@@ -2418,17 +2191,17 @@ class NodeBuilder implements NodeParentInterface
     #[test]
     fn array_map_shape() {
         let cases = [
-            // types a shape key fetch
+            // leaves a shape key fetch, the shape is no native type
             (
                 "array<int, array{bar: int}>",
                 "fn ($value) => $value['bar']",
-                "fn ($value): int => $value['bar']",
+                "fn ($value) => $value['bar']",
             ),
-            // types a key of a list of shapes
+            // leaves a key of a list of shapes
             (
                 "list<array{bar: string}>",
                 "fn ($value) => $value['bar']",
-                "fn ($value): string => $value['bar']",
+                "fn ($value) => $value['bar']",
             ),
             // leaves an optional key
             (

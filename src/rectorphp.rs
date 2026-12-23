@@ -18,7 +18,7 @@ use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token};
 
 use crate::rectorconfig::WITHOUT_EFFECT;
-use crate::rectorskip::Skips;
+use crate::rectorskip::{Skips, short_name};
 
 /// A value the config computes.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +32,19 @@ pub(crate) enum Value {
     /// `new Class(...)` with the arguments, named or not.
     Object(String, Vec<(Option<String>, Value)>),
     Other,
+}
+
+/// The id of `PhpVersion::PHP_82`: 80200.
+pub(crate) fn php_version_id(class_name: &str, name: &str) -> Option<u64> {
+    if short_name(class_name) != "PhpVersion" {
+        return None;
+    }
+    let version = name.strip_prefix("PHP_")?;
+    if version == "10" {
+        return Some(100_000);
+    }
+    let (major, minor) = version.split_at_checked(1)?;
+    Some(major.parse::<u64>().ok()? * 10000 + minor.parse::<u64>().ok()? * 100)
 }
 
 /// A method call on the config, arguments evaluated, `Other` when a variable may hold another value.
@@ -515,6 +528,20 @@ impl Reader {
                     concat.right.as_ref().map(|right| self.evaluate(right)),
                 ) {
                     (Some(Value::String(left)), Some(Value::String(right))) => Value::String(left + &right),
+                    _ => Value::Other,
+                }
+            }
+            Node::ExprBinaryMinus(minus) => {
+                match (
+                    minus.left.as_ref().map(|left| self.evaluate(left)),
+                    minus.right.as_ref().map(|right| self.evaluate(right)),
+                ) {
+                    (Some(Value::Constant(class_name, name)), Some(Value::Scalar(number))) => {
+                        php_version_id(&class_name, &name)
+                            .zip(number.as_u64())
+                            .and_then(|(id, number)| id.checked_sub(number))
+                            .map_or(Value::Other, |id| Value::Scalar(id.into()))
+                    }
                     _ => Value::Other,
                 }
             }
