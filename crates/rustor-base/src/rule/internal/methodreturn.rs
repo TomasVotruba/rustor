@@ -487,6 +487,20 @@ pub fn type_methods_matching<'a>(
     });
 }
 
+/// The Rector rule typing only a body that holds a try with a catch, see [`has_try_catch`].
+pub const TRY_CATCH_RECTOR: &str = "AddReturnTypeFromTryCatchTypeRector";
+
+/// Whether the body holds a try with a catch among its own statements, as
+/// Rector's AddReturnTypeFromTryCatchTypeRector requires.
+pub fn has_try_catch(body: &Node<'_>) -> bool {
+    let Node::StmtStmtList(list) = body else {
+        return false;
+    };
+    list.stmts.iter().flatten().any(|statement| {
+        matches!(statement, Node::StmtTry(node) if node.catches.as_deref().is_some_and(|catches| !catches.is_empty()))
+    })
+}
+
 /// A resolver for [`type_methods`] requiring every returned expression to
 /// classify as one and the same type.
 pub fn every_return<'a>(

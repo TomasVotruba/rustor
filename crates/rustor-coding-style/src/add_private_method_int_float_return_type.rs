@@ -19,6 +19,8 @@ pub struct AddPrivateMethodIntFloatReturnType {
     php_version: Option<Version>,
     public_protected: bool,
     class_registry: Option<Arc<Registry>>,
+    /// Only AddReturnTypeFromTryCatchTypeRector is picked: type only a body with a try and a catch.
+    only_try_catch: bool,
 }
 
 impl AddPrivateMethodIntFloatReturnType {
@@ -40,6 +42,7 @@ impl AddPrivateMethodIntFloatReturnType {
             php_version,
             public_protected: true,
             class_registry,
+            only_try_catch: false,
         }
     }
 }
@@ -67,7 +70,11 @@ impl Rule for AddPrivateMethodIntFloatReturnType {
         let mut resolved = false;
         let mut every_return = methodreturn::every_return(classify_numeric_return);
         let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| {
-            let type_name = every_return(returns, body);
+            let type_name = if self.only_try_catch && !methodreturn::has_try_catch(body) {
+                None
+            } else {
+                every_return(returns, body)
+            };
             resolved |= type_name.is_some();
             type_name
         };
@@ -84,6 +91,10 @@ impl Rule for AddPrivateMethodIntFloatReturnType {
             }
         };
         methodreturn::type_public_protected_methods(context.arena, root, class_registry, &mut resolve)
+    }
+
+    fn only_rector_rules(&mut self, rector_rules: &[String]) {
+        self.only_try_catch = rector_rules == [methodreturn::TRY_CATCH_RECTOR];
     }
 }
 
@@ -113,6 +124,18 @@ mod tests {
         format!(
             "<?php\nclass Repository\n{{\n    private function handle($x){return_type}\n    {{\n        {body}\n    }}\n}}"
         )
+    }
+
+    #[test]
+    fn types_only_a_body_with_a_try_and_a_catch_for_add_return_type_from_try_catch_type() {
+        let mut rule = AddPrivateMethodIntFloatReturnType::new();
+        rule.only_rector_rules(&["AddReturnTypeFromTryCatchTypeRector".to_string()]);
+        let finally = "try {\n            return 1;\n        } finally {\n            return 5;\n        }";
+        assert_rule(&rule, &returns(finally), &returns(finally));
+        let catch =
+            "try {\n            return 1;\n        } catch (\\Exception $e) {\n            return 2;\n        }";
+        assert_rule(&rule, &returns(catch), &returns_typed(catch, ": int"));
+        assert_rule(&rule, &returns("return 5;"), &returns("return 5;"));
     }
 
     #[test]

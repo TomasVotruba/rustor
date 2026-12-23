@@ -19,6 +19,8 @@ pub struct AddPrivateMethodBoolReturnType {
     php_version: Option<Version>,
     public_protected: bool,
     class_registry: Option<Arc<Registry>>,
+    /// Only AddReturnTypeFromTryCatchTypeRector is picked: type only a body with a try and a catch.
+    only_try_catch: bool,
 }
 
 impl AddPrivateMethodBoolReturnType {
@@ -40,6 +42,7 @@ impl AddPrivateMethodBoolReturnType {
             php_version,
             public_protected: true,
             class_registry,
+            only_try_catch: false,
         }
     }
 }
@@ -71,7 +74,11 @@ impl Rule for AddPrivateMethodBoolReturnType {
         let mut classify = methodreturn::every_return(classify_boolean_return);
         let mut resolved = false;
         let mut resolve = |returns: &[&StmtReturn<'a>], body: &Node<'a>| {
-            let type_name = classify(returns, body);
+            let type_name = if self.only_try_catch && !methodreturn::has_try_catch(body) {
+                None
+            } else {
+                classify(returns, body)
+            };
             resolved |= type_name.is_some();
             type_name
         };
@@ -89,6 +96,10 @@ impl Rule for AddPrivateMethodBoolReturnType {
         };
         methodreturn::type_public_protected_methods(context.arena, root, class_registry, &mut resolve)
     }
+
+    fn only_rector_rules(&mut self, rector_rules: &[String]) {
+        self.only_try_catch = rector_rules == [methodreturn::TRY_CATCH_RECTOR];
+    }
 }
 
 /// `bool` for a `true` or `false` return.
@@ -103,6 +114,21 @@ fn classify_boolean_return(expr: Option<&Node<'_>>) -> Option<&'static str> {
 mod tests {
     use super::*;
     use rustor_base::testing::assert_rule;
+
+    #[test]
+    fn types_only_a_body_with_a_try_and_a_catch_for_add_return_type_from_try_catch_type() {
+        let mut rule = AddPrivateMethodBoolReturnType::new();
+        rule.only_rector_rules(&["AddReturnTypeFromTryCatchTypeRector".to_string()]);
+        let method = |return_type: &str, body: &str| {
+            format!(
+                "<?php\nclass Validator\n{{\n    private function isValid(){return_type}\n    {{\n        {body}\n    }}\n}}"
+            )
+        };
+        let catch =
+            "try {\n            return true;\n        } catch (\\Exception $e) {\n            return false;\n        }";
+        assert_rule(&rule, &method("", catch), &method(": bool", catch));
+        assert_rule(&rule, &method("", "return true;"), &method("", "return true;"));
+    }
 
     #[test]
     fn types_a_private_method_returning_true() {
