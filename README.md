@@ -108,8 +108,10 @@ calls are read, with the meaning they have in Rector dev-main:
   `withDowngradeSets()`, `withComposerBased()`
 - levels: `withTypeCoverageLevel()`, `withTypeCoverageDocblockLevel()`, `withDeadCodeLevel()`,
   `withCodeQualityLevel()`, `withCodingStyleLevel()`, `withPhpLevel()`
-- `withPhpVersion()` and `withImportNames()`, which imports only the names rules add, with `partialImports` too
-- in a closure: `paths()`, `skip()`, `rule()`, `rules()`, `sets()`, `phpVersion()`, `importNames()`
+- `withPhpVersion()` and `withImportNames()`: as Rector's post rectors, names are imported and unused imports removed
+  in every file after the rules, `partialImports` applies to the names rules add
+- in a closure: `paths()`, `skip()`, `rule()`, `rules()`, `sets()`, `phpVersion()`, `importNames()`,
+  `importShortClasses()`, `removeUnusedImports()`
 
 Any other call that changes the result, a rule rustor has no port of, or an argument rustor cannot
 read gives a `warning: rector.php: ...` line. Rules bound to a package version run only when

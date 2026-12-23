@@ -39,12 +39,20 @@ const TYPE_TAGS: &[&str] = &[
     "property",
 ];
 
+/// The short names Rector never imports a class under.
+const RESERVED_CLASS_NAMES: &[&str] = &[
+    "bool", "false", "float", "int", "null", "parent", "self", "static", "string", "true", "void", "never", "iterable",
+    "object", "mixed", "array", "callable",
+];
+
 /// Imports fully qualified class names.
 #[derive(Default)]
 pub struct ImportFullyQualifiedNames {
     class_registry: Option<Arc<Registry>>,
     remove_unused_imports: bool,
     import_short_classes: bool,
+    /// Leaves the names in docblocks as they are written.
+    skip_doc_block_names: bool,
 }
 
 impl ImportFullyQualifiedNames {
@@ -60,16 +68,18 @@ impl ImportFullyQualifiedNames {
         }
     }
 
-    /// Reads `{"remove_unused_imports": bool, "import_short_classes": bool}`.
+    /// Reads `{"remove_unused_imports": bool, "import_short_classes": bool, "import_doc_block_names": bool}`, the
+    /// last one true unless set.
     pub fn configure(&mut self, configuration: &str) -> Result<(), String> {
         let value: Value = serde_json::from_str(configuration).map_err(|error| error.to_string())?;
-        let option = |key: &str| match value.get(key) {
-            None | Some(Value::Null) => Ok(false),
+        let option = |key: &str, default: bool| match value.get(key) {
+            None | Some(Value::Null) => Ok(default),
             Some(Value::Bool(flag)) => Ok(*flag),
             Some(_) => Err(format!("{key} must be a bool")),
         };
-        self.remove_unused_imports = option("remove_unused_imports")?;
-        self.import_short_classes = option("import_short_classes")?;
+        self.remove_unused_imports = option("remove_unused_imports", false)?;
+        self.import_short_classes = option("import_short_classes", false)?;
+        self.skip_doc_block_names = !option("import_doc_block_names", true)?;
         Ok(())
     }
 }
@@ -139,7 +149,7 @@ impl ImportFullyQualifiedNames {
         let Some(namespace_index) = semicolon_namespace_index(statements) else {
             return false;
         };
-        if has_inline_html(statements) {
+        if has_inline_html(root) {
             return false;
         }
         let (namespace_name, block_start) = match namespace_index {
@@ -202,6 +212,11 @@ impl ImportFullyQualifiedNames {
                     .map(|_| new_short_name(arena, child))
             });
         }
+        let doc_references = if self.skip_doc_block_names {
+            std::vec::Vec::new()
+        } else {
+            doc_references
+        };
         for reference in shorten_doc_references(arena, root, &doc_references, &importable) {
             add_import(&reference.fully_qualified, &reference.short_name);
             changed = true;
@@ -220,6 +235,8 @@ struct Collector {
     import_short_classes: bool,
     references: std::vec::Vec<Reference>,
     declared_short_names: HashSet<String>,
+    /// Lowercased single-segment class names the code writes, to the class they resolve to.
+    bare_names: HashMap<String, String>,
     /// Lowercased names the imports bind, aliases included.
     imported_names: HashSet<String>,
     /// Lowercased short name to the fully qualified name it already imports.
@@ -306,6 +323,12 @@ impl Collector {
                     return;
                 };
                 let parts = name.parts.as_deref().unwrap_or_default();
+                if let [Node::NamePart(part)] = parts {
+                    let resolved = resolved.strip_prefix('\\').unwrap_or(resolved);
+                    self.bare_names
+                        .entry(text(part.value).to_lowercase())
+                        .or_insert_with(|| resolved.to_string());
+                }
                 if parts.len() < 2 || !resolved.contains('\\') {
                     return;
                 }
@@ -362,7 +385,15 @@ impl Collector {
         let mut importable = HashMap::new();
         let mut claim = |short_name: &str, fully_qualified: &str| {
             let lowered = short_name.to_lowercase();
-            if self.declared_short_names.contains(&lowered) {
+            if self.declared_short_names.contains(&lowered) || RESERVED_CLASS_NAMES.contains(&lowered.as_str()) {
+                return;
+            }
+            // class names are case-insensitive, `foo::class` keeps `Bar\Foo` from taking its name
+            if self
+                .bare_names
+                .get(&lowered)
+                .is_some_and(|resolved| !resolved.eq_ignore_ascii_case(fully_qualified))
+            {
                 return;
             }
             if let Some(existing) = self.existing_use_names.get(&lowered)
@@ -438,11 +469,30 @@ fn is_in_namespace(fully_qualified: &str, namespace_name: &str) -> bool {
         .is_some_and(|index| fully_qualified[..index].eq_ignore_ascii_case(namespace_name))
 }
 
-/// Whether the file mixes in HTML, which Rector leaves unimported.
-fn has_inline_html(statements: &[Node<'_>]) -> bool {
-    statements.iter().any(|statement| {
-        matches!(statement, Node::StmtInlineHtml(html) if !html.value.unwrap_or_default().trim_ascii().is_empty())
-    })
+/// Whether the file mixes in HTML, a shebang line included, which Rector leaves unimported.
+fn has_inline_html(root: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtInlineHtml(html) = node
+            && !html.value.unwrap_or_default().trim_ascii().is_empty()
+        {
+            found = true;
+        }
+        !found
+    });
+    found || starts_with_shebang(root)
+}
+
+/// Whether a `#!` line ahead of the open tag opens the file.
+fn starts_with_shebang(root: &Node<'_>) -> bool {
+    let mut first = None;
+    nodewalk::for_each_token(root, &mut |token| {
+        first.get_or_insert(token);
+    });
+    first
+        .and_then(|token| token.free_floating)
+        .and_then(<[Token<'_>]>::first)
+        .is_some_and(|trivia| trivia.id == TokenId::T_COMMENT && trivia.bytes().starts_with(b"#!"))
 }
 
 /// The `declare(...)` statements opening the file.
@@ -1857,6 +1907,46 @@ class Controller
     {
     }
 }"#,
+        );
+    }
+
+    fn check_configured(configuration: &str, source: &str, expected: &str) {
+        let mut rule = ImportFullyQualifiedNames::new();
+        rule.configure(configuration).expect("configure");
+        assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn skips_a_reserved_short_name() {
+        let source = "<?php\n\nnamespace App;\n\n$foo = new \\Cassandra\\Float(123.45);\n";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_file_opening_with_a_shebang() {
+        let source = "#!/usr/bin/php -q\n<?php\n\nnew \\Monolog\\Logger;\n";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_inline_html_inside_a_function() {
+        let source =
+            "<?php\n\nnamespace App;\n\nfunction run() {\n    ?><b>html</b><?php\n    new \\Monolog\\Logger();\n}\n";
+        check(source, source);
+    }
+
+    #[test]
+    fn skips_a_short_name_a_bare_class_takes_in_another_case() {
+        let source = "<?php\n\necho foo::class;\necho Bar\\Foo::class;\n";
+        check_configured(r#"{"import_short_classes":true}"#, source, source);
+    }
+
+    #[test]
+    fn leaves_docblock_names_when_configured() {
+        check_configured(
+            r#"{"import_doc_block_names":false}"#,
+            "<?php\n\nnamespace App;\n\n/**\n * @param \\Some\\Item $item\n */\nfunction run(\\Some\\Item $item) {}\n",
+            "<?php\n\nnamespace App;\n\nuse Some\\Item;\n\n/**\n * @param \\Some\\Item $item\n */\nfunction run(Item $item) {}\n",
         );
     }
 }

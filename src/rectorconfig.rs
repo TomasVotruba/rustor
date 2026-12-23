@@ -279,6 +279,11 @@ pub struct RectorConfig {
     pub import_names: Option<bool>,
     /// The namespaces to import instead of their classes.
     pub partial_imports: Vec<String>,
+    /// Whether a class without a namespace is imported too, true unless set.
+    pub import_short_classes: Option<bool>,
+    /// Whether names in docblocks are imported, true unless set.
+    pub import_doc_block_names: Option<bool>,
+    pub remove_unused_imports: bool,
     pub skips: Skips,
     /// The configured rules, read by rectorconfigured.rs.
     pub(crate) configured: Vec<ConfiguredCall>,
@@ -372,6 +377,9 @@ struct Selection {
     php_sets: Option<Option<Version>>,
     import_names: Option<bool>,
     partial_imports: Vec<String>,
+    import_short_classes: Option<bool>,
+    import_doc_block_names: Option<bool>,
+    remove_unused_imports: bool,
     symfony_container_xml: Option<PathBuf>,
     warnings: Vec<String>,
 }
@@ -495,17 +503,24 @@ impl Selection {
                         None => self.unreadable(call),
                     }
                 }
-                match call.argument(0, "importNames") {
-                    None | Some(Value::Scalar(Json::Bool(true))) => {
-                        self.import_names = Some(true);
-                        self.warn(format!(
-                            "{}() imports only the names rules add, names already in the files and unused imports stay",
-                            call.name
-                        ));
-                    }
-                    Some(Value::Scalar(Json::Bool(false))) => self.import_names = Some(false),
-                    _ => self.unreadable(call),
+                self.import_doc_block_names = self
+                    .flag(call, 1, "importDocBlockNames")
+                    .or(self.import_doc_block_names);
+                if call.name == "withImportNames" {
+                    // the builder sets every option, removing unused imports by default
+                    self.import_short_classes = Some(self.flag(call, 2, "importShortClasses").unwrap_or(true));
+                    self.remove_unused_imports = self.flag(call, 3, "removeUnusedImports").unwrap_or(true);
                 }
+                match self.flag(call, 0, "importNames") {
+                    None | Some(true) => self.import_names = Some(true),
+                    Some(false) => self.import_names = Some(false),
+                }
+            }
+            "importShortClasses" => {
+                self.import_short_classes = Some(self.flag(call, 0, "importShortClasses").unwrap_or(true));
+            }
+            "removeUnusedImports" => {
+                self.remove_unused_imports = self.flag(call, 0, "removeUnusedImports").unwrap_or(true);
             }
             "withSymfonyContainerXml" | "symfonyContainerXml" => {
                 let parameter = if call.name == "symfonyContainerXml" {
@@ -563,6 +578,17 @@ impl Selection {
     fn warn(&mut self, warning: String) {
         if !self.warnings.contains(&warning) {
             self.warnings.push(warning);
+        }
+    }
+
+    /// The bool argument, None when it is not given or not readable, with a warning then.
+    fn flag(&mut self, call: &Call, position: usize, name: &str) -> Option<bool> {
+        match call.argument(position, name)? {
+            Value::Scalar(Json::Bool(flag)) => Some(*flag),
+            _ => {
+                self.unreadable(call);
+                None
+            }
         }
     }
 
@@ -776,6 +802,9 @@ impl Selection {
             php_version_source,
             import_names: self.import_names,
             partial_imports: self.partial_imports,
+            import_short_classes: self.import_short_classes,
+            import_doc_block_names: self.import_doc_block_names,
+            remove_unused_imports: self.remove_unused_imports,
             skips: Skips::default(),
             configured: Vec::new(),
             symfony_container_xml: self.symfony_container_xml,
@@ -863,11 +892,9 @@ fn php_version(value: &Value) -> Option<Version> {
 fn is_default(call: &Call) -> bool {
     let first = call.arguments.first().map(|(_, value)| value);
     match call.name.as_str() {
-        "withFluentCallNewLine"
-        | "newLineOnFluentCall"
-        | "withTreatClassesAsFinal"
-        | "treatClassesAsFinal"
-        | "removeUnusedImports" => first == Some(&Value::Scalar(Json::Bool(false))),
+        "withFluentCallNewLine" | "newLineOnFluentCall" | "withTreatClassesAsFinal" | "treatClassesAsFinal" => {
+            first == Some(&Value::Scalar(Json::Bool(false)))
+        }
         "withAutoloadPaths" | "autoloadPaths" | "withBootstrapFiles" | "bootstrapFiles" | "withPHPStanConfigs"
         | "phpstanConfigs" => first == Some(&Value::Array(Vec::new())),
         "withFileExtensions" | "fileExtensions" => {
@@ -1378,6 +1405,27 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
     }
 
     #[test]
+    fn reads_import_options() {
+        let read = |name, calls| {
+            let config = configure(name, calls).expect("reads");
+            (
+                config.import_short_classes,
+                config.import_doc_block_names,
+                config.remove_unused_imports,
+            )
+        };
+        assert_eq!(read("options-default", "->withImportNames()"), (Some(true), None, true));
+        assert_eq!(
+            read(
+                "options-off",
+                "->withImportNames(importDocBlockNames: false, importShortClasses: false, removeUnusedImports: false)"
+            ),
+            (Some(false), Some(false), false)
+        );
+        assert_eq!(read("options-unset", ""), (None, None, false));
+    }
+
+    #[test]
     fn reads_type_guarded_classes() {
         let config = configure(
             "type-guarded",
@@ -1435,6 +1483,8 @@ return static function (RectorConfig $rectorConfig): void {
     $rectorConfig->rule(Rector\\DeadCode\\Rector\\For_\\RemoveDeadLoopRector::class);
     $rectorConfig->phpVersion(80100);
     $rectorConfig->importNames();
+    $rectorConfig->importShortClasses(false);
+    $rectorConfig->removeUnusedImports();
     $rectorConfig->parallel();
     $rectorConfig->import(__DIR__ . '/other.php');
     $finder->in('src');
@@ -1447,10 +1497,12 @@ return static function (RectorConfig $rectorConfig): void {
         assert_eq!(config.rules.last().map(String::as_str), Some("remove-dead-loop"));
         assert_eq!(config.php_version, Some(Version::new(8, 1)));
         assert_eq!(config.import_names, Some(true));
+        assert_eq!(config.import_short_classes, Some(false));
+        assert!(config.remove_unused_imports);
         assert!(
             config.warnings.ends_with(&[
                 "import() is not supported".to_string(),
-                "loads other config files with import() or sets on line 12, rules configured there are not read"
+                "loads other config files with import() or sets on line 14, rules configured there are not read"
                     .to_string(),
             ]),
             "{:?}",
