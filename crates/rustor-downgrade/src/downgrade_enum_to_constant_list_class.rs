@@ -1,8 +1,6 @@
 //! Turns an enum, which PHP 8.1 introduced, into a class with a public constant per case, and a method parameter
 //! typed with an enum into the scalar type its cases share, documented as `@param Enum::*`. A case without a value
-//! becomes its lowercased name, as Rector does.
-//!
-//! Unlike Rector it keeps the enum's docblock on the class.
+//! becomes its lowercased name, as Rector does. The comments of the enum and its cases are kept.
 
 use std::sync::Arc;
 
@@ -146,9 +144,17 @@ fn class_from_enum<'a>(arena: &'a Arena, declaration: &mut StmtEnum<'a>) -> Opti
         let mut member = members.pop()?;
         let comments = without_whitespace(leading_token(statement).and_then(|leading| leading.free_floating));
         if !comments.is_empty() {
+            let ends_line = comments
+                .last()
+                .and_then(|last| last.value)
+                .is_some_and(|value| value.ends_with(b"\n"));
             let mut trivia = newline(arena, &indent);
             trivia.extend(comments);
-            trivia.extend(newline(arena, &indent));
+            if ends_line {
+                trivia.extend(tokens::whitespace(arena, &indent).unwrap_or_default());
+            } else {
+                trivia.extend(newline(arena, &indent));
+            }
             set_leading_trivia(arena, &mut member, Some(arena.alloc_slice_copy(&trivia)));
         }
         constants.push(member);
@@ -246,6 +252,14 @@ mod tests {
         check(
             "<?php\nenum Anything\n{\n    const LEFT = 'left';\n}\nfinal class Car\n{\n    public function with(Anything $anything)\n    {\n    }\n}",
             "<?php\nclass Anything\n{\n    const LEFT = 'left';\n}\nfinal class Car\n{\n    /**\n     * @param \\Anything::* $anything\n     */\n    public function with($anything)\n    {\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_the_comments_of_the_enum_and_its_cases() {
+        check(
+            "<?php\n/**\n * Direction of travel.\n */\nenum Direction\n{\n    // to the left\n    case LEFT;\n\n    case RIGHT;\n}",
+            "<?php\n/**\n * Direction of travel.\n */\nclass Direction\n{\n    // to the left\n    public const LEFT = 'left';\n    public const RIGHT = 'right';\n}",
         );
     }
 
