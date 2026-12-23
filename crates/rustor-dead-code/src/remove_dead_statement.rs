@@ -376,12 +376,12 @@ impl Analysis {
         interpolated(parts).is_some_and(|parts| parts.iter().all(|part| self.is_dead_string(Some(part))))
     }
 
-    /// Whether an expression may hold an object, unless its type proves otherwise.
+    /// Whether an expression may hold an object, unless its type, the `@var` of a property included, proves otherwise.
     fn may_hold_object(&self, expr: Option<&Node<'_>>) -> bool {
         let Some(node) = expr else {
             return false;
         };
-        match self.types.get(node) {
+        match self.types.documented(node) {
             Some(known) => known
                 .atoms()
                 .iter()
@@ -1072,5 +1072,38 @@ final class WithParent extends ParentClass
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn drops_an_interpolated_property_documented_as_a_string() {
+        check(
+            "<?php
+class Foo
+{
+    /** @var string */
+    private $name = '';
+    /** @var \\stdClass */
+    private $object;
+
+    public function run()
+    {
+        \"{$this->name}\";
+        \"{$this->object}\";
+    }
+}",
+            "<?php
+class Foo
+{
+    /** @var string */
+    private $name = '';
+    /** @var \\stdClass */
+    private $object;
+
+    public function run()
+    {
+        \"{$this->object}\";
+    }
+}",
+        );
     }
 }

@@ -178,6 +178,21 @@ impl Type {
         self.0.is_empty()
     }
 
+    /// Whether the type is known and only bool: `true`, `false` or both.
+    pub fn is_bool(&self) -> bool {
+        !self.is_never() && self.0.iter().all(|atom| matches!(atom, Atom::True | Atom::False))
+    }
+
+    /// Whether the type is known and only int, an `int<min, max>` included.
+    pub fn is_int(&self) -> bool {
+        !self.is_never() && self.0.iter().all(|atom| atom.base() == Atom::Int)
+    }
+
+    /// Whether the type is known and only string, a `class-string` included.
+    pub fn is_string(&self) -> bool {
+        !self.is_never() && self.0.iter().all(|atom| atom.base() == Atom::String)
+    }
+
     /// Whether the type is the atom alone, docblock details aside: a typed array is an array.
     pub fn is(&self, atom: &Atom) -> bool {
         matches!(self.0.as_slice(), [only] if only.base() == *atom || only == atom)

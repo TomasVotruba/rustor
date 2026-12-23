@@ -9,6 +9,7 @@ use php_parser::ast::{Node, Vec};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::is_bool;
 use rustor_base::rule::internal::downgrade::{bool_properties, node_id, replace_expression, replace_with_parent};
+use rustor_base::rule::internal::flow::{Type, TypeMap};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::text;
@@ -52,6 +53,7 @@ impl Rule for DowngradeJsonDecodeNullAssociativeArg {
 fn replacements<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, String> {
     let mut found = HashMap::new();
     let mut resolver = None;
+    let mut types = None;
     let not_null = not_null_arguments(root);
     inspect(root, &mut |node| {
         let Node::ExprFunctionCall(call) = node else {
@@ -90,7 +92,12 @@ fn replacements<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize
             return true;
         }
         let resolver = resolver.get_or_insert_with(|| Resolver::cached(root, context));
-        if not_null.contains(&node_id(expr)) || resolver.kind(expr) == Kind::Bool || !sideeffect::free(expr) {
+        let types = types.get_or_insert_with(|| context.file_types_alone(root));
+        if not_null.contains(&node_id(expr))
+            || resolver.kind(expr) == Kind::Bool
+            || is_documented_bool(types, expr)
+            || !sideeffect::free(expr)
+        {
             return true;
         }
         let printed = print(expr);
@@ -98,6 +105,12 @@ fn replacements<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize
         true
     });
     found
+}
+
+/// Whether the expression is a property fetch whose type, by its `@var` too, is a bool, as Rector reads it.
+fn is_documented_bool(types: &TypeMap, expr: &Node<'_>) -> bool {
+    matches!(expr, Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))
+        && types.documented(expr).is_some_and(Type::is_bool)
 }
 
 /// The expressions known to be bool or not null, by node id: a `$this->name`
@@ -276,6 +289,12 @@ mod tests {
     #[test]
     fn leaves_a_call_argument_alone_it_would_run_twice() {
         let source = "<?php $value = json_decode($json, $options->assoc());";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_documented_as_a_bool_alone() {
+        let source = "<?php\nclass SomeClass\n{\n    /** @var bool */\n    private $assoc = true;\n\n    public function run($json)\n    {\n        return json_decode($json, $this->assoc);\n    }\n}";
         check(source, source);
     }
 }

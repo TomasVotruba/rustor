@@ -12,7 +12,9 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
-use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_text};
+use rustor_base::rule::internal::nodewalk::{
+    comment_text, inspect, leading_token, replace, set_leading_trivia, token_text,
+};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
@@ -32,15 +34,26 @@ impl Rule for CombinedAssign {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let types = context.types(root, None);
+        // only an offset target asks for types, which read the signatures the file declares
+        let types = has_offset_target(root).then(|| context.file_types_alone(root));
         let mut changed = false;
         replace(root, &mut |node| {
-            let combined = combine(context.arena, node, &types);
+            let combined = combine(context.arena, node, types.as_deref());
             changed |= combined.is_some();
             combined
         });
         changed
     }
+}
+
+/// Whether the file assigns to an array offset, the one target whose type matters.
+fn has_offset_target(root: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(root, &mut |node| {
+        found |= matches!(node, Node::ExprAssign(assign) if matches!(assign.var, Some(Node::ExprArrayDimFetch(_))));
+        !found
+    });
+    found
 }
 
 /// Splits a binary operator that has a combined-assign form into its operands
@@ -111,7 +124,7 @@ fn right_operand_mut<'t, 'a>(expr: &'t mut Node<'a>) -> Option<&'t mut Node<'a>>
     }
 }
 
-fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>, types: &TypeMap) -> Option<Node<'a>> {
+fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>, types: Option<&TypeMap>) -> Option<Node<'a>> {
     let Node::ExprAssign(assign) = node else {
         return None;
     };
@@ -133,7 +146,12 @@ fn combine<'a>(arena: &'a Arena, node: &mut Node<'a>, types: &TypeMap) -> Option
             expr,
             Node::ExprBinaryBitwiseAnd(_) | Node::ExprBinaryBitwiseOr(_) | Node::ExprBinaryBitwiseXor(_)
         );
-        let is_string = |value: &Node<'a>| types.get(value).is_some_and(|known| known.is(&Atom::String));
+        // Rector reads the `@var` of a property too, like PHPStan's getType()
+        let is_string = |value: &Node<'a>| {
+            types
+                .and_then(|types| types.documented(value))
+                .is_some_and(|known| known.is(&Atom::String))
+        };
         if is_bitwise || fetch.var.as_ref().is_some_and(is_string) {
             return None;
         }
@@ -377,6 +395,12 @@ mod tests {
     #[test]
     fn keeps_an_assignment_whose_operator_carries_a_comment() {
         let source = "<?php\n$value = $value /* step */ + 5;";
+        assert_rule(&CombinedAssign, source, source);
+    }
+
+    #[test]
+    fn keeps_an_offset_of_a_property_documented_as_a_string() {
+        let source = "<?php\nclass SomeClass\n{\n    /** @var string */\n    private $bytes = 'abc';\n\n    public function run()\n    {\n        $this->bytes[0] = $this->bytes[0] + 1;\n    }\n}";
         assert_rule(&CombinedAssign, source, source);
     }
 }

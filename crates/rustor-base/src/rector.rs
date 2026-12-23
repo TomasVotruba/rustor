@@ -90,6 +90,12 @@ impl<'a> FileContext<'a> {
         Rc::clone(self.file_types(source, FileTypes::of(root, signatures)).flow())
     }
 
+    /// Like [`Self::types`], with the signatures the file declares itself, for a rule that knows nothing of the
+    /// project around it.
+    pub fn file_types_alone(&self, root: &Node<'_>) -> Rc<TypeMap> {
+        Rc::clone(self.file_types(Source::File, FileTypes::alone(root)).flow())
+    }
+
     /// Answers the type questions of a rule: the classes of an object and how they relate, with the hierarchy and the
     /// signatures of the project. A rule asks before its own changes.
     pub fn object_types<'r>(&self, root: &'r Node<'_>, hierarchy: Option<&'r impl ClassHierarchy>) -> Types<'r> {
