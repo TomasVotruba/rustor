@@ -621,3 +621,13 @@ fn keeps_a_nullable_call_repeated_only_in_assignments() {
         ["null", "\\A|null", "-", "-"]
     );
 }
+
+#[test]
+fn reads_an_item_of_a_list_of_strings_as_a_string() {
+    assert_eq!(
+        returned(
+            "function run($s) { return explode('|', $s, 3)[0]; }\nfunction other($s) { return explode(' ', $s)[2] ?? null; }\nfunction split($s) { return str_split($s)[1]; }\nfunction parts($s) { return preg_split('/,/', $s)[0]; }"
+        ),
+        ["string", "string|null", "string", "-"]
+    );
+}

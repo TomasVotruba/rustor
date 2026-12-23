@@ -11,8 +11,10 @@
 //! types, not the shape a `@param` tag gives. Calls type
 //! from the native return type they declare, as Rector reads it: a native function,
 //! a method of a native class, or a project method called on a typed parameter,
-//! `$this`, `new Foo()` or the class result of another call, and a static method
-//! of a named class. `throw` types as `never` on PHP 8.1+, `null` alone on 8.2+.
+//! `$this`, `new Foo()` or the class result of another call, a static method
+//! of a named class, and a project function. An item of `explode()` and the other
+//! lists of strings is a string, and `$value ?: throw ...` the value without `false`
+//! and `null`. `throw` types as `never` on PHP 8.1+, `null` alone on 8.2+.
 //! A union of several non-null types needs PHP 8.0+, as do `static` and `mixed`.
 //! Requires PHP 7.4+.
 
@@ -411,7 +413,9 @@ impl TypeResolver<'_> {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
             Node::ExprArrowFunction(_) | Node::ExprClosure(_) => return Some(Members::from(["\\Closure".to_string()])),
             Node::ExprTernary(node) => {
-                let if_true = node.if_true.as_ref()?;
+                let Some(if_true) = node.if_true.as_ref() else {
+                    return self.truthy_or_throw(node.cond.as_ref()?, node.if_false.as_ref()?);
+                };
                 let narrowed = node.cond.as_ref().and_then(|condition| self.narrowed(condition));
                 let mut members = narrowed.as_ref().unwrap_or(self).resolve(if_true)?;
                 members.extend(self.resolve(node.if_false.as_ref()?)?);
@@ -441,6 +445,11 @@ impl TypeResolver<'_> {
                 return Some(Members::from([parameter_type.to_string()]));
             }
             Node::ExprConstFetch(node) if is_null(node) => return Some(Members::from(["null".to_string()])),
+            Node::ExprArrayDimFetch(node) => {
+                if node.dim.is_some() && node.var.as_ref().is_some_and(nativefunction::returns_string_list) {
+                    return Some(Members::from(["string".to_string()]));
+                }
+            }
             Node::ExprNew(node) => return Some(Members::from([self.classify_new(node)?])),
             Node::ExprThrow(_) => return Some(Members::from(["never".to_string()])),
             Node::ExprMethodCall(call) => return self.method_call_type(call),
@@ -471,7 +480,7 @@ impl TypeResolver<'_> {
                 if let Some(members) = self.native_call_type(call) {
                     return Some(members);
                 }
-                return function_call_type(expr);
+                return function_call_type(expr).or_else(|| self.project_function_type(call));
             }
             _ => {}
         }
@@ -730,6 +739,34 @@ impl TypeResolver<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Types a call to a function of the project by the return type it declares, as PHP resolves its name.
+    fn project_function_type(&self, call: &ExprFunctionCall<'_>) -> Option<Members> {
+        if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
+            return None;
+        }
+        let collector = self.collector?;
+        let declared = collector.called_function(call.function.as_ref()?)?;
+        if declared.by_reference_return {
+            return None;
+        }
+        declared_members(&collector.absorb_subtypes(&declared.return_type.source))
+    }
+
+    /// Types `$value ?: throw ...` as the value without its falsy `false` and `null`: `string|false` is `string`.
+    fn truthy_or_throw(&self, condition: &Node<'_>, otherwise: &Node<'_>) -> Option<Members> {
+        if !matches!(otherwise, Node::ExprThrow(_)) {
+            return None;
+        }
+        let mut members = self.resolve(condition)?;
+        members.remove("false");
+        members.remove("null");
+        let kept = members.len() > 0
+            && members
+                .iter()
+                .all(|member| !matches!(member.as_str(), "bool" | "true" | "mixed" | "never" | "void"));
+        kept.then_some(members)
     }
 
     /// Whether a call is `str_replace()` or `str_ireplace()` on a string subject,
@@ -1487,6 +1524,37 @@ class NodeBuilder implements NodeParentInterface
             &AddArrowFunctionReturnType::with_collector(php_version, Some(Arc::new(collector))),
             &source(body),
             &source(expected),
+        );
+    }
+
+    #[test]
+    fn types_project_function_calls_string_list_items_and_throwing_fallbacks() {
+        let helpers = "<?php\nif (! function_exists('helper')) {\n    function helper($path = ''): string { return $path; }\n}\nfunction nothing(): void {}";
+        let classes = "<?php\nnamespace App;\nclass Base {}\nclass Child extends Base {}\nfunction own(): Child|Base { return new Child(); }";
+        let source = |types: [&str; 8]| {
+            format!(
+                "<?php\nnamespace App;\n\nfinal class Report\n{{\n    public function run($stream, $s): array\n    {{\n        return [\n            fn (){} => helper('x'),\n            fn (){} => own(),\n            fn (){} => explode('.', $s, 2)[0],\n            fn (){} => stream_get_contents($stream) ?: throw new \\Exception(),\n            fn (){} => base64_decode($s, true) ?: throw new \\Exception(),\n            fn (){} => $s ?: throw new \\Exception(),\n            fn (){} => nothing(),\n            fn (){} => missing(),\n        ];\n    }}\n}}",
+                types[0], types[1], types[2], types[3], types[4], types[5], types[6], types[7]
+            )
+        };
+        let before = source([""; 8]);
+        let mut collector = Collector::new();
+        for file in [helpers, classes, before.as_str()] {
+            with_root(file, |_, root| collector.collect(root));
+        }
+        assert_rule(
+            &AddArrowFunctionReturnType::with_collector(Some(Version::new(8, 3)), Some(Arc::new(collector))),
+            &before,
+            &source([
+                ": string",
+                ": \\App\\Base",
+                ": string",
+                ": string",
+                ": string",
+                "",
+                "",
+                "",
+            ]),
         );
     }
 

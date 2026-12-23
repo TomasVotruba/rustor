@@ -9,8 +9,10 @@
 //!
 //! With the project-wide signatures, a call to a static method of a named
 //! class, or to a method of a parameter typed with one class and never
-//! reassigned, takes the type that method declares. On PHP 8.0+ a method of a
-//! parameter typed with a known native class takes its declared type too.
+//! reassigned, takes the type that method declares, and a call to a function
+//! of the project the type that function declares, its name resolved as PHP
+//! resolves it. On PHP 8.0+ a method of a parameter typed with a known native
+//! class takes its declared type too.
 //!
 //! [`AddPrivateMethodCallReturnType::function`] types functions instead, and
 //! [`AddPrivateMethodCallReturnType::public_protected`] public and protected
@@ -231,7 +233,7 @@ impl AddPrivateMethodCallReturnType {
             }
             let delegated = declarations
                 .external_call_type(expr)
-                .or_else(|| self.function_call_type(expr, declarations))
+                .or_else(|| self.function_call_type(expr))
                 .or_else(|| self.signature_call_type(expr, Some(method)))
                 .or_else(|| self.native_call_type(expr, Some(method)))
                 .or_else(|| self.call_user_func_type(expr, method, class))
@@ -298,7 +300,7 @@ impl AddPrivateMethodCallReturnType {
             let expr = return_node.expr.as_ref()?;
             let type_name = declarations
                 .external_call_type(expr)
-                .or_else(|| self.function_call_type(expr, declarations))
+                .or_else(|| self.function_call_type(expr))
                 .or_else(|| self.signature_call_type(expr, None))
                 .or_else(|| self.native_call_type(expr, None))?;
             type_names.push(type_name);
@@ -371,23 +373,18 @@ impl AddPrivateMethodCallReturnType {
             .or_else(|| nativefunction::union_return_type(expr).map(str::to_string))
     }
 
-    /// Types a call to a global function of another scanned file from the
-    /// return type the project-wide signatures declare for it, in a file
-    /// without a namespace, where the call surely reaches that function.
-    fn function_call_type(&self, expr: &Node<'_>, declarations: &Declarations<'_, '_>) -> Option<String> {
+    /// Types a call to a function of another scanned file from the return type
+    /// the project-wide signatures declare for it, resolved as PHP resolves the
+    /// name; a class member of the union another one extends is left out.
+    fn function_call_type(&self, expr: &Node<'_>) -> Option<String> {
         let signatures = self.signatures.as_ref()?;
         let Node::ExprFunctionCall(call) = expr else {
             return None;
         };
-        if declarations.namespaced || is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
+        if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
             return None;
         }
-        let name = resolved_name(call.function.as_ref()?)?;
-        let name = name.strip_prefix('\\').unwrap_or(name);
-        if name.contains('\\') || nativefunction::lookup(name).is_some() {
-            return None;
-        }
-        let declared = signatures.function(name)?;
+        let declared = signatures.called_function(call.function.as_ref()?)?;
         if declared.by_reference_return {
             return None;
         }
@@ -398,7 +395,7 @@ impl AddPrivateMethodCallReturnType {
                 .unwrap_or(type_name)
                 .split('|')
                 .any(|member| matches!(member.to_lowercase().as_str(), "static" | "void" | "never"));
-        (!blocked).then(|| type_name.clone())
+        (!blocked).then(|| signatures.absorb_subtypes(type_name))
     }
 
     /// Types a call to a static method of a named class, or to a method of a
@@ -525,8 +522,6 @@ fn is_parent(node: &Node<'_>) -> bool {
 /// file, by lowercased fully qualified name, so a call naming one is known to
 /// reach it.
 struct Declarations<'t, 'a> {
-    /// Set when the file declares a namespace.
-    namespaced: bool,
     functions: HashMap<String, &'t StmtFunction<'a>>,
     classes: HashMap<String, &'t StmtClass<'a>>,
 }
@@ -534,7 +529,6 @@ struct Declarations<'t, 'a> {
 impl<'t, 'a> Declarations<'t, 'a> {
     fn collect(root: &'t Node<'a>) -> Self {
         let mut declarations = Declarations {
-            namespaced: false,
             functions: HashMap::new(),
             classes: HashMap::new(),
         };
@@ -542,9 +536,6 @@ impl<'t, 'a> Declarations<'t, 'a> {
             return declarations;
         };
         let top_level = file.stmts.as_deref().unwrap_or_default();
-        declarations.namespaced = top_level
-            .iter()
-            .any(|statement| matches!(statement, Node::StmtNamespace(_)));
         let namespaced = top_level.iter().flat_map(|statement| match statement {
             Node::StmtNamespace(namespace) => namespace.stmts.as_deref().unwrap_or_default(),
             _ => &[],
@@ -1454,14 +1445,27 @@ final class Runner
     fn global_functions_of_other_files() {
         // reduced from AmazonPriceTrackerBridge::getHtml() of RSS-Bridge
         let library = "<?php\nfunction getSimpleHTMLDOM($url): \\simple_html_dom\n{\n    return str_get_html($url);\n}\nfunction log_it($message): void\n{\n}\nfunction untyped($url)\n{\n}\n";
+        let namespaced = "<?php\nnamespace App;\nclass Node {}\nclass Element extends Node {}\nfunction local_count(): int\n{\n    return 1;\n}\nfunction find(): Element|Node|null\n{\n    return null;\n}\n";
         let mut signatures = Collector::new();
         with_root(library, |_, root| signatures.collect(root));
-        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(7, 4)), Arc::new(signatures));
+        with_root(namespaced, |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 0)), Arc::new(signatures));
         let cases = [
             ("", "return getSimpleHTMLDOM($this->getURI());", ": \\simple_html_dom"),
             ("", "return untyped($this->getURI());", ""),
             ("", "return log_it($this->getURI());", ""),
-            ("namespace App;\n\n", "return getSimpleHTMLDOM($this->getURI());", ""),
+            // an unqualified name falls back to the global function, as PHP resolves it
+            (
+                "namespace App;\n\n",
+                "return getSimpleHTMLDOM($this->getURI());",
+                ": \\simple_html_dom",
+            ),
+            ("namespace App;\n\n", "return local_count();", ": int"),
+            ("", "return local_count();", ""),
+            ("", "return \\App\\local_count();", ": int"),
+            ("namespace Other;\n\n", "return local_count();", ""),
+            // a class member of the union another one extends joins into it
+            ("namespace App;\n\n", "return find();", ": ?\\App\\Node"),
         ];
         for (namespace, body, return_type) in cases {
             let template = |return_type: &str| {
