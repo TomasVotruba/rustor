@@ -22,6 +22,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{docblock, funccall, nodeutil, nodewalk, sideeffect, variablescope};
 
 /// Built-ins that return a scalar, an array or false, never an object or a
@@ -214,7 +215,7 @@ impl Remover<'_> {
             let Some(value) = value else {
                 continue;
             };
-            if only_mention && self.test_case_methods.contains(&address(function)) && is_mock_creation(value) {
+            if only_mention && self.test_case_methods.contains(&node_id(function)) && is_mock_creation(value) {
                 if nodewalk::comment_text(statement).is_empty() {
                     dropped.insert(index);
                 }
@@ -266,10 +267,6 @@ impl Remover<'_> {
         };
         signatures.declares_or_inherits_method(class, "__destruct") == Some(true)
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Turns the `$var = <value>;` statement at the index into `<value>;`, without
@@ -622,7 +619,7 @@ fn test_case_methods(root: &Node<'_>) -> HashSet<usize> {
             if nodeutil::identifier_name(method.name.as_ref()).is_some_and(is_mock_factory) {
                 return true;
             }
-            class_methods.push(address(statement));
+            class_methods.push(node_id(statement));
         }
         methods.extend(class_methods);
         true

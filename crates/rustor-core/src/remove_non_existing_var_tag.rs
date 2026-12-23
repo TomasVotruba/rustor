@@ -14,6 +14,7 @@ use php_parser::visitor::leading::leading_token_mut;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{self, doc_comment, remove_tag_lines};
 use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, token_text};
 use rustor_base::rule::internal::tokens;
@@ -67,7 +68,7 @@ impl Rule for RemoveNonExistingVarTag {
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            let node_address = address(node);
+            let node_address = node_id(node);
             if let Some((doc_index, new_value)) = edits.docblocks.get(&node_address)
                 && let Some(carrier) = leading_token_mut(node)
             {
@@ -99,9 +100,9 @@ fn prune_scope(scope: &Node<'_>, edits: &mut Edits) {
     if has_hidden_read(scope) {
         return;
     }
-    let start = address(scope);
+    let start = node_id(scope);
     inspect(scope, &mut |node| {
-        if address(node) != start && is_function_like(node) {
+        if node_id(node) != start && is_function_like(node) {
             return false;
         }
         match node {
@@ -114,7 +115,7 @@ fn prune_scope(scope: &Node<'_>, edits: &mut Edits) {
             | Node::StmtForeach(_)
             | Node::StmtStatic(_) => prune_statement(scope, node, edits),
             Node::StmtStmtList(_) => {
-                edits.blocks.insert(address(node));
+                edits.blocks.insert(node_id(node));
             }
             _ => {}
         }
@@ -208,7 +209,7 @@ fn prune_statement(scope: &Node<'_>, statement: &Node<'_>, edits: &mut Edits) {
         count_variable(scope, tag.variable_name()) == 0
     });
     if changed {
-        edits.docblocks.insert(address(statement), (doc_index, new_value));
+        edits.docblocks.insert(node_id(statement), (doc_index, new_value));
     }
 }
 
@@ -240,10 +241,6 @@ fn comment_count(carrier: &Token<'_>) -> usize {
         .iter()
         .filter(|floating| floating.id == TokenId::T_COMMENT || floating.id == TokenId::T_DOC_COMMENT)
         .count()
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

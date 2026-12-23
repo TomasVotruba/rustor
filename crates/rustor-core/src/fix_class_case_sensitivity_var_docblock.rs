@@ -155,14 +155,10 @@ impl FixClassCaseSensitivityVarDocblock {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
-    use php_parser::parser::{Config, parse};
     use php_parser::version::Version;
 
     use super::FixClassCaseSensitivityVarDocblock;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::{assert_rule_as, registry};
 
     /// Stands in for the Source directory of Rector's fixtures, declared in
     /// another file and known through the registry.
@@ -172,31 +168,8 @@ final class AutoMailingService {}
 ";
 
     fn check(source: &str, expected: &str) {
-        let arena = Arena::new();
-        let config = || Config {
-            version: Some(Version::new(8, 4)),
-        };
-        let mut sources_root = parse(&arena, SOURCES.as_bytes(), config())
-            .expect("supported version")
-            .root
-            .expect("root node");
-        let mut root = parse(&arena, source.as_bytes(), config())
-            .expect("supported version")
-            .root
-            .expect("root node");
-        FileContext::new(&arena, &mut sources_root);
-        let context = FileContext::new(&arena, &mut root);
-        let mut registry = Registry::new();
-        registry.collect(&sources_root);
-        registry.collect(&root);
-        let before = print(&root);
-        let changed = FixClassCaseSensitivityVarDocblock::with_registry(Arc::new(registry)).apply(&mut root, &context);
-        let actual = print(&root);
-        assert!(
-            changed || before == actual,
-            "the rule changed the tree but reported no change"
-        );
-        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+        let rule = FixClassCaseSensitivityVarDocblock::with_registry(Arc::new(registry(&[SOURCES, source])));
+        assert_rule_as(&rule, Version::new(8, 4), source, expected);
     }
 
     #[test]

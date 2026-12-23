@@ -12,6 +12,7 @@ use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, remove_statements, rewrite_statements};
 use rustor_base::rule::internal::sideeffect;
@@ -83,7 +84,7 @@ impl Rule for RemoveReflectionSetAccessible {
         let mut changed = false;
         rewrite_statements(root, &mut |statements| {
             remove_statements(arena, statements, &mut |statement| {
-                let remove = removed.contains(&address(statement));
+                let remove = removed.contains(&node_id(statement));
                 changed |= remove;
                 remove
             });
@@ -104,7 +105,7 @@ fn collect<'a>(params: &[Node<'a>], statements: &[Node<'a>], removed: &mut HashS
         if typed_parameter(params, name)
             || (!is_parameter(params, name) && only_holds_reflection(statements, name, statement))
         {
-            removed.insert(address(statement));
+            removed.insert(node_id(statement));
         }
     }
 }
@@ -225,7 +226,7 @@ fn holds<'a>(statements: &[Node<'a>], name: &'a str, kind: Kind, checking: &mut 
                     return false;
                 }
                 Node::ExprAssign(assign) if variable_named(assign.var.as_ref(), name) => {
-                    assignments.push(address(node));
+                    assignments.push(node_id(node));
                     safe_mentions += 1;
                 }
                 Node::ExprMethodCall(typed) if variable_named(typed.var.as_ref(), name) => safe_mentions += 1,
@@ -248,7 +249,7 @@ fn holds<'a>(statements: &[Node<'a>], name: &'a str, kind: Kind, checking: &mut 
     for statement in statements {
         inspect(statement, &mut |node| {
             if let Node::ExprAssign(assign) = node
-                && assignments.contains(&address(node))
+                && assignments.contains(&node_id(node))
             {
                 sources.push(assign.expr.as_ref());
             }
@@ -327,10 +328,10 @@ fn is_source<'a>(
 
 /// Whether a statement is or encloses the given node.
 fn contains(statement: &Node<'_>, target: &Node<'_>) -> bool {
-    let target = address(target);
+    let target = node_id(target);
     let mut found = false;
     inspect(statement, &mut |node| {
-        if address(node) == target {
+        if node_id(node) == target {
             found = true;
         }
         !found
@@ -375,10 +376,6 @@ fn plain_variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
 
 fn slice<'t, 'a>(nodes: &'t Option<php_parser::ast::Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
     nodes.as_deref().unwrap_or_default()
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ use rustor_base::rule::internal::deadinstanceof::{class_name, implies, initializ
 use rustor_base::rule::internal::funccall::named;
 use rustor_base::rule::internal::methodreturn::is_written;
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, remove_statements, rewrite_statements};
 use rustor_base::rule::internal::propertyinit;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -59,7 +60,7 @@ impl RemoveDeadInstanceOfAssert {
                         .as_ref()
                         .is_some_and(|expr| self.is_dead_assert(expr, &types, properties))
                     {
-                        dead.insert(address(node));
+                        dead.insert(node_id(node));
                     }
                     false
                 }
@@ -127,7 +128,7 @@ impl Rule for RemoveDeadInstanceOfAssert {
                         self.collect(
                             method.params.as_deref().unwrap_or_default(),
                             body.stmts.as_deref().unwrap_or_default(),
-                            method_properties.get(&address(node)),
+                            method_properties.get(&node_id(node)),
                             &mut dead,
                         );
                     }
@@ -147,15 +148,10 @@ impl Rule for RemoveDeadInstanceOfAssert {
         }
         let arena = context.arena;
         rewrite_statements(root, &mut |statements| {
-            remove_statements(arena, statements, &mut |statement| dead.contains(&address(statement)));
+            remove_statements(arena, statements, &mut |statement| dead.contains(&node_id(statement)));
         });
         true
     }
-}
-
-/// Identifies a node by its payload, which stays put while slots move.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Hands the initialized property types to every non-static method but the
@@ -177,7 +173,7 @@ fn collect_method_properties(
         }
         match identifier_name(method.name.as_ref()) {
             Some(name) if !name.eq_ignore_ascii_case("__construct") => {
-                method_properties.insert(address(statement), types.clone());
+                method_properties.insert(node_id(statement), types.clone());
             }
             _ => {}
         }
@@ -235,32 +231,14 @@ fn passed_variables(body: &[Node<'_>]) -> HashSet<String> {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::RemoveDeadInstanceOfAssert;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::{assert_rule_as, registry};
 
     fn check(source: &str, expected: &str) {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 2)),
-        };
-        let mut root = parse(&arena, source.as_bytes(), config)
-            .expect("supported version")
-            .root
-            .expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let mut registry = Registry::new();
-        registry.collect(&root);
-        let before = print(&root);
-        let changed = RemoveDeadInstanceOfAssert::with_registry(Arc::new(registry)).apply(&mut root, &context);
-        let actual = print(&root);
-        assert!(changed || before == actual, "changed the tree but returned false");
-        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+        let rule = RemoveDeadInstanceOfAssert::with_registry(Arc::new(registry(&[source])));
+        assert_rule_as(&rule, Version::new(8, 2), source, expected);
     }
 
     #[test]

@@ -13,6 +13,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace};
 use rustor_base::rule::internal::tokens;
 
@@ -57,9 +58,9 @@ impl Rule for ReflectionExportToStringCast {
             if let Some(operand) = dereferenced_operand(node)
                 && matches!(operand, Node::ExprStaticCall(_))
             {
-                dereferenced.insert(address(operand));
+                dereferenced.insert(node_id(operand));
             }
-            if dereferenced.contains(&address(node)) {
+            if dereferenced.contains(&node_id(node)) {
                 return None;
             }
             let Node::ExprStaticCall(call) = node else {
@@ -71,10 +72,6 @@ impl Rule for ReflectionExportToStringCast {
         });
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 fn dereferenced_operand<'t, 'a>(node: &'t Node<'a>) -> Option<&'t Node<'a>> {

@@ -29,6 +29,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::enumcollector::EnumCollector;
 use rustor_base::rule::internal::fnmatch::fnmatch;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -131,7 +132,7 @@ impl ClassStringToClassConstant {
         plans: &mut HashMap<usize, Plan>,
     ) {
         if let (Node::ScalarString(string), Some(parent)) = (node, parent) {
-            let key = address(node);
+            let key = node_id(node);
             if !facts.is_a_arguments.contains(&key) {
                 let enclosing = facts.enclosing_classes.get(&key).copied().unwrap_or_default();
                 if let Some(plan) = self.member_reference(node, string, parent, enclosing, &facts.known_names) {
@@ -176,7 +177,7 @@ impl ClassStringToClassConstant {
         }
         match parent {
             Node::ExprBinaryConcat(concat) => {
-                if member.is_empty() && concat.left.as_ref().map(address) != Some(address(node)) {
+                if member.is_empty() && concat.left.as_ref().map(node_id) != Some(node_id(node)) {
                     return None;
                 }
             }
@@ -286,7 +287,7 @@ impl Rule for ClassStringToClassConstant {
         }
         let arena = context.arena;
         replace(root, &mut |node| {
-            let plan = plans.get(&address(node))?;
+            let plan = plans.get(&node_id(node))?;
             let Node::ScalarString(string) = node else {
                 return None;
             };
@@ -489,11 +490,6 @@ fn is_label_byte(byte: u8) -> bool {
     is_label_start(byte) || byte.is_ascii_digit()
 }
 
-/// Identifies a node by its payload, which stays put while slots move.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// The strings passed straight to is_a(), which Rector leaves as strings.
 fn collect_is_a_arguments(root: &Node<'_>) -> HashSet<usize> {
     let mut arguments = HashSet::new();
@@ -508,7 +504,7 @@ fn collect_is_a_arguments(root: &Node<'_>) -> HashSet<usize> {
             if let Node::Argument(argument) = argument
                 && let Some(string @ Node::ScalarString(_)) = &argument.expr
             {
-                arguments.insert(address(string));
+                arguments.insert(node_id(string));
             }
         }
         true
@@ -642,9 +638,9 @@ fn collect_enclosing_classes<'a>(root: &Node<'a>) -> HashMap<usize, &'a str> {
             return true;
         };
         let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
-        let own = address(node);
+        let own = node_id(node);
         inspect(node, &mut |inner| {
-            if address(inner) == own {
+            if node_id(inner) == own {
                 return true;
             }
             match inner {
@@ -654,7 +650,7 @@ fn collect_enclosing_classes<'a>(root: &Node<'a>) -> HashMap<usize, &'a str> {
                 | Node::StmtTrait(_)
                 | Node::StmtFunction(_) => false,
                 Node::ScalarString(_) => {
-                    enclosing.insert(address(inner), class_name);
+                    enclosing.insert(node_id(inner), class_name);
                     true
                 }
                 _ => true,

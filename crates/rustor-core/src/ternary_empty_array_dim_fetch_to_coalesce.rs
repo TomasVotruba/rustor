@@ -12,6 +12,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
 
@@ -46,7 +47,7 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
         let arena = context.arena;
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            if !ternaries.contains(&address(node)) {
+            if !ternaries.contains(&node_id(node)) {
                 return None;
             }
             let trivia = nodewalk::leading_token(node).and_then(|leading| leading.free_floating);
@@ -74,22 +75,18 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// The ternaries, by address, that collapse to `??`.
 fn coalescible_ternaries(root: &Node<'_>) -> HashSet<usize> {
     let resolver = LazyResolver::new(root);
     let array_fetches = collect_array_property_fetches(root);
     let is_array = |expr: &Node<'_>| match expr {
-        Node::ExprPropertyFetch(_) => array_fetches.contains(&address(expr)),
+        Node::ExprPropertyFetch(_) => array_fetches.contains(&node_id(expr)),
         _ => resolver.kind(expr) == Kind::Array,
     };
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if is_coalescible(node, &is_array) {
-            found.insert(address(node));
+            found.insert(node_id(node));
         }
         true
     });
@@ -161,7 +158,7 @@ fn collect_array_property_fetches(root: &Node<'_>) -> HashSet<usize> {
                         && is_this(fetch.var.as_ref())
                         && names.contains(property_name)
                     {
-                        fetches.insert(address(inner));
+                        fetches.insert(node_id(inner));
                     }
                     true
                 }

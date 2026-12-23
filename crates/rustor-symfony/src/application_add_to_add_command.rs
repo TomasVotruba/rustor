@@ -163,37 +163,13 @@ fn framework_bundle_reaches_symfony_add(collector: &Collector, name: &str, insta
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::visitor::printer::Printer;
-    use php_parser::{Config, parse};
 
     use super::ApplicationAddToAddCommand;
-    use rustor_base::rector::{FileContext, Rule};
+    use rustor_base::testing::apply_and_print_as;
 
     fn apply_and_print(rule: &ApplicationAddToAddCommand, source: &str) -> String {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 4)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let before = print(&root);
-        let changed = rule.apply(&mut root, &context);
-        let after = print(&root);
-        assert!(
-            changed || before == after,
-            "the rule changed the tree but reported no change"
-        );
-        after
-    }
-
-    fn print(root: &php_parser::ast::Node<'_>) -> String {
-        let mut printer = Printer::new(Vec::new());
-        printer.print(root).expect("print");
-        String::from_utf8(printer.into_inner()).expect("utf-8")
+        apply_and_print_as(rule, source, Version::new(8, 4))
     }
 
     /// Go's `NewWithRegistry(nil, nil, flag)`.

@@ -11,7 +11,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier_in, identifier_name};
+use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier_in, identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::scope::{self, Scope};
 
@@ -84,7 +84,7 @@ impl VariableConstFetchToClassConstFetch {
                 return;
             };
             if self.is_constant_final(&classes, name, constant) {
-                planned.insert(address(node), name.clone());
+                planned.insert(node_id(node), name.clone());
             }
         });
         planned
@@ -103,7 +103,7 @@ impl Rule for VariableConstFetchToClassConstFetch {
         }
         let arena = context.arena;
         nodewalk::inspect_mut(root, &mut |node| {
-            let Some(name) = planned.get(&address(node)) else {
+            let Some(name) = planned.get(&node_id(node)) else {
                 return true;
             };
             if let Node::ExprClassConstFetch(fetch) = node {
@@ -118,10 +118,6 @@ impl Rule for VariableConstFetchToClassConstFetch {
         });
         true
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Whether a variable is a parameter of its function typed with a single class

@@ -15,6 +15,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use rustor_base::classsignature::{self, Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::memberaccess::{self, Kind};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect_mut, remove_statements};
 
@@ -63,14 +64,14 @@ impl Rule for RemoveParentDelegatingClassMethod {
                     matches!(statement, Node::StmtClassMethod(method)
                         if self.is_delegating(method, statement, class_fqn))
                 })
-                .map(address)
+                .map(node_id)
                 .collect();
             if !delegating.is_empty()
                 && let Some(statements) = &mut class.stmts
             {
                 changed = true;
                 remove_statements(arena, statements, &mut |statement| {
-                    delegating.contains(&address(statement))
+                    delegating.contains(&node_id(statement))
                 });
             }
             true
@@ -254,10 +255,6 @@ fn has_hidden_members(class: &StmtClass<'_>) -> bool {
             .any(|parameter| matches!(parameter, Node::Parameter(parameter) if parameter.hooks.is_some())),
         _ => false,
     })
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

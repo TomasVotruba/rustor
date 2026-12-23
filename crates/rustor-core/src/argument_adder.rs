@@ -22,6 +22,7 @@ use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::configtype::{self, Type};
 use rustor_base::rule::internal::literalvalue;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{self, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::scope::{Scope, walk};
@@ -174,7 +175,7 @@ impl Rule for ArgumentAdder {
                     };
                     for index in self.matching(method.name.as_ref()) {
                         if resolver.is_subtype(&scope.class_name, &self.additions[index].class) {
-                            declarations.entry(address(statement)).or_default().push(index);
+                            declarations.entry(node_id(statement)).or_default().push(index);
                         }
                     }
                 }
@@ -233,7 +234,7 @@ impl Rule for ArgumentAdder {
                                     method: finder.find(&scope.parent_name, &addition.method),
                                     parent_call: Some((
                                         declares_parameter(scope.function, addition),
-                                        scope.function.map(address).unwrap_or_default(),
+                                        scope.function.map(node_id).unwrap_or_default(),
                                     )),
                                 });
                             }
@@ -242,7 +243,7 @@ impl Rule for ArgumentAdder {
                     _ => {}
                 }
                 if !planned.is_empty() {
-                    plans.insert(address(node), planned);
+                    plans.insert(node_id(node), planned);
                 }
             }
         }
@@ -251,7 +252,7 @@ impl Rule for ArgumentAdder {
         let mut added: HashSet<(usize, usize)> = HashSet::new();
         if !declarations.is_empty() {
             inspect_mut(root, &mut |node| {
-                let method_address = address(node);
+                let method_address = node_id(node);
                 if let Some(indexes) = declarations.get(&method_address)
                     && let Node::StmtClassMethod(method) = node
                 {
@@ -270,7 +271,7 @@ impl Rule for ArgumentAdder {
         }
 
         inspect_mut(root, &mut |node| {
-            let Some(planned) = plans.remove(&address(node)) else {
+            let Some(planned) = plans.remove(&node_id(node)) else {
                 return true;
             };
             let (arguments, separators) = match node {
@@ -296,10 +297,6 @@ impl Rule for ArgumentAdder {
         });
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 fn is_parent(class: Option<&Node<'_>>) -> bool {

@@ -15,6 +15,7 @@ use php_parser::token::{Token, TokenId};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::tokens;
@@ -41,22 +42,18 @@ impl Rule for SimplifyConditions {
                 };
                 wrapped
                     .borrow_mut()
-                    .insert(address(node), precedence::needs_brackets(parent, level));
+                    .insert(node_id(node), precedence::needs_brackets(parent, level));
                 true
             },
             &mut |node| {
                 // the rewrite may take the check apart even when it gives up
                 changed = true;
-                let wrap = *wrapped.borrow().get(&address(node))?;
+                let wrap = *wrapped.borrow().get(&node_id(node))?;
                 simplify(arena, node, wrap)
             },
         );
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// The negations, by address, of a bracketed ordering check between two provable ints.
@@ -71,7 +68,7 @@ fn int_orderings(root: &Node<'_>) -> HashSet<usize> {
             && is_int(&resolver, left)
             && is_int(&resolver, right)
         {
-            found.insert(address(node));
+            found.insert(node_id(node));
         }
         true
     });
@@ -83,7 +80,7 @@ fn comparison_level(node: &Node<'_>, int_orderings: &HashSet<usize>) -> Option<u
     let level = match node {
         Node::ExprBooleanNot(not) => {
             let check = bracketed(not.expr.as_ref())?;
-            if !is_equality(check) && !(is_ordering(check) && int_orderings.contains(&address(node))) {
+            if !is_equality(check) && !(is_ordering(check) && int_orderings.contains(&node_id(node))) {
                 return None;
             }
             let (left, right) = operands(check);

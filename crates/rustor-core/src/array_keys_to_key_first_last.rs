@@ -15,6 +15,7 @@ use rustor_base::rule::internal::arraydoc;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativetype::is_int_literal;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_comments};
 
@@ -55,7 +56,7 @@ impl Rule for ArrayKeysToKeyFirstLast {
             return false;
         }
         inspect_mut(root, &mut |node| {
-            if rewrites.contains(&address(node))
+            if rewrites.contains(&node_id(node))
                 && let Node::ExprFunctionCall(call) = node
             {
                 rewrite(context.arena, call);
@@ -77,7 +78,7 @@ fn walk(node: Option<&Node<'_>>, arrays: &Names, non_empty: &Names, rewrites: &m
         walk_statements(list.stmts.as_deref(), arrays, non_empty, rewrites);
         return;
     }
-    let root = address(node);
+    let root = node_id(node);
     inspect(node, &mut |child| match child {
         Node::StmtClassMethod(method) => {
             walk(
@@ -122,7 +123,7 @@ fn walk(node: Option<&Node<'_>>, arrays: &Names, non_empty: &Names, rewrites: &m
             false
         }
         Node::StmtWhile(_) | Node::StmtDo(_) | Node::StmtFor(_) | Node::StmtForeach(_) => {
-            if address(child) == root {
+            if node_id(child) == root {
                 return true;
             }
             // a later iteration runs after the loop body's own writes
@@ -131,7 +132,7 @@ fn walk(node: Option<&Node<'_>>, arrays: &Names, non_empty: &Names, rewrites: &m
         }
         Node::ExprFunctionCall(call) => {
             if is_rewritable(call, non_empty) {
-                rewrites.insert(address(child));
+                rewrites.insert(node_id(child));
             }
             true
         }
@@ -450,10 +451,6 @@ fn rewrite<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>) {
         set_leading_trivia(arena, first, leading);
     }
     funccall::rename(arena, call, name);
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

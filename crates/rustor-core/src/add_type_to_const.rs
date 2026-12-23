@@ -20,7 +20,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
-use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_text};
 use rustor_base::rule::internal::tokens;
 
@@ -93,7 +93,7 @@ impl Rule for AddTypeToConst {
 
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
-            let Some(type_name) = decisions.get(&address(node)).copied() else {
+            let Some(type_name) = decisions.get(&node_id(node)).copied() else {
                 return true;
             };
             if let Node::StmtClassConstList(list) = node {
@@ -117,10 +117,6 @@ impl Rule for AddTypeToConst {
         });
         true
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Indexes the classes declared at the top level of a file with at most one namespace, by lowercased name.
@@ -197,7 +193,7 @@ impl<'t, 'a> ConstantResolver<'t, 'a, '_> {
                 }
             }
             if let Some(type_name) = self.list_type(list, class) {
-                decisions.insert(address(statement), type_name);
+                decisions.insert(node_id(statement), type_name);
             }
         }
     }

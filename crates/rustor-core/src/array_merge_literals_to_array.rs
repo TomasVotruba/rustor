@@ -12,6 +12,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments,
@@ -46,7 +47,7 @@ impl Rule for ArrayMergeLiteralsToArray {
         let mergeable = mergeable_calls(root);
         let mut changed = false;
         replace(root, &mut |node| {
-            if !mergeable.contains(&address(node)) {
+            if !mergeable.contains(&node_id(node)) {
                 return None;
             }
             let leading = leading_token(node).and_then(|token| token.free_floating);
@@ -58,10 +59,6 @@ impl Rule for ArrayMergeLiteralsToArray {
         });
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// The mergeable calls by address, each judged with the string constants of
@@ -84,7 +81,7 @@ fn mergeable_calls(root: &Node<'_>) -> HashSet<usize> {
 fn mark_calls(scope: &Node<'_>, constants: &HashMap<&str, &str>, calls: &mut HashMap<usize, bool>) {
     inspect(scope, &mut |node| {
         if matches!(node, Node::ExprFunctionCall(_)) {
-            calls.insert(address(node), is_mergeable(node, constants));
+            calls.insert(node_id(node), is_mergeable(node, constants));
         }
         true
     });

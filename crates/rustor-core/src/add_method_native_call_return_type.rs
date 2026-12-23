@@ -232,11 +232,9 @@ fn add_member<'t>(members: &mut Vec<&'t str>, member: &'t str) {
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Arena;
-    use php_parser::{Config, parse};
 
     use super::*;
-    use rustor_base::testing::{assert_rule, print, with_root};
+    use rustor_base::testing::{assert_rule, assert_rule_as, with_root};
 
     fn method(visibility: &str, return_type: &str, body: &str) -> String {
         format!(
@@ -634,14 +632,11 @@ class ChildRepository extends Repository
     #[test]
     fn skips_below_php80() {
         let source = method("public ", "", "return strlen($field);");
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(7, 4)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        AddMethodNativeCallReturnType::new(Some(Version::new(7, 4))).apply(&mut root, &context);
-        assert_eq!(print(&root), source);
+        assert_rule_as(
+            &AddMethodNativeCallReturnType::new(Some(Version::new(7, 4))),
+            Version::new(7, 4),
+            &source,
+            &source,
+        );
     }
 }

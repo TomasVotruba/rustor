@@ -9,6 +9,7 @@ use php_parser::ast::{Arena, Node, StmtForeach};
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{docblock, funccall, nodeutil, nodewalk, tokens};
 
 /// Functions that reach the variables of the calling scope by name.
@@ -46,10 +47,6 @@ impl Rule for RemoveUnusedForeachKey {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// Drops the key of every keyed foreach in the scope whose key name is never
 /// read within it. Returns whether it dropped any.
 fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) -> bool {
@@ -77,11 +74,11 @@ fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) -> bool {
                     if let Some(key) = foreach.key.as_ref()
                         && let Some(name) = key_name(foreach)
                     {
-                        key_nodes.insert(address(key));
+                        key_nodes.insert(node_id(key));
                         keyed_foreaches.push((node, name));
                     }
                 }
-                Node::ExprVariable(variable) if !key_nodes.contains(&address(node)) => {
+                Node::ExprVariable(variable) if !key_nodes.contains(&node_id(node)) => {
                     match nodeutil::identifier_name(variable.name.as_ref()) {
                         Some(name) => *read_count.entry(name).or_default() += 1,
                         None => dynamic_access = true,
@@ -101,7 +98,7 @@ fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) -> bool {
             if read_count.get(name).copied().unwrap_or_default() != 0 || drop_would_lose_comment(foreach) {
                 continue;
             }
-            droppable.insert(address(node), name.to_string());
+            droppable.insert(node_id(node), name.to_string());
         }
     }
     if droppable.is_empty() {
@@ -109,7 +106,7 @@ fn process_scope<'a>(arena: &'a Arena, scope: &mut Node<'a>) -> bool {
     }
     let mut changed = false;
     nodewalk::inspect_mut(scope, &mut |node| {
-        if let Some(name) = droppable.get(&address(node))
+        if let Some(name) = droppable.get(&node_id(node))
             && let Node::StmtForeach(foreach) = node
         {
             drop_key(arena, foreach);

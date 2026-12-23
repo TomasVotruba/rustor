@@ -12,6 +12,7 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::scope::Scope;
 use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{
@@ -97,14 +98,14 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
         nodewalk::rewrite_statements(root, &mut |statements| {
             if statements
                 .iter()
-                .any(|statement| early_returns.contains(&address(statement)))
+                .any(|statement| early_returns.contains(&node_id(statement)))
             {
                 nodewalk::remove_statements(arena, statements, &mut |statement| {
-                    early_returns.contains(&address(statement))
+                    early_returns.contains(&node_id(statement))
                 });
             }
             for statement in statements.iter_mut() {
-                if !unwraps.contains(&address(statement)) {
+                if !unwraps.contains(&node_id(statement)) {
                     continue;
                 }
                 if !matches!(statement, Node::StmtIf(_)) {
@@ -145,10 +146,6 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// One function-like scope: its params, its statements and, for a method, the
 /// class declaring it.
 struct Function<'t, 'a> {
@@ -174,8 +171,8 @@ impl<'t, 'a> Function<'t, 'a> {
                 let Node::StmtIf(if_node) = node else {
                     return;
                 };
-                if self.is_guard(if_node, before.get(&address(node)).copied().unwrap_or_default()) {
-                    unwraps.insert(address(node));
+                if self.is_guard(if_node, before.get(&node_id(node)).copied().unwrap_or_default()) {
+                    unwraps.insert(node_id(node));
                 }
             });
         }
@@ -241,7 +238,7 @@ impl<'t, 'a> Function<'t, 'a> {
             [Node::StmtReturn(return_node)] if return_node.expr.is_none() => {}
             _ => return None,
         }
-        Some(address(if_statement))
+        Some(node_id(if_statement))
     }
 
     /// Whether an expression provably holds an array in the scope.
@@ -423,7 +420,7 @@ impl<'t, 'a> Function<'t, 'a> {
                 && matches!(assign.expr, Some(Node::ExprArray(_)))
                 && let Some(var) = assign.var.as_ref()
             {
-                top_level.insert(address(var));
+                top_level.insert(node_id(var));
             }
         }
         let mut first = None;
@@ -433,13 +430,13 @@ impl<'t, 'a> Function<'t, 'a> {
             }
             match node {
                 Node::ExprVariable(variable) if nodeutil::identifier_name(variable.name.as_ref()) == Some(name) => {
-                    first = Some(address(node));
+                    first = Some(node_id(node));
                 }
                 Node::ScalarEncapsedStringVar(variable)
                     if nodeutil::identifier_name(variable.name.as_ref())
                         .is_some_and(|own| name.strip_prefix('$') == Some(own)) =>
                 {
-                    first = Some(address(node));
+                    first = Some(node_id(node));
                 }
                 _ => {}
             }
@@ -527,7 +524,7 @@ fn statements_before<'t, 'a>(node: &'t Node<'a>) -> HashMap<usize, &'t [Node<'a>
         };
         let statements = statements.unwrap_or_default();
         for (index, statement) in statements.iter().enumerate() {
-            previous.insert(address(statement), &statements[..index]);
+            previous.insert(node_id(statement), &statements[..index]);
         }
         true
     });

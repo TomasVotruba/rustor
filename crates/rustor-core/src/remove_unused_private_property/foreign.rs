@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use php_parser::ast::Node;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
-use super::address;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::types::{FileTypes, Types};
@@ -80,7 +80,7 @@ pub(super) fn foreign_fetches(class_node: &Node<'_>) -> HashSet<usize> {
                 return;
             }
         }
-        foreign.insert(address(node));
+        foreign.insert(node_id(node));
     });
     foreign
 }

@@ -10,6 +10,7 @@ use php_parser::token::{Token, TokenId};
 use php_parser::visitor::leading::leading_token_mut;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{
     indentation, reindent, remove_statements, rewrite_statements, token_comments,
 };
@@ -35,11 +36,6 @@ impl Rule for ReplaceBlockToItsStmts {
     }
 }
 
-/// Identifies a node by its payload, which stays put while slots move.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// Replaces every bare block of a statement list with its statements,
 /// recursively, and drops the empty ones.
 fn flatten<'a>(arena: &'a Arena, statements: Vec<'a, Node<'a>>) -> Vec<'a, Node<'a>> {
@@ -60,7 +56,7 @@ fn flatten<'a>(arena: &'a Arena, statements: Vec<'a, Node<'a>>) -> Vec<'a, Node<
         };
         let mut inner = flatten(arena, block.stmts.take().unwrap_or_else(|| Vec::new_in(arena)));
         if inner.is_empty() {
-            empty.insert(address(&statement));
+            empty.insert(node_id(&statement));
             kept.push(statement);
             continue;
         }
@@ -69,7 +65,7 @@ fn flatten<'a>(arena: &'a Arena, statements: Vec<'a, Node<'a>>) -> Vec<'a, Node<
     }
 
     separate_emptied_namespace(arena, &mut kept, &empty);
-    remove_statements(arena, &mut kept, &mut |statement| empty.contains(&address(statement)));
+    remove_statements(arena, &mut kept, &mut |statement| empty.contains(&node_id(statement)));
     kept
 }
 
@@ -85,7 +81,7 @@ fn separate_emptied_namespace<'a>(arena: &'a Arena, statements: &mut [Node<'a>],
             continue;
         }
         let mut next = index + 1;
-        while next < statements.len() && removed.contains(&address(&statements[next])) {
+        while next < statements.len() && removed.contains(&node_id(&statements[next])) {
             next += 1;
         }
         if next == index + 1 || next == statements.len() {

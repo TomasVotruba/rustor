@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::has_modifier_in;
+use rustor_base::rule::internal::nodeutil::{has_modifier_in, node_id};
 use rustor_base::rule::internal::{doctrine, funccall, nodeutil, nodewalk};
 
 /// Functions that read every property of an object handed to them.
@@ -58,11 +58,11 @@ impl Rule for RemoveUnusedPrivateProperty {
             };
             if let Some(statements) = class.stmts.as_mut() {
                 nodewalk::remove_statements(arena, statements, &mut |statement| {
-                    plan.properties.contains(&address(statement))
+                    plan.properties.contains(&node_id(statement))
                 });
             }
             nodewalk::inspect_mut(node, &mut |child| {
-                if plan.kept_values.contains(&address(child))
+                if plan.kept_values.contains(&node_id(child))
                     && let Node::StmtExpression(statement) = child
                 {
                     keep_assigned_value(arena, statement);
@@ -79,7 +79,7 @@ impl Rule for RemoveUnusedPrivateProperty {
                     };
                     if let Some(statements) = statements {
                         nodewalk::remove_statements(arena, statements, &mut |statement| {
-                            plan.removed_assignments.contains(&address(statement))
+                            plan.removed_assignments.contains(&node_id(statement))
                         });
                     }
                     true
@@ -87,7 +87,7 @@ impl Rule for RemoveUnusedPrivateProperty {
             }
             if !plan.unwrapped_assignments.is_empty() {
                 nodewalk::replace(node, &mut |child| {
-                    if !plan.unwrapped_assignments.contains(&address(child)) {
+                    if !plan.unwrapped_assignments.contains(&node_id(child)) {
                         return None;
                     }
                     let trivia = nodewalk::leading_token(child).map(|own| own.free_floating);
@@ -107,10 +107,6 @@ impl Rule for RemoveUnusedPrivateProperty {
         });
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// What to change in one class, every node by address.
@@ -168,7 +164,7 @@ fn plan(class_node: &Node<'_>) -> Option<Plan> {
             continue;
         };
         if writes.assignments.iter().any(|statement| {
-            assigned_value(statement).is_some_and(|value| sole_parameter_uses.contains(&address(value)))
+            assigned_value(statement).is_some_and(|value| sole_parameter_uses.contains(&node_id(value)))
         }) {
             continue;
         }
@@ -182,20 +178,20 @@ fn plan(class_node: &Node<'_>) -> Option<Plan> {
                 _ => None,
             };
             if value.is_some_and(|value| is_droppable(without_inert_casts(value))) {
-                plan.removed_assignments.insert(address(statement));
+                plan.removed_assignments.insert(node_id(statement));
             } else {
-                plan.kept_values.insert(address(statement));
+                plan.kept_values.insert(node_id(statement));
             }
         }
         plan.removed_assignments
-            .extend(writes.assignments.iter().map(|assignment| address(assignment)));
+            .extend(writes.assignments.iter().map(|assignment| node_id(assignment)));
         plan.unwrapped_assignments.extend(
             writes
                 .expression_assignments
                 .iter()
-                .map(|assignment| address(assignment)),
+                .map(|assignment| node_id(assignment)),
         );
-        plan.properties.insert(address(statement));
+        plan.properties.insert(node_id(statement));
     }
     (!plan.properties.is_empty()).then_some(plan)
 }
@@ -242,7 +238,7 @@ fn sole_constructor_parameter_uses(statements: &[Node<'_>]) -> HashSet<usize> {
                 && let Some(name) = nodeutil::identifier_name(variable.name.as_ref())
                 && let Some(addresses) = uses.get_mut(name)
             {
-                addresses.push(address(node));
+                addresses.push(node_id(node));
             }
             true
         });
@@ -442,7 +438,7 @@ fn collect_usage<'t, 'a>(statements: &'t [Node<'a>], foreign: &HashSet<usize>) -
                 Node::StmtDefault(default) => record_writes(&mut usage, default.stmts.as_deref()),
                 Node::StmtExpression(expression) => {
                     if let Some(expr) = expression.expr.as_ref() {
-                        statement_expressions.insert(address(expr));
+                        statement_expressions.insert(node_id(expr));
                     }
                 }
                 // a variable value is left out: in a by-reference argument
@@ -451,12 +447,12 @@ fn collect_usage<'t, 'a>(statements: &'t [Node<'a>], foreign: &HashSet<usize>) -
                     // `$self = $this` lets the properties be read through the alias
                     usage.dynamic |= matches!(assign.var, Some(Node::ExprVariable(_)))
                         && assign.expr.as_ref().is_some_and(is_this);
-                    if !statement_expressions.contains(&address(node))
+                    if !statement_expressions.contains(&node_id(node))
                         && let Some(var) = assign.var.as_ref()
                         && is_this_property_fetch(var)
                         && !matches!(assign.expr, Some(Node::ExprVariable(_)))
                     {
-                        usage.expression_writes.insert(address(var), node);
+                        usage.expression_writes.insert(node_id(var), node);
                     }
                 }
                 Node::ScalarString(literal) => usage.string_literals.push(nodeutil::text(literal.value)),
@@ -484,7 +480,7 @@ fn collect_usage<'t, 'a>(statements: &'t [Node<'a>], foreign: &HashSet<usize>) -
     for scope in foreign_scopes {
         nodewalk::inspect(scope, &mut |node| {
             if matches!(node, Node::ExprPropertyFetch(_)) {
-                let fetch = address(node);
+                let fetch = node_id(node);
                 usage.removable_writes.remove(&fetch);
                 usage.expression_writes.remove(&fetch);
                 usage.value_writes.remove(&fetch);
@@ -501,11 +497,11 @@ fn record_fetch<'a>(
     fetch: &Node<'a>,
     property: Option<&Node<'a>>,
 ) {
-    if foreign.contains(&address(fetch)) {
+    if foreign.contains(&node_id(fetch)) {
         return;
     }
     match nodeutil::identifier_name(property) {
-        Some(name) => usage.fetches.entry(name).or_default().push(address(fetch)),
+        Some(name) => usage.fetches.entry(name).or_default().push(node_id(fetch)),
         None => usage.dynamic = true,
     }
 }
@@ -530,14 +526,14 @@ fn record_writes<'t, 'a>(usage: &mut Usage<'t, 'a>, statements: Option<&'t [Node
             continue;
         }
         if is_droppable(value) {
-            usage.removable_writes.insert(address(var), statement);
+            usage.removable_writes.insert(node_id(var), statement);
             continue;
         }
         // a chained `$this->name = $local = <value>;` stays whole, as Rector leaves it
         if matches!(value, Node::ExprAssign(_)) {
             continue;
         }
-        usage.value_writes.insert(address(var), statement);
+        usage.value_writes.insert(node_id(var), statement);
     }
 }
 

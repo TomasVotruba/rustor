@@ -9,6 +9,7 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier, text};
 use rustor_base::rule::internal::{funccall, methodreturn, nodewalk, tokens};
 
@@ -80,7 +81,7 @@ fn convert<'a>(arena: &'a Arena, sleep: &mut StmtClassMethod<'a>) -> bool {
     };
     if let Some(body) = sleep.stmt.as_mut() {
         nodewalk::inspect_mut(body, &mut |node| {
-            if arrays.contains(&address(node))
+            if arrays.contains(&node_id(node))
                 && let Node::ExprArray(array) = node
             {
                 for item in array.items.iter_mut().flatten() {
@@ -129,14 +130,10 @@ fn property_name_arrays(body: &Node<'_>) -> Option<HashSet<usize>> {
             return None;
         }
         if array.items.as_ref().is_some_and(|items| !items.is_empty()) {
-            arrays.insert(address(expr));
+            arrays.insert(node_id(expr));
         }
     }
     (!arrays.is_empty()).then_some(arrays)
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Whether every item of the array is a keyless plain string naming a property.

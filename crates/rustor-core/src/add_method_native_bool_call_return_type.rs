@@ -800,10 +800,9 @@ const BOOL_FUNCTIONS: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
-    use php_parser::{Config, parse};
 
     use super::*;
-    use rustor_base::testing::{assert_rule, print};
+    use rustor_base::testing::{assert_rule, assert_rule_as};
 
     fn method(visibility: &str, return_type: &str, body: &str) -> String {
         format!(
@@ -1140,15 +1139,12 @@ trait HasTrait
     #[test]
     fn skips_below_php70() {
         let source = method("public ", "", "return is_string($field);");
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(5, 6)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        AddMethodNativeBoolCallReturnType::new(Some(Version::new(5, 6))).apply(&mut root, &context);
-        assert_eq!(print(&root), source);
+        assert_rule_as(
+            &AddMethodNativeBoolCallReturnType::new(Some(Version::new(5, 6))),
+            Version::new(5, 6),
+            &source,
+            &source,
+        );
     }
 
     #[test]

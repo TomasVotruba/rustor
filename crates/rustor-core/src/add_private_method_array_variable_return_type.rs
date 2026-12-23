@@ -76,12 +76,10 @@ impl Rule for AddPrivateMethodArrayVariableReturnType {
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::*;
-    use rustor_base::testing::{assert_rule, print};
+    use rustor_base::testing::{assert_rule, assert_rule_as};
 
     #[test]
     fn types_a_private_method_returning_a_variable_assigned_an_array_literal() {
@@ -1184,17 +1182,7 @@ class Repository
         return $values;
     }
 }"#;
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(5, 6)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let before = print(&root);
-        let changed = AddPrivateMethodArrayVariableReturnType::new(Some(Version::new(5, 6))).apply(&mut root, &context);
-        let after = print(&root);
-        assert!(changed || before == after, "changed the tree but returned false");
-        assert_eq!(after, source);
+        let rule = AddPrivateMethodArrayVariableReturnType::new(Some(Version::new(5, 6)));
+        assert_rule_as(&rule, Version::new(5, 6), source, source);
     }
 }

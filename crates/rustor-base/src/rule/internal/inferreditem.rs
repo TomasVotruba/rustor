@@ -15,6 +15,7 @@ use super::funccall::{is_constant, single_name_part};
 use super::methodreturn::{body_write_count, expression_type, merge_types, type_text};
 use super::nativeclass;
 use super::nativefunction;
+use super::nodeutil::node_id;
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
 use super::variablescope::has_hidden_access;
@@ -486,7 +487,7 @@ impl<'t, 'a> Scope<'t, 'a, '_> {
     /// The condition and body of an `if ($name)` or `if ($name = ...)` the variable is read inside, when the body
     /// does not write it again.
     fn truthy_test(&self, read: &Node<'_>, name: &str) -> Option<(&'t Node<'a>, &'t Node<'a>)> {
-        let read_address = address(read);
+        let read_address = node_id(read);
         let mut test = None;
         for statement in self.body {
             inspect(statement, &mut |node| {
@@ -502,7 +503,7 @@ impl<'t, 'a> Scope<'t, 'a, '_> {
                 };
                 if is_variable(tested, name) && body_write_count(body, name) == 0 {
                     inspect(body, &mut |inner| {
-                        if address(inner) == read_address {
+                        if node_id(inner) == read_address {
                             test = Some((cond, body));
                         }
                         true
@@ -630,8 +631,4 @@ fn mentions(node: &Node<'_>, name: &str) -> bool {
         !found
     });
     found
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }

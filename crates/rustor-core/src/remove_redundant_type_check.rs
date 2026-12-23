@@ -11,6 +11,7 @@ use php_parser::ast::{ExprBinaryBooleanAnd, ExprBinaryBooleanOr, ExprBinaryIdent
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{self, is_constant, single_name_part};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 
@@ -44,7 +45,7 @@ impl Rule for RemoveRedundantTypeCheck {
                     _ => false,
                 };
                 if redundant {
-                    reduced.insert(address(node));
+                    reduced.insert(node_id(node));
                 }
                 true
             });
@@ -53,7 +54,7 @@ impl Rule for RemoveRedundantTypeCheck {
             return false;
         }
         replace(root, &mut |node| {
-            if !reduced.contains(&address(node)) {
+            if !reduced.contains(&node_id(node)) {
                 return None;
             }
             match node {
@@ -139,10 +140,6 @@ fn same_variable(left: &Node<'_>, right: &Node<'_>) -> bool {
         (Some(Node::Identifier(left)), Some(Node::Identifier(right))) => left.value == right.value,
         _ => false,
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

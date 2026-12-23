@@ -8,6 +8,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{boolexpr, nodewalk, tokens};
 
 /// Turns false-else ternaries over a bool into `&&`.
@@ -30,7 +31,7 @@ impl Rule for TernaryToBooleanAnd {
         let arena = context.arena;
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            if !bool_ternaries.contains(&address(node)) {
+            if !bool_ternaries.contains(&node_id(node)) {
                 return None;
             }
             let Node::ExprTernary(ternary) = node else {
@@ -85,15 +86,11 @@ fn bool_ternaries(root: &Node<'_>) -> HashSet<usize> {
                 .as_ref()
                 .is_some_and(|if_true| resolver.kind(if_true) == Kind::Bool)
         {
-            found.insert(address(node));
+            found.insert(node_id(node));
         }
         true
     });
     found
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Whether an operand would regroup when placed next to `&&`.

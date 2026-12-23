@@ -15,6 +15,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
@@ -90,10 +91,6 @@ impl Rule for RemoveDeadLoop {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// Marks the loops whose written variables are dead in their function, and
 /// the foreach subjects proven arrays.
 fn mark(root: &Node<'_>) -> Marks {
@@ -116,12 +113,12 @@ fn mark(root: &Node<'_>) -> Marks {
             let is_array = match subject {
                 Node::ExprArray(_) => sideeffect::pure(Some(subject)),
                 Node::ExprVariable(_) => {
-                    array_reads.contains(&address(subject)) || resolver.kind(subject) == Kind::Array
+                    array_reads.contains(&node_id(subject)) || resolver.kind(subject) == Kind::Array
                 }
                 _ => false,
             };
             if is_array {
-                marks.array_subjects.insert(address(node));
+                marks.array_subjects.insert(node_id(node));
             }
         }
         true
@@ -151,7 +148,7 @@ fn mark_scope(scope: &Node<'_>, marks: &mut Marks) {
             .iter()
             .all(|name| scope_counter.count(name) == loop_counter.count(name))
         {
-            marks.dead_writes.insert(address(loop_node));
+            marks.dead_writes.insert(node_id(loop_node));
         }
     }
     for loop_node in &scope_counter.condition_loops {
@@ -163,7 +160,7 @@ fn mark_scope(scope: &Node<'_>, marks: &mut Marks) {
         }
         let loop_counter = VariableCounter::of(loop_node);
         if scope_counter.count(name) == loop_counter.count(name) {
-            marks.dead_counters.insert(address(loop_node));
+            marks.dead_counters.insert(node_id(loop_node));
         }
     }
     if scope_counter.has_goto {
@@ -173,7 +170,7 @@ fn mark_scope(scope: &Node<'_>, marks: &mut Marks) {
         if let Node::StmtForeach(foreach) = loop_node
             && foreach_writes_dead(loop_node, foreach, &scope_counter)
         {
-            marks.dead_foreach_writes.insert(address(loop_node));
+            marks.dead_foreach_writes.insert(node_id(loop_node));
         }
     }
 }
@@ -192,7 +189,7 @@ fn foreach_writes_dead(
     if foreach.ampersand_tkn.is_some() {
         return false;
     }
-    let loop_address = address(loop_node);
+    let loop_address = node_id(loop_node);
     for (enclosing_address, enclosing) in &scope_counter.loop_positions {
         if *enclosing_address != loop_address
             && enclosing.start_pos <= position.start_pos
@@ -361,7 +358,7 @@ impl<'t, 'a> VariableCounter<'t, 'a> {
 
     fn push_position(&mut self, node: &Node<'_>, position: Option<&Position>) {
         if let Some(position) = position {
-            self.loop_positions.push((address(node), *position));
+            self.loop_positions.push((node_id(node), *position));
         }
     }
 
@@ -463,7 +460,7 @@ fn inherit_leading_whitespace<'a>(arena: &'a Arena, statements: &mut [Node<'a>],
 }
 
 fn is_dead_loop(statement: &Node<'_>, marks: &Marks) -> bool {
-    let statement_address = address(statement);
+    let statement_address = node_id(statement);
     let body = match statement {
         Node::StmtWhile(loop_node) => {
             if (!sideeffect::pure(loop_node.cond.as_ref()) && !marks.dead_counters.contains(&statement_address))

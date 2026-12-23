@@ -11,6 +11,7 @@ use php_parser::ast::{Arena, Node, StmtIf, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, remove_statements, rewrite_statements,
 };
@@ -67,12 +68,12 @@ fn remove_overridden<'a>(
     let dead: HashSet<usize> = statements
         .windows(2)
         .filter(|pair| matches!(&pair[1], Node::StmtIf(if_node) if is_overridden(&pair[0], if_node, &pair[1], bound, catches)))
-        .map(|pair| address(&pair[0]))
+        .map(|pair| node_id(&pair[0]))
         .collect();
     if dead.is_empty() {
         return false;
     }
-    remove_statements(arena, statements, &mut |statement| dead.contains(&address(statement)));
+    remove_statements(arena, statements, &mut |statement| dead.contains(&node_id(statement)));
     true
 }
 
@@ -199,10 +200,6 @@ fn mark_all(node: Option<&Node<'_>>, bound: &mut HashSet<String>) {
             true
         });
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

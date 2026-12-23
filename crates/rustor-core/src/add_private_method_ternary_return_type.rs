@@ -31,6 +31,7 @@ use rustor_base::rule::internal::methodreturn::{
     public_protected_gate_excusing, type_identifier, type_text, write_count_in,
 };
 use rustor_base::rule::internal::nativefunction;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_boolean_constant, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::returnscope::variable_name;
@@ -174,7 +175,7 @@ impl AddPrivateMethodTernaryReturnType {
                 // a function has no class scope, even one declared inside a method
                 if let Some(type_name) = self.resolve(&returns, Body::Statements(statements), None, &imports, &inferred)
                 {
-                    types.insert(address(node), type_name);
+                    types.insert(node_id(node), type_name);
                 }
                 true
             });
@@ -183,7 +184,7 @@ impl AddPrivateMethodTernaryReturnType {
             return false;
         }
         inspect_mut(root, &mut |node| {
-            let node_address = address(node);
+            let node_address = node_id(node);
             if let Node::StmtFunction(function) = node
                 && let Some(type_name) = types.get(&node_address)
             {
@@ -244,7 +245,7 @@ impl Rule for AddPrivateMethodTernaryReturnType {
                     let info = std::rc::Rc::new(ClassInfo::collect(class));
                     for statement in class.stmts.iter().flatten() {
                         if matches!(statement, Node::StmtClassMethod(_)) {
-                            classes.insert(address(statement), std::rc::Rc::clone(&info));
+                            classes.insert(node_id(statement), std::rc::Rc::clone(&info));
                         }
                     }
                 }
@@ -278,12 +279,12 @@ impl Rule for AddPrivateMethodTernaryReturnType {
                 if returns.is_empty() {
                     return true;
                 }
-                let class = classes.get(&address(node)).map(|info| &**info);
+                let class = classes.get(&node_id(node)).map(|info| &**info);
                 if let Some(type_name) = self.resolve(&returns, Body::Statement(body), class, &imports, &inferred)
                     && always_returns(body)
                     && check.fits(method, &type_name, class_registry)
                 {
-                    types.insert(address(node), type_name);
+                    types.insert(node_id(node), type_name);
                 }
                 true
             });
@@ -522,10 +523,6 @@ fn is_self(node: &Node<'_>) -> bool {
         return false;
     };
     matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("self"))
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

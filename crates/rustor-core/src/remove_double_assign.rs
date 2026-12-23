@@ -14,6 +14,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nativefunction;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_superglobal, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, remove_statements, token_text,
@@ -205,14 +206,14 @@ impl Scope {
         let dropped: HashSet<usize> = statements
             .windows(2)
             .filter(|pair| self.is_overwritten(&pair[0], &pair[1], in_try))
-            .map(|pair| address(&pair[0]))
+            .map(|pair| node_id(&pair[0]))
             .collect();
         if dropped.is_empty() {
             return;
         }
         self.trimmed.set(true);
         remove_statements(arena, statements, &mut |statement| {
-            dropped.contains(&address(statement))
+            dropped.contains(&node_id(statement))
         });
     }
 
@@ -402,10 +403,6 @@ fn is_scope_reader(node: &Node<'_>) -> bool {
 
 fn slice<'t, 'a>(nodes: &'t Option<Vec<'a, Node<'a>>>) -> &'t [Node<'a>] {
     nodes.as_deref().unwrap_or_default()
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

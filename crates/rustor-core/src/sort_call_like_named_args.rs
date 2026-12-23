@@ -10,6 +10,7 @@ use php_parser::ast::{Arena, ExprStaticCall, Node, StmtClass, StmtClassMethod, V
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::samefile::{self, Declarations};
 use rustor_base::rule::internal::{nodewalk, sideeffect};
@@ -61,7 +62,7 @@ impl Rule for SortCallLikeNamedArgs {
         let arena = context.arena;
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
-            let Some(reorder) = reorders.get(&address(node)) else {
+            let Some(reorder) = reorders.get(&node_id(node)) else {
                 return true;
             };
             let arguments = match node {
@@ -79,10 +80,6 @@ impl Rule for SortCallLikeNamedArgs {
         });
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// The calls whose named arguments move, by address.
@@ -113,7 +110,7 @@ fn plan(root: &Node<'_>) -> HashMap<usize, Reorder> {
             _ => return true,
         };
         let arguments = arguments.unwrap_or_default();
-        let enclosing = enclosing_classes.get(&address(node)).copied();
+        let enclosing = enclosing_classes.get(&node_id(node)).copied();
         let reorder = match node {
             Node::ExprFunctionCall(call) => samefile::unqualified_name(call.function.as_ref()).and_then(|name| {
                 let lower_name = name.to_lowercase();
@@ -138,7 +135,7 @@ fn plan(root: &Node<'_>) -> HashMap<usize, Reorder> {
             _ => None,
         };
         if let Some(reorder) = reorder {
-            reorders.insert(address(node), reorder);
+            reorders.insert(node_id(node), reorder);
         }
         true
     });
@@ -162,7 +159,7 @@ fn mark_class_scope<'t, 'a>(
         | Node::StmtInterface(_)
         | Node::StmtEnum(_) => false,
         Node::ExprMethodCall(_) | Node::ExprStaticCall(_) => {
-            enclosing_classes.insert(address(node), class);
+            enclosing_classes.insert(node_id(node), class);
             true
         }
         _ => true,

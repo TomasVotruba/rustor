@@ -10,6 +10,7 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::tokens::{self, Trivia};
 use rustor_base::rule::internal::{funccall, issetcoalesce, localcallee, nodewalk};
 
@@ -107,7 +108,7 @@ fn ternary_statement_indents(root: &Node<'_>) -> HashMap<usize, String> {
         }
         nodewalk::inspect(node, &mut |child| {
             if matches!(child, Node::ExprTernary(_)) {
-                indents.insert(address(child), indent.clone());
+                indents.insert(node_id(child), indent.clone());
             }
             true
         });
@@ -153,7 +154,7 @@ fn null_check_coalesce<'a>(
     node: &mut Node<'a>,
     statement_indents: &HashMap<usize, String>,
 ) -> Option<Node<'a>> {
-    let statement_indent = statement_indents.get(&address(node));
+    let statement_indent = statement_indents.get(&node_id(node));
     let Node::ExprTernary(ternary) = node else {
         return None;
     };
@@ -325,10 +326,6 @@ fn binds_as_coalesce_operand(expr: &Node<'_>) -> bool {
             | Node::ExprAssignShiftLeft(_)
             | Node::ExprAssignShiftRight(_)
     )
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

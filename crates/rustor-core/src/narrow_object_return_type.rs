@@ -21,6 +21,7 @@ use rustor_base::rule::internal::docblock::{self, method_leading_token, method_l
 use rustor_base::rule::internal::docclass::is_class_name;
 use rustor_base::rule::internal::methodreturn::{add_type, file_registry};
 use rustor_base::rule::internal::narrowreturn::methods_with_return_docblock;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{has_return_docblock, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 
@@ -81,7 +82,7 @@ impl Rule for NarrowObjectReturnType {
         let mut narrowings: HashMap<usize, Narrowing> = HashMap::new();
         methods_with_return_docblock(root, &mut |node, method, returns| {
             if let Some(narrowing) = narrowing(method, returns, class_registry) {
-                narrowings.insert(address(node), narrowing);
+                narrowings.insert(node_id(node), narrowing);
             }
         });
         if narrowings.is_empty() {
@@ -89,7 +90,7 @@ impl Rule for NarrowObjectReturnType {
         }
 
         inspect_mut(root, &mut |node| {
-            let Some(narrowing) = narrowings.get(&address(node)) else {
+            let Some(narrowing) = narrowings.get(&node_id(node)) else {
                 return true;
             };
             if let Node::StmtClassMethod(method) = node {
@@ -250,10 +251,6 @@ fn is_interface(type_name: &str, class_registry: &Registry) -> bool {
     }
     let short_name = type_name.rsplit('\\').next().unwrap_or(type_name);
     short_name.ends_with("Interface")
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

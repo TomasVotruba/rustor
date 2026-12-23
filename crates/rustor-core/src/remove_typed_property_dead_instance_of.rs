@@ -131,35 +131,14 @@ fn address(if_node: &StmtIf<'_>) -> usize {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::RemoveTypedPropertyDeadInstanceOf;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::{assert_rule_as, registry};
 
     fn check(source: &str, expected: &str) {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 2)),
-        };
-        let mut root = parse(&arena, source.as_bytes(), config)
-            .expect("supported version")
-            .root
-            .expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let mut registry = Registry::new();
-        registry.collect(&root);
-        let before = print(&root);
-        let changed = RemoveTypedPropertyDeadInstanceOf::with_registry(Arc::new(registry)).apply(&mut root, &context);
-        let actual = print(&root);
-        assert!(
-            changed || before == actual,
-            "the rule changed the tree but reported no change"
-        );
-        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+        let rule = RemoveTypedPropertyDeadInstanceOf::with_registry(Arc::new(registry(&[source])));
+        assert_rule_as(&rule, Version::new(8, 2), source, expected);
     }
 
     #[test]

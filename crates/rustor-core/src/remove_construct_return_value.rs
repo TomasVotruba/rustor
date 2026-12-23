@@ -11,6 +11,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, set_leading_trivia};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -51,10 +52,6 @@ impl Rule for RemoveConstructReturnValue {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// The returns of every closure, function and class inside the constructor,
 /// which belong to that inner scope.
 fn nested_returns(body: &Node<'_>) -> HashSet<usize> {
@@ -63,7 +60,7 @@ fn nested_returns(body: &Node<'_>) -> HashSet<usize> {
         if matches!(node, Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_)) {
             inspect(node, &mut |inner| {
                 if matches!(inner, Node::StmtReturn(_)) {
-                    nested.insert(address(inner));
+                    nested.insert(node_id(inner));
                 }
                 true
             });
@@ -79,7 +76,7 @@ fn nested_returns(body: &Node<'_>) -> HashSet<usize> {
 fn rewrite_returns<'a>(arena: &'a Arena, body: &mut Node<'a>, nested: &HashSet<usize>) -> bool {
     let mut changed = false;
     inspect_mut(body, &mut |node| {
-        let is_nested = nested.contains(&address(node));
+        let is_nested = nested.contains(&node_id(node));
         match node {
             Node::StmtStmtList(list) => changed |= split(arena, &mut list.stmts, nested),
             Node::StmtCase(case) => changed |= split(arena, &mut case.stmts, nested),
@@ -109,7 +106,7 @@ fn split<'a>(arena: &'a Arena, statements: &mut Option<Vec<'a, Node<'a>>>, neste
     };
     let splits = |statement: &Node<'_>| match statement {
         Node::StmtReturn(return_node) => {
-            !nested.contains(&address(statement))
+            !nested.contains(&node_id(statement))
                 && return_node
                     .expr
                     .as_ref()

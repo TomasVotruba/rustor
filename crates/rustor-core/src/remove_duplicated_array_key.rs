@@ -14,6 +14,7 @@ use php_parser::ast::{Arena, ExprArray, ExprArrayItem, Node, Vec};
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
@@ -60,7 +61,7 @@ impl Rule for RemoveDuplicatedArrayKey {
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            if !destructuring.contains(&address(node))
+            if !destructuring.contains(&node_id(node))
                 && let Node::ExprArray(array) = node
             {
                 changed |= refactor(arena, array);
@@ -75,7 +76,7 @@ fn mark(arrays: &mut HashSet<usize>, node: Option<&Node<'_>>) {
     let Some(node @ Node::ExprArray(array)) = node else {
         return;
     };
-    arrays.insert(address(node));
+    arrays.insert(node_id(node));
     for item in array.items.iter().flatten() {
         if let Node::ExprArrayItem(item) = item {
             mark(arrays, item.val.as_ref());
@@ -441,10 +442,6 @@ fn canonical_integer(value: &str) -> Option<i64> {
         return None;
     }
     value.parse::<i64>().ok()
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

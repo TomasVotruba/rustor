@@ -14,6 +14,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{self, doc_comment, method_leading_token};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, remove_statements};
 
 const ABSTRACT_RECTOR: &str = "Rector\\Rector\\AbstractRector";
@@ -69,7 +70,7 @@ impl Rule for RemoveRefactorDuplicatedNodeInstanceCheck {
             let imports = imports.get_or_insert_with(|| docclass::collect(file));
             let expected = node_param_type(refactor, imports).or_else(|| sole_node_type(class));
             if expected.is_some_and(|expected| expected.eq_ignore_ascii_case(&checked)) {
-                guards.insert(address(guard_node));
+                guards.insert(node_id(guard_node));
             }
             true
         });
@@ -83,7 +84,7 @@ impl Rule for RemoveRefactorDuplicatedNodeInstanceCheck {
                 && let Some(Node::StmtStmtList(body)) = &mut method.stmt
                 && let Some(statements) = &mut body.stmts
             {
-                remove_statements(arena, statements, &mut |statement| guards.contains(&address(statement)));
+                remove_statements(arena, statements, &mut |statement| guards.contains(&node_id(statement)));
             }
             true
         });
@@ -186,39 +187,18 @@ fn class_name(name: Option<&Node<'_>>) -> Option<String> {
     Some(resolved.strip_prefix('\\').unwrap_or(resolved).to_string())
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::RemoveRefactorDuplicatedNodeInstanceCheck;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::{assert_rule_as, registry};
 
     fn check(source: &str, expected: &str) {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 2)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let mut registry = Registry::new();
-        registry.collect(&root);
-        let before = print(&root);
-        let changed =
-            RemoveRefactorDuplicatedNodeInstanceCheck::with_registry(Arc::new(registry)).apply(&mut root, &context);
-        let actual = print(&root);
-        assert!(changed || before == actual, "changed the tree but returned false");
-        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+        let rule = RemoveRefactorDuplicatedNodeInstanceCheck::with_registry(Arc::new(registry(&[source])));
+        assert_rule_as(&rule, Version::new(8, 2), source, expected);
     }
 
     #[test]

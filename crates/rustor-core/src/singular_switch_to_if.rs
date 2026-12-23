@@ -15,6 +15,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
 
@@ -36,14 +37,14 @@ impl Rule for SingularSwitchToIf {
         nodewalk::rewrite_statements(root, &mut |statements| {
             if !statements
                 .iter()
-                .any(|statement| plans.contains_key(&address(statement)))
+                .any(|statement| plans.contains_key(&node_id(statement)))
             {
                 return;
             }
             changed = true;
             let all = std::mem::replace(statements, ArenaVec::new_in(arena));
             for statement in all {
-                match plans.get(&address(&statement)) {
+                match plans.get(&node_id(&statement)) {
                     Some(&strict) => statements.extend(replace(arena, statement, strict)),
                     None => statements.push(statement),
                 }
@@ -53,10 +54,6 @@ impl Rule for SingularSwitchToIf {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// The switches to rewrite, by address, each with whether its case compares
 /// strictly; a lone default compares nothing.
 fn plan(root: &Node<'_>) -> HashMap<usize, bool> {
@@ -64,7 +61,7 @@ fn plan(root: &Node<'_>) -> HashMap<usize, bool> {
     let mut plans = HashMap::new();
     nodewalk::inspect(root, &mut |node| {
         if let Some(strict) = decide(&resolver, node) {
-            plans.insert(address(node), strict);
+            plans.insert(node_id(node), strict);
         }
         true
     });

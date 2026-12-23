@@ -7,6 +7,7 @@ use php_parser::ast::{Node, Vec as ArenaVec};
 use php_parser::visitor::walk::for_each_child;
 
 use super::nodeutil::identifier_name;
+use super::nodeutil::node_id;
 use super::nodewalk::inspect;
 
 /// The by-reference variables under a node, by address.
@@ -25,7 +26,7 @@ impl ByRefVariables {
     pub fn mentioned_in(&self, expr: &Node<'_>) -> bool {
         let mut found = false;
         inspect(expr, &mut |node| {
-            found |= self.addresses.contains(&address(node));
+            found |= self.addresses.contains(&node_id(node));
             !found
         });
         found
@@ -38,7 +39,7 @@ impl ByRefVariables {
             if matches!(node, Node::ExprIsset(_) | Node::ExprEmpty(_)) {
                 return false;
             }
-            found |= self.addresses.contains(&address(node));
+            found |= self.addresses.contains(&node_id(node));
             !found
         });
         found
@@ -51,7 +52,7 @@ fn visit(node: &Node<'_>, scopes: &mut Vec<Vec<String>>, addresses: &mut HashSet
         && let Some(name) = identifier_name(variable.name.as_ref())
         && scopes.iter().flatten().any(|known| known == name)
     {
-        addresses.insert(address(node));
+        addresses.insert(node_id(node));
     }
     let names = match node {
         Node::StmtFunction(function) => Some(params(&function.params)),
@@ -100,8 +101,4 @@ fn variable_name(node: Option<&Node<'_>>) -> Option<String> {
         Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()).map(str::to_string),
         _ => None,
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }

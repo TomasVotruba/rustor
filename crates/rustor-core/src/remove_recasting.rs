@@ -22,6 +22,7 @@ use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{Kind, Options, Resolver, non_empty_item_kind};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::phpunit::by_value_assert_calls;
@@ -68,7 +69,7 @@ impl RemoveRecasting {
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)));
         let by_value_call =
-            |call: &Node<'_>| by_value_asserts.contains(call) || by_value_calls.contains(&address(call));
+            |call: &Node<'_>| by_value_asserts.contains(call) || by_value_calls.contains(&node_id(call));
         let options = Options {
             native_functions: true,
             before_php80,
@@ -93,7 +94,7 @@ impl RemoveRecasting {
             let Some((_, Some(operand), kind)) = cast(node) else {
                 return true;
             };
-            let member_kind = member_kinds.get(&address(operand)).copied().unwrap_or_default();
+            let member_kind = member_kinds.get(&node_id(operand)).copied().unwrap_or_default();
             let full_kind = if self.is_native_call(operand) {
                 full_types.kind(operand)
             } else {
@@ -125,7 +126,7 @@ impl RemoveRecasting {
             }
             match leading_token(operand) {
                 Some(leading) if token_comments(Some(leading)).is_empty() => {
-                    found.insert(address(node));
+                    found.insert(node_id(node));
                 }
                 _ => {}
             }
@@ -227,7 +228,7 @@ impl RemoveRecasting {
                     })
             });
             if by_value {
-                calls.insert(address(node));
+                calls.insert(node_id(node));
             }
         });
         calls
@@ -247,7 +248,7 @@ impl RemoveRecasting {
         scope::walk(root, &mut |node, scope| {
             if let Node::ExprPropertyFetch(fetch) = node {
                 if let Some(kind) = property_kind(signatures, &objects, fetch, scope) {
-                    kinds.insert(address(node), kind);
+                    kinds.insert(node_id(node), kind);
                 }
                 return;
             }
@@ -279,7 +280,7 @@ impl RemoveRecasting {
                     return;
                 }
                 let return_type = method.return_type.source.to_lowercase();
-                let declared = if truthy_calls.contains(&address(node)) {
+                let declared = if truthy_calls.contains(&node_id(node)) {
                     truthy_type_kind(&return_type)
                 } else {
                     native_type_kind(&return_type)
@@ -292,7 +293,7 @@ impl RemoveRecasting {
                 }
                 kind = declared;
             }
-            kinds.insert(address(node), kind);
+            kinds.insert(node_id(node), kind);
         });
         kinds
     }
@@ -320,7 +321,7 @@ impl Rule for RemoveRecasting {
         nodewalk::replace_with_parent(
             root,
             &mut |node, parent| {
-                if !redundant.contains(&address(node)) {
+                if !redundant.contains(&node_id(node)) {
                     return false;
                 }
                 let unbracket = matches!(
@@ -330,20 +331,16 @@ impl Rule for RemoveRecasting {
                             !precedence::needs_brackets(parent, precedence::level(inner))
                         })
                 );
-                unbracketed.borrow_mut().insert(address(node), unbracket);
+                unbracketed.borrow_mut().insert(node_id(node), unbracket);
                 true
             },
             &mut |node| {
-                let unbracket = *unbracketed.borrow().get(&address(node))?;
+                let unbracket = *unbracketed.borrow().get(&node_id(node))?;
                 remove_cast(arena, node, unbracket)
             },
         );
         true
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Whether the statement assigns a redundant cast of a plain variable back to the same variable.
@@ -357,7 +354,7 @@ fn is_self_recast(statement: &Node<'_>, redundant: &HashSet<usize>) -> bool {
     let Some(right) = assign.expr.as_ref() else {
         return false;
     };
-    if !redundant.contains(&address(right)) || !comment_text(statement).is_empty() {
+    if !redundant.contains(&node_id(right)) || !comment_text(statement).is_empty() {
         return false;
     }
     let Some((_, Some(operand), _)) = cast(right) else {

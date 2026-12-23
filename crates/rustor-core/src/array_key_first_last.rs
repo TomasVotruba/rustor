@@ -11,6 +11,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, remove_statements, rewrite_statements,
@@ -98,7 +99,7 @@ impl Rule for ArrayKeyFirstLast {
         }
 
         inspect_mut(root, &mut |node| {
-            if let Some(new_name) = renamed.get(&address(node))
+            if let Some(new_name) = renamed.get(&node_id(node))
                 && let Node::ExprFunctionCall(call) = node
             {
                 funccall::rename(context.arena, call, new_name);
@@ -107,7 +108,7 @@ impl Rule for ArrayKeyFirstLast {
         });
         rewrite_statements(root, &mut |statements| {
             remove_statements(context.arena, statements, &mut |statement| {
-                removed.contains(&address(statement))
+                removed.contains(&node_id(statement))
             });
         });
         true
@@ -136,7 +137,7 @@ fn positioning(statement: &Node<'_>) -> Option<(String, &'static str)> {
 /// call `key()`, and the variable may appear in them only as its argument.
 fn collect_run(statements: &[Node<'_>], index: usize, variable: &str, new_name: &'static str) -> Option<Run> {
     let mut found = Run {
-        positioning: address(&statements[index]),
+        positioning: node_id(&statements[index]),
         new_name,
         key_calls: Vec::new(),
     };
@@ -167,7 +168,7 @@ fn key_calls_only(statement: &Node<'_>, variable: &str) -> Option<Vec<usize>> {
                 .and_then(variable_name)
                 .is_some_and(|name| name == variable)
         {
-            key_calls.push(address(node));
+            key_calls.push(node_id(node));
             return false;
         }
         if variable_name(node).is_some_and(|name| name == variable) {
@@ -208,7 +209,7 @@ fn for_each_pointer_read(root: &Node<'_>, found: &mut dyn FnMut(String, usize)) 
             return true;
         }
         if let Some(name) = first_argument(&call.args).and_then(variable_name) {
-            found(name, address(node));
+            found(name, node_id(node));
         }
         true
     });
@@ -231,10 +232,6 @@ fn variable_name(node: &Node<'_>) -> Option<String> {
     };
     let name = text(identifier.value);
     (name != "$this").then(|| name.to_string())
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

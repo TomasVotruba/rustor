@@ -10,6 +10,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier, text};
 use rustor_base::rule::internal::nodewalk::{self, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::scope;
@@ -60,7 +61,7 @@ impl CallUserFuncToMethodCall {
             else {
                 return;
             };
-            plans.insert(address(node), method_name);
+            plans.insert(node_id(node), method_name);
         });
         plans
     }
@@ -78,7 +79,7 @@ impl Rule for CallUserFuncToMethodCall {
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
-            let method_name = plans.get(&address(node))?;
+            let method_name = plans.get(&node_id(node))?;
             let call_trivia = leading_token(node)?.free_floating;
             let Node::ExprFunctionCall(call) = node else {
                 return None;
@@ -127,10 +128,6 @@ impl Rule for CallUserFuncToMethodCall {
         });
         true
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

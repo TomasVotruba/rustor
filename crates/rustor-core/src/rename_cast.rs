@@ -197,39 +197,19 @@ fn cast_kind(cast_token: &Token<'_>, keywords: &[&str]) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::RenameCast;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::assert_rule_as;
+
+    /// (real) is gone from PHP 8, so parse as 7.4.
+    const VERSION: Version = Version::new(7, 4);
 
     const CONFIGURATION: &str = r#"[
 	{"@class": "Rector\\Renaming\\ValueObject\\RenameCast", "fromCastExprClass": "PhpParser\\Node\\Expr\\Cast\\Double", "fromCastKind": 3, "toCastKind": 2},
 	{"@class": "Rector\\Renaming\\ValueObject\\RenameCast", "fromCastExprClass": "PhpParser\\Node\\Expr\\Cast\\Double", "fromCastKind": 1, "toCastKind": 2},
 	{"@class": "Rector\\Renaming\\ValueObject\\RenameCast", "fromCastExprClass": "PhpParser\\Node\\Expr\\Cast\\Int_", "fromCastKind": 2, "toCastKind": 1}
 ]"#;
-
-    /// (real) is gone from PHP 8, so parse as 7.4.
-    fn apply_and_print(rule: &RenameCast, source: &str) -> String {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(7, 4)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let before = print(&root);
-        let changed = rule.apply(&mut root, &context);
-        let after = print(&root);
-        assert!(
-            changed || before == after,
-            "the rule changed the tree but reported no change"
-        );
-        after
-    }
 
     #[test]
     fn applies() {
@@ -251,15 +231,14 @@ mod tests {
         for (source, expected) in cases {
             let mut rule = RenameCast::new();
             rule.configure(CONFIGURATION).expect("configuration");
-            let actual = apply_and_print(&rule, source);
-            assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+            assert_rule_as(&rule, VERSION, source, expected);
         }
     }
 
     #[test]
     fn without_configuration_changes_nothing() {
         let source = "<?php $a = (real) $b;";
-        assert_eq!(apply_and_print(&RenameCast::new(), source), source);
+        assert_rule_as(&RenameCast::new(), VERSION, source, source);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use php_parser::ast::{Node, StmtClass};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia, single_name_part};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 
@@ -39,7 +40,7 @@ impl Rule for RemoveFilterVarOnExactType {
             let constant_kinds = self_constant_kinds(root, &resolver);
             inspect(root, &mut |node| {
                 if is_unwrappable(node, &resolver, &constant_kinds) {
-                    unwrapped.insert(address(node));
+                    unwrapped.insert(node_id(node));
                 }
                 true
             });
@@ -49,7 +50,7 @@ impl Rule for RemoveFilterVarOnExactType {
         }
         let arena = context.arena;
         replace(root, &mut |node| {
-            if !unwrapped.contains(&address(node)) {
+            if !unwrapped.contains(&node_id(node)) {
                 return None;
             }
             let Node::ExprFunctionCall(call) = node else {
@@ -94,7 +95,7 @@ fn is_unwrappable(node: &Node<'_>, resolver: &Resolver<'_, '_>, constant_kinds: 
         return false;
     };
     let kind = match value {
-        Node::ExprClassConstFetch(_) => constant_kinds.get(&address(value)).copied().unwrap_or_default(),
+        Node::ExprClassConstFetch(_) => constant_kinds.get(&node_id(value)).copied().unwrap_or_default(),
         _ => resolver.kind(value),
     };
     kind == filter_kind
@@ -120,7 +121,7 @@ fn self_constant_kinds(root: &Node<'_>, resolver: &Resolver<'_, '_>) -> HashMap<
                         && let Some(Node::Identifier(identifier)) = &fetch.r#const
                         && let Some(kind) = declared.get(text(identifier.value))
                     {
-                        kinds.insert(address(child), *kind);
+                        kinds.insert(node_id(child), *kind);
                     }
                     true
                 }
@@ -163,10 +164,6 @@ fn is_self(class: Option<&Node<'_>>) -> bool {
         return false;
     };
     matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("self"))
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

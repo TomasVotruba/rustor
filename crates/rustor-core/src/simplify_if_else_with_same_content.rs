@@ -13,6 +13,7 @@ use php_parser::token::{Token, TokenId};
 use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
 
 /// Replaces an if/elseif/else whose branches all match with the branch body.
@@ -72,7 +73,7 @@ fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) -> bool
                 continue;
             }
             // dropped below, handing its leading whitespace on
-            emptied.insert(address(&statement));
+            emptied.insert(node_id(&statement));
             statements.push(statement);
             changed = true;
             continue;
@@ -115,14 +116,10 @@ fn unwrap<'a>(arena: &'a Arena, statements: &mut ArenaVec<'a, Node<'a>>) -> bool
     }
     if changed && !emptied.is_empty() {
         nodewalk::remove_statements(arena, statements, &mut |statement| {
-            emptied.contains(&address(statement))
+            emptied.contains(&node_id(statement))
         });
     }
     changed
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Whether the statements every branch of the if runs are none, or none when

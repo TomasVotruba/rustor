@@ -11,6 +11,7 @@ use php_parser::ast::{Node, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, rewrite_statements, set_leading_trivia, token_comments, token_text,
@@ -44,7 +45,7 @@ impl Rule for RemoveConditionExactReturn {
                 if let Node::StmtIf(if_node) = node
                     && let Some((variable, _, true)) = if_node.cond.as_ref().and_then(compared_operands)
                 {
-                    loose_kinds.insert(address(node), resolver.kind(variable));
+                    loose_kinds.insert(node_id(node), resolver.kind(variable));
                 }
                 true
             });
@@ -79,10 +80,6 @@ impl Rule for RemoveConditionExactReturn {
         });
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Whether an `if` only returns, when its condition holds, the value the
@@ -127,7 +124,7 @@ fn is_redundant(statement: &Node<'_>, next: &Node<'_>, loose_kinds: &HashMap<usi
     }
     if loose
         && !loose_matches_exactly(
-            loose_kinds.get(&address(statement)).copied().unwrap_or_default(),
+            loose_kinds.get(&node_id(statement)).copied().unwrap_or_default(),
             literal_kind,
             literal,
         )

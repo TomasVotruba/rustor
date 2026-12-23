@@ -19,6 +19,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::{collect_returns, file_registry};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{funcname, localcallee, nodeutil, nodewalk, samefile, sideeffect};
 
 /// Functions that read the arguments a function was called with, past its
@@ -100,10 +101,6 @@ impl Rule for RemoveUnusedMethodCallArgs {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 struct Trimmer<'r> {
     class_registry: &'r Registry,
     signatures: &'r Collector,
@@ -119,7 +116,7 @@ impl Trimmer<'_> {
         }
         let mut changed = false;
         nodewalk::inspect_mut(class_node, &mut |node| {
-            if let Some(parameter_names) = plans.get(&address(node))
+            if let Some(parameter_names) = plans.get(&node_id(node))
                 && let Some((arguments, separators)) = call_arguments_mut(node)
             {
                 changed |= trim_arguments(arena, arguments, separators, parameter_names);
@@ -139,7 +136,7 @@ impl Trimmer<'_> {
         };
         let in_closures = calls_in_anonymous_functions(class_node);
         let is_mixin_closure_call = |node: &Node<'_>, method_name: &str| {
-            in_closures.contains(&address(node)) && self.returns_closure(class, class_fqn, method_name)
+            in_closures.contains(&node_id(node)) && self.returns_closure(class, class_fqn, method_name)
         };
 
         for node in collect_this_calls(class_node) {
@@ -173,7 +170,7 @@ impl Trimmer<'_> {
             if arguments.len() <= parameter_names.len() {
                 continue;
             }
-            plans.insert(address(node), parameter_names.to_vec());
+            plans.insert(node_id(node), parameter_names.to_vec());
         }
 
         for node in collect_self_calls(class) {
@@ -199,7 +196,7 @@ impl Trimmer<'_> {
             if arguments.len() <= parameter_names.len() {
                 continue;
             }
-            plans.insert(address(node), parameter_names.to_vec());
+            plans.insert(node_id(node), parameter_names.to_vec());
         }
 
         for node in collect_named_class_calls(class) {
@@ -210,7 +207,7 @@ impl Trimmer<'_> {
             if let Some(parameter_names) =
                 self.named_class_call(class_fqn, true, call.class.as_ref(), call.call.as_ref(), arguments)
             {
-                plans.entry(address(node)).or_insert(parameter_names);
+                plans.entry(node_id(node)).or_insert(parameter_names);
             }
         }
         for node in collect_method_calls(class_node) {
@@ -222,7 +219,7 @@ impl Trimmer<'_> {
                 if let Some(parameter_names) =
                     self.named_class_call(class_fqn, false, new.class.as_ref(), call.method.as_ref(), arguments)
                 {
-                    plans.entry(address(node)).or_insert(parameter_names);
+                    plans.entry(node_id(node)).or_insert(parameter_names);
                 }
             }
         }
@@ -352,7 +349,7 @@ fn trim_native_calls<'a>(arena: &'a Arena, root: &mut Node<'a>, signatures: &Col
 
     let mut changed = false;
     nodewalk::inspect_mut(root, &mut |node| {
-        if let Some(&parameter_count) = parameter_counts.get(&address(node))
+        if let Some(&parameter_count) = parameter_counts.get(&node_id(node))
             && let Some((arguments, separators)) = call_arguments_mut(node)
         {
             changed |= trim_arguments(arena, arguments, separators, &vec![String::new(); parameter_count]);
@@ -597,7 +594,7 @@ fn calls_in_anonymous_functions(node: &Node<'_>) -> HashSet<usize> {
         }
         nodewalk::inspect(node, &mut |inner| {
             if matches!(inner, Node::ExprMethodCall(_) | Node::ExprStaticCall(_)) {
-                calls.insert(address(inner));
+                calls.insert(node_id(inner));
             }
             true
         });

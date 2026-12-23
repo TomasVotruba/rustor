@@ -9,6 +9,7 @@ use php_parser::ast::{Arena, Argument, ExprFunctionCall, IntoNode, Node, ScalarS
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments,
@@ -81,7 +82,7 @@ fn not_above(lower: &Bound, upper: &Bound) -> bool {
 /// to hold a literal.
 fn read_bound(expr: &Node<'_>, known: Option<&HashMap<usize, Bound>>) -> Option<Bound> {
     match expr {
-        Node::ExprVariable(_) => known?.get(&address(expr)).cloned(),
+        Node::ExprVariable(_) => known?.get(&node_id(expr)).cloned(),
         Node::ExprConstFetch(fetch) => {
             let part = funccall::single_name_part(fetch.r#const.as_ref())?;
             match text(part.value) {
@@ -362,7 +363,7 @@ fn collect_known_variables(scope: &Node<'_>, statements: &[&Node<'_>], known: &m
                 {
                     continue;
                 }
-                reads.entry(name).or_default().push(address(argument));
+                reads.entry(name).or_default().push(node_id(argument));
             }
             true
         });
@@ -413,10 +414,6 @@ fn has_goto(scope: &Node<'_>) -> bool {
         !found
     });
     found
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

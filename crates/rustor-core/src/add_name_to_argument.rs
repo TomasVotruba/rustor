@@ -21,6 +21,7 @@ use rustor_base::classsignature::{Collector, LiteralKind, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
 use rustor_base::rule::internal::localcallee::is_this;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_comments,
@@ -129,10 +130,10 @@ impl Rule for AddNameToArgument {
 
             inspect(root, &mut |node| {
                 if let Some(parameters) = project.as_ref().and_then(|project| project.parameters(node)) {
-                    decisions.insert(address(node), parameters);
+                    decisions.insert(node_id(node), parameters);
                     return true;
                 }
-                let enclosing = || enclosing_classes.get(&address(node)).copied();
+                let enclosing = || enclosing_classes.get(&node_id(node)).copied();
                 let parameters = match node {
                     Node::ExprFunctionCall(call) => function_parameters(&declarations, call.function.as_ref()),
                     Node::ExprNew(call) => unqualified_name(call.class.as_ref()).and_then(|name| {
@@ -149,7 +150,7 @@ impl Rule for AddNameToArgument {
                     _ => None,
                 };
                 if let Some(parameters) = parameters {
-                    decisions.insert(address(node), parameters);
+                    decisions.insert(node_id(node), parameters);
                 }
                 true
             });
@@ -161,7 +162,7 @@ impl Rule for AddNameToArgument {
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            let Some(parameters) = decisions.get(&address(node)) else {
+            let Some(parameters) = decisions.get(&node_id(node)) else {
                 return true;
             };
             match node {
@@ -354,10 +355,6 @@ impl<'t, 'a> Declarations<'t, 'a> {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 fn as_class<'t, 'a>(node: Option<&'t Node<'a>>) -> Option<&'t StmtClass<'a>> {
     match node? {
         Node::StmtClass(class) => Some(class),
@@ -466,7 +463,7 @@ fn mark_class_scope<'t, 'a>(
         | Node::StmtInterface(_)
         | Node::StmtEnum(_) => false,
         Node::ExprMethodCall(_) | Node::ExprStaticCall(_) => {
-            enclosing_classes.insert(address(node), class);
+            enclosing_classes.insert(node_id(node), class);
             true
         }
         _ => true,
@@ -548,7 +545,7 @@ impl<'p, 't, 'a> ProjectCallees<'p, 't, 'a> {
         let mut scopes = HashMap::new();
         walk(root, &mut |node, scope| {
             if matches!(node, Node::ExprMethodCall(_)) {
-                scopes.insert(address(node), scope.clone());
+                scopes.insert(node_id(node), scope.clone());
             }
         });
         ProjectCallees {
@@ -579,7 +576,7 @@ impl<'p, 't, 'a> ProjectCallees<'p, 't, 'a> {
                 if is_this(call.var.as_ref()) {
                     return None;
                 }
-                let scope = self.scopes.get(&address(node))?;
+                let scope = self.scopes.get(&node_id(node))?;
                 let types = self.resolver.object_types(call.var.as_ref()?, scope)?;
                 let [class_name] = types.as_slice() else {
                     return None;

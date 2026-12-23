@@ -241,24 +241,10 @@ mod tests {
     use php_parser::{Config, parse};
 
     use super::RemoveZeroBreakContinue;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
-
-    fn apply_and_print(rule: &RemoveZeroBreakContinue, source: &str, version: Version) -> String {
-        let arena = Arena::new();
-        let result = parse(&arena, source.as_bytes(), Config { version: Some(version) }).expect("supported version");
-        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let before = print(&root);
-        let changed = rule.apply(&mut root, &context);
-        let after = print(&root);
-        assert!(changed || before == after, "changed the tree but returned false");
-        after
-    }
+    use rustor_base::testing::apply_and_print_as;
 
     fn check(source: &str, expected: &str) {
-        let actual = apply_and_print(&RemoveZeroBreakContinue::default(), source, Version::new(8, 0));
+        let actual = apply_and_print_as(&RemoveZeroBreakContinue::default(), source, Version::new(8, 0));
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 
@@ -400,7 +386,7 @@ mod tests {
     #[test]
     fn skips_old_version() {
         let source = "<?php\nwhile ($ok) {\n    break 0;\n}";
-        let actual = apply_and_print(
+        let actual = apply_and_print_as(
             &RemoveZeroBreakContinue::new(Some(Version::new(5, 3))),
             source,
             Version::new(5, 3),
@@ -410,7 +396,7 @@ mod tests {
 
     #[test]
     fn applies_on_minimum_version() {
-        let actual = apply_and_print(
+        let actual = apply_and_print_as(
             &RemoveZeroBreakContinue::new(Some(Version::new(5, 4))),
             "<?php\nwhile ($ok) {\n    break 0;\n}",
             Version::new(5, 4),
@@ -429,7 +415,7 @@ mod tests {
             "<?php\nswitch ($value) {\n    case 1:\n        break 0;\n}",
         ];
         for source in sources {
-            let rewritten = apply_and_print(&RemoveZeroBreakContinue::default(), source, Version::new(8, 0));
+            let rewritten = apply_and_print_as(&RemoveZeroBreakContinue::default(), source, Version::new(8, 0));
             let arena = Arena::new();
             let result = parse(
                 &arena,

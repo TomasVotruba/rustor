@@ -9,6 +9,7 @@ use php_parser::ast::{ExprTernary, Node};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{funccall, nodewalk};
 
 /// Replaces `$a !== $b ? $a : $b` with `$a`.
@@ -26,7 +27,7 @@ impl Rule for SimplifyTautologyTernary {
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
-            let keep_if_true = *decisions.get(&address(node))?;
+            let keep_if_true = *decisions.get(&node_id(node))?;
             let trivia = nodewalk::leading_token(node).and_then(|leading| leading.free_floating);
             let Node::ExprTernary(ternary) = node else {
                 return None;
@@ -53,7 +54,7 @@ fn decide(root: &Node<'_>) -> HashMap<usize, bool> {
         if let Node::ExprTernary(ternary) = node
             && let Some(keep_if_true) = simplify(node, ternary, &resolver)
         {
-            decisions.insert(address(node), keep_if_true);
+            decisions.insert(node_id(node), keep_if_true);
         }
         true
     });
@@ -122,10 +123,6 @@ fn may_hold_float(expr: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
         }
         _ => true,
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

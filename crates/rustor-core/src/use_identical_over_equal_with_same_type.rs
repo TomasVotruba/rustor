@@ -25,6 +25,7 @@ use crate::add_type_to_const::ConstantLookup;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewalk, phpstring, tokens};
@@ -103,7 +104,7 @@ impl Rule for UseIdenticalOverEqualWithSameType {
         };
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            if !same_typed.contains(&address(node)) {
+            if !same_typed.contains(&node_id(node)) {
                 return None;
             }
             let replacement = match node {
@@ -171,15 +172,11 @@ fn same_typed_comparisons(
         if let (Some(left), Some(right)) = operands
             && have_same_type(left, right, &types)
         {
-            found.insert(address(node));
+            found.insert(node_id(node));
         }
         true
     });
     found
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 fn have_same_type(left: &Node<'_>, right: &Node<'_>, types: &Types<'_, '_, '_>) -> bool {
@@ -241,9 +238,9 @@ impl Types<'_, '_, '_> {
                     return kind;
                 }
             }
-            Node::ExprVariable(_) if self.narrowed_strings.contains(&address(expr)) => return Kind::String,
+            Node::ExprVariable(_) if self.narrowed_strings.contains(&node_id(expr)) => return Kind::String,
             Node::ExprMethodCall(call) => {
-                if let Some(&kind) = self.method_calls.get(&address(expr)) {
+                if let Some(&kind) = self.method_calls.get(&node_id(expr)) {
                     return kind;
                 }
                 if self.native_functions
@@ -451,11 +448,11 @@ fn may_write(node: &Node<'_>, name: &str) -> bool {
                     .and_then(|part| nativefunction::lookup(text(part.value)))
                     .is_some_and(|function| !function.takes_by_reference);
                 if native_by_value {
-                    by_value.extend(slice(&call.args).iter().map(address));
+                    by_value.extend(slice(&call.args).iter().map(node_id));
                 }
             }
             Node::Argument(argument) => {
-                passed |= !by_value.contains(&address(node))
+                passed |= !by_value.contains(&node_id(node))
                     && argument.expr.as_ref().is_some_and(|expr| roots_at(expr, name));
             }
             _ => {}
@@ -492,7 +489,7 @@ fn mark_reads(node: &Node<'_>, names: &[&str], found: &mut HashSet<usize>) {
         Node::StmtFunction(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => false,
         Node::ExprVariable(variable) => {
             if identifier_name(variable.name.as_ref()).is_some_and(|own| names.contains(&own)) {
-                found.insert(address(node));
+                found.insert(node_id(node));
             }
             true
         }
@@ -615,7 +612,7 @@ fn parameter_method_calls(root: &Node<'_>, collector: &Collector) -> HashMap<usi
                         && let Some(method) = collector.declared_method(class_name, method_name)
                         && let Some(kind) = declared_scalar_kind(&method.return_type.source)
                     {
-                        calls.insert(address(node), kind);
+                        calls.insert(node_id(node), kind);
                     }
                     true
                 }

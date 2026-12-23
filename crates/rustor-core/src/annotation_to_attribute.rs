@@ -20,6 +20,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::doctrineannotation::{self, Argument, Item, Kind, Renderer, Replacement, Tag};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{name_part, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, leading_token};
 
@@ -157,7 +158,7 @@ impl Rule for AnnotationToAttribute {
                         rename.converted += 1;
                     }
                 }
-                conversions.insert(address(node), converted);
+                conversions.insert(node_id(node), converted);
             }
             true
         });
@@ -172,7 +173,7 @@ impl Rule for AnnotationToAttribute {
             .map(|rename| (rename.use_key, rename.new_import.clone()))
             .collect();
         inspect_mut(root, &mut |node| {
-            if let Some(converted) = conversions.remove(&address(node)) {
+            if let Some(converted) = conversions.remove(&node_id(node)) {
                 let mut groups = Vec::with_capacity(converted.groups.len());
                 for group in converted.groups {
                     let mut group_text = group.text;
@@ -195,7 +196,7 @@ impl Rule for AnnotationToAttribute {
                 changed = true;
                 return true;
             }
-            if let Some(new_import) = uses.get(&address(node))
+            if let Some(new_import) = uses.get(&node_id(node))
                 && let Node::StmtUse(use_node) = node
             {
                 let leading = use_node
@@ -220,10 +221,6 @@ impl Rule for AnnotationToAttribute {
         });
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 impl AnnotationToAttribute {
@@ -580,7 +577,7 @@ fn aliased_uses(root: &Node<'_>) -> HashMap<String, AliasRename> {
                     .collect::<Vec<_>>()
                     .join("\\");
                 let rename = AliasRename {
-                    use_key: address(entry),
+                    use_key: node_id(entry),
                     alias: alias.to_string(),
                     use_name,
                     new_import: String::new(),

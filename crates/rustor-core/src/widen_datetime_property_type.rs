@@ -121,13 +121,10 @@ fn is_date_time(type_node: Option<&Node<'_>>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::WidenDatetimePropertyType;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::{assert_rule, print};
+    use rustor_base::testing::{assert_rule, assert_rule_as};
 
     fn class_code(body: &str) -> String {
         format!(
@@ -203,18 +200,11 @@ final class Event
     #[test]
     fn skips_below_php_74() {
         let source = class_code("    /** @var \\DateTimeInterface */\n    private \\DateTime $date;");
-        let arena = Arena::new();
-        let result = parse(
-            &arena,
-            source.as_bytes(),
-            Config {
-                version: Some(Version::new(8, 1)),
-            },
-        )
-        .expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        WidenDatetimePropertyType::new(Some(Version::new(7, 3))).apply(&mut root, &context);
-        assert_eq!(print(&root), source);
+        assert_rule_as(
+            &WidenDatetimePropertyType::new(Some(Version::new(7, 3))),
+            Version::new(8, 1),
+            &source,
+            &source,
+        );
     }
 }

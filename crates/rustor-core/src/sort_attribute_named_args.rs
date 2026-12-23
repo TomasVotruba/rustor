@@ -11,6 +11,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::attributeconstructor;
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, leading_token, set_leading_trivia};
 
 /// Sorts named attribute arguments into constructor parameter order.
@@ -46,7 +47,7 @@ impl SortAttributeNamedArgs {
             let resolver = resolver
                 .get_or_insert_with(|| attributeconstructor::Resolver::new(root, self.class_registry.as_deref()));
             if let Some(names) = resolver.parameter_names(attribute) {
-                plans.insert(address(node), names);
+                plans.insert(node_id(node), names);
             }
             true
         });
@@ -66,7 +67,7 @@ impl Rule for SortAttributeNamedArgs {
         }
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            let Some(names) = plans.get(&address(node)) else {
+            let Some(names) = plans.get(&node_id(node)) else {
                 return true;
             };
             if let Node::Attribute(attribute) = node
@@ -144,10 +145,6 @@ fn sort_named_arguments<'a>(
         }
     }
     true
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

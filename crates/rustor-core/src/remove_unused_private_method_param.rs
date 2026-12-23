@@ -16,6 +16,7 @@ use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::doctrine::last_name_part;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::types::{self, FileTypes, Types};
 use rustor_base::rule::internal::{classscope, nodeutil, nodewalk, paramremove, sideeffect};
@@ -98,7 +99,7 @@ fn remove_params<'a>(
         return false;
     };
     nodewalk::inspect_mut(class_node, &mut |node| {
-        if !sites.contains(&address(node)) {
+        if !sites.contains(&node_id(node)) {
             return true;
         }
         let (arguments, separators, close) = match node {
@@ -172,11 +173,7 @@ fn plan(
     if !paramremove::can_remove_param_tags(method, &unused_names) {
         return None;
     }
-    Some((sites.iter().map(|site| address(site)).collect(), unused, unused_names))
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
+    Some((sites.iter().map(|site| node_id(site)).collect(), unused, unused_names))
 }
 
 fn call_arguments<'t, 'a>(node: &'t Node<'a>) -> &'t [Node<'a>] {
@@ -216,16 +213,16 @@ fn collect_call_sites<'t, 'a>(
         match node {
             Node::StmtClass(_) if !std::ptr::eq(node, class_node) => nested_classes.push(node),
             Node::ExprMethodCall(call) if matches(call.method.as_ref()) => {
-                if call.var.as_ref().is_some_and(is_this) || own_receivers.contains(&address(node)) {
+                if call.var.as_ref().is_some_and(is_this) || own_receivers.contains(&node_id(node)) {
                     sites.push(node);
-                } else if !foreign_receivers.contains(&address(node)) {
+                } else if !foreign_receivers.contains(&node_id(node)) {
                     other_receiver = true;
                 }
             }
             Node::ExprNullsafeMethodCall(call) if matches(call.method.as_ref()) => {
-                if own_receivers.contains(&address(node)) {
+                if own_receivers.contains(&node_id(node)) {
                     sites.push(node);
-                } else if !foreign_receivers.contains(&address(node)) {
+                } else if !foreign_receivers.contains(&node_id(node)) {
                     other_receiver = true;
                 }
             }
@@ -238,11 +235,11 @@ fn collect_call_sites<'t, 'a>(
             }
             Node::ExprArray(array) if classscope::has_final_modifier(root) => {
                 if let Some(method) = other_class_method(array.items.as_deref().unwrap_or_default(), root_name) {
-                    other_class_methods.insert(address(method));
+                    other_class_methods.insert(node_id(method));
                 }
             }
             Node::ScalarString(literal) => {
-                if !other_class_methods.contains(&address(node))
+                if !other_class_methods.contains(&node_id(node))
                     && mentions(
                         &methodusage::string_literal_value(literal.value.unwrap_or_default()),
                         &name,
@@ -342,7 +339,7 @@ fn receiver_calls(class_node: &Node<'_>, imports: &Imports, name: &str) -> (Hash
             && let [only] = &types[..]
             && only.strip_prefix('\\').unwrap_or(only).eq_ignore_ascii_case(class_name)
         {
-            calls.insert(address(node));
+            calls.insert(node_id(node));
         } else if is_final
             && let Some(classes) = types::doc_param_classes(receiver, scope, imports)
             && classes.iter().all(|doc_class| {
@@ -351,7 +348,7 @@ fn receiver_calls(class_node: &Node<'_>, imports: &Imports, name: &str) -> (Hash
                     && !resolver.is_subtype(class_name, doc_class)
             })
         {
-            foreign.insert(address(node));
+            foreign.insert(node_id(node));
         }
     });
     (calls, foreign)

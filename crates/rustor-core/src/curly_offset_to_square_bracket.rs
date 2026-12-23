@@ -54,22 +54,7 @@ mod tests {
     use rustor_base::testing::print;
 
     fn assert_rule(source: &str, expected: &str) {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(7, 4)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let before = print(&root);
-        let changed = CurlyOffsetToSquareBracket.apply(&mut root, &context);
-        let actual = print(&root);
-        assert!(
-            changed || before == actual,
-            "the rule changed the tree but reported no change"
-        );
-        assert_eq!(actual, expected);
+        rustor_base::testing::assert_rule_as(&CurlyOffsetToSquareBracket, Version::new(7, 4), source, expected);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::scope;
@@ -86,7 +87,7 @@ impl StaticCallToFuncCall {
                 method_name.eq_ignore_ascii_case(&replacement.method)
                     && resolver.all_subtypes(&class_types, &replacement.class)
             }) {
-                functions.insert(address(node), replacement.function.clone());
+                functions.insert(node_id(node), replacement.function.clone());
             }
         });
         functions
@@ -108,7 +109,7 @@ impl Rule for StaticCallToFuncCall {
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
-            let function = functions.get(&address(node))?;
+            let function = functions.get(&node_id(node))?;
             let Node::ExprStaticCall(call) = node else {
                 return None;
             };
@@ -131,10 +132,6 @@ impl Rule for StaticCallToFuncCall {
         });
         true
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

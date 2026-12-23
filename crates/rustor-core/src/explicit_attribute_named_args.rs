@@ -16,6 +16,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::attributeconstructor;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::tokens;
 
@@ -93,7 +94,7 @@ impl ExplicitAttributeNamedArgs {
                 .parameter_names(attribute)
                 .or_else(|| self.parameters_before_variadic(attribute))
             {
-                plans.insert(address(node), names);
+                plans.insert(node_id(node), names);
             }
             true
         });
@@ -119,7 +120,7 @@ impl Rule for ExplicitAttributeNamedArgs {
         }
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            let Some(names) = plans.get(&address(node)) else {
+            let Some(names) = plans.get(&node_id(node)) else {
                 return true;
             };
             if let Node::Attribute(attribute) = node
@@ -193,33 +194,16 @@ fn name_arguments<'a>(arena: &'a Arena, arguments: &mut ArenaVec<'a, Node<'a>>, 
     changed
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use rustor_base::testing::with_root;
+    use rustor_base::testing::{assert_rule, collector};
 
     fn check(source: &str, expected: &str) {
-        let actual = with_root(source, |arena, root| {
-            let context = FileContext::new(arena, root);
-            let mut signatures = Collector::new();
-            signatures.collect(root);
-            let before = rustor_base::testing::print(root);
-            let changed = ExplicitAttributeNamedArgs::with_signatures(None, None, Some(Arc::new(signatures)))
-                .apply(root, &context);
-            let after = rustor_base::testing::print(root);
-            assert!(
-                changed || before == after,
-                "the rule changed the tree but reported no change"
-            );
-            after
-        });
-        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
+        let rule = ExplicitAttributeNamedArgs::with_signatures(None, None, Some(Arc::new(collector(&[source]))));
+        assert_rule(&rule, source, expected);
     }
 
     #[test]

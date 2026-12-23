@@ -13,6 +13,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::types::Types;
@@ -203,7 +204,7 @@ impl Rule for ArgumentRemover {
                                 std::slice::from_ref(&scope.class_name),
                             );
                             if !removals.is_empty() {
-                                method_removals.push((address(node), removals));
+                                method_removals.push((node_id(node), removals));
                             }
                         }
                         return;
@@ -211,7 +212,7 @@ impl Rule for ArgumentRemover {
                     _ => return,
                 };
                 if !removed.is_empty() {
-                    call_removals.insert(address(node), removed);
+                    call_removals.insert(node_id(node), removed);
                 }
             });
         }
@@ -221,7 +222,7 @@ impl Rule for ArgumentRemover {
         let changed = !call_removals.is_empty();
         if changed {
             inspect_mut(root, &mut |node| {
-                let Some(removed) = call_removals.get(&address(node)) else {
+                let Some(removed) = call_removals.get(&node_id(node)) else {
                     return true;
                 };
                 match node {
@@ -259,11 +260,11 @@ impl Rule for ArgumentRemover {
         let mut parameter_removals: HashMap<usize, Vec<usize>> = HashMap::new();
         inspect(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
-                && let Some(removals) = method_removals.get(&address(node))
+                && let Some(removals) = method_removals.get(&node_id(node))
             {
                 let removed = self.removed_parameters(method, removals);
                 if !removed.is_empty() {
-                    parameter_removals.insert(address(node), removed);
+                    parameter_removals.insert(node_id(node), removed);
                 }
             }
             true
@@ -272,7 +273,7 @@ impl Rule for ArgumentRemover {
             return changed;
         }
         inspect_mut(root, &mut |node| {
-            if let Some(removed) = parameter_removals.get(&address(node))
+            if let Some(removed) = parameter_removals.get(&node_id(node))
                 && let Node::StmtClassMethod(method) = node
             {
                 paramremove::remove_items(
@@ -309,10 +310,6 @@ impl ArgumentRemover {
         }
         removed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// Reads a literal, or a class constant as the `Foo::BAR` string Rector falls back to when it cannot resolve the

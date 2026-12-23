@@ -385,35 +385,15 @@ fn is_parent_configure_call(statement: &Node<'_>) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
-    use php_parser::version::Version;
-    use php_parser::{Config, parse};
-
     use super::CommandConfigureToAttribute;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::{assert_rule, registry};
 
     fn check(source: &str, expected: &str) {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 3)),
-        };
-        let mut root = parse(&arena, source.as_bytes(), config)
-            .expect("supported version")
-            .root
-            .expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let mut registry = Registry::new();
-        registry.collect(&root);
-        let before = print(&root);
-        let changed = CommandConfigureToAttribute::with_registry(Arc::new(registry)).apply(&mut root, &context);
-        let actual = print(&root);
-        assert!(
-            changed || before == actual,
-            "the rule changed the tree but reported no change"
+        assert_rule(
+            &CommandConfigureToAttribute::with_registry(Arc::new(registry(&[source]))),
+            source,
+            expected,
         );
-        assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");
     }
 
     /// moves the setters of a fluent chain and keeps the other calls

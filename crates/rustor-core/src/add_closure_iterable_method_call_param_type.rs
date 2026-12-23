@@ -439,15 +439,10 @@ fn variable_name<'t>(node: Option<&Node<'t>>) -> &'t str {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::AddClosureIterableMethodCallParamType;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::classsignature::Collector;
-    use rustor_base::rector::FileContext;
-    use rustor_base::testing::{apply_and_print, assert_rule};
+    use rustor_base::testing::{apply_and_print, assert_rule, collector, registry};
 
     const COLLECTION: &str = r"<?php
 namespace Source;
@@ -493,23 +488,10 @@ final class Plain
 ";
 
     fn rule(php_version: Version) -> AddClosureIterableMethodCallParamType {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 4)),
-        };
-        let mut root = parse(&arena, COLLECTION.as_bytes(), config)
-            .expect("supported version")
-            .root
-            .expect("root node");
-        FileContext::new(&arena, &mut root);
-        let mut collector = Collector::new();
-        collector.collect(&root);
-        let mut class_registry = Registry::new();
-        class_registry.collect(&root);
         AddClosureIterableMethodCallParamType::with_collector(
             Some(php_version),
-            Some(Arc::new(class_registry)),
-            Arc::new(collector),
+            Some(Arc::new(registry(&[COLLECTION]))),
+            Arc::new(collector(&[COLLECTION])),
         )
     }
 

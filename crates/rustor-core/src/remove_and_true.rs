@@ -10,6 +10,7 @@ use php_parser::ast::Node;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{cast, is_true};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia};
 
 /// Removes `&& true` and `true &&`.
@@ -37,7 +38,7 @@ impl Rule for RemoveAndTrue {
         let arena = context.arena;
         let mut changed = false;
         replace(root, &mut |node| {
-            let is_condition = conditions.contains(&address(node));
+            let is_condition = conditions.contains(&node_id(node));
             let Node::ExprBinaryBooleanAnd(and) = node else {
                 return None;
             };
@@ -50,7 +51,7 @@ impl Rule for RemoveAndTrue {
                 return None;
             };
             let kept = if drop_left { right } else { left };
-            let needs_cast = !is_condition && !bools.contains(&address(kept));
+            let needs_cast = !is_condition && !bools.contains(&node_id(kept));
             changed = true;
             if drop_left {
                 // the kept operand moves into the place of the dropped one
@@ -70,10 +71,6 @@ impl Rule for RemoveAndTrue {
     }
 }
 
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// Whether an expression is `true` or an `&&` chain of them.
 fn is_all_true(expr: &Node<'_>) -> bool {
     if is_true(expr) {
@@ -91,7 +88,7 @@ fn collect_bools(root: &Node<'_>) -> HashSet<usize> {
         if let Node::ExprBinaryBooleanAnd(and) = node {
             for operand in [and.left.as_ref(), and.right.as_ref()].into_iter().flatten() {
                 if resolver.kind(operand) == Kind::Bool {
-                    bools.insert(address(operand));
+                    bools.insert(node_id(operand));
                 }
             }
         }
@@ -109,7 +106,7 @@ fn collect_conditions(root: &Node<'_>) -> HashSet<usize> {
             expr = brackets.expr.as_ref();
         }
         if let Some(expr) = expr {
-            conditions.insert(address(expr));
+            conditions.insert(node_id(expr));
         }
     };
     inspect(root, &mut |node| {

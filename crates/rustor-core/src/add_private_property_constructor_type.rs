@@ -926,14 +926,10 @@ fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::AddPrivatePropertyConstructorType;
-    use rustor_base::classsignature::Collector;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::{assert_rule, print, with_root};
+    use rustor_base::testing::{apply_and_print_as, assert_rule, collector};
 
     const DATA_DECLARATIONS: &str =
         "<?php\nnamespace Lib;\nfinal class Data {\n    public string $name;\n    public $loose;\n}\n";
@@ -944,23 +940,13 @@ mod tests {
     }
 
     fn check_with_signatures(declarations: &str, source: &str, expected: &str) {
-        let mut signatures = Collector::new();
-        with_root(declarations, |_, root| signatures.collect(root));
-        let rule =
-            AddPrivatePropertyConstructorType::with_collector(Some(Version::new(8, 1)), None, Arc::new(signatures));
+        let signatures = Arc::new(collector(&[declarations]));
+        let rule = AddPrivatePropertyConstructorType::with_collector(Some(Version::new(8, 1)), None, signatures);
         assert_rule(&rule, source, expected);
     }
 
     fn apply_on(source: &str, version: Version) -> String {
-        let arena = Arena::new();
-        let result = parse(&arena, source.as_bytes(), Config { version: Some(version) }).expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let before = print(&root);
-        let changed = AddPrivatePropertyConstructorType::new(Some(version)).apply(&mut root, &context);
-        let after = print(&root);
-        assert!(changed || before == after, "changed the tree but returned false");
-        after
+        apply_and_print_as(&AddPrivatePropertyConstructorType::new(Some(version)), source, version)
     }
 
     #[test]

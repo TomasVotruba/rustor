@@ -13,6 +13,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, rewrite_statements};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
@@ -85,7 +86,7 @@ fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
             );
         }
         replace(&mut statements[index + 1], &mut |node| {
-            if !calls.contains(&address(node)) {
+            if !calls.contains(&node_id(node)) {
                 return None;
             }
             Some(variable(
@@ -121,7 +122,7 @@ fn defined_vars_calls(statement: &Node<'_>) -> HashSet<usize> {
             return false;
         }
         if funccall::named(node, "get_defined_vars", 0).is_some() {
-            calls.insert(address(node));
+            calls.insert(node_id(node));
         }
         true
     });
@@ -164,10 +165,6 @@ fn variable<'a>(arena: &'a Arena, leading: Trivia<'a>) -> Node<'a> {
         ..Default::default()
     }
     .node(arena)
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

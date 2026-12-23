@@ -116,13 +116,10 @@ fn var_type(comment: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::AddJmsScalarPropertyType;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::{assert_rule, print};
+    use rustor_base::testing::{assert_rule, assert_rule_as};
 
     fn class_code(modifier: &str, body: &str) -> String {
         format!(
@@ -258,18 +255,11 @@ final class Product extends \\Vendor\\Model
     #[test]
     fn skips_below_php_80() {
         let source = class_code("final ", "    #[Type('string')]\n    private $value;");
-        let arena = Arena::new();
-        let result = parse(
-            &arena,
-            source.as_bytes(),
-            Config {
-                version: Some(Version::new(8, 1)),
-            },
-        )
-        .expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        AddJmsScalarPropertyType::new(Some(Version::new(7, 4))).apply(&mut root, &context);
-        assert_eq!(print(&root), source);
+        assert_rule_as(
+            &AddJmsScalarPropertyType::new(Some(Version::new(7, 4))),
+            Version::new(8, 1),
+            &source,
+            &source,
+        );
     }
 }

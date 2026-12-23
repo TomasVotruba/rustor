@@ -23,6 +23,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, replace, rewrite_statements, set_leading_trivia, token_comments, token_text,
@@ -93,7 +94,7 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
 
         let arena = context.arena;
         replace(root, &mut |node| {
-            let (negated, wrap) = *rewrites.get(&address(node))?;
+            let (negated, wrap) = *rewrites.get(&node_id(node))?;
             let leading = leading_token(node).and_then(|token| token.free_floating);
             let empty_check = match node {
                 Node::ExprEmpty(empty_check) => empty_check,
@@ -157,11 +158,6 @@ struct Collected<'t, 'a> {
     types: &'t TypeMap,
 }
 
-/// The key a node is identified by across the passes.
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
-
 /// Maps each empty() check, or its negation, to rewrite to whether it is negated and needs brackets.
 fn collect_rewrites<'t, 'a>(
     parent: &'t Node<'a>,
@@ -170,7 +166,7 @@ fn collect_rewrites<'t, 'a>(
 ) {
     for_each_child(parent, &mut |node| {
         if let Some(rewrite) = decide(node, parent, collected) {
-            rewrites.insert(address(node), rewrite);
+            rewrites.insert(node_id(node), rewrite);
         }
         collect_rewrites(node, collected, rewrites);
     });
@@ -188,7 +184,7 @@ fn decide<'a>(node: &Node<'a>, parent: &Node<'a>, collected: &Collected<'_, '_>)
     let checked = empty_check.expr.as_ref()?;
     let is_array = match checked {
         Node::ExprVariable(_) => {
-            collected.defined_reads.contains(&address(checked))
+            collected.defined_reads.contains(&node_id(checked))
                 || collected.resolver.kind(checked) == Kind::Array
                 || collected
                     .guarded_checks
@@ -198,7 +194,7 @@ fn decide<'a>(node: &Node<'a>, parent: &Node<'a>, collected: &Collected<'_, '_>)
                     .get_defined(checked)
                     .is_some_and(|known| known.is(&Atom::Array))
         }
-        Node::ExprPropertyFetch(_) => collected.array_properties.contains(&address(checked)),
+        Node::ExprPropertyFetch(_) => collected.array_properties.contains(&node_id(checked)),
         _ => false,
     };
     if !is_array && !is_guarded_by_is_array(node, parent, checked) {
@@ -367,7 +363,7 @@ fn collect_array_properties(
                 .entry(std::ptr::from_ref(*class) as usize)
                 .or_insert_with(|| array_properties(class));
             if names.contains(property_name) {
-                fetches.insert(address(node));
+                fetches.insert(node_id(node));
             }
             return;
         }
@@ -378,7 +374,7 @@ fn collect_array_properties(
             .property_type(&class_name, property_name, false)
             .is_some_and(|declared_type| declared_type.text == "array");
         if typed_array && signatures.property_initialized(&class_name, property_name) {
-            fetches.insert(address(node));
+            fetches.insert(node_id(node));
         }
     });
     fetches

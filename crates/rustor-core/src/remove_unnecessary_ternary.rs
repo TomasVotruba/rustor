@@ -14,6 +14,7 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{boolexpr, nodewalk, tokens};
 
 /// Removes a ternary whose branches are the true and false literals.
@@ -45,7 +46,7 @@ impl Rule for RemoveUnnecessaryTernary {
             let resolver = LazyResolver::new(root);
             nodewalk::inspect(root, &mut |node| {
                 if let Some(plan) = plan(&resolver, node) {
-                    plans.insert(address(node), plan);
+                    plans.insert(node_id(node), plan);
                 }
                 true
             });
@@ -56,12 +57,12 @@ impl Rule for RemoveUnnecessaryTernary {
         let unwrappable = unwrappable_brackets(root, &plans);
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
-            if unwrappable.contains(&address(node))
+            if unwrappable.contains(&node_id(node))
                 && let Node::ExprBrackets(brackets) = node
             {
                 let leading_trivia = brackets.open_parenthesis_tkn?.free_floating;
                 let inner = brackets.expr.as_mut()?;
-                let plan = *plans.get(&address(inner))?;
+                let plan = *plans.get(&node_id(inner))?;
                 let mut result = replace_ternary(arena, inner, plan)?;
                 if matches!(
                     result,
@@ -73,7 +74,7 @@ impl Rule for RemoveUnnecessaryTernary {
                 brackets.expr = Some(result);
                 return None;
             }
-            let plan = *plans.get(&address(node))?;
+            let plan = *plans.get(&node_id(node))?;
             replace_ternary(arena, node, plan)
         });
         true
@@ -114,19 +115,15 @@ fn unwrappable_brackets(root: &Node<'_>, plans: &HashMap<usize, Plan>) -> HashSe
                 && brackets
                     .expr
                     .as_ref()
-                    .is_some_and(|inner| plans.contains_key(&address(inner)))
+                    .is_some_and(|inner| plans.contains_key(&node_id(inner)))
                 && nodewalk::comment_text(slot) == nodewalk::token_comments(brackets.open_parenthesis_tkn)
             {
-                unwrappable.insert(address(slot));
+                unwrappable.insert(node_id(slot));
             }
         }
         true
     });
     unwrappable
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 fn plan(resolver: &Resolver<'_, '_>, node: &Node<'_>) -> Option<Plan> {

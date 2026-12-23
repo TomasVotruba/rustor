@@ -11,6 +11,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
@@ -46,11 +47,11 @@ impl Rule for PowToExp {
         let mut tight_slots = HashSet::new();
         let mut changed = false;
         replace(root, &mut |node| {
-            if tight_slots.contains(&address(node)) {
+            if tight_slots.contains(&node_id(node)) {
                 return None;
             }
             if let Some(operand) = tight_operand(node) {
-                tight_slots.insert(address(operand));
+                tight_slots.insert(node_id(operand));
             }
             let pow = as_pow(arena, node);
             changed |= pow.is_some();
@@ -236,10 +237,6 @@ fn has_comment(carrier: Option<&Token<'_>>) -> bool {
         .unwrap_or_default()
         .iter()
         .any(|item| item.id == TokenId::T_COMMENT || item.id == TokenId::T_DOC_COMMENT)
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

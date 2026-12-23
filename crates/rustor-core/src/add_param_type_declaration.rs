@@ -13,6 +13,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::configtype::{self, Position, Type};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -150,7 +151,7 @@ impl Rule for AddParamTypeDeclaration {
                             && resolver.is_subtype(&scope.class_name, &declaration.class)
                             && matches!(parameter, Node::Parameter(_))
                         {
-                            decisions.push((address(parameter), index));
+                            decisions.push((node_id(parameter), index));
                         }
                     }
                 }
@@ -161,7 +162,7 @@ impl Rule for AddParamTypeDeclaration {
         }
 
         inspect_mut(root, &mut |node| {
-            let node_address = address(node);
+            let node_address = node_id(node);
             if let Node::Parameter(parameter) = node {
                 for (_, index) in decisions.iter().filter(|(decided, _)| *decided == node_address) {
                     self.declare(context.arena, parameter, &self.declarations[*index].param_type);
@@ -171,10 +172,6 @@ impl Rule for AddParamTypeDeclaration {
         });
         true
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// The trivia of the token printed right after a parameter's type: the

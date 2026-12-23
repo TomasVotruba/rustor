@@ -14,6 +14,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::{blankline, nativeclass, nodewalk, tokens};
 
@@ -449,7 +450,7 @@ impl References {
         let declarations: HashSet<usize> = statements
             .iter()
             .filter_map(|statement| match statement {
-                Node::StmtClassMethod(method) => method.name.as_ref().map(address),
+                Node::StmtClassMethod(method) => method.name.as_ref().map(node_id),
                 _ => None,
             })
             .collect();
@@ -457,7 +458,7 @@ impl References {
         for statement in statements {
             nodewalk::inspect(statement, &mut |node| {
                 match node {
-                    Node::Identifier(identifier) if !declarations.contains(&address(node)) => {
+                    Node::Identifier(identifier) if !declarations.contains(&node_id(node)) => {
                         references.names.insert(text(identifier.value).to_lowercase());
                     }
                     Node::ScalarString(string) => {
@@ -478,10 +479,6 @@ impl References {
 
 fn is_identifier(node: Option<&Node<'_>>) -> bool {
     matches!(node, Some(Node::Identifier(_)))
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

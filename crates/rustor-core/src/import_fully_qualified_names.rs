@@ -865,13 +865,8 @@ fn last_segment(fully_qualified: &str) -> &str {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
-    use php_parser::version::Version;
-    use php_parser::{Config, parse};
-
     use super::ImportFullyQualifiedNames;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, registry};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&ImportFullyQualifiedNames::new(), source, expected);
@@ -1824,17 +1819,7 @@ $queue = app(Queue::class);"#,
 
     #[test]
     fn imports_docblock_names() {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 0)),
-        };
-        let scanned =
-            parse(&arena, b"<?php\nnamespace Some\\Value;\n\nclass Item\n{\n}", config).expect("supported version");
-        let mut scanned_root = scanned.root.expect("root node");
-        rustor_base::rector::FileContext::new(&arena, &mut scanned_root);
-        let mut registry = Registry::new();
-        registry.collect(&scanned_root);
-
+        let registry = registry(&["<?php\nnamespace Some\\Value;\n\nclass Item\n{\n}"]);
         let mut rule = ImportFullyQualifiedNames::with_registry(Arc::new(registry));
         rule.configure(r#"{"import_short_classes":true}"#).expect("configure");
         assert_rule(

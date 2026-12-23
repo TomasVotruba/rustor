@@ -18,6 +18,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, expression_statements, inspect, leading_token, remove_statements, rewrite_statements,
     set_leading_trivia, token_text,
@@ -72,7 +73,7 @@ impl Analysis {
                 && let Some(var) = &dim_fetch.var
                 && resolver.kind(var) == Kind::Object
             {
-                objects.insert(address(var));
+                objects.insert(node_id(var));
             }
             true
         });
@@ -178,7 +179,7 @@ impl Analysis {
     fn collect_living(&self, expr: Option<&Node<'_>>) -> Option<std::vec::Vec<usize>> {
         let node = expr?;
         if is_standalone(expr) {
-            return Some(vec![address(node)]);
+            return Some(vec![node_id(node)]);
         }
         if self.is_dead(expr) {
             return Some(std::vec::Vec::new());
@@ -204,7 +205,7 @@ impl Analysis {
             }
             Node::ExprCastString(n) => {
                 if self.may_hold_object(n.expr.as_ref()) {
-                    return Some(vec![address(node)]);
+                    return Some(vec![node_id(node)]);
                 }
                 return self.collect_living(n.expr.as_ref());
             }
@@ -214,7 +215,7 @@ impl Analysis {
                 if (living.is_empty() && self.may_hold_object(n.left.as_ref()))
                     || (right.is_empty() && self.may_hold_object(n.right.as_ref()))
                 {
-                    return Some(vec![address(node)]);
+                    return Some(vec![node_id(node)]);
                 }
                 living.extend(right);
                 return Some(living);
@@ -237,7 +238,7 @@ impl Analysis {
         let mut living = std::vec::Vec::new();
         for part in interpolated(parts)? {
             if self.may_hold_object(Some(part)) {
-                return Some(vec![address(node)]);
+                return Some(vec![node_id(node)]);
             }
             living.extend(self.collect_living(Some(part))?);
         }
@@ -257,7 +258,7 @@ impl Analysis {
     /// a call or fetch whose value the subscript reads.
     fn may_be_object(&self, expr: Option<&Node<'_>>) -> bool {
         if let Some(node) = expr
-            && self.objects.contains(&address(node))
+            && self.objects.contains(&node_id(node))
         {
             return true;
         }
@@ -381,9 +382,9 @@ impl Analysis {
 fn take_nodes<'a>(arena: &'a Arena, expr: &mut Node<'a>, addresses: &[usize]) -> std::vec::Vec<Node<'a>> {
     let wanted: HashSet<usize> = addresses.iter().copied().collect();
     let mut taken = HashMap::new();
-    if wanted.contains(&address(expr)) {
+    if wanted.contains(&node_id(expr)) {
         let stand_in = stand_in(arena, expr);
-        taken.insert(address(expr), std::mem::replace(expr, stand_in));
+        taken.insert(node_id(expr), std::mem::replace(expr, stand_in));
     } else {
         take_children(arena, expr, &wanted, &mut taken);
     }
@@ -397,7 +398,7 @@ fn take_children<'a>(
     taken: &mut HashMap<usize, Node<'a>>,
 ) {
     for_each_child_mut(node, &mut |child| {
-        let child_address = address(child);
+        let child_address = node_id(child);
         if wanted.contains(&child_address) {
             let stand_in = stand_in(arena, child);
             taken.insert(child_address, std::mem::replace(child, stand_in));
@@ -544,10 +545,6 @@ fn evaluated_operands<'t, 'a>(node: &'t Node<'a>) -> Option<Operands<'t, 'a>> {
         ExprBinarySmallerOrEqual,
         ExprBinarySpaceship
     )
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

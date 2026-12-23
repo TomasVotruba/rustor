@@ -10,6 +10,7 @@ use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, replace, set_leading_trivia};
 use rustor_base::rule::internal::tokens;
 
@@ -251,7 +252,7 @@ fn is_inlinable(statements: &[Node<'_>], alias_index: usize, variable: &str, pro
     let Node::StmtExpression(expression) = &statements[alias_index] else {
         return false;
     };
-    let Some(candidate) = expression.expr.as_ref().map(address) else {
+    let Some(candidate) = expression.expr.as_ref().map(node_id) else {
         return false;
     };
     let mut analysis = ScopeAnalysis {
@@ -341,7 +342,7 @@ impl ScopeAnalysis<'_> {
             return;
         }
         if let Some((target, value, is_reference)) = assign_parts(node)
-            && ((address(node) != self.candidate && contains_variable(target, self.variable))
+            && ((node_id(node) != self.candidate && contains_variable(target, self.variable))
                 || (is_reference && contains_variable(value, self.variable))
                 || contains_this_property_write(target, self.property))
         {
@@ -426,10 +427,6 @@ fn variable_name<'a>(node: &Node<'a>) -> Option<&'a str> {
 
 fn is_this_variable(node: &Node<'_>) -> bool {
     variable_name(node) == Some("$this")
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

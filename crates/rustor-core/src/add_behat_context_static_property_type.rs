@@ -193,14 +193,10 @@ fn is_null(expr: &Node<'_>) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::AddBehatContextStaticPropertyType;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::{apply_and_print_as, registry};
 
     const HEADER: &str = "<?php
 
@@ -212,25 +208,8 @@ use App\\Service\\SomeObject;
 ";
 
     fn apply_and_print(source: &str, php_version: Version) -> String {
-        let arena = Arena::new();
-        let result = parse(
-            &arena,
-            source.as_bytes(),
-            Config {
-                version: Some(Version::new(8, 4)),
-            },
-        )
-        .expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let mut registry = Registry::new();
-        registry.collect(&root);
-        let before = print(&root);
-        let changed = AddBehatContextStaticPropertyType::with_registry(Some(php_version), Arc::new(registry))
-            .apply(&mut root, &context);
-        let after = print(&root);
-        assert!(changed || before == after, "changed the tree but returned false");
-        after
+        let rule = AddBehatContextStaticPropertyType::with_registry(Some(php_version), Arc::new(registry(&[source])));
+        apply_and_print_as(&rule, source, Version::new(8, 4))
     }
 
     fn check(body: &str, expected_body: Option<&str>) {

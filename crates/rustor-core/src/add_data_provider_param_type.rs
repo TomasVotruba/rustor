@@ -721,13 +721,10 @@ fn integer_type(value: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::AddDataProviderParamType;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::apply_and_print_as;
 
     fn test_class(body: &str) -> String {
         format!("<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{{\n    {body}\n}}")
@@ -735,23 +732,7 @@ mod tests {
 
     /// Parses the source as parse_version, applies the rule for php_version and prints it back.
     fn apply(source: &str, parse_version: Version, php_version: Version) -> String {
-        let arena = Arena::new();
-        let result = parse(
-            &arena,
-            source.as_bytes(),
-            Config {
-                version: Some(parse_version),
-            },
-        )
-        .expect("supported version");
-        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let before = print(&root);
-        let changed = AddDataProviderParamType::new(Some(php_version)).apply(&mut root, &context);
-        let after = print(&root);
-        assert!(changed || before == after, "changed the tree but returned false");
-        after
+        apply_and_print_as(&AddDataProviderParamType::new(Some(php_version)), source, parse_version)
     }
 
     fn check(cases: &[(&str, String, String)], php_version: Version) {

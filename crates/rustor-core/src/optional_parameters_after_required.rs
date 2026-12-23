@@ -19,7 +19,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::{has_modifier, has_modifier_in, identifier_name, name_part, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, has_modifier_in, identifier_name, name_part, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::tokens;
 
@@ -84,7 +84,7 @@ impl Rule for OptionalParametersAfterRequired {
                 let is_final = self.proved_not_extended(class) || has_modifier_in(class.modifiers.as_deref(), "final");
                 for statement in class.stmts.iter().flatten() {
                     if matches!(statement, Node::StmtClassMethod(_)) {
-                        final_by_class_method.insert(address(statement), is_final);
+                        final_by_class_method.insert(node_id(statement), is_final);
                     }
                 }
             }
@@ -94,7 +94,7 @@ impl Rule for OptionalParametersAfterRequired {
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            let class_final = final_by_class_method.get(&address(node)).copied();
+            let class_final = final_by_class_method.get(&node_id(node)).copied();
             let params = match node {
                 Node::StmtClassMethod(method) if is_override_safe(method, class_final) => &mut method.params,
                 Node::StmtFunction(function) => &mut function.params,
@@ -359,10 +359,6 @@ fn literal<'a>(arena: &'a Arena, value: &str) -> Node<'a> {
             .node(arena)
         }
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

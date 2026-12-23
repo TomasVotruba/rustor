@@ -19,6 +19,7 @@ use rustor_base::rule::internal::methodreturn::{expression_type, type_text};
 use rustor_base::rule::internal::narrowreturn::{Body, functions, methods_with_return_docblock};
 use rustor_base::rule::internal::nativeclass;
 use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -72,12 +73,12 @@ impl Rule for NarrowNullableReturnType {
                 };
                 let mut allow = |members: &HashMap<String, bool>| narrow_return_tag(method, members, &imports);
                 if let Some(plan) = narrower.narrow(return_type, returns, Some(Body::Statement(body)), &mut allow) {
-                    plans.insert(address(node), plan);
+                    plans.insert(node_id(node), plan);
                 }
             });
             functions(root, &mut |node, return_type, returns, body| {
                 if let Some(plan) = narrower.narrow(return_type, returns, body, &mut |_| Some(None)) {
-                    plans.insert(address(node), plan);
+                    plans.insert(node_id(node), plan);
                 }
             });
         }
@@ -87,7 +88,7 @@ impl Rule for NarrowNullableReturnType {
 
         let arena = context.arena;
         inspect_mut(root, &mut |node| {
-            let Some(plan) = plans.get(&address(node)) else {
+            let Some(plan) = plans.get(&node_id(node)) else {
                 return true;
             };
             match node {
@@ -588,10 +589,6 @@ fn docblock_family(keyword: &str) -> Option<&'static str> {
         "null" => "null",
         _ => return None,
     })
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

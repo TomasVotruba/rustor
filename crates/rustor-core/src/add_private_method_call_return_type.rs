@@ -38,6 +38,7 @@ use rustor_base::rule::internal::methodreturn::{
     type_text,
 };
 use rustor_base::rule::internal::nativefunction;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::samefile::find_method;
@@ -180,7 +181,7 @@ impl Rule for AddPrivateMethodCallReturnType {
                         && accept(method)
                         && let Some(type_name) = self.method_type(method, &class_info, &declarations, &inferred)
                     {
-                        types.insert(address(statement), type_name);
+                        types.insert(node_id(statement), type_name);
                     }
                 }
                 true
@@ -259,7 +260,7 @@ impl AddPrivateMethodCallReturnType {
                 if let Node::StmtFunction(function) = node
                     && let Some(type_name) = self.function_type(function, &declarations)
                 {
-                    types.insert(address(node), type_name);
+                    types.insert(node_id(node), type_name);
                 }
                 true
             });
@@ -268,7 +269,7 @@ impl AddPrivateMethodCallReturnType {
             return false;
         }
         inspect_mut(root, &mut |node| {
-            let node_address = address(node);
+            let node_address = node_id(node);
             if let Node::StmtFunction(function) = node
                 && let Some(type_name) = types.get(&node_address)
             {
@@ -806,10 +807,6 @@ fn trailing_name<'a>(node: &Node<'a>) -> Option<&'a str> {
         Node::NamePart(part) => Some(text(part.value)),
         _ => None,
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

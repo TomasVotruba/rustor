@@ -57,7 +57,6 @@ impl Rule for RemoveCallTimePassByReference {
 #[cfg(test)]
 mod tests {
     use php_parser::ast::Arena;
-    use php_parser::visitor::printer::Printer;
     use php_parser::{Config, parse};
 
     use super::*;
@@ -65,24 +64,7 @@ mod tests {
     /// Call-time pass-by-reference only parses under the php5 grammar, so the
     /// sources are read as PHP 5.6.
     fn apply_and_print(rule: &RemoveCallTimePassByReference, source: &str) -> String {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(5, 6)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        fn print(root: &Node<'_>) -> String {
-            let mut printer = Printer::new(Vec::new());
-            printer.print(root).expect("print");
-            String::from_utf8(printer.into_inner()).expect("utf-8")
-        }
-        let before = print(&root);
-        let changed = rule.apply(&mut root, &context);
-        let after = print(&root);
-        assert!(changed || before == after, "changed the tree but returned false");
-        after
+        rustor_base::testing::apply_and_print_as(rule, source, Version::new(5, 6))
     }
 
     fn assert_rule(source: &str, expected: &str) {

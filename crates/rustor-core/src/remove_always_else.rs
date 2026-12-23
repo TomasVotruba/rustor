@@ -12,6 +12,7 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::blankline;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{for_each_token, inspect_mut, leading_token, reindent};
 use rustor_base::rule::internal::tokens;
 
@@ -60,7 +61,7 @@ impl Rule for RemoveAlwaysElse {
             return changed;
         }
         inspect_mut(root, &mut |node| {
-            if let Some(replaced_count) = promoted.get(&address(node))
+            if let Some(replaced_count) = promoted.get(&node_id(node))
                 && let Node::StmtIf(if_node) = node
             {
                 respace(arena, if_node, *replaced_count);
@@ -69,10 +70,6 @@ impl Rule for RemoveAlwaysElse {
         });
         true
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 /// What follows an always-leaving if body once detached.
@@ -205,7 +202,7 @@ fn promote_else_if<'a>(
     if_node.else_if = None;
     // Rector builds a fresh if for the leaving branch, printed afresh
     collapse_body(arena, if_node.stmt.as_mut());
-    promoted.insert(address(&new_if), statement_count(if_node.stmt.as_ref()));
+    promoted.insert(node_id(&new_if), statement_count(if_node.stmt.as_ref()));
     Some(new_if)
 }
 

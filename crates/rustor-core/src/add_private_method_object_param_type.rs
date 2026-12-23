@@ -89,13 +89,10 @@ fn infer_object(calls: &[Call<'_, '_>], index: usize, scopes: &Scopes<'_, '_>) -
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::AddPrivateMethodObjectParamType;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::{assert_rule, print};
+    use rustor_base::testing::{assert_rule, assert_rule_as};
 
     fn body(call_body: &str) -> String {
         format!(
@@ -171,18 +168,11 @@ class Repository
     #[test]
     fn skips_below_php_72() {
         let source = body("        $this->handle(new Money(1));\n        $this->handle(new Coupon());");
-        let arena = Arena::new();
-        let result = parse(
-            &arena,
-            source.as_bytes(),
-            Config {
-                version: Some(Version::new(7, 1)),
-            },
-        )
-        .expect("supported version");
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        AddPrivateMethodObjectParamType::new(Some(Version::new(7, 1))).apply(&mut root, &context);
-        assert_eq!(print(&root), source);
+        assert_rule_as(
+            &AddPrivateMethodObjectParamType::new(Some(Version::new(7, 1))),
+            Version::new(7, 1),
+            &source,
+            &source,
+        );
     }
 }

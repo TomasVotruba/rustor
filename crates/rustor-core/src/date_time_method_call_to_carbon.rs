@@ -52,25 +52,11 @@ impl Rule for DateTimeMethodCallToCarbon {
 #[cfg(test)]
 mod tests {
     use super::DateTimeMethodCallToCarbon;
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
-    use rustor_base::rector::{FileContext, Rule};
+    use rustor_base::testing::assert_rule_as;
 
     fn check(source: &str, expected: &str) {
-        let arena = Arena::new();
-        let config = Config {
-            version: Some(Version::new(8, 4)),
-        };
-        let result = parse(&arena, source.as_bytes(), config).expect("supported version");
-        assert!(result.errors.is_empty(), "parse errors: {:?}", result.errors);
-        let mut root = result.root.expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        let before = rustor_base::testing::print(&root);
-        let changed = DateTimeMethodCallToCarbon.apply(&mut root, &context);
-        let after = rustor_base::testing::print(&root);
-        assert!(changed || before == after, "changed the tree but returned false");
-        assert_eq!(after, expected);
+        assert_rule_as(&DateTimeMethodCallToCarbon, Version::new(8, 4), source, expected);
     }
 
     #[test]

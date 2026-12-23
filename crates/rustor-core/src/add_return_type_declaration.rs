@@ -13,6 +13,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::configtype::{self, Position, Type};
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::tokens;
@@ -141,7 +142,7 @@ impl Rule for AddReturnTypeDeclaration {
                         if name.eq_ignore_ascii_case(&declaration.method)
                             && resolver.is_subtype(&scope.class_name, &declaration.class)
                         {
-                            decisions.push((address(statement), index, scope.class_name.clone()));
+                            decisions.push((node_id(statement), index, scope.class_name.clone()));
                         }
                     }
                 }
@@ -153,7 +154,7 @@ impl Rule for AddReturnTypeDeclaration {
 
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            let node_address = address(node);
+            let node_address = node_id(node);
             if let Node::StmtClassMethod(method) = node {
                 for (_, index, class_name) in decisions.iter().filter(|(decided, ..)| *decided == node_address) {
                     changed |= self.declare(context.arena, method, &self.declarations[*index], class_name);
@@ -163,10 +164,6 @@ impl Rule for AddReturnTypeDeclaration {
         });
         changed
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

@@ -396,15 +396,10 @@ fn call_address(node: &Node<'_>) -> Option<usize> {
 mod tests {
     use std::sync::Arc;
 
-    use php_parser::ast::Arena;
     use php_parser::version::Version;
-    use php_parser::{Config, parse};
 
     use super::MyCLabsMethodCallToEnumConst;
-    use rustor_base::classresolver::Registry;
-    use rustor_base::classsignature::Collector;
-    use rustor_base::rector::{FileContext, Rule};
-    use rustor_base::testing::print;
+    use rustor_base::testing::{apply_and_print_as, collector, registry};
 
     /// Stand in for the Source directory of Rector's fixtures, declared in another file and known through the
     /// registry.
@@ -417,35 +412,10 @@ final class MagicEnum extends Enum { public static function __callStatic($name, 
 ";
 
     fn apply_and_print(source: &str, php_version: Version) -> String {
-        let arena = Arena::new();
-        let config = || Config {
-            version: Some(Version::new(8, 1)),
-        };
-        let mut registry = Registry::new();
-        let mut signatures = Collector::new();
-        let mut sources_root = parse(&arena, SOURCES.as_bytes(), config())
-            .expect("supported version")
-            .root
-            .expect("root node");
-        FileContext::new(&arena, &mut sources_root);
-        registry.collect(&sources_root);
-        signatures.collect(&sources_root);
-
-        let mut root = parse(&arena, source.as_bytes(), config())
-            .expect("supported version")
-            .root
-            .expect("root node");
-        let context = FileContext::new(&arena, &mut root);
-        registry.collect(&root);
-        signatures.collect(&root);
-
-        let before = print(&root);
-        let changed = MyCLabsMethodCallToEnumConst::with_registry(Some(php_version), Arc::new(registry))
-            .with_signatures(Arc::new(signatures))
-            .apply(&mut root, &context);
-        let after = print(&root);
-        assert!(changed || before == after, "changed the tree but returned false");
-        after
+        let rule =
+            MyCLabsMethodCallToEnumConst::with_registry(Some(php_version), Arc::new(registry(&[SOURCES, source])))
+                .with_signatures(Arc::new(collector(&[SOURCES, source])));
+        apply_and_print_as(&rule, source, Version::new(8, 1))
     }
 
     fn check(source: &str, expected: &str) {

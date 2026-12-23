@@ -12,6 +12,7 @@ use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{self, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::scope;
@@ -105,7 +106,7 @@ impl CallUserFuncArrayToVariadic {
                 _ => return,
             };
             plans.insert(
-                address(node),
+                node_id(node),
                 Plan {
                     callable,
                     callable_index,
@@ -135,7 +136,7 @@ impl Rule for CallUserFuncArrayToVariadic {
         }
         let arena = context.arena;
         nodewalk::replace(root, &mut |node| {
-            let plan = plans.get(&address(node))?;
+            let plan = plans.get(&node_id(node))?;
             let call_trivia = leading_token(node).map(|token| token.free_floating);
             let Node::ExprFunctionCall(call) = node else {
                 return None;
@@ -232,10 +233,6 @@ fn spread<'a>(arena: &'a Arena, mut values: Node<'a>) -> ArenaVec<'a, Node<'a>> 
 
 fn is_first_class_callable(arguments: &[Node<'_>]) -> bool {
     matches!(arguments, [Node::Argument(argument)] if argument.variadic_tkn.is_some() && argument.expr.is_none())
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

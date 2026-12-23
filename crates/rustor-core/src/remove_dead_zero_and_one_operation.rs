@@ -12,6 +12,7 @@ use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver, is_int_literal};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::tokens::{self, whitespace_only};
 
@@ -45,7 +46,7 @@ impl Rule for RemoveDeadZeroAndOneOperation {
         }
         let arena = context.arena;
         replace(root, &mut |child| {
-            let steps = plans.get(&address(child))?;
+            let steps = plans.get(&node_id(child))?;
             let mut result = placeholder(arena);
             std::mem::swap(&mut result, child);
             for step in steps {
@@ -91,7 +92,7 @@ fn plan_node(resolver: &Resolver<'_, '_>, node: &Node<'_>, plans: &mut HashMap<u
         return;
     }
     let negated = matches!(steps.last(), Some(Step::Negate));
-    plans.insert(address(node), steps);
+    plans.insert(node_id(node), steps);
     if negated {
         // the new unary minus offers its operand
         plan_node(resolver, result, plans);
@@ -290,10 +291,6 @@ fn operator_token<'a>(node: &Node<'a>) -> Option<&'a Token<'a>> {
 /// A stand-in left in the slot a node is moved out of.
 fn placeholder(arena: &Arena) -> Node<'_> {
     Identifier::default().node(arena)
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

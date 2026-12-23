@@ -8,6 +8,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments, token_text,
 };
@@ -34,7 +35,7 @@ impl Rule for NumberCompareToMax {
             let resolver = nativetype::LazyResolver::new(root);
             inspect(root, &mut |node| {
                 if is_max_ternary(&resolver, node) {
-                    picked.insert(address(node));
+                    picked.insert(node_id(node));
                 }
                 true
             });
@@ -44,7 +45,7 @@ impl Rule for NumberCompareToMax {
         }
         let arena = context.arena;
         replace(root, &mut |node| {
-            if !picked.contains(&address(node)) {
+            if !picked.contains(&node_id(node)) {
                 return None;
             }
             let trivia = leading_token(node).and_then(|leading| leading.free_floating);
@@ -95,10 +96,6 @@ fn compared_operands<'t, 'a>(condition: &'t Node<'a>) -> Option<(&'t Node<'a>, &
         Node::ExprBinarySmallerOrEqual(comparison) => Some((comparison.right.as_ref()?, comparison.left.as_ref()?)),
         _ => None,
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

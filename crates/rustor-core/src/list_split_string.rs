@@ -11,6 +11,7 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, rewrite_statements, set_leading_trivia};
 
 /// Rewrites `list($first) = 'abc'` to `list($first) = str_split('abc')`.
@@ -52,7 +53,7 @@ impl Rule for ListSplitString {
                 if let Some(value @ Node::ExprVariable(variable)) = &assign.expr
                     && identifier_name(variable.name.as_ref()) == Some(name)
                 {
-                    string_variables.insert(address(value));
+                    string_variables.insert(node_id(value));
                 }
             }
         });
@@ -70,7 +71,7 @@ impl Rule for ListSplitString {
                 return true;
             };
             let is_known_variable =
-                matches!(value, Node::ExprVariable(_)) && string_variables.contains(&address(value));
+                matches!(value, Node::ExprVariable(_)) && string_variables.contains(&node_id(value));
             if (is_string(value) || is_known_variable)
                 && let Some(mut value) = assign.expr.take()
             {
@@ -129,10 +130,6 @@ fn list_assignment<'t, 'a>(statement: &'t Node<'a>) -> Option<&'t ExprAssign<'a>
         return None;
     };
     assign.var.as_ref().is_some_and(is_list).then_some(&**assign)
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

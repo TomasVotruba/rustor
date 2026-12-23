@@ -15,6 +15,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{self, has_modifier, identifier_name, name_text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, remove_statements};
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -150,9 +151,9 @@ fn rename_constructor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, class_reg
         }
     }
     if removed {
-        let removed_address = address(&statements[index]);
+        let removed_address = node_id(&statements[index]);
         remove_statements(arena, statements, &mut |statement| {
-            address(statement) == removed_address
+            node_id(statement) == removed_address
         });
     }
     true
@@ -285,10 +286,6 @@ fn rename_identifier<'a>(arena: &'a Arena, identifier: &mut php_parser::ast::Ide
     if let Some(token) = identifier.identifier_tkn {
         identifier.identifier_tkn = Some(tokens::with_value(arena, token, name));
     }
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

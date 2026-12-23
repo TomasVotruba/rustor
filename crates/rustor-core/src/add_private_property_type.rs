@@ -40,6 +40,7 @@ use rustor_base::rule::internal::jmspropertytype::null_default;
 use rustor_base::rule::internal::methodreturn::{file_registry, is_written, merge_types, type_text};
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::propertyinit;
@@ -773,7 +774,7 @@ fn own_object_fetches(class_node: &Node<'_>) -> HashSet<usize> {
         if let Some(fetch @ Node::ExprPropertyFetch(_)) = target
             && this_property_name(target).is_none()
         {
-            targets.insert(address(fetch));
+            targets.insert(node_id(fetch));
         }
         true
     });
@@ -790,7 +791,7 @@ fn own_object_fetches(class_node: &Node<'_>) -> HashSet<usize> {
     let mut own = HashSet::new();
     scope::walk(class_node, &mut |node, scope| {
         if let Node::ExprPropertyFetch(fetch) = node
-            && targets.contains(&address(node))
+            && targets.contains(&node_id(node))
             && let Some(types) = fetch
                 .var
                 .as_ref()
@@ -800,14 +801,10 @@ fn own_object_fetches(class_node: &Node<'_>) -> HashSet<usize> {
                 .trim_start_matches('\\')
                 .eq_ignore_ascii_case(class_name.trim_start_matches('\\'))
         {
-            own.insert(address(node));
+            own.insert(node_id(node));
         }
     });
     own
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 impl UsageCollector<'_, '_, '_> {
@@ -982,7 +979,7 @@ impl UsageCollector<'_, '_, '_> {
     /// The bare name of a compound assigned `$other->name` fetch on an object of the class.
     fn own_object_property_name<'a>(&self, node: Option<&Node<'a>>) -> Option<&'a str> {
         match node {
-            Some(target @ Node::ExprPropertyFetch(fetch)) if self.own_object_fetches.contains(&address(target)) => {
+            Some(target @ Node::ExprPropertyFetch(fetch)) if self.own_object_fetches.contains(&node_id(target)) => {
                 identifier_name(fetch.prop.as_ref())
             }
             _ => None,

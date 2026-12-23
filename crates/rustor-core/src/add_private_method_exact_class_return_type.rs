@@ -26,6 +26,7 @@ use rustor_base::rule::internal::methodreturn::{
     self, add_types, always_returns, collect_returns, contains_yield, file_registry, type_identifier, type_text,
     write_count_in,
 };
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
@@ -258,7 +259,7 @@ impl AddPrivateMethodExactClassReturnType {
                 ) && type_name != "self"
                     && type_name != "static"
                 {
-                    types.insert(address(node), type_name);
+                    types.insert(node_id(node), type_name);
                 }
                 true
             });
@@ -268,7 +269,7 @@ impl AddPrivateMethodExactClassReturnType {
         }
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            let node_address = address(node);
+            let node_address = node_id(node);
             if let Node::StmtFunction(function) = node
                 && let Some(type_name) = types.get(&node_address)
             {
@@ -342,7 +343,7 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                     return true;
                 }
                 // Rector leaves a controller action returning a response to the Symfony rule
-                if controller_methods.contains(&address(node)) && returns_new_response(&returns, class_registry) {
+                if controller_methods.contains(&node_id(node)) && returns_new_response(&returns, class_registry) {
                     return true;
                 }
                 if let Some(type_name) = self.resolve(
@@ -354,7 +355,7 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                 ) && always_returns(body)
                     && check.fits(method, &type_name, class_registry)
                 {
-                    types.insert(address(node), type_name);
+                    types.insert(node_id(node), type_name);
                 }
                 true
             });
@@ -384,7 +385,7 @@ fn controller_methods(root: &Node<'_>, class_registry: &Registry) -> HashSet<usi
         }
         for statement in class.stmts.iter().flatten() {
             if matches!(statement, Node::StmtClassMethod(_)) {
-                methods.insert(address(statement));
+                methods.insert(node_id(statement));
             }
         }
         true
@@ -547,10 +548,6 @@ fn class_type(class: &StmtClass<'_>) -> String {
         return type_name;
     }
     "object".to_string()
-}
-
-fn address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]
