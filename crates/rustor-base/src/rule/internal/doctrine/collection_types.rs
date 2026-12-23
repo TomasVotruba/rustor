@@ -345,6 +345,10 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
     /// a local stays a Collection through `$variable[...]` writes, which call ArrayAccess on the object and never
     /// rebind it.
     pub fn is_collection_or_null(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>) -> bool {
+        self.collection_or_null_seen(expr, scope, &mut HashSet::new())
+    }
+
+    fn collection_or_null_seen(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> bool {
         if let Some(names) = self.resolver.object_types(expr, scope) {
             return self.all_collections(&names);
         }
@@ -352,7 +356,7 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
             return self.is_collection_class(&name);
         }
         match expr {
-            Node::ExprVariable(_) => self.variable_collection(expr, scope),
+            Node::ExprVariable(_) => self.variable_collection(expr, scope, seen),
             Node::ExprPropertyFetch(fetch) => self.this_property(fetch, scope).is_some_and(|property| {
                 property.list.is_some() && property.r#type.is_none() && self.doc_collection(&property.doc_type).1
             }),
@@ -446,10 +450,14 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
 
     /// Resolves a local variable assigned once from a collection. Unlike [`Types::sole_definition`] it lets
     /// `$variable[...]` reads and writes through, which call ArrayAccess on an object and never rebind the variable.
-    fn variable_collection(&self, variable: &Node<'_>, scope: &Scope<'t, 'a>) -> bool {
+    fn variable_collection(&self, variable: &Node<'_>, scope: &Scope<'t, 'a>, seen: &mut HashSet<String>) -> bool {
         let Some(name) = local_variable_name(variable) else {
             return false;
         };
+        // `$a = $b; $b = $a;` would resolve forever
+        if !seen.insert(name.to_string()) {
+            return false;
+        }
         let (statements, parameters): (&'t [Node<'a>], _) = match scope.function {
             Some(Node::StmtClassMethod(method)) => match method.stmt.as_ref() {
                 Some(body) => (std::slice::from_ref(body), method.params.as_deref()),
@@ -476,7 +484,7 @@ impl<'t, 'a, 'r> CollectionTypes<'t, 'a, 'r> {
         }
         !written
             && match values.as_slice() {
-                [value] => self.is_collection_or_null(value, scope),
+                [value] => self.collection_or_null_seen(value, scope, seen),
                 _ => false,
             }
     }
