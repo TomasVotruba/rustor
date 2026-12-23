@@ -176,8 +176,9 @@ fn mark_scope(scope: &Node<'_>, marks: &mut Marks) {
 }
 
 /// Whether a by-value `foreach` writes only plain local variables that nothing
-/// binds by reference and nothing names after the loop. A loop nested in
-/// another loop is skipped, since an earlier read may run again after it.
+/// binds by reference and nothing names after the loop, apart from the later
+/// branches of an `if` the loop is in. A loop nested in another loop is
+/// skipped, since an earlier read may run again after it.
 fn foreach_writes_dead(
     loop_node: &Node<'_>,
     foreach: &StmtForeach<'_>,
@@ -198,6 +199,18 @@ fn foreach_writes_dead(
             return false;
         }
     }
+    let other_branches: std::vec::Vec<(i32, i32)> = scope_counter
+        .branch_tails
+        .iter()
+        .filter(|(branch, _)| branch.start_pos <= position.start_pos && position.end_pos <= branch.end_pos)
+        .map(|(branch, if_end)| (branch.end_pos, *if_end))
+        .collect();
+    let runs_after = |start: i32| {
+        start >= position.end_pos
+            && !other_branches
+                .iter()
+                .any(|&(branch_end, if_end)| branch_end <= start && start < if_end)
+    };
     for target in [foreach.key.as_ref(), foreach.var.as_ref()].into_iter().flatten() {
         let Some(name) = plain_local_name(target) else {
             return false;
@@ -208,7 +221,7 @@ fn foreach_writes_dead(
         if scope_counter
             .positions
             .get(name)
-            .is_some_and(|starts| starts.iter().any(|&start| start >= position.end_pos))
+            .is_some_and(|starts| starts.iter().any(|&start| runs_after(start)))
         {
             return false;
         }
@@ -262,6 +275,8 @@ struct VariableCounter<'t, 'a> {
     foreach_loops: std::vec::Vec<&'t Node<'a>>,
     condition_loops: std::vec::Vec<&'t Node<'a>>,
     loop_positions: std::vec::Vec<(usize, Position)>,
+    /// Each `if` branch followed by another one, with the end of its `if`.
+    branch_tails: std::vec::Vec<(Position, i32)>,
     dynamic_access: bool,
     has_goto: bool,
 }
@@ -320,6 +335,21 @@ impl<'t, 'a> VariableCounter<'t, 'a> {
             Node::StmtDo(do_loop) => {
                 self.condition_loops.push(node);
                 self.push_position(node, do_loop.position.as_ref());
+            }
+            Node::StmtIf(if_node) => {
+                let branches: std::vec::Vec<Position> = std::iter::once(if_node.stmt.as_ref())
+                    .chain(if_node.else_if.iter().flatten().map(Some))
+                    .chain(std::iter::once(if_node.r#else.as_ref()))
+                    .flatten()
+                    .filter_map(Node::position)
+                    .collect();
+                if let Some(if_position) = &if_node.position
+                    && let Some((_, earlier)) = branches.split_last()
+                {
+                    for branch in earlier {
+                        self.branch_tails.push((*branch, if_position.end_pos));
+                    }
+                }
             }
             Node::StmtGoto(_) => self.has_goto = true,
             Node::Parameter(parameter) if parameter.ampersand_tkn.is_some() => {
@@ -845,6 +875,65 @@ final class UnusedLoopVariable
     }
 }",
         );
+    }
+
+    #[test]
+    fn drops_a_foreach_whose_variable_is_only_used_in_a_later_branch() {
+        check(
+            r"<?php
+final class UnusedLoopVariableInBlock
+{
+    public function run(array $values)
+    {
+        if ($values !== []) {
+            echo 'values';
+
+            foreach ($values as $value) {
+            }
+        } else {
+            $value = 'none';
+            echo $value;
+        }
+
+        return $values;
+    }
+}",
+            r"<?php
+final class UnusedLoopVariableInBlock
+{
+    public function run(array $values)
+    {
+        if ($values !== []) {
+            echo 'values';
+        } else {
+            $value = 'none';
+            echo $value;
+        }
+
+        return $values;
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_foreach_whose_variable_is_used_after_its_if() {
+        let source = r"<?php
+final class SkipValueUsedAfterIf
+{
+    public function run(array $values, bool $check)
+    {
+        if ($check) {
+            foreach ($values as $value) {
+            }
+        } elseif ($values) {
+            $value = 1;
+        }
+
+        return $value;
+    }
+}";
+        check(source, source);
     }
 
     #[test]
