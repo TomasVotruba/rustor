@@ -8,7 +8,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::has_modifier_in;
-use rustor_base::rule::internal::{nodeutil, nodewalk};
+use rustor_base::rule::internal::{includedfile, nodeutil, nodewalk};
 
 /// Methods that read constants by a name the walk cannot see, lowercased.
 const REFLECTION_METHODS: &[&str] = &[
@@ -55,7 +55,9 @@ impl Rule for RemoveUnusedPrivateClassConstant {
                 Node::StmtEnum(enumeration) => &mut enumeration.stmts,
                 _ => return true,
             };
-            if let Some(statements) = statements {
+            if let Some(statements) = statements
+                && !includedfile::has_included_file(statements)
+            {
                 changed = true;
                 nodewalk::remove_statements(arena, statements, &mut |statement| {
                     unused.contains(&(std::ptr::from_ref(statement.attributes()) as usize))
@@ -206,6 +208,28 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedPrivateClassConstant, source, expected);
+    }
+
+    #[test]
+    fn keeps_constants_of_a_class_that_includes_a_file() {
+        for statement in [
+            "require __DIR__ . '/template.php';",
+            "return include 'template.php';",
+            "echo (require_once 'template.php');",
+        ] {
+            let source = format!(
+                "<?php\nclass SomeClass\n{{\n    private const TITLE = 'title';\n\n    public function render()\n    {{\n        {statement}\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn removes_a_constant_of_a_class_that_assigns_an_included_file() {
+        check(
+            "<?php\nclass SomeClass\n{\n    private const TITLE = 'title';\n\n    public function run()\n    {\n        $config = include 'config.php';\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function run()\n    {\n        $config = include 'config.php';\n    }\n}",
+        );
     }
 
     #[test]

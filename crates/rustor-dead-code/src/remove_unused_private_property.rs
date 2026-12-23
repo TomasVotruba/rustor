@@ -15,7 +15,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{has_modifier_in, node_id};
-use rustor_base::rule::internal::{doctrine, funccall, nodeutil, nodewalk};
+use rustor_base::rule::internal::{doctrine, funccall, includedfile, nodeutil, nodewalk};
 
 /// Functions that read every property of an object handed to them.
 const OBJECT_DUMPING_FUNCTIONS: &[&str] = &[
@@ -50,12 +50,15 @@ impl Rule for RemoveUnusedPrivateProperty {
             let Some(plan) = plan(node) else {
                 return true;
             };
-            // a plan always names a property to remove
-            changed = true;
-
             let Node::StmtClass(class) = node else {
                 return true;
             };
+            if includedfile::has_included_file(class.stmts.as_deref().unwrap_or_default()) {
+                return true;
+            }
+            // a plan always names a property to remove
+            changed = true;
+
             if let Some(statements) = class.stmts.as_mut() {
                 nodewalk::remove_statements(arena, statements, &mut |statement| {
                     plan.properties.contains(&node_id(statement))
@@ -586,6 +589,28 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedPrivateProperty, source, expected);
+    }
+
+    #[test]
+    fn keeps_properties_of_a_class_that_includes_a_file() {
+        for statement in [
+            "require __DIR__ . '/template.php';",
+            "return include 'template.php';",
+            "echo (require_once 'template.php');",
+        ] {
+            let source = format!(
+                "<?php\nclass SomeClass\n{{\n    private $title = '';\n\n    public function render()\n    {{\n        {statement}\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn removes_a_property_of_a_class_that_assigns_an_included_file() {
+        check(
+            "<?php\nclass SomeClass\n{\n    private $title = '';\n\n    public function run()\n    {\n        $config = include 'config.php';\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function run()\n    {\n        $config = include 'config.php';\n    }\n}",
+        );
     }
 
     #[test]
