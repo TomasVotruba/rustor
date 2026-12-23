@@ -744,7 +744,7 @@ impl Collector {
     }
 
     /// Whether the class is the ancestor, extends it or implements it, through
-    /// the collected declarations and PHP's own throwables.
+    /// the collected declarations and PHP's own classes.
     pub fn is_subtype_of(&self, class_fqn: &str, ancestor_fqn: &str) -> bool {
         let target = normalize(ancestor_fqn);
         let mut seen = HashSet::new();
@@ -766,7 +766,9 @@ impl Collector {
                 pending.extend(declaration.interfaces.iter().cloned());
                 continue;
             }
-            pending.extend(builtin_throwable_parent(&name).map(str::to_string));
+            if nativeclass::is_subtype_of(&name, &target) {
+                return true;
+            }
         }
         false
     }
@@ -1011,33 +1013,6 @@ fn builtin_method(class_name: &str, method_key: &str) -> Option<&'static Method>
         return None;
     }
     Some(&THROWABLE_CONSTRUCTOR)
-}
-
-/// The parent of a builtin throwable class or interface, lowercased.
-fn builtin_throwable_parent(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "throwable" => "stringable",
-        "exception" | "error" => "throwable",
-        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => "exception",
-        "badfunctioncallexception"
-        | "domainexception"
-        | "invalidargumentexception"
-        | "lengthexception"
-        | "outofrangeexception" => "logicexception",
-        "badmethodcallexception" => "badfunctioncallexception",
-        "outofboundsexception"
-        | "overflowexception"
-        | "rangeexception"
-        | "underflowexception"
-        | "unexpectedvalueexception" => "runtimeexception",
-        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
-            "error"
-        }
-        "argumentcounterror" => "typeerror",
-        "divisionbyzeroerror" => "arithmeticerror",
-        "parseerror" => "compileerror",
-        _ => return None,
-    })
 }
 
 /// The doc comment ahead of the method when it mentions a `callable(` or
@@ -2009,11 +1984,7 @@ impl Collector {
                 }
                 pending.extend(declaration.interfaces.iter().cloned());
             } else {
-                pending.extend(
-                    builtin_throwable_parents(&name)?
-                        .iter()
-                        .map(|parent| parent.to_string()),
-                );
+                pending.extend(nativeclass::supertypes(&name)?.iter().map(|parent| parent.to_string()));
             }
             ancestry.insert(name);
         }
@@ -2029,34 +2000,6 @@ fn resolved_list(names: Option<&[Node<'_>]>) -> Vec<String> {
         .iter()
         .map(|name| normalize(resolved_name(name).unwrap_or("\0unresolved")))
         .collect()
-}
-
-/// The classes and interfaces a PHP throwable directly extends or implements.
-fn builtin_throwable_parents(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name {
-        "stringable" => &[],
-        "throwable" => &["stringable"],
-        "exception" | "error" => &["throwable"],
-        "errorexception" | "jsonexception" | "logicexception" | "runtimeexception" => &["exception"],
-        "badfunctioncallexception"
-        | "domainexception"
-        | "invalidargumentexception"
-        | "lengthexception"
-        | "outofrangeexception" => &["logicexception"],
-        "badmethodcallexception" => &["badfunctioncallexception"],
-        "outofboundsexception"
-        | "overflowexception"
-        | "rangeexception"
-        | "underflowexception"
-        | "unexpectedvalueexception" => &["runtimeexception"],
-        "typeerror" | "arithmeticerror" | "compileerror" | "assertionerror" | "valueerror" | "unhandledmatcherror" => {
-            &["error"]
-        }
-        "argumentcounterror" => &["typeerror"],
-        "divisionbyzeroerror" => &["arithmeticerror"],
-        "parseerror" => &["compileerror"],
-        _ => return None,
-    })
 }
 
 impl Collector {
@@ -2466,7 +2409,7 @@ impl Collector {
                     pending.push(declaration.parent.clone());
                 }
                 pending.extend(declaration.interfaces.iter().cloned());
-            } else if let Some(parents) = builtin_throwable_parents(&name) {
+            } else if let Some(parents) = nativeclass::supertypes(&name) {
                 pending.extend(parents.iter().map(|parent| parent.to_string()));
             } else if !missing(&name) {
                 return None;
@@ -2711,6 +2654,18 @@ mod tests {
             collector.collect(&root);
         }
         collector
+    }
+
+    #[test]
+    fn is_subtype_of_builtin_classes() {
+        let collector = collect(&["<?php\nnamespace App;\nclass Failure extends \\RuntimeException {}"]);
+        assert!(collector.is_subtype_of("RuntimeException", "Throwable"));
+        assert!(collector.is_subtype_of(r"App\Failure", "Throwable"));
+        assert!(collector.is_subtype_of(r"App\Failure", "Stringable"));
+        assert!(collector.is_subtype_of("ReflectionEnum", "Reflector"));
+        assert!(!collector.is_subtype_of(r"App\Failure", "Error"));
+        let ancestry = collector.ancestry(r"App\Failure").expect("known ancestry");
+        assert!(ancestry.contains("throwable"));
     }
 
     #[test]

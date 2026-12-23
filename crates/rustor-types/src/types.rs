@@ -516,6 +516,10 @@ mod tests {
             ("D", r"\B", true),
             ("A", "D", false),
             ("ReflectionMethod", "Reflector", true),
+            ("RuntimeException", "Throwable", true),
+            ("BackedEnum", "UnitEnum", true),
+            ("ArrayIterator", "Traversable", true),
+            ("Exception", "Error", false),
             ("Missing", "A", false),
         ];
         for (name, target, expected) in cases {

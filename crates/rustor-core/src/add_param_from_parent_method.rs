@@ -133,7 +133,7 @@ fn native_parent_method(
         return None;
     }
     let native = nativeclass::lookup_method(parent_fqn, method_name)?;
-    if method_name.eq_ignore_ascii_case("query") && nativeclass::is_subclass_of(parent_fqn, "PDO") {
+    if method_name.eq_ignore_ascii_case("query") && nativeclass::is_subtype_of(parent_fqn, "PDO") {
         return None;
     }
     let mut method = Method {

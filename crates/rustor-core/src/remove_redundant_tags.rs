@@ -865,7 +865,7 @@ impl FileImports {
             .filter(|class| {
                 !classes
                     .iter()
-                    .any(|other| !other.eq_ignore_ascii_case(class) && is_subtype(class, other, class_registry))
+                    .any(|other| !other.eq_ignore_ascii_case(class) && class_registry.is_subtype_of(class, other))
             })
             .map(|class| class.to_lowercase())
             .chain(keywords)
@@ -903,13 +903,6 @@ impl FileImports {
         }
         names_native
     }
-}
-
-/// Whether a class extends or implements another, PHP's own enum interfaces
-/// included.
-fn is_subtype(class: &str, ancestor: &str, class_registry: &Registry) -> bool {
-    (class.eq_ignore_ascii_case("BackedEnum") && ancestor.eq_ignore_ascii_case("UnitEnum"))
-        || class_registry.is_subtype_of(class, ancestor)
 }
 
 /// Whether a union spells the given keyword as one of its members.

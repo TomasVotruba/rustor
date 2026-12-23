@@ -17,6 +17,7 @@ use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::methodreturn::{expression_type, type_text};
 use rustor_base::rule::internal::narrowreturn::{Body, functions, methods_with_return_docblock};
+use rustor_base::rule::internal::nativeclass;
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
@@ -269,27 +270,16 @@ impl Narrower<'_, '_, '_> {
     }
 }
 
-/// The built-in interfaces a built-in class implements, so a fully qualified
-/// `new` of it satisfies a member naming one.
-fn builtin_supertypes(class: &str) -> &'static [&'static str] {
-    match class {
-        "\\arrayiterator" => &[
-            "\\iterator",
-            "\\traversable",
-            "\\seekableiterator",
-            "\\arrayaccess",
-            "\\countable",
-            "\\serializable",
-        ],
-        "\\arrayobject" => &[
-            "\\iteratoraggregate",
-            "\\traversable",
-            "\\arrayaccess",
-            "\\countable",
-            "\\serializable",
-        ],
-        _ => &[],
-    }
+/// The built-in classes and interfaces above a fully qualified built-in class, so a `new` of it satisfies a member
+/// naming one.
+fn builtin_supertypes(class: &str) -> Vec<String> {
+    class
+        .strip_prefix('\\')
+        .and_then(nativeclass::supertypes)
+        .unwrap_or_default()
+        .iter()
+        .map(|supertype| format!("\\{supertype}"))
+        .collect()
 }
 
 /// Replaces a produced built-in class that is no member with the fully
@@ -300,16 +290,15 @@ fn cover_builtin_classes(produced: &mut HashSet<String>, member_names: &[String]
         if member_names.contains(&type_name) {
             continue;
         }
-        let covering: Vec<&str> = builtin_supertypes(&type_name)
-            .iter()
-            .copied()
+        let covering: Vec<String> = builtin_supertypes(&type_name)
+            .into_iter()
             .filter(|supertype| member_names.iter().any(|name| name == supertype))
             .collect();
         if covering.is_empty() {
             continue;
         }
         produced.remove(&type_name);
-        produced.extend(covering.into_iter().map(str::to_string));
+        produced.extend(covering);
     }
 }
 
