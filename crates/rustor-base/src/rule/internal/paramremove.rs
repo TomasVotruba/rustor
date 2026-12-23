@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use php_parser::ast::{Arena, Node, StmtClassMethod, Vec};
 use php_parser::token::Token;
 
-use super::blankline;
 use super::docblock;
 use super::doctrine::last_name_part;
 use super::nodeutil::identifier_name;
@@ -123,9 +122,8 @@ pub fn remove_param_tags<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>,
     }
 }
 
-/// Drops the parameters at the given indexes from a method. When none stays,
-/// Rector prints the method afresh, one body statement a line, so the blank
-/// lines of its body go too.
+/// Drops the parameters at the given indexes from a method, the blank lines of
+/// its body stay.
 pub fn remove_params<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, drop: &[usize]) {
     remove_items(
         arena,
@@ -134,13 +132,6 @@ pub fn remove_params<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, dro
         &mut method.close_parenthesis_tkn,
         drop,
     );
-    if method.params.as_ref().is_some_and(|params| !params.is_empty()) {
-        return;
-    }
-    if let Some(Node::StmtStmtList(body)) = method.stmt.as_mut() {
-        let statements = body.stmts.as_deref_mut().unwrap_or(&mut []);
-        blankline::collapse(arena, statements, &mut body.close_curly_bracket_tkn);
-    }
 }
 
 /// Functions that read a method's arguments or local scope without naming the

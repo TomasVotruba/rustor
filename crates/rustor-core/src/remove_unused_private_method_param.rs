@@ -538,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn drops_the_blank_lines_of_a_method_left_without_parameters_as_rector_prints_it_afresh() {
+    fn keeps_the_blank_lines_of_a_method_left_without_parameters() {
         check(
             r#"<?php
 final class SomeClass
@@ -566,6 +566,7 @@ final class SomeClass
     private function run()
     {
         echo 1;
+
         echo 2;
     }
 }"#,
