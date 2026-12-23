@@ -223,6 +223,15 @@ fn arrow_function_type(
     if let Some(items) = known.items {
         items.type_parameter(&mut resolver.untyped_parameters, &mut resolver.parameter_types);
     }
+    // a `true` or `false` literal, or its assignment, is that type from PHP 8.2
+    if php.php82
+        && let Some(literal) = boolean_literal(expr)
+    {
+        return Some(literal.to_string());
+    }
+    if is_object_cast_array(expr) {
+        return Some("\\stdClass".to_string());
+    }
     if !known.passed && replaces_in_mixed(expr, &resolver) {
         return render(&Members::from(["array".to_string(), "string".to_string()]), php);
     }
@@ -231,6 +240,26 @@ fn arrow_function_type(
         members.remove("null");
     }
     render(&members, php)
+}
+
+/// Whether an expression casts an array literal to an object, a `stdClass` PHPStan reads by its shape.
+pub(crate) fn is_object_cast_array(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(is_object_cast_array),
+        Node::ExprCastObject(cast) => matches!(cast.expr, Some(Node::ExprArray(_))),
+        _ => false,
+    }
+}
+
+/// `true` or `false` for an expression evaluating to that literal.
+fn boolean_literal(expr: &Node<'_>) -> Option<&'static str> {
+    match expr {
+        Node::ExprBrackets(node) => boolean_literal(node.expr.as_ref()?),
+        Node::ExprAssign(node) => boolean_literal(node.expr.as_ref()?),
+        _ if boolexpr::is_true(expr) => Some("true"),
+        _ if boolexpr::is_false(expr) => Some("false"),
+        _ => None,
+    }
 }
 
 /// What is known of the items an `array_map()` callback receives in its first parameter.
@@ -1056,6 +1085,9 @@ fn nullable_members(type_name: &str) -> Members {
 pub(crate) fn function_call_type(expr: &Node<'_>) -> Option<Members> {
     if boolexpr::is_bool(expr) {
         return Some(Members::from(["bool".to_string()]));
+    }
+    if nativefunction::is_json_encode_throwing(expr) {
+        return Some(Members::from(["string".to_string()]));
     }
     if let Some(type_name) = nativefunction::return_type(expr) {
         return Some(Members::from([type_name.to_string()]));
@@ -2008,8 +2040,20 @@ class NodeBuilder implements NodeParentInterface
             ("fn ($v, $w) => $v * $w", "fn ($v, $w) => $v * $w"),
             ("fn (string $v) => $v * 2", "fn (string $v) => $v * 2"),
             ("fn (int $n) => $n / 2", "fn (int $n) => $n / 2"),
-            // boolean constant
-            ("fn () => TRUE", "fn (): bool => TRUE"),
+            // boolean constant, its own type from PHP 8.2
+            ("fn () => TRUE", "fn (): true => TRUE"),
+            ("fn () => false", "fn (): false => false"),
+            ("fn () => $this->sent = true", "fn (): true => $this->sent = true"),
+            // an array literal cast to object is a stdClass
+            (
+                "fn ($m) => (object) ['m' => $m]",
+                "fn ($m): \\stdClass => (object) ['m' => $m]",
+            ),
+            // json_encode() throwing on error gives no false
+            (
+                "fn ($m) => json_encode($m, JSON_THROW_ON_ERROR)",
+                "fn ($m): string => json_encode($m, JSON_THROW_ON_ERROR)",
+            ),
             // comparison
             (
                 "fn ($first, $second) => $first === $second",
@@ -2236,6 +2280,15 @@ class NodeBuilder implements NodeParentInterface
                 &format!("<?php\n{expected}"),
             );
         }
+    }
+
+    #[test]
+    fn types_a_boolean_constant_as_bool_below_php82() {
+        assert_rule(
+            &AddArrowFunctionReturnType::new(Some(Version::new(8, 1))),
+            "<?php\n$callback = fn () => true;",
+            "<?php\n$callback = fn (): bool => true;",
+        );
     }
 
     #[test]

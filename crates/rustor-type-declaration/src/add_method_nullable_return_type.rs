@@ -1,8 +1,9 @@
 //! Adds a nullable return type to a method whose returns mix `null` with
 //! values of one other type: a number, string or array literal, a bool
 //! expression, or an expression whose native type is proven, like a typed
-//! parameter, a local kept at one type, a native function call, or a local
-//! only ever written through `$local[...] = ...`, an array. On PHP 8.2+,
+//! parameter, a local kept at one type, a native function call, a replacing
+//! call on a string or an array subject, or a local only ever written through
+//! `$local[...] = ...`, an array. On PHP 8.2+,
 //! `null` next to only `false` gives `?false`. Requires PHP 7.1+.
 //!
 //! A public or protected method is held back when a subclass overrides it or
@@ -19,11 +20,14 @@ use php_parser::visitor::walk::walk;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
+use rustor_base::rule::internal::docclass::ClassHierarchy;
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::methodreturn;
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_return_type_forbidden};
 use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::replacecall::returned_replacement_types;
 use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
 /// Types methods returning null or one other syntax-fixed type.
@@ -80,6 +84,17 @@ impl Rule for AddMethodNullableReturnType {
                 ..nativetype::Options::default()
             };
             let resolver = nativetype::Resolver::cached_with(root, context, nativetype::ByValue::None, options);
+            let signatures = class_registry.signatures();
+            let flow = context.types(root, signatures);
+            // `?string` of a `preg_*()` call joins the null returns
+            let replacements: HashMap<usize, &'static str> =
+                returned_replacement_types(root, context, signatures, Some(&flow))
+                    .into_iter()
+                    .filter_map(|(address, type_name)| {
+                        let type_name = type_name.strip_prefix('?').unwrap_or(type_name);
+                        (!type_name.contains('|')).then_some((address, type_name))
+                    })
+                    .collect();
             inspect(root, &mut |node| {
                 let Node::StmtClassMethod(method) = node else {
                     return true;
@@ -99,7 +114,9 @@ impl Rule for AddMethodNullableReturnType {
                     return true;
                 }
                 if let Some(type_name) = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
-                    dim_written_array(expr, body, method.params.as_deref().unwrap_or_default())
+                    replacements.get(&std::ptr::from_ref(expr).addr()).copied().or_else(|| {
+                        dim_written_array(expr, body, method.params.as_deref().unwrap_or_default()).then_some("array")
+                    })
                 }) {
                     types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
                 }
@@ -120,7 +137,7 @@ fn resolve_nullable(
     returns: &[&StmtReturn<'_>],
     false_type_allowed: bool,
     resolver: &nativetype::Resolver<'_, '_>,
-    dim_written: &dyn Fn(&Node<'_>) -> bool,
+    otherwise: &dyn Fn(&Node<'_>) -> Option<&'static str>,
 ) -> Option<String> {
     let mut has_null = false;
     let mut only_false = true;
@@ -142,10 +159,21 @@ fn resolve_nullable(
                 has_null = true;
                 expr = if_false;
             }
+            // left to the union rule, which reads the branch by its native `string|false`
+            if nativefunction::is_json_encode_throwing(expr) {
+                return None;
+            }
+        } else if nativefunction::is_json_encode_throwing(expr) {
+            if type_name.is_some_and(|type_name| type_name != "string") {
+                return None;
+            }
+            type_name = Some("string");
+            only_false = false;
+            continue;
         }
         let return_type = classify(expr)
             .or_else(|| kind_name(resolver.kind(expr)))
-            .or_else(|| dim_written(expr).then_some("array"))?;
+            .or_else(|| otherwise(expr))?;
         if type_name.is_some_and(|type_name| type_name != return_type) {
             return None;
         }
@@ -408,6 +436,32 @@ class SpecialRepository extends Repository
         check(
             &method("private ", "$p", "", body),
             &method("private ", "$p", ": ?string", body),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_a_replacing_call_and_a_json_encode_throwing_on_error() {
+        for (params, returned, expected) in [
+            ("string $s", "str_replace('a', 'b', $s)", ": ?string"),
+            ("string $s", "preg_replace('/a/', 'b', $s)", ": ?string"),
+            ("array $s", "str_replace('a', 'b', $s)", ": ?array"),
+            ("$s", "json_encode($s, JSON_THROW_ON_ERROR)", ": ?string"),
+            ("$s", "json_encode($s)", ""),
+            ("$s", "str_replace('a', 'b', $s)", ""),
+        ] {
+            let body = format!("if (! $s) {{\n            return null;\n        }}\n        return {returned};");
+            check(
+                &method("private ", params, "", &body),
+                &method("private ", params, expected, &body),
+                None,
+            );
+        }
+        // a ternary of it is left to the union rule
+        let body = "return $s ? json_encode($s, JSON_THROW_ON_ERROR) : null;";
+        check(
+            &method("private ", "$s", "", body),
+            &method("private ", "$s", "", body),
             None,
         );
     }

@@ -4,7 +4,7 @@ use php_parser::ast::Node;
 
 use super::callarg::{is_first_class_callable, string_value};
 use super::funccall::{is_constant, single_name_part};
-use super::nodeutil::text;
+use super::nodeutil::{identifier_name, text};
 
 mod constants;
 mod methods;
@@ -278,6 +278,37 @@ fn base64_decode_type(args: &[Node<'_>]) -> Option<&'static str> {
     }
 }
 
+/// Whether the flags of a `json_encode()` call, second or named, are `JSON_THROW_ON_ERROR` or a `|` of it, so it
+/// gives no false, as PHPStan reads it.
+fn throws_on_json_error(args: &[Node<'_>]) -> bool {
+    fn contains(flags: &Node<'_>) -> bool {
+        match flags {
+            Node::ExprBinaryBitwiseOr(or) => {
+                or.left.as_ref().is_some_and(contains) || or.right.as_ref().is_some_and(contains)
+            }
+            _ => is_constant(flags, "JSON_THROW_ON_ERROR"),
+        }
+    }
+    let flags = args.iter().enumerate().find_map(|(position, argument)| match argument {
+        Node::Argument(argument) if argument.variadic_tkn.is_none() && argument.placeholder_tkn.is_none() => {
+            let named = argument.name.as_ref().map(|name| identifier_name(Some(name)));
+            (named.map_or(position == 1, |name| name == Some("flags"))).then_some(argument.expr.as_ref()?)
+        }
+        _ => None,
+    });
+    flags.is_some_and(contains)
+}
+
+/// Whether the node calls `json_encode()` throwing on error, which PHPStan types as `string` once returned on its own,
+/// but by its native `string|false` in a local, a ternary or a union.
+pub fn is_json_encode_throwing(expr: &Node<'_>) -> bool {
+    let Node::ExprFunctionCall(call) = expr else {
+        return false;
+    };
+    single_name_part(call.function.as_ref()).is_some_and(|part| text(part.value).eq_ignore_ascii_case("json_encode"))
+        && throws_on_json_error(call.args.as_deref().unwrap_or_default())
+}
+
 /// Types `str_word_count()` as PHPStan does: `int` for the word count, by default or with the format 0.
 fn str_word_count_type(args: &[Node<'_>]) -> Option<&'static str> {
     let is_zero = |format: &Node<'_>| matches!(format, Node::ScalarLnumber(int) if text(int.value) == "0");
@@ -513,8 +544,8 @@ pub fn constant_type(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Function, Parameter, call_return_type, constant_type, lookup, parameters, return_type, returns_string_list,
-        union_return_type,
+        Function, Parameter, call_return_type, constant_type, is_json_encode_throwing, lookup, parameters, return_type,
+        returns_string_list, union_return_type,
     };
     use crate::testing::with_expression;
 
@@ -599,6 +630,28 @@ mod tests {
             ("base64_decode(string: $s, strict: true)", None),
         ] {
             assert_eq!(with_expression(expression, union_return_type), expected, "{expression}");
+        }
+    }
+
+    #[test]
+    fn tells_a_json_encode_throwing_on_error() {
+        for (expression, expected) in [
+            ("json_encode($a)", false),
+            ("json_encode($a, JSON_PRETTY_PRINT)", false),
+            ("json_encode($a, JSON_THROW_ON_ERROR)", true),
+            ("json_encode($a, JSON_PRETTY_PRINT | \\JSON_THROW_ON_ERROR)", true),
+            (
+                "json_encode($a, flags: JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)",
+                true,
+            ),
+            ("json_encode($a, $flags)", false),
+            ("json_decode($a, true, 512, JSON_THROW_ON_ERROR)", false),
+        ] {
+            assert_eq!(
+                with_expression(expression, is_json_encode_throwing),
+                expected,
+                "{expression}"
+            );
         }
     }
 

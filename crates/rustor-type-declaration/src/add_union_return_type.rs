@@ -86,23 +86,22 @@ impl Rule for AddUnionReturnType {
         let mut needs_inference = false;
         inspect(root, &mut |node| {
             if let Node::StmtReturn(statement) = node
-                && matches!(
-                    statement.expr,
-                    Some(
-                        Node::ExprTernary(_)
-                            | Node::ExprMatch(_)
-                            | Node::ExprBinaryCoalesce(_)
-                            | Node::ExprMethodCall(_)
-                            | Node::ExprStaticCall(_)
-                            | Node::ExprVariable(_)
-                            | Node::ExprPropertyFetch(_)
-                            | Node::ExprBinaryPlus(_)
-                            | Node::ExprBinaryMinus(_)
-                            | Node::ExprBinaryMul(_)
-                            | Node::ExprBinaryDiv(_)
-                            | Node::ExprUnaryMinus(_)
-                    )
-                )
+                && let Some(expr) = &statement.expr
+                && (matches!(
+                    expr,
+                    Node::ExprTernary(_)
+                        | Node::ExprMatch(_)
+                        | Node::ExprBinaryCoalesce(_)
+                        | Node::ExprMethodCall(_)
+                        | Node::ExprStaticCall(_)
+                        | Node::ExprVariable(_)
+                        | Node::ExprPropertyFetch(_)
+                        | Node::ExprBinaryPlus(_)
+                        | Node::ExprBinaryMinus(_)
+                        | Node::ExprBinaryMul(_)
+                        | Node::ExprBinaryDiv(_)
+                        | Node::ExprUnaryMinus(_)
+                ) || nativefunction::replacing_return_type(expr).is_some())
             {
                 needs_inference = true;
             }
@@ -765,6 +764,31 @@ mod tests {
                 "if ($a) {\n            return null;\n        }\n        if ($b) {\n            return new DateTime('now');\n        }\n        return [];",
             ),
         );
+    }
+
+    #[test]
+    fn types_a_replacing_call_by_its_subject() {
+        for (signature, typed) in [
+            (
+                "public function run($a, $s)",
+                "public function run($a, $s): array|string|null",
+            ),
+            (
+                "public function run($a, array|string $s)",
+                "public function run($a, array|string $s): string|array|null",
+            ),
+        ] {
+            let body = "if ($a) {\n            return null;\n        }\n        return str_replace('a', 'b', $s);";
+            let source = method(signature, body);
+            let mut signatures = Collector::new();
+            rustor_base::testing::with_root(&source, |_, root| signatures.collect(root));
+            assert_rule(
+                &AddUnionReturnType::with_registry(Some(Version::new(8, 0)), None)
+                    .with_signatures(Arc::new(signatures)),
+                &source,
+                &method(typed, body),
+            );
+        }
     }
 
     #[test]
