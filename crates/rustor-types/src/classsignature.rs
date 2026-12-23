@@ -269,9 +269,17 @@ impl Collector {
         self.vendor = vendor::Vendor::read(project_root);
     }
 
-    /// The class or interface by lowercased name, collected or else autoloaded.
+    /// The class or interface by lowercased name: collected, else autoloaded, else one of the known vendor stubs.
     fn class(&self, key: &str) -> Option<&Class> {
-        self.classes.get(key).or_else(|| self.vendor.as_ref()?.class(key))
+        self.classes
+            .get(key)
+            .or_else(|| self.vendor.as_ref()?.class(key))
+            .or_else(|| vendor::stub_class(key).filter(|_| !nativeclass::exists(key)))
+    }
+
+    /// Like [`Collector::class`], also a native interface the stubs declare, for what is above a class.
+    fn ancestor_class(&self, key: &str) -> Option<&Class> {
+        self.class(key).or_else(|| vendor::stub_class(key))
     }
 
     /// Folds in a collector of files that come after the ones collected here, as if collected here.
@@ -1885,7 +1893,7 @@ impl Collector {
             if name == own {
                 continue;
             }
-            let declaration = self.class(&name)?;
+            let declaration = self.ancestor_class(&name)?;
             if declaration.uses_traits {
                 return None;
             }
@@ -1976,7 +1984,7 @@ impl Collector {
             if ancestry.contains(&name) {
                 continue;
             }
-            if let Some(declaration) = self.class(&name) {
+            if let Some(declaration) = self.ancestor_class(&name) {
                 if declaration.ambiguous {
                     return None;
                 }

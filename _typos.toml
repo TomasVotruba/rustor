@@ -13,5 +13,5 @@ ands = "ands"
 intrface = "intrface"
 
 [files]
-# generated tables of PHP native function and class names, diffs of laravel code, and paths of Rector fixtures
-extend-exclude = ["crates/rustor-types/src/nativefunction/*.rs", "crates/rustor-types/src/nativeclass/*.rs", "parity/**/*.diff", "scripts/fixture-differences.txt"]
+# generated tables of PHP native function and class names, vendor stubs, diffs of laravel code, and paths of Rector fixtures
+extend-exclude = ["crates/rustor-types/src/nativefunction/*.rs", "crates/rustor-types/src/nativeclass/*.rs", "crates/rustor-types/src/classsignature/stubs.php", "parity/**/*.diff", "scripts/fixture-differences.txt"]
