@@ -12,10 +12,11 @@ use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
-use rustor_base::classsignature::Collector;
+use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse, property_leading_token};
 use rustor_base::rule::internal::docclass::{self, Imports};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{
@@ -93,6 +94,7 @@ impl Rule for StringableForToString {
             };
             let kinds = nativetype::Resolver::with_options(tree, &|_| false, options);
             let members = member_strings(tree, &context.object_types(tree, Some(signatures)), signatures);
+            let flow = context.types(tree, Some(signatures));
             let imports = docclass::collect(tree);
             inspect(tree, &mut |node| {
                 if let Node::StmtClass(class) = node
@@ -108,6 +110,7 @@ impl Rule for StringableForToString {
                                 string_methods: string_methods(class),
                                 members: &members,
                                 signatures,
+                                flow: &flow,
                                 doc_classes: doc_classes(class, &imports),
                             },
                         ),
@@ -316,6 +319,8 @@ struct Context<'k, 'r, 't> {
     string_methods: HashSet<String>,
     members: &'k HashMap<usize, Member>,
     signatures: &'k Collector,
+    /// The native types the flow pass proves, narrowed by the checks before each return.
+    flow: &'k TypeMap,
     /// The class named by the `@var` of each natively typed property, PHPStan reads it as the narrower type.
     doc_classes: HashMap<String, String>,
 }
@@ -392,12 +397,7 @@ fn is_doc_class_string_call(call: &ExprMethodCall<'_>, context: &Context<'_, '_,
     let Some(class_name) = context.doc_classes.get(property_name) else {
         return false;
     };
-    let member = match context.signatures.declared_method(class_name, method_name) {
-        Some(method) if !method.by_reference_return => member_of(&method.return_type.source),
-        Some(_) => None,
-        None => nativefunction::method_return_type(class_name, method_name).and_then(member_of),
-    };
-    member == Some(Member::String)
+    method_member(context.signatures, class_name, method_name) == Some(Member::String)
 }
 
 /// What a method call or property fetch on a proven object returns, as all its classes declare it.
@@ -405,6 +405,22 @@ fn is_doc_class_string_call(call: &ExprMethodCall<'_>, context: &Context<'_, '_,
 enum Member {
     String,
     NullableString,
+}
+
+/// What a method of the class returns: its native type, or, without one, its `@return` - PHPStan reads that tag.
+fn method_member(signatures: &Collector, class_name: &str, method_name: &str) -> Option<Member> {
+    match signatures.declared_method(class_name, method_name) {
+        Some(method) if !method.by_reference_return => declared_member(method),
+        Some(_) => None,
+        None => nativefunction::method_return_type(class_name, method_name).and_then(member_of),
+    }
+}
+
+fn declared_member(method: &Method) -> Option<Member> {
+    if method.return_type.text.is_empty() {
+        return member_of(&method.doc_return_type);
+    }
+    member_of(&method.return_type.source)
 }
 
 /// The member a declared type tells, or none for any other type.
@@ -436,11 +452,7 @@ fn member_strings(root: &Node<'_>, objects: &Types<'_>, signatures: &Collector) 
         let mut found = None;
         for class_name in &class_names {
             let member = if is_call {
-                match signatures.declared_method(class_name, name) {
-                    Some(method) if !method.by_reference_return => member_of(&method.return_type.source),
-                    Some(_) => None,
-                    None => nativefunction::method_return_type(class_name, name).and_then(member_of),
-                }
+                method_member(signatures, class_name, name)
             } else {
                 signatures
                     .property_type(class_name, name, false)
@@ -499,6 +511,13 @@ fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
     if context.kinds.kind(expr) == Kind::String {
         return true;
     }
+    if context
+        .flow
+        .get(expr)
+        .is_some_and(|known| !known.is_never() && known.atoms().iter().all(|atom| *atom == Atom::String))
+    {
+        return true;
+    }
     if context.members.get(&node_address(expr)) == Some(&Member::String) {
         return true;
     }
@@ -540,11 +559,15 @@ fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
                 return false;
             };
             let class_name = call.class.as_ref().map(name_text).unwrap_or_default();
+            let is_own = ["self", "static"]
+                .iter()
+                .any(|own| class_name.eq_ignore_ascii_case(own));
             method_name.eq_ignore_ascii_case("__toString")
-                || (["self", "static"]
-                    .iter()
-                    .any(|own| class_name.eq_ignore_ascii_case(own))
-                    && context.string_methods.contains(&method_name.to_ascii_lowercase()))
+                || (is_own && context.string_methods.contains(&method_name.to_ascii_lowercase()))
+                || (!is_own
+                    && call.class.as_ref().and_then(resolved_name).is_some_and(|resolved| {
+                        method_member(context.signatures, resolved, method_name) == Some(Member::String)
+                    }))
         }
         _ => false,
     }
@@ -1028,5 +1051,65 @@ mod tests {
             source,
             &source.replace("return $this->dto", "return (string) $this->dto"),
         );
+    }
+
+    /// craftcms/cms `Element::__toString()`: PHPStan narrows the nullable property by the checks before the return.
+    #[test]
+    fn keeps_a_nullable_property_narrowed_by_isset_and_a_comparison_uncast() {
+        let source = "<?php class Element implements \\Stringable { public ?string $title = null; public function __toString(): string { if (isset($this->title) && $this->title !== '') { return $this->title; } return 'a'; } }";
+        check(source, source);
+    }
+
+    /// craftcms/cms `Element::__toString()`, the property comes from `ElementTrait`, next to a vendor trait.
+    #[test]
+    fn keeps_a_nullable_trait_property_narrowed_by_isset_and_a_comparison_uncast() {
+        let source = "<?php trait ElementTrait { public ?string $title = null; } class Element implements \\Stringable { use ElementTrait; use \\yii\\ArrayableTrait { toArray as traitToArray; } public function __toString(): string { if (isset($this->title) && $this->title !== '') { return $this->title; } return 'a'; } }";
+        check_with_translator(source, source);
+    }
+
+    /// craftcms/cms `GlobalSet::__toString()`
+    #[test]
+    fn keeps_a_nullable_property_narrowed_by_a_truthy_check_uncast() {
+        let source = "<?php class GlobalSet implements \\Stringable { public ?string $name = null; public function __toString(): string { if ($this->name) { return $this->name; } return 'a'; } }";
+        check(source, source);
+    }
+
+    /// craftcms/cms `Asset::__toString()`
+    #[test]
+    fn keeps_a_nullable_local_narrowed_by_a_truthy_check_uncast() {
+        let source = "<?php class Asset implements \\Stringable { public function getUrl(): ?string { return null; } public function __toString(): string { $url = $this->getUrl(); if ($url) { return $url; } return 'a'; } }";
+        check(source, source);
+    }
+
+    #[test]
+    fn casts_a_nullable_property_without_a_check() {
+        let source = "<?php class GlobalSet implements \\Stringable { public ?string $name = null; public function __toString(): string { if ($this->id) { return $this->name; } return 'a'; } }";
+        check(
+            source,
+            &source.replace("return $this->name", "return (string) $this->name"),
+        );
+    }
+
+    const TRANSLATOR: &str = "<?php\nnamespace yii;\n\nclass BaseYii\n{\n    /**\n     * @return string the translated message.\n     */\n    public static function t($category, $message)\n    {\n        return $message;\n    }\n\n    /**\n     * @return string|null\n     */\n    public static function maybe($message)\n    {\n        return $message;\n    }\n}\n\nclass Yii extends \\yii\\BaseYii\n{\n}\n\nclass Craft extends Yii\n{\n}";
+
+    fn check_with_translator(source: &str, expected: &str) {
+        let mut signatures = Collector::new();
+        rustor_base::testing::with_root(TRANSLATOR, |_, root| signatures.collect(root));
+        rustor_base::testing::with_root(source, |_, root| signatures.collect(root));
+        let rule = StringableForToString::with_collector(None, Arc::new(signatures));
+        assert_rule(&rule, source, expected);
+    }
+
+    /// craftcms/cms `Field::__toString()`: `Craft::t()` is inherited from `BaseYii::t()`, documented `@return string`.
+    #[test]
+    fn keeps_a_static_call_documenting_a_string_return_uncast() {
+        let source = "<?php\nnamespace app;\n\nuse yii\\Craft;\n\nclass Field implements \\Stringable\n{\n    public function __toString(): string\n    {\n        return Craft::t('site', $this->name) ?: static::class;\n    }\n}";
+        check_with_translator(source, source);
+    }
+
+    #[test]
+    fn casts_a_static_call_documenting_a_nullable_string_return() {
+        let source = "<?php\nnamespace app;\n\nuse yii\\Craft;\n\nclass Field implements \\Stringable\n{\n    public function __toString(): string\n    {\n        return Craft::maybe($this->name);\n    }\n}";
+        check_with_translator(source, &source.replace("return Craft", "return (string) Craft"));
     }
 }

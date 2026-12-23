@@ -415,6 +415,10 @@ mod tests {
             ),
             (
                 "trait Helper { protected Bar $bar; } class Baz { use Helper; function run() { return $this->bar; } }",
+                "Bar",
+            ),
+            (
+                "trait Helper { private Bar $bar; } class Foo { use Helper; } class Baz extends Foo { function run() { return $this->bar; } }",
                 "-",
             ),
             // a subclass does not see it
