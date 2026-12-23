@@ -827,10 +827,11 @@ impl Selection {
 
     /// Matches the selection with the rules of rustor, the PHP version and the installed packages.
     fn resolve(mut self) -> Result<RectorConfig, String> {
-        let project_php_version = composer::min_php_version(&self.root);
+        let project_php = composer::min_php_version_with_source(&self.root);
+        let project_php_version = project_php.map(|(version, _)| version);
         if self.php_sets == Some(None) && project_php_version.is_none() {
             return Err(
-                "rector.php: withPhpSets() takes the PHP version of composer.json, add require.php there".to_string(),
+                "rector.php: withPhpSets() takes the PHP version of composer.json, add require.php or config.platform.php there".to_string(),
             );
         }
         if self.php_sets.is_some() {
@@ -838,7 +839,10 @@ impl Selection {
         }
         let ceiling = self.php_sets.flatten();
         let mut php_version = self.php_version.or(project_php_version);
-        let mut php_version_source = self.php_version.map(|_| "withPhpVersion() in rector.php");
+        let mut php_version_source = match self.php_version {
+            Some(_) => Some("withPhpVersion() in rector.php"),
+            None => project_php.map(|(_, source)| source),
+        };
         if let Some(ceiling) = ceiling
             && php_version.is_none_or(|version| ceiling < version)
         {

@@ -180,16 +180,18 @@ fn run_sets(
             },
         );
     let project_root = paths.first().and_then(|path| importnames::project_root(path));
-    let php_version = match config {
-        Some(config) => config.php_version,
-        None => php_version_root(paths).and_then(|root| composer::min_php_version(&root)),
+    let (php_version, php_version_source) = match config {
+        Some(config) => (config.php_version, config.php_version_source),
+        None => php_version_root(paths)
+            .and_then(|root| composer::min_php_version_with_source(&root))
+            .map_or((None, None), |(version, source)| (Some(version), Some(source))),
     };
-    let php_version_source = config
-        .and_then(|config| config.php_version_source)
-        .unwrap_or("require.php in composer.json");
     match php_version {
-        Some(version) => eprintln!("php version: {version} - from {php_version_source}"),
-        None => eprintln!("php version: unrestricted - no require.php in composer.json"),
+        Some(version) => eprintln!(
+            "php version: {version} - from {}",
+            php_version_source.unwrap_or("require.php in composer.json")
+        ),
+        None => eprintln!("php version: unrestricted - no require.php or config.platform.php in composer.json"),
     }
     project.set_php_version(php_version);
     if let Some(root) = paths.first().and_then(|path| importnames::vendor_root(path)) {
