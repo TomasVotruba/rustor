@@ -27,8 +27,17 @@ FIXTURE_DIRECTORY = re.compile(r"yieldFilesFromDirectory\(\s*__DIR__\s*\.\s*'/([
 CONFIG_FILE = re.compile(r"function provideConfigFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
 
 
+CLASS_LIKE = re.compile(r"^\s*((final|abstract|readonly)\s+)*(class|interface|trait|enum)\s+\w+", re.M)
+
+
 def find_fixtures(repository):
-    """Yields each fixture with the config and the directory of its test."""
+    """Yields each fixture with the config, the directory of its test and the files Composer autoloads."""
+    composer = json.loads((repository / "composer.json").read_text()) if (repository / "composer.json").is_file() else {}
+    autoloaded = {
+        (repository / file).resolve()
+        for section in ("autoload", "autoload-dev")
+        for file in composer.get(section, {}).get("files", [])
+    }
     for tests in ("rules-tests", "tests"):
         for test in sorted((repository / tests).rglob("*Test.php")):
             code = test.read_text(errors="replace")
@@ -37,7 +46,12 @@ def find_fixtures(repository):
                 continue
             for directory in FIXTURE_DIRECTORY.findall(code):
                 for fixture in sorted((test.parent / directory).rglob("*.php.inc")):
-                    yield fixture, test.parent / config[1], test.parent
+                    yield fixture, test.parent / config[1], test.parent, autoloaded
+
+
+def is_autoloaded(file, autoloaded):
+    """Whether Rector's test sees the Source file: a class-like loads by its name, functions only from Composer's files."""
+    return CLASS_LIKE.search(file.read_text(errors="replace")) is not None or file.resolve() in autoloaded
 
 
 def read_package_versions():
@@ -74,7 +88,7 @@ def normalize(code):
     return code.replace("\r\n", "\n").strip().removesuffix("?>").strip()
 
 
-def compare(binary, fixture, config, test_directory):
+def compare(binary, fixture, config, test_directory, autoloaded):
     """Returns None when rustor prints what Rector does, else the diff or the error."""
     parts = re.split(r"\n-----\r?\n", fixture.read_bytes().decode("utf-8", "surrogateescape"))
     source = parts[0]
@@ -88,7 +102,13 @@ def compare(binary, fixture, config, test_directory):
         installed.parent.mkdir(parents=True)
         installed.write_text(installed_json(config))
         if (test_directory / "Source").is_dir():
-            shutil.copytree(test_directory / "Source", project / "src/Source")
+            shutil.copytree(
+                test_directory / "Source",
+                project / "src/Source",
+                ignore=lambda directory, names: [
+                    name for name in names if name.endswith(".php") and not is_autoloaded(Path(directory, name), autoloaded)
+                ],
+            )
         file = project / "src" / fixture.name.removesuffix(".inc")
         file.parent.mkdir(exist_ok=True)
         file.write_bytes(source.encode("utf-8", "surrogateescape"))
@@ -123,8 +143,8 @@ def main():
     jobs = {}
     for repository in arguments.repositories:
         repository = repository.resolve()
-        for fixture, config, directory in find_fixtures(repository):
-            jobs[f"{repository.name}/{fixture.relative_to(repository)}"] = (fixture, config, directory)
+        for fixture, config, directory, autoloaded in find_fixtures(repository):
+            jobs[f"{repository.name}/{fixture.relative_to(repository)}"] = (fixture, config, directory, autoloaded)
     if not jobs:
         sys.exit("no fixtures found")
 

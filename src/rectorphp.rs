@@ -106,6 +106,24 @@ impl RectorPhp {
             lines.join(", ")
         ))
     }
+
+    /// The classes of the last `withTypeGuardedClasses()` or `typeGuardedClasses()`, those written as plain strings.
+    pub fn type_guarded_classes(&self) -> Vec<String> {
+        let Some(Value::Array(items)) = self.calls.iter().rev().find_map(|call| match call.name.as_str() {
+            "withTypeGuardedClasses" => call.argument(0, "typeGuardedClasses"),
+            "typeGuardedClasses" => call.argument(0, "classes"),
+            _ => None,
+        }) else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter_map(|(_, item)| match item {
+                Value::String(class_name) => Some(class_name.clone()),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// Reads the file, None when it is missing or cannot be read.
