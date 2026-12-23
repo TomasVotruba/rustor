@@ -242,3 +242,17 @@ fn passes_the_symfony_container_to_the_rules() {
         fs::remove_dir_all(&root).expect("remove directory");
     }
 }
+
+#[test]
+fn skips_a_config_of_only_rules_bound_to_missing_package_versions() {
+    let rector_php = "<?php\n\nreturn Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    ->withComposerBased(codeception: true);\n";
+    let root = project(
+        "version-bound-only",
+        &[("rector.php", rector_php), ("src/A.php", SOURCE)],
+    );
+    let run = rustor(&root, &[]);
+    let summary = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert!(run.status.success(), "{summary}");
+    assert_eq!(fs::read_to_string(root.join("src/A.php")).expect("read file"), SOURCE);
+    fs::remove_dir_all(&root).expect("remove directory");
+}

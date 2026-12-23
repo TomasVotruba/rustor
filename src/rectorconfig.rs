@@ -41,11 +41,13 @@ const SET_CONSTANTS: &[(&str, &str)] = &[
     ("SetList::CARBON", "datetime-to-carbon"),
     ("SetList::PHP_VERSION_BASED_SET", "php-version-based"),
     ("SetList::BEHAT_ANNOTATIONS_TO_ATTRIBUTES", ""),
+    ("SetList::BEHAT_COMPOSER_BASED", ""),
     ("PHPUnitSetList::PHPUNIT_MOCK_TO_STUB", "phpunit-mock-to-stub"),
     ("PHPUnitSetList::PHPUNIT_CODE_QUALITY", "phpunit-code-quality"),
     ("PHPUnitSetList::PHPUNIT_NARROW_ASSERTS", "phpunit-narrow-asserts"),
     ("PHPUnitSetList::ANNOTATIONS_TO_ATTRIBUTES", "annotations-to-attributes"),
     ("PHPUnitSetList::COMPOSER_BASED", "phpunit-composer-based"),
+    ("CodeceptionSetList::COMPOSER_BASED", "codeception-composer-based"),
     ("SymfonySetList::CONFIGS", "configs"),
     ("SymfonySetList::COMPOSER_BASED", "symfony-composer-based"),
     ("SymfonySetList::SYMFONY_CODE_QUALITY", "symfony-code-quality"),
@@ -170,6 +172,8 @@ const COMPOSER_BASED_SETS: &[(&str, &str)] = &[
     ("laravel", "LaravelSetList::COMPOSER_BASED"),
     ("drupal", "DrupalSetList::COMPOSER_BASED"),
     ("pest", "PestSetList::COMPOSER_BASED"),
+    ("behat", "SetList::BEHAT_COMPOSER_BASED"),
+    ("codeception", "CodeceptionSetList::COMPOSER_BASED"),
 ];
 
 /// The versions of `withPhpSets()` in parameter order.
@@ -280,6 +284,8 @@ pub struct RectorConfig {
     pub symfony_container_xml: Option<PathBuf>,
     /// The services of that container, None when it is missing or does not parse.
     pub service_map: Option<Arc<ServiceMap>>,
+    /// Rules were picked, but every one needs a package version the project does not have.
+    pub only_version_bound: bool,
     /// What the config asks for and rustor does not do.
     pub warnings: Vec<String>,
 }
@@ -429,6 +435,7 @@ impl Selection {
                     let is_unsupported_and_unused = match *name {
                         "laravel" => !installed.contains_key("laravel/framework"),
                         "drupal" => !installed.contains_key("drupal/core"),
+                        "behat" => !installed.contains_key("behat/behat"),
                         name => name == "netteUtils",
                     };
                     if !is_unsupported_and_unused {
@@ -718,6 +725,7 @@ impl Selection {
                 "rules bound to a package version are not run, vendor/composer/installed.json is missing".to_string(),
             );
         }
+        let only_version_bound = selected > 0 && rules.is_empty();
         let mut seen = HashSet::new();
         rules.retain(|rule| seen.insert(*rule));
 
@@ -743,6 +751,7 @@ impl Selection {
             configured: Vec::new(),
             symfony_container_xml: self.symfony_container_xml,
             service_map: None,
+            only_version_bound,
             warnings: self.warnings,
         })
     }
@@ -1221,18 +1230,56 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
     }
 
     #[test]
+    fn reads_codeception_composer_based() {
+        let read = |name: &str, version: &str, calls: &str| {
+            Project::new(
+                name,
+                &[
+                    (
+                        "rector.php",
+                        &format!("<?php return \\Rector\\Config\\RectorConfig::configure(){calls};"),
+                    ),
+                    ("composer.json", COMPOSER),
+                    (
+                        "vendor/composer/installed.json",
+                        &format!(
+                            r#"{{"packages": [{{"name": "codeception/codeception", "version_normalized": "{version}"}}]}}"#
+                        ),
+                    ),
+                ],
+            )
+            .read()
+            .expect("reads")
+        };
+        let rule = ["data-provider-annotation-to-codeception-attribute"];
+        assert_eq!(
+            read("codeception", "5.1.0.0", "->withComposerBased(codeception: true)").rules,
+            rule
+        );
+        assert_eq!(
+            read("codeception-detected", "5.1.0.0", "->withComposerBased()").rules,
+            rule
+        );
+        assert!(
+            read("codeception-old", "4.2.0.0", "->withComposerBased(codeception: true)")
+                .rules
+                .is_empty()
+        );
+        let behat = read("behat-flag", "5.1.0.0", "->withComposerBased(behat: true)");
+        assert!(behat.rules.is_empty());
+        assert_eq!(
+            behat.warnings,
+            ["set SetList::BEHAT_COMPOSER_BASED is not run, it only configures rules, which is not supported"]
+        );
+    }
+
+    #[test]
     fn warns_about_package_rules_without_vendor() {
         let config = configure("no-vendor", "->withComposerBased(phpunit: true)").expect("reads");
-        // bound to no package version, as in Rector
-        assert_eq!(config.rules, ["data-provider-annotation-to-codeception-attribute"]);
+        assert!(config.rules.is_empty());
         assert_eq!(
             config.warnings,
-            [
-                "phpunit-composer-based configures rules that are not run, configuration is not supported: \
-                 AddParamTypeDeclarationRector, AddReturnTypeDeclarationRector, AnnotationToAttributeRector, \
-                 AnnotationWithValueToAttributeRector, RenameClassRector, RenameMethodRector",
-                "rules bound to a package version are not run, vendor/composer/installed.json is missing",
-            ]
+            ["rules bound to a package version are not run, vendor/composer/installed.json is missing"]
         );
     }
 

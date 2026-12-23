@@ -235,7 +235,7 @@ create-stub-in-coalesce-arg Rector\PHPUnit\PHPUnit120\Rector\CallLike\CreateStub
 create-stub-over-create-mock-arg Rector\PHPUnit\PHPUnit120\Rector\CallLike\CreateStubOverCreateMockArgRector
 curly-offset-to-square-bracket Rector\Php74\Rector\ArrayDimFetch\CurlyToSquareBracketArrayStringRector
 data-provider-annotation-to-attribute Rector\PHPUnit\AnnotationsToAttributes\Rector\ClassMethod\DataProviderAnnotationToAttributeRector
-data-provider-annotation-to-codeception-attribute Rector\PHPUnit\AnnotationsToAttributes\Rector\ClassMethod\DataProviderAnnotationToCodeceptionAttributeRector
+data-provider-annotation-to-codeception-attribute Rector\Codeception\Rector\ClassMethod\DataProviderAnnotationToCodeceptionAttributeRector
 data-provider-array-items-newlined Rector\PHPUnit\CodeQuality\Rector\ClassMethod\DataProviderArrayItemsNewLinedRector
 date-func-call-to-carbon Rector\Carbon\Rector\FuncCall\DateFuncCallToCarbonRector
 date-time-instance-to-carbon Rector\Carbon\Rector\New_\DateTimeInstanceToCarbonRector
