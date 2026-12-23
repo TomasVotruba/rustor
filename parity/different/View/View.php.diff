@@ -1,18 +1,6 @@
 --- a/src/Illuminate/View/View.php
 +++ b/src/Illuminate/View/View.php
-@@ -205,10 +205,8 @@
- 
-     /**
-      * Get the data bound to the view instance.
--     *
--     * @return array
-      */
--    public function gatherData()
-+    public function gatherData(): array
-     {
-         $data = array_merge($this->factory->getShared(), $this->data);
- 
-@@ -444,6 +442,7 @@
+@@ -442,6 +442,7 @@
      /**
       * Dynamically bind parameters to the view.
       *
@@ -20,11 +8,3 @@
       * @return \Illuminate\View\View
       *
       * @throws \BadMethodCallException
-@@ -480,6 +479,6 @@
-      */
-     public function __toString(): string
-     {
--        return (string) $this->render();
-+        return $this->render();
-     }
- }

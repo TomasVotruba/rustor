@@ -1,61 +1,18 @@
 --- a/src/Illuminate/Container/Container.php
 +++ b/src/Illuminate/Container/Container.php
-@@ -231,9 +231,8 @@
-      * Determine if the given abstract type has been bound.
-      *
-      * @param  string  $abstract
--     * @return bool
-      */
--    public function bound($abstract)
-+    public function bound($abstract): bool
-     {
-         return isset($this->bindings[$abstract]) ||
-                isset($this->instances[$abstract]) ||
-@@ -448,9 +447,8 @@
-      *
-      * @param  string  $method
-      * @param  mixed  $instance
--     * @return mixed
-      */
--    public function callMethodBinding($method, $instance)
-+    public function callMethodBinding($method, $instance): mixed
-     {
-         return call_user_func($this->methodBindings[$method], $instance, $this);
-     }
-@@ -752,7 +750,7 @@
-      */
-     public function wrap(Closure $callback, array $parameters = [])
-     {
--        return fn () => $this->call($callback, $parameters);
-+        return fn (): mixed => $this->call($callback, $parameters);
-     }
- 
-     /**
-@@ -792,9 +790,8 @@
+@@ -792,9 +792,8 @@
       * Get the class name for the given callback, if one can be determined.
       *
       * @param  callable|string  $callback
 -     * @return string|false
-      */
+-     */
 -    protected function getClassForCallable($callback)
++     */
 +    protected function getClassForCallable($callback): string|false
      {
          if (is_callable($callback) &&
              ! ($reflector = new ReflectionFunction($callback(...)))->isAnonymous()) {
-@@ -1213,11 +1210,10 @@
-      * Resolve all of the dependencies from the ReflectionParameters.
-      *
-      * @param  \ReflectionParameter[]  $dependencies
--     * @return array
-      *
-      * @throws \Illuminate\Contracts\Container\BindingResolutionException
-      */
--    protected function resolveDependencies(array $dependencies)
-+    protected function resolveDependencies(array $dependencies): array
-     {
-         $results = [];
- 
-@@ -1423,11 +1419,9 @@
+@@ -1422,11 +1421,9 @@
      /**
       * Throw an exception for an unresolvable primitive.
       *
@@ -68,25 +25,15 @@
      {
          $message = "Unresolvable dependency resolving [$parameter] in class {$parameter->getDeclaringClass()->getName()}";
  
-@@ -1594,9 +1588,8 @@
-      *
-      * @param  string  $abstract
-      * @param  object  $object
--     * @return array
-      */
--    protected function getCallbacksForType($abstract, $object, array $callbacksPerType)
-+    protected function getCallbacksForType($abstract, $object, array $callbacksPerType): array
-     {
-         $results = [];
- 
-@@ -1783,10 +1776,8 @@
+@@ -1781,10 +1778,8 @@
  
      /**
       * Set the shared instance of the container.
 -     *
 -     * @return \Illuminate\Contracts\Container\Container|static|null
-      */
+-     */
 -    public static function setInstance(?ContainerContract $container = null)
++     */
 +    public static function setInstance(?ContainerContract $container = null): ?\Illuminate\Contracts\Container\Container
      {
          return static::$instance = $container;

@@ -1,6 +1,18 @@
 --- a/src/Illuminate/Http/Client/Factory.php
 +++ b/src/Illuminate/Http/Client/Factory.php
-@@ -194,10 +194,11 @@
+@@ -180,8 +180,9 @@
+      * @param  \Psr\Http\Message\StreamInterface|array|string|resource|null  $body
+      * @param  int  $status
+      * @param  array  $headers
+-     */
+-    public static function response($body = null, $status = 200, $headers = []): \GuzzleHttp\Promise\PromiseInterface
++     * @return \GuzzleHttp\Promise\PromiseInterface
++     */
++    public static function response($body = null, $status = 200, $headers = [])
+     {
+         return Create::promiseFor(
+             static::psr7Response($body, $status, $headers)
+@@ -193,10 +194,11 @@
       *
       * @param  \Psr\Http\Message\StreamInterface|array|string|resource|null  $body
       * @param  int  $status
@@ -13,19 +25,38 @@
      {
          if (is_array($body)) {
              try {
-@@ -593,10 +594,8 @@
+@@ -209,7 +211,7 @@
+         }
+ 
+         if (! is_string($body) && ! is_null($body) && (! is_resource($body) || get_resource_type($body) !== 'stream') && ! $body instanceof StreamInterface) {
+-            throw new InvalidArgumentException('HTTP fake response body must be a string, array, stream resource, ' . \Psr\Http\Message\StreamInterface::class . ', or null.');
++            throw new InvalidArgumentException('HTTP fake response body must be a string, array, stream resource, Psr\Http\Message\StreamInterface, or null.');
+         }
+ 
+         return new Psr7Response($status, static::normalizeResponseHeaders($headers), $body);
+@@ -293,7 +295,7 @@
+      */
+     public static function failedConnection($message = null)
+     {
+-        return function ($request) use ($message): \GuzzleHttp\Promise\PromiseInterface {
++        return function ($request) use ($message) {
+             return Create::rejectionFor(new ConnectException(
+                 $message ?? "cURL error 6: Could not resolve host: {$request->toPsrRequest()->getUri()->getHost()} (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$request->toPsrRequest()->getUri()}.",
+                 $request->toPsrRequest(),
+@@ -592,10 +594,8 @@
  
      /**
       * Instantiate a new pending request instance for this factory.
 -     *
 -     * @return \Illuminate\Http\Client\PendingRequest
-      */
+-     */
 -    protected function newPendingRequest()
++     */
 +    protected function newPendingRequest(): \Illuminate\Http\Client\PendingRequest
      {
          return (new PendingRequest($this, $this->globalMiddleware))->withOptions(value($this->globalOptions));
      }
-@@ -624,6 +623,7 @@
+@@ -623,6 +623,7 @@
      /**
       * Execute a method against a new pending request instance.
       *

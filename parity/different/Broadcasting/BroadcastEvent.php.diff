@@ -5,8 +5,9 @@
       *
       * @param  mixed  $event
 -     * @return array
-      */
+-     */
 -    protected function getPayloadFromEvent($event)
++     */
 +    protected function getPayloadFromEvent($event): array
      {
          if (method_exists($event, 'broadcastWith') &&
@@ -18,8 +19,9 @@
 -     * @param  array  $channels
       * @param  string|null  $connection
 -     * @return array
-      */
+-     */
 -    protected function getConnectionChannels($channels, $connection)
++     */
 +    protected function getConnectionChannels(array $channels, $connection): array
      {
          return is_array($channels[$connection ?? ''] ?? null)
@@ -31,8 +33,9 @@
 -     * @param  array  $payload
       * @param  string|null  $connection
 -     * @return array
-      */
+-     */
 -    protected function getConnectionPayload($payload, $connection)
++     */
 +    protected function getConnectionPayload(array $payload, $connection): array
      {
          $connectionPayload = is_array($payload[$connection ?? ''] ?? null)
@@ -41,10 +44,11 @@
  
      /**
       * Get the display name for the queued job.
+-     */
+-    public function displayName(): string
 +     *
 +     * @return string
-      */
--    public function displayName(): string
++     */
 +    public function displayName(): string|false
      {
          return $this->event::class;

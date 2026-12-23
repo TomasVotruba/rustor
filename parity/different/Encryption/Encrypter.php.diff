@@ -17,10 +17,11 @@
  
      /**
       * Determine if the MAC for the given payload is valid for the primary key.
+-     */
+-    protected function validMac(array $payload): bool
 +     *
 +     * @return bool
-      */
--    protected function validMac(array $payload): bool
++     */
 +    protected function validMac(array $payload)
      {
          return $this->validMacForKey($payload, $this->key);

@@ -1,28 +1,6 @@
 --- a/src/Illuminate/Routing/RouteRegistrar.php
 +++ b/src/Illuminate/Routing/RouteRegistrar.php
-@@ -165,9 +165,8 @@
-      *
-      * @param  string  $name
-      * @param  string  $controller
--     * @return \Illuminate\Routing\PendingResourceRegistration
-      */
--    public function resource($name, $controller, array $options = [])
-+    public function resource($name, $controller, array $options = []): \Illuminate\Routing\PendingResourceRegistration
-     {
-         return $this->router->resource($name, $controller, $this->attributes + $options);
-     }
-@@ -189,9 +188,8 @@
-      *
-      * @param  string  $name
-      * @param  string  $controller
--     * @return \Illuminate\Routing\PendingSingletonResourceRegistration
-      */
--    public function singleton($name, $controller, array $options = [])
-+    public function singleton($name, $controller, array $options = []): \Illuminate\Routing\PendingSingletonResourceRegistration
-     {
-         return $this->router->singleton($name, $controller, $this->attributes + $options);
-     }
-@@ -306,6 +304,7 @@
+@@ -306,6 +306,7 @@
      /**
       * Dynamically handle calls into the route registrar.
       *
@@ -30,7 +8,7 @@
       * @return \Illuminate\Routing\Route|$this
       *
       * @throws \BadMethodCallException
-@@ -329,7 +328,7 @@
+@@ -329,7 +330,7 @@
                  return $this->attribute($method, [$parameters]);
              }
  

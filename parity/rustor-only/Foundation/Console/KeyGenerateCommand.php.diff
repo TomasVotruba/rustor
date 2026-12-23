@@ -12,3 +12,37 @@
      {
          return 'base64:'.base64_encode(
              Encrypter::generateKey($this->laravel['config']['app.cipher'])
+@@ -72,8 +74,9 @@
+      * Set the application key in the environment file.
+      *
+      * @param  string  $key
++     * @return bool
+      */
+-    protected function setKeyInEnvironmentFile($key): bool
++    protected function setKeyInEnvironmentFile($key)
+     {
+         $currentKey = $this->laravel['config']['app.key'];
+ 
+@@ -92,8 +95,9 @@
+      * Write a new environment file with the given key.
+      *
+      * @param  string  $key
++     * @return bool
+      */
+-    protected function writeNewEnvironmentFileWith($key): bool
++    protected function writeNewEnvironmentFileWith($key)
+     {
+         $replaced = preg_replace(
+             $this->keyReplacementPattern(),
+@@ -118,8 +122,10 @@
+ 
+     /**
+      * Get a regex pattern that will match env APP_KEY with any random key.
++     *
++     * @return string
+      */
+-    protected function keyReplacementPattern(): string
++    protected function keyReplacementPattern()
+     {
+         $escaped = preg_quote('='.$this->laravel['config']['app.key'], '/');
+ 

@@ -9,12 +9,3 @@
      {
          $class = is_string($callback[0]) ? $callback[0] : $callback[0]::class;
  
-@@ -133,7 +133,7 @@
-      *
-      * @throws \ReflectionException
-      */
--    protected static function getCallReflector($callback)
-+    protected static function getCallReflector($callback): \ReflectionMethod|\ReflectionFunction
-     {
-         if (is_string($callback) && str_contains($callback, '::')) {
-             $callback = explode('::', $callback);

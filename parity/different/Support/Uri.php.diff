@@ -1,0 +1,19 @@
+--- a/src/Illuminate/Support/Uri.php
++++ b/src/Illuminate/Support/Uri.php
+@@ -203,7 +203,7 @@
+      */
+     public function path(): string
+     {
+-        $path = trim($this->uri->getPath(), '/');
++        $path = trim((string) $this->uri->getPath(), '/');
+ 
+         return $path === '' ? '/' : $path;
+     }
+@@ -391,7 +391,6 @@
+      * Create an HTTP response that represents the URI object.
+      *
+      * @param  \Illuminate\Http\Request  $request
+-     * @return \Symfony\Component\HttpFoundation\Response
+      */
+     public function toResponse($request): \Illuminate\Http\RedirectResponse
+     {

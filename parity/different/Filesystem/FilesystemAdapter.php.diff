@@ -13,38 +13,19 @@
      {
          return $this->response($path, $name, $headers, 'attachment');
      }
-@@ -405,7 +406,7 @@
-      * @param  string  $name
-      * @return string
-      */
--    protected function fallbackName($name)
-+    protected function fallbackName($name): string|array
-     {
-         $fallback = str_replace('%', '', Str::ascii($name));
- 
-@@ -483,9 +484,8 @@
-      * @param  \Illuminate\Http\File|\Illuminate\Http\UploadedFile|string|array|null  $file
-      * @param  string|array|null  $name
-      * @param  mixed  $options
--     * @return string|false
-      */
--    public function putFileAs($path, $file, $name = null, $options = [])
-+    public function putFileAs($path, $file, $name = null, $options = []): string|false
-     {
-         if (is_null($name) || is_array($name)) {
-             [$path, $file, $name, $options] = ['', $path, $file, $name ?? []];
-@@ -511,9 +511,8 @@
+@@ -510,9 +511,8 @@
       * Get the visibility for the given path.
       *
       * @param  string  $path
 -     * @return string
-      */
+-     */
 -    public function getVisibility($path)
++     */
 +    public function getVisibility($path): string
      {
          if ($this->driver->visibility($path) == Visibility::PUBLIC) {
              return FilesystemContract::VISIBILITY_PUBLIC;
-@@ -686,9 +685,7 @@
+@@ -685,9 +685,7 @@
          try {
              return $destination->writeStream($to ?? $from, $stream, $options);
          } finally {
@@ -55,30 +36,34 @@
          }
      }
  
-@@ -879,20 +876,16 @@
- 
-     /**
-      * Determine if temporary URLs can be generated.
--     *
--     * @return bool
-      */
--    public function providesTemporaryUrls()
-+    public function providesTemporaryUrls(): bool
+@@ -978,11 +976,11 @@
+     public function files($directory = null, $recursive = false)
      {
-         return method_exists($this->adapter, 'getTemporaryUrl') || isset($this->temporaryUrlCallback);
-     }
- 
-     /**
-      * Determine if temporary upload URLs can be generated.
--     *
--     * @return bool
-      */
--    public function providesTemporaryUploadUrls()
-+    public function providesTemporaryUploadUrls(): bool
+         return $this->driver->listContents($directory ?? '', $recursive)
+-            ->filter(function (StorageAttributes $attributes): bool {
++            ->filter(function (StorageAttributes $attributes) {
+                 return $attributes->isFile();
+             })
+             ->sortByPath()
+-            ->map(function (StorageAttributes $attributes): string {
++            ->map(function (StorageAttributes $attributes) {
+                 return $attributes->path();
+             })
+             ->toArray();
+@@ -1009,10 +1007,10 @@
+     public function directories($directory = null, $recursive = false)
      {
-         return method_exists($this->adapter, 'temporaryUploadUrl') || isset($this->temporaryUploadUrlCallback);
-     }
-@@ -1187,6 +1180,7 @@
+         return $this->driver->listContents($directory ?? '', $recursive)
+-            ->filter(function (StorageAttributes $attributes): bool {
++            ->filter(function (StorageAttributes $attributes) {
+                 return $attributes->isDir();
+             })
+-            ->map(function (StorageAttributes $attributes): string {
++            ->map(function (StorageAttributes $attributes) {
+                 return $attributes->path();
+             })
+             ->toArray();
+@@ -1182,6 +1180,7 @@
      /**
       * Pass dynamic methods call onto Flysystem.
       *

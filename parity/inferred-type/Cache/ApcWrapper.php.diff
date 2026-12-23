@@ -1,4 +1,4 @@
-Rector rules: RemoveUselessReturnTagRector, RemoveUselessUnionReturnDocblockRector, BoolReturnTypeFromBooleanStrictReturnsRector, ReturnTypeFromStrictNativeCallRector
+Rector rules: BoolReturnTypeFromBooleanStrictReturnsRector, RemoveUselessReturnTagRector, RemoveUselessUnionReturnDocblockRector, ReturnTypeFromStrictNativeCallRector
 
 --- a/src/Illuminate/Cache/ApcWrapper.php
 +++ b/src/Illuminate/Cache/ApcWrapper.php

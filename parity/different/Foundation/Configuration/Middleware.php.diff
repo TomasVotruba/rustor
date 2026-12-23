@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Foundation/Configuration/Middleware.php
 +++ b/src/Illuminate/Foundation/Configuration/Middleware.php
-@@ -491,10 +491,8 @@
- 
-     /**
-      * Get the middleware groups.
--     *
--     * @return array
-      */
--    public function getMiddlewareGroups()
-+    public function getMiddlewareGroups(): array
-     {
-         $middleware = [
-             'web' => array_values(array_filter([
-@@ -572,8 +570,8 @@
+@@ -570,8 +570,8 @@
       */
      public function redirectTo(callable|string|null $guests = null, callable|string|null $users = null): static
      {

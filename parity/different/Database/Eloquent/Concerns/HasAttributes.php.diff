@@ -18,8 +18,9 @@
       *
       * @param  string  $key
 -     * @return int
-      */
+-     */
 -    protected function getJsonCastFlags($key)
++     */
 +    protected function getJsonCastFlags($key): int
      {
          $flags = 0;
@@ -29,8 +30,9 @@
       *
       * @param  mixed  $value
 -     * @return mixed
-      */
+-     */
 -    public function fromFloat($value)
++     */
 +    public function fromFloat($value): float
      {
          return match ((string) $value) {
@@ -43,14 +45,3 @@
       */
      protected function isStandardDateFormat($value): int|false
      {
-@@ -2042,9 +2037,8 @@
-      *
-      * @param  string  $key
-      * @param  mixed  $value
--     * @return array
-      */
--    protected function normalizeCastClassResponse($key, $value)
-+    protected function normalizeCastClassResponse($key, $value): array
-     {
-         return is_array($value) ? $value : [$key => $value];
-     }

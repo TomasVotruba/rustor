@@ -4,9 +4,10 @@
       * Create a new "XSRF-TOKEN" cookie that contains the CSRF token.
       *
       * @param  \Illuminate\Http\Request  $request
-+     * @return \Symfony\Component\HttpFoundation\Cookie
-      */
+-     */
 -    protected function newCookie($request, array $config): \Symfony\Component\HttpFoundation\Cookie
++     * @return \Symfony\Component\HttpFoundation\Cookie
++     */
 +    protected function newCookie($request, array $config)
      {
          return new Cookie(

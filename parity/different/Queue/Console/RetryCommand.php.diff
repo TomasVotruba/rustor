@@ -1,6 +1,19 @@
 --- a/src/Illuminate/Queue/Console/RetryCommand.php
 +++ b/src/Illuminate/Queue/Console/RetryCommand.php
-@@ -175,7 +175,7 @@
+@@ -134,8 +134,10 @@
+ 
+     /**
+      * Get the job IDs ranges, if applicable.
+-     */
+-    protected function getJobIdsByRanges(array $ranges): array
++     *
++     * @return array
++     */
++    protected function getJobIdsByRanges(array $ranges)
+     {
+         $ids = [];
+ 
+@@ -173,7 +175,7 @@
       * @param  string  $payload
       * @return string
       */
@@ -9,7 +22,7 @@
      {
          $payload = json_decode($payload, true);
  
-@@ -194,7 +194,7 @@
+@@ -192,7 +194,7 @@
       *
       * @throws \RuntimeException
       */
@@ -18,7 +31,7 @@
      {
          $payload = json_decode($payload, true);
  
-@@ -256,10 +256,11 @@
+@@ -254,10 +256,11 @@
       * Get the job instance from the given payload.
       *
       * @param  array  $payload

@@ -1,7 +1,7 @@
 --- a/src/Illuminate/Mail/Markdown.php
 +++ b/src/Illuminate/Mail/Markdown.php
 @@ -80,7 +80,7 @@
-             'new \Illuminate\Support\EncodedHtmlString(%s)',
+             'new \\' . \Illuminate\Support\EncodedHtmlString::class . '(%s)',
              function () use ($view, $data) {
                  if (static::$withSecuredEncoding === true) {
 -                    EncodedHtmlString::encodeUsing(function ($value, $doubleEncode) {
@@ -13,9 +13,10 @@
       * @internal
       *
       * @param  array<string, mixed>  $config
-+     * @return \League\CommonMark\MarkdownConverter
-      */
+-     */
 -    public static function converter(array $config = []): \League\CommonMark\MarkdownConverter
++     * @return \League\CommonMark\MarkdownConverter
++     */
 +    public static function converter(array $config = [])
      {
          $environment = new Environment(array_merge([

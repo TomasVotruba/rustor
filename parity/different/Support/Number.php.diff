@@ -1,102 +1,26 @@
 --- a/src/Illuminate/Support/Number.php
 +++ b/src/Illuminate/Support/Number.php
-@@ -26,10 +26,8 @@
- 
-     /**
-      * Format the given number according to the current locale.
--     *
--     * @return string|false
-      */
--    public static function format(int|float $number, ?int $precision = null, ?int $maxPrecision = null, ?string $locale = null)
-+    public static function format(int|float $number, ?int $precision = null, ?int $maxPrecision = null, ?string $locale = null): string|false
-     {
-         static::ensureIntlExtensionIsInstalled();
- 
-@@ -96,10 +94,8 @@
- 
-     /**
-      * Convert the given number to ordinal form.
--     *
--     * @return string|false
-      */
--    public static function ordinal(int|float $number, ?string $locale = null)
-+    public static function ordinal(int|float $number, ?string $locale = null): string|false
-     {
-         static::ensureIntlExtensionIsInstalled();
- 
-@@ -110,10 +106,8 @@
- 
-     /**
-      * Spell out the given number in the given locale in ordinal form.
--     *
--     * @return string|false
-      */
--    public static function spellOrdinal(int|float $number, ?string $locale = null)
-+    public static function spellOrdinal(int|float $number, ?string $locale = null): string|false
-     {
-         static::ensureIntlExtensionIsInstalled();
- 
-@@ -126,10 +120,8 @@
- 
-     /**
-      * Convert the given number to its percentage equivalent.
--     *
--     * @return string|false
-      */
--    public static function percentage(int|float $number, int $precision = 0, ?int $maxPrecision = null, ?string $locale = null)
-+    public static function percentage(int|float $number, int $precision = 0, ?int $maxPrecision = null, ?string $locale = null): string|false
-     {
-         static::ensureIntlExtensionIsInstalled();
- 
-@@ -146,10 +138,8 @@
- 
-     /**
-      * Convert the given number to its currency equivalent.
--     *
--     * @return string|false
-      */
--    public static function currency(int|float $number, string $in = '', ?string $locale = null, ?int $precision = null)
-+    public static function currency(int|float $number, string $in = '', ?string $locale = null, ?int $precision = null): string|false
-     {
-         static::ensureIntlExtensionIsInstalled();
- 
-@@ -162,7 +152,7 @@
-         $currency = ! empty($in) ? $in : static::$currency;
- 
-         return $formatter->formatCurrency(
--            static::withoutNegativeZero($number, fn ($number) => $formatter->formatCurrency($number, $currency)),
-+            static::withoutNegativeZero($number, fn ($number): string|false => $formatter->formatCurrency($number, $currency)),
-             $currency,
-         );
-     }
-@@ -274,10 +264,8 @@
+@@ -264,10 +264,8 @@
  
      /**
       * Clamp the given number between the given minimum and maximum.
 -     *
 -     * @return int|float
-      */
+-     */
 -    public static function clamp(int|float $number, int|float $min, int|float $max)
++     */
 +    public static function clamp(int|float $number, int|float $min, int|float $max): int|float
      {
          return min(max($number, $min), $max);
      }
-@@ -287,7 +275,7 @@
-      *
-      * @return list<array{int|float, int|float}>
-      */
--    public static function pairs(int|float $to, int|float $by, int|float $start = 0, int|float $offset = 1)
-+    public static function pairs(int|float $to, int|float $by, int|float $start = 0, int|float $offset = 1): array
-     {
-         if ($by == 0) {
-             throw new \InvalidArgumentException('The $by argument must not be zero.');
-@@ -426,9 +414,8 @@
+@@ -416,9 +414,8 @@
       * Replace a negative number that would be formatted as zero with zero, avoiding a "-0" result.
       *
       * @param  callable(int|float): (string|false)  $format
 -     * @return int|float
-      */
+-     */
 -    protected static function withoutNegativeZero(int|float $number, callable $format)
++     */
 +    protected static function withoutNegativeZero(int|float $number, callable $format): int|float
      {
          if ($number == 0) {

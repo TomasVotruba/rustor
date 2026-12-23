@@ -6,8 +6,9 @@
       * Get an output that writes to the Laravel Cloud log socket, if the command should log its output there.
 -     *
 -     * @return \Symfony\Component\Console\Output\StreamOutput|null
-      */
+-     */
 -    protected function cloudLogOutput()
++     */
 +    protected function cloudLogOutput(): ?\Symfony\Component\Console\Output\StreamOutput
      {
          if (! laravel_cloud() || ! ($_SERVER['__LARAVEL_CLOUD_LOG_OUTPUT'] ?? getenv('__LARAVEL_CLOUD_LOG_OUTPUT'))) {

@@ -6,8 +6,9 @@
       * Run a pool of processes and wait for them to finish executing.
 -     *
 -     * @return \Illuminate\Process\ProcessPoolResults
-      */
+-     */
 -    public function concurrently(callable $callback, ?callable $output = null)
++     */
 +    public function concurrently(callable $callback, ?callable $output = null): \Illuminate\Process\ProcessPoolResults
      {
          return (new Pool($this, $callback))->start($output)->wait();

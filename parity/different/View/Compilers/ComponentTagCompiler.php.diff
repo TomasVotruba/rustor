@@ -9,6 +9,18 @@
      {
          $value = $this->compileSelfClosingTags($value);
          $value = $this->compileOpeningTags($value);
+@@ -253,9 +253,9 @@
+             ->implode(',').']); ?>
+ ';
+ 
+-        return "##BEGIN-COMPONENT-CLASS##@component('{$class}', '{$component}', [".$this->attributesToString($parameters, escapeBound: false).'])
++        return "##BEGIN-COMPONENT-CLASS##@component('{$class}', '{$component}', [".$this->attributesToString($parameters, escapeBound: false).('])
+ <?php if (isset($attributes) && $attributes instanceof ' . \Illuminate\View\ComponentAttributeBag::class . '): ?>
+-<?php $attributes = $attributes->except(\\'.$class.'::ignoredParameterNames()); ?>
++<?php $attributes = $attributes->except(\\').$class.'::ignoredParameterNames()); ?>
+ <?php endif; ?>
+ '.$boundAttributes.'<?php $component->withAttributes(['.$this->attributesToString($attributes->all(), $escapeAttributes).']); ?>';
+     }
 @@ -423,7 +423,7 @@
       */
      public function formatClassName(string $component): string
@@ -18,15 +30,6 @@
              return ucfirst(Str::camel($componentPiece));
          }, explode('.', $component));
  
-@@ -493,7 +493,7 @@
-      *
-      * @return string
-      */
--    public function compileSlots(string $value)
-+    public function compileSlots(string $value): ?string
-     {
-         $pattern = "/
-             <
 @@ -539,7 +539,7 @@
              >
          /x";
@@ -63,27 +66,3 @@
                  if ($match[1] === 'style') {
                      $match[2] = str_replace('"', "'", $match[2]);
  
-@@ -719,10 +719,8 @@
-      * Compile any Blade echo statements that are present in the attribute string.
-      *
-      * These echo statements need to be converted to string concatenation statements.
--     *
--     * @return string
-      */
--    protected function compileAttributeEchos(string $attributeString)
-+    protected function compileAttributeEchos(string $attributeString): string
-     {
-         $value = $this->blade->compileEchos($attributeString);
- 
-@@ -770,10 +768,8 @@
- 
-     /**
-      * Strip any quotes from the given string.
--     *
--     * @return string
-      */
--    public function stripQuotes(string $value)
-+    public function stripQuotes(string $value): string
-     {
-         return Str::startsWith($value, ['"', '\''])
-             ? substr($value, 1, -1)

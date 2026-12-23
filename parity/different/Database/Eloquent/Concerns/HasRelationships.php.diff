@@ -6,8 +6,9 @@
       * Guess the "belongs to" relationship name.
 -     *
 -     * @return string
-      */
+-     */
 -    protected function guessBelongsToRelation()
++     */
 +    protected function guessBelongsToRelation(): string
      {
          [, , $caller] = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);

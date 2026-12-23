@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Support/ProcessUtils.php
++++ b/src/Illuminate/Support/ProcessUtils.php
+@@ -13,8 +13,9 @@
+      * Escapes a string to be used as a shell argument.
+      *
+      * @param  string  $argument
++     * @return string
+      */
+-    public static function escapeArgument($argument): string
++    public static function escapeArgument($argument)
+     {
+         // Fix for PHP bug #43784 escapeshellarg removes % from given string
+         // Fix for PHP bug #49446 escapeshellarg doesn't work on Windows

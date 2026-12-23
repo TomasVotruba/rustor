@@ -1,89 +1,13 @@
 --- a/src/Illuminate/Queue/BeanstalkdQueue.php
 +++ b/src/Illuminate/Queue/BeanstalkdQueue.php
-@@ -17,34 +17,6 @@
- class BeanstalkdQueue extends Queue implements QueueContract
- {
-     /**
--     * The Pheanstalk instance.
--     *
--     * @var \Pheanstalk\Contract\PheanstalkManagerInterface&\Pheanstalk\Contract\PheanstalkPublisherInterface&\Pheanstalk\Contract\PheanstalkSubscriberInterface
--     */
--    protected $pheanstalk;
--
--    /**
--     * The name of the default tube.
--     *
--     * @var string
--     */
--    protected $default;
--
--    /**
--     * The "time to run" for all pushed jobs.
--     *
--     * @var int
--     */
--    protected $timeToRun;
--
--    /**
--     * The maximum number of seconds to block for a job.
--     *
--     * @var int
--     */
--    protected $blockFor;
--
--    /**
-      * Create a new Beanstalkd queue instance.
-      *
-      * @param  \Pheanstalk\Contract\PheanstalkManagerInterface&\Pheanstalk\Contract\PheanstalkPublisherInterface&\Pheanstalk\Contract\PheanstalkSubscriberInterface  $pheanstalk
-@@ -54,16 +26,24 @@
-      * @param  bool  $dispatchAfterCommit
-      */
-     public function __construct(
--        $pheanstalk,
--        $default,
--        $timeToRun,
--        $blockFor = 0,
-+        /**
-+         * The Pheanstalk instance.
-+         */
-+        protected $pheanstalk,
-+        /**
-+         * The name of the default tube.
-+         */
-+        protected $default,
-+        /**
-+         * The "time to run" for all pushed jobs.
-+         */
-+        protected $timeToRun,
-+        /**
-+         * The maximum number of seconds to block for a job.
-+         */
-+        protected $blockFor = 0,
-         $dispatchAfterCommit = false,
-     ) {
--        $this->default = $default;
--        $this->blockFor = $blockFor;
--        $this->timeToRun = $timeToRun;
--        $this->pheanstalk = $pheanstalk;
-         $this->dispatchAfterCommit = $dispatchAfterCommit;
-     }
- 
-@@ -73,7 +53,7 @@
-      * @param  \UnitEnum|string|null  $queue
-      * @return int
-      */
--    public function size($queue = null)
-+    public function size($queue = null): float|int|array
-     {
-         $stats = $this->pheanstalk->statsTube(new TubeName($this->getQueue($queue)));
- 
-@@ -205,9 +185,8 @@
+@@ -185,9 +185,8 @@
       * Get the creation timestamp of the oldest pending job, excluding delayed jobs.
       *
       * @param  \UnitEnum|string|null  $queue
 -     * @return int|null
-      */
+-     */
 -    public function creationTimeOfOldestPendingJob($queue = null)
++     */
 +    public function creationTimeOfOldestPendingJob($queue = null): null
      {
          // Not supported by Beanstalkd...

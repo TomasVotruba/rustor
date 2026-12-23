@@ -12,9 +12,10 @@
       * Create a new "no content" response.
       *
       * @param  int  $status
-+     * @return \Illuminate\Http\Response
-      */
+-     */
 -    public function noContent($status = 204, array $headers = []): \Illuminate\Http\Response
++     * @return \Illuminate\Http\Response
++     */
 +    public function noContent($status = 204, array $headers = [])
      {
          return $this->make('', $status, $headers);
@@ -23,9 +24,10 @@
       * @param  string|array  $view
       * @param  array  $data
       * @param  int  $status
-+     * @return \Illuminate\Http\Response
-      */
+-     */
 -    public function view($view, $data = [], $status = 200, array $headers = []): \Illuminate\Http\Response
++     * @return \Illuminate\Http\Response
++     */
 +    public function view($view, $data = [], $status = 200, array $headers = [])
      {
          if (is_array($view)) {
@@ -42,9 +44,10 @@
       *
       * @param  string  $content
       * @param  int  $status
-+     * @return \Illuminate\Http\Response
-      */
+-     */
 -    public function markdown($content = '', $status = 200, array $headers = []): \Illuminate\Http\Response
++     * @return \Illuminate\Http\Response
++     */
 +    public function markdown($content = '', $status = 200, array $headers = [])
      {
          return $this->make($content, $status, array_merge($headers, [
@@ -62,9 +65,10 @@
       * @param  int  $status
       * @param  array  $headers
       * @param  int  $encodingOptions
-+     * @return \Symfony\Component\HttpFoundation\StreamedJsonResponse
-      */
+-     */
 -    public function streamJson($data, $status = 200, $headers = [], $encodingOptions = JsonResponse::DEFAULT_ENCODING_OPTIONS): \Symfony\Component\HttpFoundation\StreamedJsonResponse
++     * @return \Symfony\Component\HttpFoundation\StreamedJsonResponse
++     */
 +    public function streamJson($data, $status = 200, $headers = [], $encodingOptions = JsonResponse::DEFAULT_ENCODING_OPTIONS)
      {
          return new StreamedJsonResponse($data, $status, $headers, $encodingOptions);
@@ -77,22 +81,14 @@
       *
       * @throws \Illuminate\Routing\Exceptions\StreamedResponseException
       */
-@@ -283,7 +290,7 @@
-      * @param  string  $name
-      * @return string
-      */
--    protected function fallbackName($name)
-+    protected function fallbackName($name): string|array
-     {
-         $fallback = str_replace('%', '', Str::ascii($name));
- 
 @@ -294,8 +301,9 @@
       * Return the raw contents of a binary file.
       *
       * @param  \SplFileInfo|string  $file
-+     * @return \Symfony\Component\HttpFoundation\BinaryFileResponse
-      */
+-     */
 -    public function file($file, array $headers = []): \Symfony\Component\HttpFoundation\BinaryFileResponse
++     * @return \Symfony\Component\HttpFoundation\BinaryFileResponse
++     */
 +    public function file($file, array $headers = [])
      {
          return new BinaryFileResponse($file, 200, $headers);

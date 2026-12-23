@@ -1,42 +1,6 @@
 --- a/src/Illuminate/Foundation/ProviderRepository.php
 +++ b/src/Illuminate/Foundation/ProviderRepository.php
-@@ -23,22 +23,17 @@
-     protected $files;
- 
-     /**
--     * The path to the manifest file.
--     *
--     * @var string
--     */
--    protected $manifestPath;
--
--    /**
-      * Create a new service repository instance.
-      *
-      * @param  string  $manifestPath
-      */
--    public function __construct(ApplicationContract $app, Filesystem $files, $manifestPath)
-+    public function __construct(ApplicationContract $app, Filesystem $files, /**
-+     * The path to the manifest file.
-+     */
-+    protected $manifestPath)
-     {
-         $this->app = $app;
-         $this->files = $files;
--        $this->manifestPath = $manifestPath;
-     }
- 
-     /**
-@@ -97,7 +92,7 @@
-      * @param  array|null  $manifest
-      * @param  array  $providers
-      */
--    public function shouldRecompile($manifest, $providers): bool
-+    public function shouldRecompile(array $manifest, $providers): bool
-     {
-         return is_null($manifest) || $manifest['providers'] != $providers;
-     }
-@@ -121,8 +116,9 @@
+@@ -119,8 +119,9 @@
       * Compile the application service manifest file.
       *
       * @param  array  $providers

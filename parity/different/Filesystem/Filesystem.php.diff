@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Filesystem/Filesystem.php
 +++ b/src/Illuminate/Filesystem/Filesystem.php
-@@ -81,7 +81,7 @@
-      * @param  string  $path
-      * @return string
-      */
--    public function sharedGet($path)
-+    public function sharedGet($path): string|false
-     {
-         $contents = '';
- 
 @@ -248,7 +248,7 @@
       * @param  string  $data
       * @return int
@@ -18,18 +9,7 @@
      {
          if ($this->exists($path)) {
              return $this->put($path, $data.$this->get($path));
-@@ -450,9 +450,8 @@
-      * Get the MIME type of a given file.
-      *
-      * @param  string  $path
--     * @return string|false
-      */
--    public function mimeType($path)
-+    public function mimeType($path): string|false
-     {
-         return finfo_file(finfo_open(FILEINFO_MIME_TYPE), $path);
-     }
-@@ -599,7 +598,7 @@
+@@ -598,7 +598,7 @@
       * @param  bool  $hidden
       * @return \Symfony\Component\Finder\SplFileInfo[]
       */
@@ -38,7 +18,7 @@
      {
          return $this->files($directory, $hidden, []);
      }
-@@ -673,7 +672,7 @@
+@@ -672,7 +672,7 @@
              return false;
          }
  
@@ -47,13 +27,14 @@
      }
  
      /**
-@@ -788,8 +787,9 @@
+@@ -787,8 +787,9 @@
       * Empty the specified directory of all files and folders.
       *
       * @param  string  $directory
-+     * @return bool
-      */
+-     */
 -    public function cleanDirectory($directory): bool
++     * @return bool
++     */
 +    public function cleanDirectory($directory)
      {
          return $this->deleteDirectory($directory, true);

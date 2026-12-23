@@ -6,8 +6,9 @@
       * Long-poll the cloud-agent's runtime socket and wrap the next message in a CloudJob.
 -     *
 -     * @return \Illuminate\Foundation\Cloud\CloudJob|null
-      */
+-     */
 -    protected function popFromAgent()
++     */
 +    protected function popFromAgent(): ?\Illuminate\Foundation\Cloud\CloudJob
      {
          $data = $this->requestNextJobFromAgent();
@@ -23,15 +24,6 @@
 +    public function setConfig(array $config): static
      {
          $this->config = $config;
- 
-@@ -573,7 +570,7 @@
-      *
-      * @return array<int, string>
-      */
--    public function managedQueues()
-+    public function managedQueues(): array
-     {
-         $queues = $this->config['queues'] ?? [];
  
 @@ -583,6 +580,7 @@
      /**

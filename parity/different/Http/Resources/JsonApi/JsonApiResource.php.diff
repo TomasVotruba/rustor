@@ -6,8 +6,9 @@
       * Get the resource's ID.
 -     *
 -     * @return string|null
-      */
+-     */
 -    public function toId(Request $request)
++     */
 +    public function toId(Request $request): null
      {
          return null;
@@ -17,8 +18,9 @@
       * Get the resource's type.
 -     *
 -     * @return string|null
-      */
+-     */
 -    public function toType(Request $request)
++     */
 +    public function toType(Request $request): null
      {
          return null;
@@ -29,48 +31,20 @@
       * Resolve the resource data to an array.
 -     *
 -     * @return array
-      */
-     #[\Override]
+-     */
+-    #[\Override]
 -    public function resolveResourceData(Request $request)
++     */
++    #[\Override]
 +    public function resolveResourceData(Request $request): array
      {
          return $this->resolveResourceObject($request);
      }
-@@ -195,9 +189,10 @@
+@@ -195,6 +189,7 @@
       * Create a new resource collection instance.
       *
       * @param  mixed  $resource
 +     * @return \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
       */
      #[\Override]
--    protected static function newCollection($resource): \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection
-+    protected static function newCollection($resource): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
-     {
-         return new AnonymousResourceCollection($resource, static::class);
-     }
-@@ -206,20 +201,23 @@
-      * Set the string that should wrap the outer-most resource array.
-      *
-      * @param  string  $value
-+     * @return never
-      *
-      * @throws \RuntimeException
-      */
-     #[\Override]
--    public static function wrap($value): never
-+    public static function wrap($value): void
-     {
-         throw new BadMethodCallException(sprintf('Using %s() method is not allowed.', __METHOD__));
-     }
- 
-     /**
-      * Disable wrapping of the outer-most resource array.
-+     *
-+     * @return never
-      */
-     #[\Override]
--    public static function withoutWrapping(): never
-+    public static function withoutWrapping(): void
-     {
-         throw new BadMethodCallException(sprintf('Using %s() method is not allowed.', __METHOD__));
-     }
+     protected static function newCollection($resource): \Illuminate\Http\Resources\JsonApi\AnonymousResourceCollection

@@ -9,21 +9,3 @@
              return $resolver($view($data));
          }
          : $resolver($view);
-@@ -267,7 +267,7 @@
- 
-             static::$propertyCache[$class] = (new Collection($reflection->getProperties(ReflectionProperty::IS_PUBLIC)))
-                 ->reject(fn (ReflectionProperty $property): bool => $property->isStatic() || $this->shouldIgnore($property->getName()))
--                ->map(fn (ReflectionProperty $property) => $property->getName())
-+                ->map(fn (ReflectionProperty $property): string => $property->getName())
-                 ->all();
-         }
- 
-@@ -294,7 +294,7 @@
- 
-             static::$methodCache[$class] = (new Collection($reflection->getMethods(ReflectionMethod::IS_PUBLIC)))
-                 ->reject(fn (ReflectionMethod $method) => $this->shouldIgnore($method->getName()))
--                ->map(fn (ReflectionMethod $method) => $method->getName());
-+                ->map(fn (ReflectionMethod $method): string => $method->getName());
-         }
- 
-         $values = [];

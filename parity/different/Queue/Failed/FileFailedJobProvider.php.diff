@@ -6,20 +6,10 @@
       * Read the failed jobs file.
 -     *
 -     * @return array
-      */
+-     */
 -    protected function read()
++     */
 +    protected function read(): array
      {
          if (! file_exists($this->path)) {
              return [];
-@@ -232,9 +230,8 @@
-      *
-      * @param  string|null  $connection
-      * @param  string|null  $queue
--     * @return int
-      */
--    public function count($connection = null, $queue = null)
-+    public function count($connection = null, $queue = null): int
-     {
-         if (($connection ?? $queue) === null) {
-             return count($this->read());

@@ -1,80 +1,11 @@
 --- a/src/Illuminate/Database/Query/Grammars/MySqlGrammar.php
 +++ b/src/Illuminate/Database/Query/Grammars/MySqlGrammar.php
-@@ -142,11 +142,10 @@
-      * Compile the index hints for the query.
-      *
-      * @param  \Illuminate\Database\Query\IndexHint  $indexHint
--     * @return string
-      *
-      * @throws \InvalidArgumentException
-      */
--    protected function compileIndexHint(Builder $query, $indexHint)
-+    protected function compileIndexHint(Builder $query, $indexHint): string
-     {
-         $index = $indexHint->index;
- 
-@@ -179,10 +178,8 @@
+@@ -539,6 +539,8 @@
  
      /**
-      * Determine whether to use a legacy group limit clause for MySQL < 8.0.
--     *
--     * @return bool
+      * Compile a query to get the number of open connections for a database.
++     *
++     * @return string
       */
--    public function useLegacyGroupLimit(Builder $query)
-+    public function useLegacyGroupLimit(Builder $query): bool
+     public function compileThreadCount(): string
      {
-         $version = $query->getConnection()->getServerVersion();
- 
-@@ -316,9 +313,8 @@
-      * Compile a "JSON value cast" statement into SQL.
-      *
-      * @param  string  $value
--     * @return string
-      */
--    public function compileJsonValueCast($value)
-+    public function compileJsonValueCast($value): string
-     {
-         return 'cast('.$value.' as json)';
-     }
-@@ -347,9 +343,8 @@
-      * Compile the lock into SQL.
-      *
-      * @param  bool|string  $value
--     * @return string
-      */
--    protected function compileLock(Builder $query, $value)
-+    protected function compileLock(Builder $query, $value): string
-     {
-         if (! is_string($value)) {
-             return $value ? 'for update' : 'lock in share mode';
-@@ -547,7 +542,7 @@
-      *
-      * @return string
-      */
--    public function compileThreadCount()
-+    public function compileThreadCount(): string
-     {
-         return 'select variable_value as `Value` from performance_schema.session_status where variable_name = \'threads_connected\'';
-     }
-@@ -556,9 +551,8 @@
-      * Wrap a single string in keyword identifiers.
-      *
-      * @param  string  $value
--     * @return string
-      */
--    protected function wrapValue($value)
-+    protected function wrapValue($value): string
-     {
-         return $value === '*' ? $value : '`'.str_replace('`', '``', $value).'`';
-     }
-@@ -567,9 +561,8 @@
-      * Wrap the given JSON selector.
-      *
-      * @param  string  $value
--     * @return string
-      */
--    protected function wrapJsonSelector($value)
-+    protected function wrapJsonSelector($value): string
-     {
-         [$field, $path] = $this->wrapJsonFieldAndPath($value);
- 

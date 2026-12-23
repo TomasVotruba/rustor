@@ -11,12 +11,3 @@
      {
          if ($path) {
              $path = rtrim($path, '/').'/';
-@@ -58,7 +59,7 @@
-      *
-      * @return array|null
-      */
--    public function dimensions()
-+    public function dimensions(): array|false
-     {
-         return @getimagesize($this->getRealPath());
-     }

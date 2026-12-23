@@ -23,8 +23,9 @@
       *
       * @param  object  $batch
 -     * @return \Illuminate\Bus\Batch
-      */
+-     */
 -    protected function toBatch($batch)
++     */
 +    protected function toBatch($batch): \Illuminate\Bus\Batch
      {
          return $this->factory->make(

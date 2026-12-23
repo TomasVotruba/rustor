@@ -21,3 +21,16 @@
      }
  
      /**
+@@ -333,10 +332,11 @@
+      * @param  \Illuminate\Http\Request  $request
+      * @param  \Symfony\Component\Mercure\Jwt\Grant[]  $grants
+      * @param  mixed  $user
++     * @return \Symfony\Component\HttpFoundation\Cookie
+      *
+      * @throws \Illuminate\Broadcasting\BroadcastException
+      */
+-    protected function makeAuthorizationCookie($request, array $grants, $user = null): \Symfony\Component\HttpFoundation\Cookie
++    protected function makeAuthorizationCookie($request, array $grants, $user = null)
+     {
+         $claims = [];
+ 

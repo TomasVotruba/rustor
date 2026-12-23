@@ -5,8 +5,9 @@
       * @param  mixed  $value
       * @param  int  $seconds
 -     * @return bool
-      */
+-     */
 -    public function put($key, $value, $seconds)
++     */
 +    public function put($key, $value, $seconds): bool
      {
          return $this->memcached->set(
@@ -16,8 +17,9 @@
       *
       * @param  int  $seconds
 -     * @return bool
-      */
+-     */
 -    public function putMany(array $values, $seconds)
++     */
 +    public function putMany(array $values, $seconds): bool
      {
          $prefixedValues = [];
@@ -27,8 +29,9 @@
       * @param  mixed  $value
       * @param  int  $seconds
 -     * @return bool
-      */
+-     */
 -    public function add($key, $value, $seconds)
++     */
 +    public function add($key, $value, $seconds): bool
      {
          return $this->memcached->add(
@@ -38,8 +41,9 @@
       * @param  string  $key
       * @param  mixed  $value
 -     * @return int|false
-      */
+-     */
 -    public function increment($key, $value = 1)
++     */
 +    public function increment($key, $value = 1): int|false
      {
          return $this->memcached->increment($this->prefix.$key, $value);
@@ -49,8 +53,9 @@
       * @param  string  $key
       * @param  mixed  $value
 -     * @return int|false
-      */
+-     */
 -    public function decrement($key, $value = 1)
++     */
 +    public function decrement($key, $value = 1): int|false
      {
          return $this->memcached->decrement($this->prefix.$key, $value);
@@ -69,8 +74,9 @@
       * @param  string  $key
       * @param  int  $seconds
 -     * @return bool
-      */
+-     */
 -    public function touch($key, $seconds)
++     */
 +    public function touch($key, $seconds): bool
      {
          return $this->memcached->touch($this->getPrefix().$key, $this->calculateExpiration($seconds));
@@ -80,8 +86,9 @@
       *
       * @param  string  $key
 -     * @return bool
-      */
+-     */
 -    public function forget($key)
++     */
 +    public function forget($key): bool
      {
          return $this->memcached->delete($this->prefix.$key);
@@ -91,8 +98,9 @@
       * Remove all items from the cache.
 -     *
 -     * @return bool
-      */
+-     */
 -    public function flush()
++     */
 +    public function flush(): bool
      {
          return $this->memcached->flush();

@@ -6,42 +6,34 @@
       * Read the session data from the handler.
 -     *
 -     * @return array
-      */
+-     */
 -    protected function readFromHandler()
++     */
 +    protected function readFromHandler(): array
      {
          if ($data = $this->handler->read($this->getId())) {
              if ($this->serialization === 'json') {
-@@ -343,9 +341,8 @@
-      * Determine if the session contains old input.
-      *
-      * @param  string|null  $key
--     * @return bool
-      */
--    public function hasOldInput($key = null)
-+    public function hasOldInput($key = null): bool
-     {
-         $old = $this->getOldInput($key);
- 
-@@ -426,9 +423,8 @@
+@@ -425,9 +423,8 @@
       *
       * @param  \UnitEnum|string  $key
       * @param  int  $amount
 -     * @return mixed
-      */
+-     */
 -    public function increment($key, $amount = 1)
++     */
 +    public function increment($key, $amount = 1): float|int|array
      {
          $this->put($key, $value = $this->get($key, 0) + $amount);
  
-@@ -571,8 +567,10 @@
+@@ -570,8 +567,10 @@
  
      /**
       * Flush the session data and regenerate the ID.
+-     */
+-    public function invalidate(): bool
 +     *
 +     * @return bool
-      */
--    public function invalidate(): bool
++     */
 +    public function invalidate()
      {
          $this->flush();

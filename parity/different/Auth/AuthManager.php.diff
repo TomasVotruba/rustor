@@ -5,8 +5,9 @@
       *
       * @param  string  $name
 -     * @param  array  $config
-      */
+-     */
 -    public function createSessionDriver($name, $config): \Illuminate\Auth\SessionGuard
++     */
 +    public function createSessionDriver($name, array $config): \Illuminate\Auth\SessionGuard
      {
          $guard = new SessionGuard(
@@ -16,8 +17,9 @@
       *
       * @param  string  $name
 -     * @param  array  $config
-      */
+-     */
 -    public function createTokenDriver($name, $config): \Illuminate\Auth\TokenGuard
++     */
 +    public function createTokenDriver($name, array $config): \Illuminate\Auth\TokenGuard
      {
          // The token guard implements a basic API token based guard implementation

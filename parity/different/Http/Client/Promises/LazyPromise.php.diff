@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Http/Client/Promises/LazyPromise.php
++++ b/src/Illuminate/Http/Client/Promises/LazyPromise.php
+@@ -55,7 +55,7 @@
+     public function then(?callable $onFulfilled = null, ?callable $onRejected = null): PromiseInterface
+     {
+         if ($this->promiseNeedsBuilt()) {
+-            $this->pending[] = static fn (PromiseInterface $promise): \GuzzleHttp\Promise\PromiseInterface => $promise->then($onFulfilled, $onRejected);
++            $this->pending[] = static fn (PromiseInterface $promise) => $promise->then($onFulfilled, $onRejected);
+ 
+             return $this;
+         }
+@@ -67,7 +67,7 @@
+     public function otherwise(callable $onRejected): PromiseInterface
+     {
+         if ($this->promiseNeedsBuilt()) {
+-            $this->pending[] = static fn (PromiseInterface $promise): \GuzzleHttp\Promise\PromiseInterface => $promise->otherwise($onRejected);
++            $this->pending[] = static fn (PromiseInterface $promise) => $promise->otherwise($onRejected);
+ 
+             return $this;
+         }

@@ -12,10 +12,11 @@
  
      /**
       * Compile a spatial index key command.
+-     */
+-    public function compileSpatialIndex(Blueprint $blueprint, Fluent $command): string
 +     *
 +     * @return string
-      */
--    public function compileSpatialIndex(Blueprint $blueprint, Fluent $command): string
++     */
 +    public function compileSpatialIndex(Blueprint $blueprint, Fluent $command)
      {
          $command->algorithm = 'gist';
@@ -24,10 +25,11 @@
  
      /**
       * Compile a vector index key command.
+-     */
+-    public function compileVectorIndex(Blueprint $blueprint, Fluent $command): string
 +     *
 +     * @return string
-      */
--    public function compileVectorIndex(Blueprint $blueprint, Fluent $command): string
++     */
 +    public function compileVectorIndex(Blueprint $blueprint, Fluent $command)
      {
          return $this->compileIndexWithOperatorClass($blueprint, $command);
@@ -36,10 +38,11 @@
  
      /**
       * Compile a drop fulltext index command.
+-     */
+-    public function compileDropFullText(Blueprint $blueprint, Fluent $command): string
 +     *
 +     * @return string
-      */
--    public function compileDropFullText(Blueprint $blueprint, Fluent $command): string
++     */
 +    public function compileDropFullText(Blueprint $blueprint, Fluent $command)
      {
          return $this->compileDropIndex($blueprint, $command);
@@ -47,10 +50,11 @@
  
      /**
       * Compile a drop spatial index command.
+-     */
+-    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command): string
 +     *
 +     * @return string
-      */
--    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command): string
++     */
 +    public function compileDropSpatialIndex(Blueprint $blueprint, Fluent $command)
      {
          return $this->compileDropIndex($blueprint, $command);
@@ -58,22 +62,33 @@
  
      /**
       * Compile a drop vector index command.
+-     */
+-    public function compileDropVectorIndex(Blueprint $blueprint, Fluent $command): string
 +     *
 +     * @return string
-      */
--    public function compileDropVectorIndex(Blueprint $blueprint, Fluent $command): string
++     */
 +    public function compileDropVectorIndex(Blueprint $blueprint, Fluent $command)
      {
          return $this->compileDropIndex($blueprint, $command);
+     }
+@@ -675,7 +686,7 @@
+     public function escapeNames($names): array
+     {
+         return array_map(
+-            fn ($name) => (new Stringable($name))->explode('.')->map($this->wrapValue(...))->implode('.'),
++            fn (string $name) => (new Stringable($name))->explode('.')->map($this->wrapValue(...))->implode('.'),
+             $names
+         );
      }
 @@ -754,16 +765,20 @@
  
      /**
       * Create the column definition for a medium integer type.
+-     */
+-    protected function typeMediumInteger(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeMediumInteger(Fluent $column): string
++     */
 +    protected function typeMediumInteger(Fluent $column)
      {
          return $this->typeInteger($column);
@@ -81,10 +96,11 @@
  
      /**
       * Create the column definition for a tiny integer type.
+-     */
+-    protected function typeTinyInteger(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeTinyInteger(Fluent $column): string
++     */
 +    protected function typeTinyInteger(Fluent $column)
      {
          return $this->typeSmallInteger($column);
@@ -93,10 +109,11 @@
  
      /**
       * Create the column definition for a date-time type.
+-     */
+-    protected function typeDateTime(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeDateTime(Fluent $column): string
++     */
 +    protected function typeDateTime(Fluent $column)
      {
          return $this->typeTimestamp($column);
@@ -104,10 +121,11 @@
  
      /**
       * Create the column definition for a date-time (with time zone) type.
+-     */
+-    protected function typeDateTimeTz(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeDateTimeTz(Fluent $column): string
++     */
 +    protected function typeDateTimeTz(Fluent $column)
      {
          return $this->typeTimestampTz($column);
@@ -116,20 +134,12 @@
  
      /**
       * Create the column definition for a year type.
+-     */
+-    protected function typeYear(Fluent $column): string
 +     *
 +     * @return string
-      */
--    protected function typeYear(Fluent $column): string
++     */
 +    protected function typeYear(Fluent $column)
      {
          if ($column->useCurrent) {
              $column->default(new Expression('EXTRACT(YEAR FROM CURRENT_DATE)'));
-@@ -1120,7 +1141,7 @@
-      *
-      * @return string|list<string>|null
-      */
--    protected function modifyGeneratedAs(Blueprint $blueprint, Fluent $column)
-+    protected function modifyGeneratedAs(Blueprint $blueprint, Fluent $column): array|string|null
-     {
-         $sql = null;
- 

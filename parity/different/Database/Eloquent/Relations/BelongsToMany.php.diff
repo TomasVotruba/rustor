@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Database/Eloquent/Relations/BelongsToMany.php
 +++ b/src/Illuminate/Database/Eloquent/Relations/BelongsToMany.php
-@@ -250,7 +250,7 @@
-      *
-      * @return $this
-      */
--    protected function addWhereConstraints()
-+    protected function addWhereConstraints(): static
-     {
-         $this->query->where(
-             $this->getQualifiedForeignPivotKeyName(), '=', $this->parent->{$this->parentKey}
 @@ -1266,7 +1266,7 @@
       * @param  int  $chunkSize
       * @return \Illuminate\Support\LazyCollection<int, TRelatedModel&object{TAccessor: TPivotModel}>

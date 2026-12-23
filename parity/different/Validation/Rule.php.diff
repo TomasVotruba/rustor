@@ -5,8 +5,9 @@
       *
       * @param  \Illuminate\Contracts\Support\Arrayable|\UnitEnum|array|string  $values
 -     * @return \Illuminate\Validation\Rules\Contains
-      */
+-     */
 -    public static function contains($values)
++     */
 +    public static function contains($values): \Illuminate\Validation\Rules\Contains
      {
          return new Rules\Contains(...func_get_args());
@@ -16,8 +17,9 @@
       *
       * @param  \Illuminate\Contracts\Support\Arrayable|\UnitEnum|array|string  $values
 -     * @return \Illuminate\Validation\Rules\DoesntContain
-      */
+-     */
 -    public static function doesntContain($values)
++     */
 +    public static function doesntContain($values): \Illuminate\Validation\Rules\DoesntContain
      {
          return new Rules\DoesntContain(...func_get_args());
@@ -27,8 +29,9 @@
       * @param  array  $rules
       * @param  array|null  $data
 -     * @return object|\stdClass
-      */
+-     */
 -    public static function compile($attribute, $rules, $data = null)
++     */
 +    public static function compile($attribute, $rules, $data = null): object
      {
          $parser = new ValidationRuleParser(

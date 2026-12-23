@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Database/Schema/Blueprint.php
 +++ b/src/Illuminate/Database/Schema/Blueprint.php
-@@ -122,10 +122,8 @@
- 
-     /**
-      * Get the raw SQL statements for the blueprint.
--     *
--     * @return array
-      */
--    public function toSql()
-+    public function toSql(): array
-     {
-         $this->addImpliedCommands();
- 
-@@ -194,7 +192,7 @@
+@@ -192,7 +192,7 @@
  
          if (! $this->creating()) {
              $this->commands = array_map(
@@ -21,7 +9,7 @@
                      ? $this->createCommand($command->change ? 'change' : 'add', ['column' => $command])
                      : $command,
                  $this->commands
-@@ -1308,7 +1306,7 @@
+@@ -1306,7 +1306,7 @@
       * @param  int|null  $precision
       * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
       */
@@ -30,7 +18,7 @@
      {
          return $this->timestamps($precision);
      }
-@@ -1335,7 +1333,7 @@
+@@ -1333,7 +1333,7 @@
       * @param  int|null  $precision
       * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
       */
@@ -39,7 +27,7 @@
      {
          return $this->timestampsTz($precision);
      }
-@@ -1861,11 +1859,11 @@
+@@ -1859,11 +1859,11 @@
       */
      public function removeColumn($name): static
      {
@@ -53,7 +41,7 @@
              return ! $c instanceof ColumnDefinition || $c['name'] != $name;
          }));
  
-@@ -1962,7 +1960,7 @@
+@@ -1960,7 +1960,7 @@
       */
      public function getAddedColumns(): array
      {
@@ -62,7 +50,7 @@
              return ! $column->change;
          });
      }
-@@ -1976,7 +1974,7 @@
+@@ -1974,7 +1974,7 @@
       */
      public function getChangedColumns(): array
      {

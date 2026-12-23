@@ -4,9 +4,10 @@
       * Create a URL slider links.
       *
       * @param  int  $onEachSide
-+     * @return array
-      */
+-     */
 -    protected function getUrlSlider($onEachSide): array
++     * @return array
++     */
 +    protected function getUrlSlider($onEachSide)
      {
          $window = $onEachSide + 4;

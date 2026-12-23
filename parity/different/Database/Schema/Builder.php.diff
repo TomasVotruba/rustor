@@ -15,8 +15,9 @@
       * Get the names of the current schemas for the connection.
 -     *
 -     * @return string[]|null
-      */
+-     */
 -    public function getCurrentSchemaListing()
++     */
 +    public function getCurrentSchemaListing(): null
      {
          return null;
@@ -26,8 +27,9 @@
       * Get the default schema name for the connection.
 -     *
 -     * @return string|null
-      */
+-     */
 -    public function getCurrentSchemaName()
++     */
 +    public function getCurrentSchemaName(): ?string
      {
          return $this->getCurrentSchemaListing()[0] ?? null;

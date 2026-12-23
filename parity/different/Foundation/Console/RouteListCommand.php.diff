@@ -1,21 +1,32 @@
 --- a/src/Illuminate/Foundation/Console/RouteListCommand.php
 +++ b/src/Illuminate/Foundation/Console/RouteListCommand.php
-@@ -187,10 +187,12 @@
+@@ -122,8 +122,10 @@
+ 
+     /**
+      * Compile the routes into a displayable format.
+-     */
+-    protected function getRoutes(): array
++     *
++     * @return array
++     */
++    protected function getRoutes()
+     {
+         $routes = (new Collection($this->router->getRoutes()))
+             ->map(fn ($route) => $this->getRouteInformation($route))
+@@ -185,8 +187,10 @@
  
      /**
       * Remove unnecessary columns from the routes.
+-     */
+-    protected function pluckColumns(array $routes): array
 +     *
 +     * @return array
-      */
--    protected function pluckColumns(array $routes): array
++     */
 +    protected function pluckColumns(array $routes)
      {
--        return array_map(function ($route) {
-+        return array_map(function ($route): array {
+         return array_map(function ($route) {
              return Arr::only($route, $this->getColumns());
-         }, $routes);
-     }
-@@ -243,9 +245,11 @@
+@@ -241,9 +245,11 @@
      /**
       * Get the file path and line number for a closure-based route.
       *
@@ -28,38 +39,41 @@
      {
          if (! $route->action['uses'] instanceof Closure) {
              return null;
-@@ -260,8 +264,10 @@
+@@ -258,8 +264,10 @@
  
      /**
       * Determine if the route has been defined outside of the application.
+-     */
+-    protected function isVendorRoute(Route $route): bool
 +     *
 +     * @return bool
-      */
--    protected function isVendorRoute(Route $route): bool
++     */
 +    protected function isVendorRoute(Route $route)
      {
          if ($route->action['uses'] instanceof Closure) {
              $path = (new ReflectionFunction($route->action['uses']))
-@@ -285,8 +291,10 @@
+@@ -283,8 +291,10 @@
  
      /**
       * Determine if the route uses a framework controller.
+-     */
+-    protected function isFrameworkController(Route $route): bool
 +     *
 +     * @return bool
-      */
--    protected function isFrameworkController(Route $route): bool
++     */
 +    protected function isFrameworkController(Route $route)
      {
          return in_array($route->getControllerClass(), [
              \Illuminate\Routing\RedirectController::class,
-@@ -335,16 +343,20 @@
+@@ -333,16 +343,20 @@
  
      /**
       * Get the column names to show (lowercase table headers).
+-     */
+-    protected function getColumns(): array
 +     *
 +     * @return array
-      */
--    protected function getColumns(): array
++     */
 +    protected function getColumns()
      {
          return array_map(strtolower(...), $this->headers);
@@ -67,15 +81,16 @@
  
      /**
       * Parse the column list.
+-     */
+-    protected function parseColumns(array $columns): array
 +     *
 +     * @return array
-      */
--    protected function parseColumns(array $columns): array
++     */
 +    protected function parseColumns(array $columns)
      {
          $results = [];
  
-@@ -368,7 +380,7 @@
+@@ -366,7 +380,7 @@
      protected function asJson($routes)
      {
          return $routes
@@ -84,13 +99,14 @@
                  $route['middleware'] = empty($route['middleware']) ? [] : explode("\n", $route['middleware']);
  
                  return $route;
-@@ -491,8 +503,9 @@
+@@ -489,8 +503,9 @@
       *
       * @param  \Illuminate\Support\Collection  $routes
       * @param  int  $terminalWidth
-+     * @return string
-      */
+-     */
 -    protected function determineRouteCountOutput($routes, $terminalWidth): string
++     * @return string
++     */
 +    protected function determineRouteCountOutput($routes, $terminalWidth)
      {
          $routeCountText = 'Showing ['.$routes->count().'] routes';

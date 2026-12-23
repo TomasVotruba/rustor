@@ -4,9 +4,10 @@
       *
       * @param  string  $key
       * @param  mixed  $value
-+     * @return bool
-      */
+-     */
 -    public function forever($key, $value): bool
++     * @return bool
++     */
 +    public function forever($key, $value)
      {
          return $this->put($key, $value, 0);
@@ -24,9 +25,10 @@
       *
       * @param  string  $key
       * @param  int  $seconds
-+     * @return bool
-      */
+-     */
 -    public function touch($key, $seconds): bool
++     * @return bool
++     */
 +    public function touch($key, $seconds)
      {
          $payload = $this->getPayload($this->getPrefix().$key);
@@ -35,9 +37,10 @@
       * Retrieve an item and expiry time from the cache by key.
       *
       * @param  string  $key
-+     * @return array
-      */
+-     */
 -    protected function getPayload($key): array
++     * @return array
++     */
 +    protected function getPayload($key)
      {
          $path = $this->path($key);

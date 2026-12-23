@@ -1,23 +1,5 @@
 --- a/src/Illuminate/Auth/AuthServiceProvider.php
 +++ b/src/Illuminate/Auth/AuthServiceProvider.php
-@@ -44,7 +44,7 @@
-      */
-     protected function registerUserResolver()
-     {
--        $this->app->bind(AuthenticatableContract::class, fn ($app) => call_user_func($app['auth']->userResolver()));
-+        $this->app->bind(AuthenticatableContract::class, fn ($app): mixed => call_user_func($app['auth']->userResolver()));
-     }
- 
-     /**
-@@ -55,7 +55,7 @@
-     protected function registerAccessGate()
-     {
-         $this->app->singleton(GateContract::class, function ($app): \Illuminate\Auth\Access\Gate {
--            return new Gate($app, fn () => call_user_func($app['auth']->userResolver()));
-+            return new Gate($app, fn (): mixed => call_user_func($app['auth']->userResolver()));
-         });
-     }
- 
 @@ -66,7 +66,7 @@
       */
      protected function registerRequirePassword()

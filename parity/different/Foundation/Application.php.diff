@@ -1,26 +1,6 @@
 --- a/src/Illuminate/Foundation/Application.php
 +++ b/src/Illuminate/Foundation/Application.php
-@@ -264,7 +264,7 @@
-             isset($_SERVER['APP_BASE_PATH']) => $_SERVER['APP_BASE_PATH'],
-             default => dirname(array_values(array_filter(
-                 array_keys(ClassLoader::getRegisteredLoaders()),
--                fn (int|string $path): bool => ! str_starts_with($path, 'phar://'),
-+                fn (string $path): bool => ! str_starts_with($path, 'phar://'),
-             ))[0]),
-         };
-     }
-@@ -676,9 +676,8 @@
-      *
-      * @param  string  $basePath
-      * @param  string  $path
--     * @return string
-      */
--    public function joinPaths($basePath, $path = '')
-+    public function joinPaths($basePath, $path = ''): string
-     {
-         return join_paths($basePath, $path);
-     }
-@@ -1102,7 +1101,7 @@
+@@ -1101,7 +1101,7 @@
          // finished. This is useful when ordering the boot-up processes we run.
          $this->fireAppCallbacks($this->bootingCallbacks);
  
@@ -29,14 +9,15 @@
              $this->bootProvider($p);
          });
  
-@@ -1375,10 +1374,8 @@
+@@ -1374,10 +1374,8 @@
  
      /**
       * Determine if the application is currently down for maintenance.
 -     *
 -     * @return bool
-      */
+-     */
 -    public function isDownForMaintenance()
++     */
 +    public function isDownForMaintenance(): bool
      {
          return $this->maintenanceMode()->active();

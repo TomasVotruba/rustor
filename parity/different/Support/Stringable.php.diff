@@ -9,38 +9,28 @@
      {
          return $this->append(str_repeat(PHP_EOL, $count));
      }
-@@ -427,10 +427,8 @@
- 
-     /**
-      * Determine if the given string is blank.
--     *
--     * @return bool
-      */
--    public function isBlank()
-+    public function isBlank(): bool
-     {
-         return blank($this->value);
-     }
-@@ -984,8 +982,10 @@
+@@ -982,8 +982,10 @@
  
      /**
       * Take the first or last {$limit} characters.
+-     */
+-    public function take(int $limit): static
 +     *
 +     * @return static
-      */
--    public function take(int $limit): static
++     */
 +    public function take(int $limit)
      {
          if ($limit < 0) {
              return $this->substr($limit);
-@@ -1411,10 +1411,8 @@
+@@ -1409,10 +1411,8 @@
       * Get the underlying string value as a boolean.
       *
       * Returns true when value is "1", "true", "on", and "yes". Otherwise, returns false.
 -     *
 -     * @return bool
-      */
+-     */
 -    public function toBoolean()
++     */
 +    public function toBoolean(): bool
      {
          return filter_var($this->value, FILTER_VALIDATE_BOOLEAN);

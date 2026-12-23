@@ -9,15 +9,6 @@
                  $namespace = $this->laravel->getNamespace();
  
                  return $namespace.str_replace(
-@@ -150,7 +150,7 @@
-     {
-         if (! empty($path = $this->option('path'))) {
-             return (new Collection($path))
--                ->map(fn ($path) => base_path($path))
-+                ->map(fn ($path): string => base_path($path))
-                 ->all();
-         }
- 
 @@ -181,8 +181,10 @@
  
      /**

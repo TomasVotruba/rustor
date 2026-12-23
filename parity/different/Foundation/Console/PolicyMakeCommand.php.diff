@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Console/PolicyMakeCommand.php
++++ b/src/Illuminate/Foundation/Console/PolicyMakeCommand.php
+@@ -110,7 +110,7 @@
+      * @param  string  $model
+      * @return string
+      */
+-    protected function replaceModel($stub, $model): ?string
++    protected function replaceModel($stub, $model)
+     {
+         $model = str_replace('/', '\\', $model);
+ 

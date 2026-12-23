@@ -9,30 +9,3 @@
          ];
      }
  
-@@ -291,7 +291,7 @@
-             return;
-         }
- 
--        $relatedResource = rescue(fn () => $relatedModel->toResource($resourceClass), new JsonApiResource($relatedModel));
-+        $relatedResource = rescue(fn (): \Illuminate\Http\Resources\Json\JsonResource => $relatedModel->toResource($resourceClass), new JsonApiResource($relatedModel));
- 
-         $relatedResource->requestedRelationships = $requestedRelationships;
- 
-@@ -352,7 +352,7 @@
-             $resourceRelationships = (new Collection($relatedResource->toRelationships($request)))
-                 ->map(fn ($value, $key): \Illuminate\Http\Resources\JsonApi\RelationResolver => is_int($key) ? new RelationResolver($value) : new RelationResolver($key, $value))
-                 ->keyBy(fn ($relationResolver) => $relationResolver->relationName)
--                ->only(array_map(fn ($relationship) => explode('.', $relationship, 2)[0], $requestedRelationships));
-+                ->only(array_map(fn ($relationship): string => explode('.', $relationship, 2)[0], $requestedRelationships));
- 
-             $relatedModels->loadMissing($resourceRelationships->keys()->all());
- 
-@@ -392,7 +392,7 @@
- 
-         if (is_null($relationName)) {
-             $requested = (new Collection($this->requestedRelationships))
--                ->map(fn ($relationship) => explode('.', $relationship, 2)[0]);
-+                ->map(fn ($relationship): string => explode('.', $relationship, 2)[0]);
- 
-             if ($this->includesPreviouslyLoadedRelationships) {
-                 $requested->push(...array_keys($this->resource->getRelations()));

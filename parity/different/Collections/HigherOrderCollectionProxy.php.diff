@@ -1,32 +1,6 @@
 --- a/src/Illuminate/Collections/HigherOrderCollectionProxy.php
 +++ b/src/Illuminate/Collections/HigherOrderCollectionProxy.php
-@@ -19,21 +19,16 @@
-     protected $collection;
- 
-     /**
--     * The method being proxied.
--     *
--     * @var TMethod
--     */
--    protected $method;
--
--    /**
-      * Create a new proxy instance.
-      *
-      * @param  TCollection  $collection
-      * @param  TMethod  $method
-      */
--    public function __construct(Enumerable $collection, $method)
-+    public function __construct(Enumerable $collection, /**
-+     * The method being proxied.
-+     */
-+    protected $method)
-     {
--        $this->method = $method;
-         $this->collection = $collection;
-     }
- 
-@@ -50,6 +45,7 @@
+@@ -47,6 +47,7 @@
      /**
       * Proxy a method call onto the collection items.
       *

@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Testing/Console/FakeOutputStyle.php
++++ b/src/Illuminate/Testing/Console/FakeOutputStyle.php
+@@ -102,7 +102,7 @@
+      *
+      * @return array<string, array{expected: array, strict: bool, actual: array|null}>
+      */
+-    public function choices(): array
++    public function choices()
+     {
+         foreach ($this->choices as $text => $choice) {
+             $question = $this->asked[$text] ?? null;

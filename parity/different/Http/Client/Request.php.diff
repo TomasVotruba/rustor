@@ -13,10 +13,11 @@
  
      /**
       * Determine if the request is simple form data.
+-     */
+-    public function isForm(): bool
 +     *
 +     * @return bool
-      */
--    public function isForm(): bool
++     */
 +    public function isForm()
      {
          return $this->hasHeader('Content-Type', 'application/x-www-form-urlencoded');

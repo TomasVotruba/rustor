@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Cache/MemcachedConnector.php
++++ b/src/Illuminate/Cache/MemcachedConnector.php
+@@ -36,8 +36,9 @@
+      * Get a new Memcached instance.
+      *
+      * @param  string|null  $connectionId
++     * @return \Memcached
+      */
+-    protected function getMemcached($connectionId, #[\SensitiveParameter] array $credentials, array $options): \Memcached
++    protected function getMemcached($connectionId, #[\SensitiveParameter] array $credentials, array $options)
+     {
+         $memcached = $this->createMemcachedInstance($connectionId);
+ 

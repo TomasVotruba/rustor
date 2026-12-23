@@ -6,8 +6,9 @@
       * Build a new mailer instance.
 -     *
 -     * @param  array  $config
-      */
+-     */
 -    public function build($config): \Illuminate\Mail\Mailer
++     */
 +    public function build(array $config): \Illuminate\Mail\Mailer
      {
          $mailer = new Mailer(
@@ -16,10 +17,11 @@
  
      /**
       * Create an instance of the Symfony SMTP Transport driver.
+-     */
+-    protected function createSmtpTransport(array $config): EsmtpTransport
 +     *
 +     * @return \Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport
-      */
--    protected function createSmtpTransport(array $config): EsmtpTransport
++     */
 +    protected function createSmtpTransport(array $config)
      {
          $factory = new EsmtpTransportFactory;
@@ -28,10 +30,11 @@
  
      /**
       * Create an instance of the Symfony Sendmail Transport driver.
+-     */
+-    protected function createSendmailTransport(array $config): \Symfony\Component\Mailer\Transport\SendmailTransport
 +     *
 +     * @return \Symfony\Component\Mailer\Transport\SendmailTransport
-      */
--    protected function createSendmailTransport(array $config): \Symfony\Component\Mailer\Transport\SendmailTransport
++     */
 +    protected function createSendmailTransport(array $config)
      {
          return new SendmailTransport(
@@ -40,10 +43,11 @@
  
      /**
       * Create an instance of the Symfony Mail Transport driver.
+-     */
+-    protected function createMailTransport(): \Symfony\Component\Mailer\Transport\SendmailTransport
 +     *
 +     * @return \Symfony\Component\Mailer\Transport\SendmailTransport
-      */
--    protected function createMailTransport(): \Symfony\Component\Mailer\Transport\SendmailTransport
++     */
 +    protected function createMailTransport()
      {
          return new SendmailTransport;

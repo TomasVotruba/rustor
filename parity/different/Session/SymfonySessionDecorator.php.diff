@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Session/SymfonySessionDecorator.php
 +++ b/src/Illuminate/Session/SymfonySessionDecorator.php
-@@ -11,16 +11,15 @@
+@@ -11,16 +11,14 @@
  class SymfonySessionDecorator implements SessionInterface
  {
      /**
@@ -12,14 +12,14 @@
       * Create a new session decorator.
       */
 -    public function __construct(Session $store)
+-    {
+-        $this->store = $store;
 +    public function __construct(
 +        /**
 +         * The underlying Laravel session store.
 +         */
 +        public readonly Session $store,
-+    )
-     {
--        $this->store = $store;
++    ) {
      }
  
      /**

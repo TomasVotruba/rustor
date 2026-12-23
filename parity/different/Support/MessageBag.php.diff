@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Support/MessageBag.php
 +++ b/src/Illuminate/Support/MessageBag.php
-@@ -221,7 +221,7 @@
-      * @param  string|null  $format
-      * @return array<string>
-      */
--    public function all($format = null)
-+    public function all($format = null): array
-     {
-         $format = $this->checkFormat($format);
- 
 @@ -273,7 +273,7 @@
          }
  
@@ -40,10 +31,11 @@
  
      /**
       * Determine if the message bag has any messages.
+-     */
+-    public function isNotEmpty(): bool
 +     *
 +     * @return bool
-      */
--    public function isNotEmpty(): bool
++     */
 +    public function isNotEmpty()
      {
          return $this->any();
@@ -57,11 +49,3 @@
      {
          return $this->toJson(JSON_PRETTY_PRINT | $options);
      }
-@@ -423,6 +425,6 @@
-      */
-     public function __toString(): string
-     {
--        return (string) $this->toJson();
-+        return $this->toJson();
-     }
- }

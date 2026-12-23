@@ -9,15 +9,3 @@
                  $directories->all(),
                  $this->eventDiscoveryBasePath(),
              ));
-@@ -189,10 +189,8 @@
- 
-     /**
-      * Get the base path to be used during event discovery.
--     *
--     * @return string
-      */
--    protected function eventDiscoveryBasePath()
-+    protected function eventDiscoveryBasePath(): string
-     {
-         return base_path();
-     }

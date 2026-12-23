@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Mail/TextMessage.php
 +++ b/src/Illuminate/Mail/TextMessage.php
-@@ -50,6 +50,7 @@
+@@ -49,6 +49,7 @@
      /**
       * Dynamically pass missing methods to the underlying message instance.
       *

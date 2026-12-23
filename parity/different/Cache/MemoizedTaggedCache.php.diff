@@ -1,59 +1,67 @@
 --- a/src/Illuminate/Cache/MemoizedTaggedCache.php
 +++ b/src/Illuminate/Cache/MemoizedTaggedCache.php
-@@ -14,30 +14,23 @@
+@@ -14,30 +14,25 @@
      protected $cache = [];
  
      /**
-+     * Create a new memoized tagged cache.
-+     */
-+    public function __construct(/**
-      * The tagged cache instance.
-      */
+-     * The tagged cache instance.
+-     */
 -    protected TaggedCache $taggedCache;
 -
 -    /**
-+    protected TaggedCache $taggedCache, /**
-      * The memoized store instance.
-      */
+-     * The memoized store instance.
+-     */
 -    protected MemoizedStore $memoizedStore;
 -
 -    /**
--     * Create a new memoized tagged cache.
--     */
+      * Create a new memoized tagged cache.
+      */
 -    public function __construct(TaggedCache $taggedCache, MemoizedStore $memoizedStore)
-+    protected MemoizedStore $memoizedStore)
-     {
+-    {
 -        $this->taggedCache = $taggedCache;
 -        $this->memoizedStore = $memoizedStore;
 -
 -        parent::__construct($taggedCache->getStore(), $taggedCache->getTags());
-+        parent::__construct($this->taggedCache->getStore(), $this->taggedCache->getTags());
- 
+-
 -        $this->config = ['store' => $taggedCache->getName()];
 -        $this->default = $taggedCache->getDefaultCacheTime();
-+        $this->config = ['store' => $this->taggedCache->getName()];
-+        $this->default = $this->taggedCache->getDefaultCacheTime();
- 
+-
 -        if (! is_null($taggedCache->getEventDispatcher())) {
 -            $this->setEventDispatcher($taggedCache->getEventDispatcher());
++    public function __construct(
++        /**
++         * The tagged cache instance.
++         */
++        protected TaggedCache $taggedCache,
++        /**
++         * The memoized store instance.
++         */
++        protected MemoizedStore $memoizedStore,
++    ) {
++        parent::__construct($this->taggedCache->getStore(), $this->taggedCache->getTags());
++
++        $this->config = ['store' => $this->taggedCache->getName()];
++        $this->default = $this->taggedCache->getDefaultCacheTime();
++
 +        if (! is_null($this->taggedCache->getEventDispatcher())) {
 +            $this->setEventDispatcher($this->taggedCache->getEventDispatcher());
          }
      }
  
-@@ -244,10 +237,8 @@
+@@ -244,10 +239,8 @@
  
      /**
       * Remove all items from the cache.
 -     *
 -     * @return bool
-      */
+-     */
 -    public function flush()
++     */
 +    public function flush(): bool
      {
          $this->memoizedStore->flushTagged();
  
-@@ -273,7 +264,7 @@
+@@ -273,7 +266,7 @@
      /**
       * {@inheritdoc}
       */

@@ -1,38 +1,40 @@
 --- a/src/Illuminate/Foundation/Console/ViewMakeCommand.php
 +++ b/src/Illuminate/Foundation/Console/ViewMakeCommand.php
-@@ -43,11 +43,10 @@
-      * Build the class with the given name.
-      *
-      * @param  string  $name
--     * @return string
-      *
-      * @throws \Illuminate\Contracts\Filesystem\FileNotFoundException
-      */
--    protected function buildClass($name)
-+    protected function buildClass($name): string
-     {
-         $contents = parent::buildClass($name);
+@@ -107,8 +107,10 @@
  
-@@ -175,8 +174,10 @@
+     /**
+      * Get the destination test case path.
+-     */
+-    protected function getTestPath(): string
++     *
++     * @return string
++     */
++    protected function getTestPath()
+     {
+         return base_path(
+             (new Stringable($this->testClassFullyQualifiedName()))
+@@ -172,8 +174,10 @@
  
      /**
       * Get the class fully-qualified name for the test.
+-     */
+-    protected function testClassFullyQualifiedName(): string
 +     *
 +     * @return string
-      */
--    protected function testClassFullyQualifiedName(): string
++     */
 +    protected function testClassFullyQualifiedName()
      {
          $name = (new Stringable(Str::lower($this->getNameInput())))->replace('.'.$this->option('extension'), '');
  
-@@ -224,8 +225,10 @@
+@@ -221,8 +225,10 @@
  
      /**
       * Determine if Pest is being used by the application.
+-     */
+-    protected function usingPest(): bool
 +     *
 +     * @return bool
-      */
--    protected function usingPest(): bool
++     */
 +    protected function usingPest()
      {
          if ($this->option('phpunit')) {
