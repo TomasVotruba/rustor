@@ -1,8 +1,9 @@
 //! Narrows a local to the native type its checks prove, as PHPStan does: an `is_*()` call or a `null`
 //! comparison in an `if`/`elseif` condition, for the branch it guards, the branches after it, and the code
 //! after the `if` where the branches that do not exit meet; a webmozart `Assert::*()` call, for the code after
-//! it. A loop, `switch` or `try` forgets every local
-//! it writes; any other write forgets the local, a plain assignment of `null` makes it null. An `int`
+//! it. A `false` comparison narrows a local assigned from a native function returning `T|false`. A loop, `switch`
+//! or `try` forgets every local it writes; any other write forgets the local, a plain assignment of `null` makes it
+//! null. An `int`
 //! parameter an `if` condition proves truthy is remembered the same way.
 
 use std::collections::{HashMap, HashSet};
@@ -11,6 +12,7 @@ use php_parser::ast::{ExprStaticCall, ExprVariable, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
+use super::nativefunction;
 use super::{
     BY_VALUE_FUNCTIONS, Kind, address, is_function_call, nullable_parameter_kind, parameter_kind, slice, variable_name,
 };
@@ -20,10 +22,12 @@ use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::variablescope::has_hidden_access;
 
 /// The native types a local may hold, one bit each.
-type Mask = u8;
+type Mask = u16;
 
 const NULL: Mask = 1;
-const BOOL: Mask = 1 << 1;
+const TRUE: Mask = 1 << 1;
+const FALSE: Mask = 1 << 8;
+const BOOL: Mask = TRUE | FALSE;
 const INT: Mask = 1 << 2;
 const FLOAT: Mask = 1 << 3;
 const STRING: Mask = 1 << 4;
@@ -186,6 +190,8 @@ impl Flow<'_> {
                     if !name.is_empty() && !written.contains(name) {
                         if is_constant(value, "null") {
                             state.insert(name.to_string(), NULL);
+                        } else if let Some(mask) = falsable_call_mask(value) {
+                            state.insert(name.to_string(), mask);
                         } else {
                             state.remove(name);
                         }
@@ -264,13 +270,13 @@ impl Flow<'_> {
                 }
             }
             Node::ExprBinaryIdentical(identical) => {
-                if let Some(name) = null_compared(identical.left.as_ref(), identical.right.as_ref()) {
-                    self.restrict(name, if truth { NULL } else { !NULL }, state);
+                if let Some((name, constant)) = constant_compared(identical.left.as_ref(), identical.right.as_ref()) {
+                    self.restrict(name, if truth { constant } else { !constant }, state);
                 }
             }
             Node::ExprBinaryNotIdentical(identical) => {
-                if let Some(name) = null_compared(identical.left.as_ref(), identical.right.as_ref()) {
-                    self.restrict(name, if truth { !NULL } else { NULL }, state);
+                if let Some((name, constant)) = constant_compared(identical.left.as_ref(), identical.right.as_ref()) {
+                    self.restrict(name, if truth { !constant } else { constant }, state);
                 }
             }
             Node::ExprFunctionCall(call) => {
@@ -389,14 +395,42 @@ fn forget(state: &mut State, written: &HashSet<String>) {
     }
 }
 
-/// The local compared to `null` with `===` or `!==`.
-fn null_compared<'a>(left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Option<&'a str> {
-    match (left?, right?) {
-        (Node::ExprVariable(variable), other) | (other, Node::ExprVariable(variable)) if is_constant(other, "null") => {
-            Some(variable_name(variable)).filter(|name| !name.is_empty())
-        }
-        _ => None,
+/// The local compared to `null` or `false` with `===` or `!==`, and the type of that constant.
+fn constant_compared<'a>(left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Option<(&'a str, Mask)> {
+    let ((Node::ExprVariable(variable), other) | (other, Node::ExprVariable(variable))) = (left?, right?) else {
+        return None;
+    };
+    let constant = if is_constant(other, "null") {
+        NULL
+    } else if is_constant(other, "false") {
+        FALSE
+    } else {
+        return None;
+    };
+    Some((variable_name(variable), constant)).filter(|(name, _)| !name.is_empty())
+}
+
+/// The types a call to a native function returning `T|false`, e.g. `json_encode()`, may give.
+fn falsable_call_mask(value: &Node<'_>) -> Option<Mask> {
+    let type_name = nativefunction::union_return_type(value).or_else(|| nativefunction::call_return_type(value))?;
+    let members: Vec<&str> = type_name.split('|').collect();
+    if !members.contains(&"false") {
+        return None;
     }
+    members.iter().try_fold(0, |mask, member| {
+        Some(
+            mask | match *member {
+                "false" => FALSE,
+                "null" => NULL,
+                "bool" => BOOL,
+                "int" => INT,
+                "float" => FLOAT,
+                "string" => STRING,
+                "array" => ARRAY,
+                _ => return None,
+            },
+        )
+    })
 }
 
 /// The local passed as the only, positional argument.

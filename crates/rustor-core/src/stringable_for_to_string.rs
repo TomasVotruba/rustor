@@ -92,7 +92,7 @@ impl Rule for StringableForToString {
                 typed_properties: true,
                 ..Default::default()
             };
-            let kinds = nativetype::Resolver::with_options(tree, &|_| false, options);
+            let kinds = nativetype::Resolver::with_options(tree, &|_| false, options).with_narrowing(tree);
             let members = member_strings(tree, &context.object_types(tree, Some(signatures)), signatures);
             let flow = context.types(tree, Some(signatures));
             let imports = docclass::collect(tree);
@@ -1111,5 +1111,37 @@ mod tests {
     fn casts_a_static_call_documenting_a_nullable_string_return() {
         let source = "<?php\nnamespace app;\n\nuse yii\\Craft;\n\nclass Field implements \\Stringable\n{\n    public function __toString(): string\n    {\n        return Craft::maybe($this->name);\n    }\n}";
         check_with_translator(source, &source.replace("return Craft", "return (string) Craft"));
+    }
+
+    /// danog/php-advanced-json-rpc `Message::__toString()`: the check before the return rules false out, as
+    /// PHPStan reads it, so Rector adds no cast.
+    #[test]
+    fn skips_the_cast_of_a_value_checked_against_false() {
+        let body = "        $encoded = json_encode($this);\n        if ($encoded === false) {\n            throw new Exception('no');\n        }\n        return $encoded;\n";
+        check(
+            &format!("<?php\nclass SomeClass\n{{\n    public function __toString(): string\n    {{\n{body}    }}\n}}"),
+            &format!(
+                "<?php\nclass SomeClass implements \\Stringable\n{{\n    public function __toString(): string\n    {{\n{body}    }}\n}}"
+            ),
+        );
+    }
+
+    #[test]
+    fn skips_the_cast_in_the_branch_ruling_false_out() {
+        check(
+            "<?php class SomeClass { public function __toString(): string { $a = file_get_contents('a'); if ($a !== false) { return $a; } return ''; } }",
+            "<?php class SomeClass implements \\Stringable { public function __toString(): string { $a = file_get_contents('a'); if ($a !== false) { return $a; } return ''; } }",
+        );
+    }
+
+    #[test]
+    fn casts_a_value_that_may_still_be_false() {
+        let source = "<?php class SomeClass { public function __toString(): string { $a = json_encode($this); if ($a === false) { log('no'); } return $a; } }";
+        check(
+            source,
+            &source
+                .replace("class SomeClass", "class SomeClass implements \\Stringable")
+                .replace("return $a", "return (string) $a"),
+        );
     }
 }
