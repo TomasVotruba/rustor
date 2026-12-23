@@ -86,11 +86,12 @@ variant for `@param` and `@return`.
 
 Names the rules add, like `#[\PHPUnit\Framework\Attributes\DataProvider('items')]`, are imported with a `use` when the
 project prefers imports: its coding standard enforces them (PHP-CS-Fixer or Pint `fully_qualified_strict_types` with
-`import_symbols`, Slevomat `ReferenceUsedNamesOnly`), or its files import classes of that namespace more often than
-they write them fully qualified. A clashing short name keeps the name fully qualified. `--import-names` and
-`--no-import-names` override the detection. Whatever the preference, an added name the file already imports is
-written with its imported short name or alias, and a class of the file's own namespace with its short name, unless
-an import clashes. This covers names in code, in added types like `function (): ?Photo` and in new docblocks.
+`import_symbols`, Slevomat `ReferenceUsedNamesOnly`), or its files import classes of that namespace more often than they
+write them fully qualified - for a namespace no file uses, its nearest parent decides. A clashing short name keeps the
+name fully qualified. `--import-names` and `--no-import-names` override the detection. Whatever the preference, an added
+name the file already imports is written with its imported short name or alias, and a class of the file's own namespace
+with its short name, unless an import clashes. This covers names in code, in added types like `function (): ?Photo` and
+in new docblocks.
 
 With the rules of `rector.php`, names follow its `withImportNames()` instead: without it every added name stays fully
 qualified, as Rector writes it.
