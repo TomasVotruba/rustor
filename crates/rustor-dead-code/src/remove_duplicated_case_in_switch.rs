@@ -1,11 +1,13 @@
 //! Merges switch cases whose bodies are identical into one body shared by all
-//! their labels. Neighbouring cases merge whenever the body ends in a statement
-//! that never falls through. Cases further apart merge too, their labels moved
-//! up behind the first one, or down in front of the default, only when every
-//! body leaves the switch and every label is a distinct, non-numeric string
-//! literal.
+//! their labels, the way Rector's RemoveDuplicatedCaseInSwitchRector does.
+//! A later case moves up behind the first one, or the group moves down to the
+//! default so it stays last. Cases with a call or other dynamic label never
+//! move over another case, a case reached by fall-through never moves, and a
+//! switch with a repeated label is left alone.
 
-use php_parser::ast::{Arena, Node, StmtSwitch};
+use std::collections::BTreeMap;
+
+use php_parser::ast::{Arena, Node, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, token_text};
@@ -26,12 +28,10 @@ impl Rule for RemoveDuplicatedCaseInSwitch {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
-            if let Node::StmtSwitch(switch) = node {
-                changed |= if can_reorder(switch.cases.as_deref().unwrap_or_default()) {
-                    merge_across_switch(context.arena, switch)
-                } else {
-                    merge_neighbours(switch)
-                };
+            if let Node::StmtSwitch(switch) = node
+                && let Some(cases) = switch.cases.as_mut()
+            {
+                changed |= merge_duplicated_cases(context.arena, cases);
             }
             true
         });
@@ -39,185 +39,193 @@ impl Rule for RemoveDuplicatedCaseInSwitch {
     }
 }
 
-/// Empties the body of each case whose next non-empty case repeats it, so its
-/// label falls through to the same statements. Whether any body was emptied.
-fn merge_neighbours(switch: &mut StmtSwitch<'_>) -> bool {
-    let Some(cases) = switch.cases.as_deref_mut() else {
+/// Merges each later case whose body repeats an earlier one with it, the
+/// empty labels right above each case moving along. The merged cases sit
+/// where the first of them was, or where the default was. Whether any case
+/// was merged.
+fn merge_duplicated_cases<'a>(arena: &'a Arena, cases: &mut Vec<'a, Node<'a>>) -> bool {
+    if cases.len() < 2 || cases.iter().any(|case| case_body(case).is_none()) || has_duplicated_labels(cases) {
         return false;
-    };
+    }
+    let fallen_into = fallen_into_cases(cases);
+    let is_default_last = cases.last().is_some_and(is_default);
+    let mut processed = vec![false; cases.len()];
+    let mut placed: BTreeMap<usize, std::vec::Vec<usize>> = BTreeMap::new();
+    let mut empty_above = std::vec::Vec::new();
     let mut changed = false;
-    let mut previous: Option<usize> = None;
-    for index in 0..cases.len() {
-        let Some(body) = case_body(&cases[index]) else {
-            return changed;
-        };
-        if body.is_empty() {
+    for outer in 0..cases.len() {
+        if processed[outer] {
             continue;
         }
-        if let Some(previous_index) = previous
-            && case_body(&cases[previous_index]).is_some_and(|previous_body| same_body(previous_body, body))
-        {
-            clear_body(&mut cases[previous_index]);
-            changed = true;
-        }
-        previous = Some(index);
-    }
-    changed
-}
-
-/// Merges every later group of labels whose body repeats an earlier group's
-/// with that group, keeping one copy of the body. The merged groups sit where
-/// the first of them was, or where the default was, so the default stays
-/// last. A group is a run of empty fall-through labels closed by a label with
-/// a body. Whether any group was merged.
-fn merge_across_switch<'a>(arena: &'a Arena, switch: &mut StmtSwitch<'a>) -> bool {
-    let Some(cases) = switch.cases.as_mut() else {
-        return false;
-    };
-    let mut changed = false;
-    let groups = case_groups(cases);
-    let mut merged = vec![false; groups.len()];
-    let mut clusters: Vec<Vec<usize>> = Vec::new();
-    for index in 0..groups.len() {
-        if merged[index] {
+        processed[outer] = true;
+        if is_empty(&cases[outer]) {
+            placed.insert(outer, vec![outer]);
+            empty_above.push(outer);
             continue;
         }
-        let mut cluster = vec![index];
-        let mut body_owner = groups[index].end - 1;
-        for later_index in index + 1..groups.len() {
-            let later_owner = groups[later_index].end - 1;
-            if merged[later_index] {
-                continue;
-            }
-            let (Some(body), Some(later_body)) = (case_body(&cases[body_owner]), case_body(&cases[later_owner])) else {
-                continue;
-            };
-            if body.is_empty() || !same_body(body, later_body) {
-                continue;
-            }
-            clear_body(&mut cases[body_owner]);
-            changed = true;
-            body_owner = later_owner;
-            merged[later_index] = true;
-            cluster.push(later_index);
-            use_colon_separator(arena, &mut cases[groups[index].clone()]);
-            use_colon_separator(arena, &mut cases[groups[later_index].clone()]);
-        }
-        clusters.push(cluster);
-    }
-    let mut anchored: Vec<Option<Vec<usize>>> = vec![None; groups.len()];
-    for cluster in clusters {
-        let anchor = cluster
+        let outer_empty = std::mem::take(&mut empty_above);
+        let mut without_body = std::vec::Vec::new();
+        let mut equal = std::vec::Vec::new();
+        let mut has_cases_between = false;
+        let mut are_cases_between_static = true;
+        let mut anchor = outer;
+        let mut is_outer_static = outer_empty
             .iter()
-            .copied()
-            .find(|&group| {
-                cases[groups[group].clone()]
-                    .iter()
-                    .any(|case| matches!(case, Node::StmtDefault(_)))
-            })
-            .unwrap_or(cluster[0]);
-        anchored[anchor] = Some(cluster);
+            .chain([&outer])
+            .all(|&index| is_static(&cases[index]));
+        let is_outer_fallen_into = fallen_into[outer];
+        for inner in 0..cases.len() {
+            if processed[inner] {
+                continue;
+            }
+            if is_empty(&cases[inner]) {
+                without_body.push(inner);
+                continue;
+            }
+            let group: std::vec::Vec<usize> = without_body.drain(..).chain([inner]).collect();
+            let is_inner_static = group.iter().all(|&index| is_static(&cases[index]));
+            if fallen_into[inner] {
+                has_cases_between = true;
+                are_cases_between_static &= is_inner_static;
+                continue;
+            }
+            let mut can_move = !has_cases_between || (are_cases_between_static && is_outer_static && is_inner_static);
+            if has_cases_between
+                && (is_outer_fallen_into || !is_default_last)
+                && group.iter().any(|&index| is_default(&cases[index]))
+            {
+                can_move = false;
+            }
+            let bodies = (case_body(&cases[outer]), case_body(&cases[inner]));
+            if can_move
+                && let (Some(body), Some(inner_body)) = bodies
+                && same_body(body, inner_body)
+            {
+                for &index in &group {
+                    processed[index] = true;
+                    if is_default(&cases[index]) {
+                        anchor = index;
+                    }
+                }
+                equal.extend(group);
+                is_outer_static &= is_inner_static;
+            } else {
+                has_cases_between = true;
+                are_cases_between_static &= is_inner_static;
+            }
+        }
+        if equal.is_empty() {
+            placed.insert(outer, vec![outer]);
+            continue;
+        }
+        changed = true;
+        let body = take_body(&mut cases[outer]);
+        for &index in &equal {
+            take_body(&mut cases[index]);
+        }
+        if let Some(&last) = equal.last() {
+            set_body(&mut cases[last], body);
+        }
+        for &index in outer_empty.iter().chain([&outer]).chain(&equal) {
+            use_colon_separator(arena, &mut cases[index]);
+        }
+        let mut merged = if anchor == outer {
+            vec![outer]
+        } else {
+            for index in &outer_empty {
+                placed.remove(index);
+            }
+            outer_empty.iter().copied().chain([outer]).collect()
+        };
+        merged.extend(equal);
+        placed.insert(anchor, merged);
     }
-    let order: Vec<usize> = anchored
-        .into_iter()
-        .flatten()
-        .flatten()
-        .flat_map(|group| groups[group].clone())
-        .collect();
-    let mut taken: Vec<Option<Node<'a>>> = cases.drain(..).map(Some).collect();
-    for index in order {
+    if !changed {
+        return false;
+    }
+    let mut taken: std::vec::Vec<Option<Node<'a>>> = cases.drain(..).map(Some).collect();
+    for index in placed.into_values().flatten() {
         if let Some(case) = taken[index].take() {
             cases.push(case);
-        }
-    }
-    changed
-}
-
-/// Writes `case 'x';` labels of a merged group as `case 'x':`, the way Rector
-/// reprints them.
-fn use_colon_separator<'a>(arena: &'a Arena, group: &mut [Node<'a>]) {
-    for case in group {
-        if let Node::StmtCase(case) = case
-            && let Some(separator) = case.case_separator_tkn
-        {
-            case.case_separator_tkn = Some(tokens::with_value(arena, separator, ":"));
-        }
-    }
-}
-
-/// Splits the cases into runs of empty labels each closed by a label with a
-/// body; trailing empty labels form a last group of their own.
-fn case_groups(cases: &[Node<'_>]) -> Vec<std::ops::Range<usize>> {
-    let mut groups = Vec::new();
-    let mut start = 0;
-    for (index, case) in cases.iter().enumerate() {
-        if case_body(case).is_some_and(|body| !body.is_empty()) {
-            groups.push(start..index + 1);
-            start = index + 1;
-        }
-    }
-    if start < cases.len() {
-        groups.push(start..cases.len());
-    }
-    groups
-}
-
-/// Whether the labels of a switch can change places without changing which
-/// body a value runs: the switch opens with a case, every case label is a
-/// distinct, non-numeric string literal, and every body leaves the switch.
-fn can_reorder(cases: &[Node<'_>]) -> bool {
-    if !matches!(cases.first(), Some(Node::StmtCase(_))) {
-        return false;
-    }
-    let mut seen = std::collections::HashSet::new();
-    for case in cases {
-        let Some(body) = case_body(case) else {
-            return false;
-        };
-        if body.last().is_some_and(|last| !leaves_switch(last)) {
-            return false;
-        }
-        let Node::StmtCase(case) = case else {
-            continue;
-        };
-        match plain_string_label(case.cond.as_ref()) {
-            Some(value) if seen.insert(value) => {}
-            _ => return false,
         }
     }
     true
 }
 
-/// A string literal label without escapes that is truthy and not even partly
-/// numeric, so it loosely equals no other such label.
-fn plain_string_label<'a>(node: Option<&Node<'a>>) -> Option<&'a [u8]> {
-    let Some(Node::ScalarString(literal)) = node else {
-        return None;
+/// Whether two case labels are written the same way; the later one is never
+/// reached, and moving it would make it reachable.
+fn has_duplicated_labels(cases: &[Node<'_>]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    cases.iter().any(|case| match case {
+        Node::StmtCase(case) => case.cond.as_ref().is_some_and(|cond| !seen.insert(token_text(cond))),
+        _ => false,
+    })
+}
+
+/// For each case, whether the case with a body before it runs into it.
+fn fallen_into_cases(cases: &[Node<'_>]) -> std::vec::Vec<bool> {
+    let mut fallen_into = vec![false; cases.len()];
+    let mut is_previous_falling_through = false;
+    for (index, case) in cases.iter().enumerate() {
+        let body = case_body(case).unwrap_or_default();
+        let Some(last) = body.last() else {
+            continue;
+        };
+        fallen_into[index] = is_previous_falling_through;
+        is_previous_falling_through = !is_terminating(last);
+    }
+    fallen_into
+}
+
+/// Whether a statement ends the case the way Rector checks fall-through.
+fn is_terminating(statement: &Node<'_>) -> bool {
+    match statement {
+        Node::StmtBreak(_) | Node::StmtContinue(_) | Node::StmtReturn(_) | Node::StmtThrow(_) => true,
+        Node::StmtExpression(node) => matches!(node.expr, Some(Node::ExprThrow(_))),
+        _ => false,
+    }
+}
+
+/// Whether a case is the default or its label is a literal or a constant, so
+/// matching it has no side effect.
+fn is_static(case: &Node<'_>) -> bool {
+    let Node::StmtCase(case) = case else {
+        return true;
     };
-    let value = literal.value.unwrap_or_default();
-    if value.len() < 3 {
-        return None;
-    }
-    let inner = &value[1..value.len() - 1];
-    if inner.iter().any(|&character| character == b'\\' || character == b'$') {
-        return None;
-    }
-    if inner
-        .first()
-        .is_some_and(|&character| matches!(character, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
+    let cond = match &case.cond {
+        Some(Node::ExprUnaryMinus(minus)) => minus.expr.as_ref(),
+        cond => cond.as_ref(),
+    };
+    matches!(
+        cond,
+        Some(
+            Node::ScalarString(_)
+                | Node::ScalarLnumber(_)
+                | Node::ScalarDnumber(_)
+                | Node::ScalarEncapsed(_)
+                | Node::ScalarHeredoc(_)
+                | Node::ScalarMagicConstant(_)
+                | Node::ExprConstFetch(_)
+                | Node::ExprClassConstFetch(_)
+        )
+    )
+}
+
+fn is_default(case: &Node<'_>) -> bool {
+    matches!(case, Node::StmtDefault(_))
+}
+
+fn is_empty(case: &Node<'_>) -> bool {
+    case_body(case).is_none_or(<[Node<'_>]>::is_empty)
+}
+
+/// Writes a `case 'x';` label of a merged case as `case 'x':`, the way Rector
+/// reprints it.
+fn use_colon_separator<'a>(arena: &'a Arena, case: &mut Node<'a>) {
+    if let Node::StmtCase(case) = case
+        && let Some(separator) = case.case_separator_tkn
     {
-        return None;
-    }
-    let start = inner
-        .iter()
-        .position(|&character| character != b'+' && character != b'-')
-        .unwrap_or(inner.len());
-    let unsigned = &inner[start..];
-    match unsigned {
-        [] => None,
-        [first, ..] if first.is_ascii_digit() => None,
-        [b'.', second, ..] if second.is_ascii_digit() => None,
-        _ => Some(inner),
+        case.case_separator_tkn = Some(tokens::with_value(arena, separator, ":"));
     }
 }
 
@@ -230,10 +238,18 @@ fn case_body<'t, 'a>(node: &'t Node<'a>) -> Option<&'t [Node<'a>]> {
     }
 }
 
-fn clear_body(node: &mut Node<'_>) {
+fn take_body<'a>(node: &mut Node<'a>) -> Option<Vec<'a, Node<'a>>> {
     match node {
-        Node::StmtCase(case) => case.stmts = None,
-        Node::StmtDefault(default) => default.stmts = None,
+        Node::StmtCase(case) => case.stmts.take(),
+        Node::StmtDefault(default) => default.stmts.take(),
+        _ => None,
+    }
+}
+
+fn set_body<'a>(node: &mut Node<'a>, body: Option<Vec<'a, Node<'a>>>) {
+    match node {
+        Node::StmtCase(case) => case.stmts = body,
+        Node::StmtDefault(default) => default.stmts = body,
         _ => {}
     }
 }
@@ -318,8 +334,8 @@ mod tests {
     }
 
     #[test]
-    fn keeps_identical_cases_that_are_not_neighbours() {
-        let source = "<?php\nswitch ($value) {\n    case 1:\n        return 'a';\n    case 2:\n        return 'b';\n    case 3:\n        return 'a';\n}";
+    fn keeps_identical_cases_apart_when_a_case_between_has_a_call() {
+        let source = "<?php\nswitch ($value) {\n    case 1:\n        return 'a';\n    case $this->resolve():\n        return 'b';\n    case 3:\n        return 'a';\n}";
         check(source, source);
     }
 
@@ -356,21 +372,39 @@ mod tests {
     }
 
     #[test]
-    fn keeps_distant_cases_with_numeric_string_labels_in_place() {
-        let source = "<?php\nswitch ($value) {\n    case '1':\n        return 'A';\n    case '01':\n        return 'B';\n    case '1.0':\n        return 'A';\n}";
+    fn keeps_a_switch_with_a_repeated_label() {
+        let source = "<?php\nswitch ($value) {\n    case 2:\n        return 'b';\n    case 3:\n        return 'c';\n    case 3:\n        return 'b';\n}";
         check(source, source);
     }
 
     #[test]
-    fn keeps_distant_cases_with_int_labels_in_place() {
-        let source = "<?php\nswitch ($value) {\n    case 1:\n        return 'A';\n    case 2:\n        return 'B';\n    case 3:\n        return 'A';\n}";
+    fn moves_the_empty_cases_above_along_to_the_default() {
+        check(
+            "<?php\nswitch ($value) {\n    case E_ERROR:\n        return 'fatal';\n    case E_RECOVERABLE_ERROR:\n    case E_USER_ERROR:\n        return 'error';\n    case E_NOTICE:\n        return 'info';\n    default:\n        return 'error';\n}",
+            "<?php\nswitch ($value) {\n    case E_ERROR:\n        return 'fatal';\n    case E_NOTICE:\n        return 'info';\n    case E_RECOVERABLE_ERROR:\n    case E_USER_ERROR:\n    default:\n        return 'error';\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_empty_case_with_a_call_above_in_place() {
+        let source = "<?php\nswitch ($value) {\n    case $this->resolve():\n    case 1:\n        return 'a';\n    case 2:\n        return 'b';\n    default:\n        return 'a';\n}";
         check(source, source);
     }
 
     #[test]
-    fn keeps_distant_cases_in_place_when_the_switch_opens_with_default() {
-        let source = "<?php\nswitch ($value) {\n    default:\n        return 'A';\n    case 'b':\n        return 'B';\n    case 'c':\n        return 'A';\n}";
-        check(source, source);
+    fn moves_a_distant_int_case_up_behind_the_first_case_with_the_same_body() {
+        check(
+            "<?php\nswitch ($value) {\n    case 1:\n        return 'A';\n    case 2:\n        return 'B';\n    case 3:\n        return 'A';\n}",
+            "<?php\nswitch ($value) {\n    case 1:\n    case 3:\n        return 'A';\n    case 2:\n        return 'B';\n}",
+        );
+    }
+
+    #[test]
+    fn moves_a_distant_case_up_behind_an_opening_default() {
+        check(
+            "<?php\nswitch ($value) {\n    default:\n        return 'A';\n    case 'b':\n        return 'B';\n    case 'c':\n        return 'A';\n}",
+            "<?php\nswitch ($value) {\n    default:\n    case 'c':\n        return 'A';\n    case 'b':\n        return 'B';\n}",
+        );
     }
 
     #[test]
