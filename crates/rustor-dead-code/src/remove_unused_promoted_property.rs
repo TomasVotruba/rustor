@@ -12,7 +12,7 @@ use php_parser::ast::{Arena, Node, Parameter, StmtClass};
 use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::has_modifier_in;
-use rustor_base::rule::internal::{nodeutil, nodewalk, paramremove};
+use rustor_base::rule::internal::{includedfile, nodeutil, nodewalk, paramremove};
 
 /// Methods that reach or expose properties by a name the walk cannot see.
 const MAGIC_METHODS: &[&str] = &["__get", "__isset", "__unset", "__sleep", "__serialize"];
@@ -44,6 +44,7 @@ impl Rule for RemoveUnusedPromotedProperty {
         nodewalk::inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
                 && let Some(plan) = plan(class)
+                && !includedfile::has_included_file(class.stmts.as_deref().unwrap_or_default())
             {
                 changed |= !plan.demote.is_empty() || !plan.remove.is_empty();
                 apply_plan(arena, class, plan);
@@ -344,6 +345,28 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedPromotedProperty, source, expected);
+    }
+
+    #[test]
+    fn keeps_promoted_properties_of_a_class_that_includes_a_file() {
+        for statement in [
+            "require __DIR__ . '/template.php';",
+            "return include 'template.php';",
+            "echo (require_once 'template.php');",
+        ] {
+            let source = format!(
+                "<?php\nclass SomeClass\n{{\n    public function __construct(private string $title)\n    {{\n    }}\n\n    public function render()\n    {{\n        {statement}\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn removes_a_promoted_property_of_a_class_that_assigns_an_included_file() {
+        check(
+            "<?php\nclass SomeClass\n{\n    public function __construct(private string $title)\n    {\n    }\n\n    public function run()\n    {\n        $config = include 'config.php';\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function __construct()\n    {\n    }\n\n    public function run()\n    {\n        $config = include 'config.php';\n    }\n}",
+        );
     }
 
     #[test]

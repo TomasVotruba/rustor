@@ -13,7 +13,7 @@ use php_parser::ast::{Node, StmtClass};
 use rustor_base::methodusage;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::{self, Imports};
-use rustor_base::rule::internal::{nodeutil, nodewalk};
+use rustor_base::rule::internal::{includedfile, nodeutil, nodewalk};
 
 /// Removes a private method its class never calls.
 pub struct RemoveUnusedPrivateMethod;
@@ -43,6 +43,7 @@ impl Rule for RemoveUnusedPrivateMethod {
             }
             if let Node::StmtClass(class) = node
                 && let Some(statements) = class.stmts.as_mut()
+                && !includedfile::has_included_file(statements)
             {
                 nodewalk::remove_statements(arena, statements, &mut |statement| {
                     unused.contains(&(std::ptr::from_ref(statement.attributes()) as usize))
@@ -198,6 +199,28 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedPrivateMethod, source, expected);
+    }
+
+    #[test]
+    fn keeps_methods_of_a_class_that_includes_a_file() {
+        for statement in [
+            "require __DIR__ . '/template.php';",
+            "return include 'template.php';",
+            "echo (require_once 'template.php');",
+        ] {
+            let source = format!(
+                "<?php\nclass SomeClass\n{{\n    public function render()\n    {{\n        {statement}\n    }}\n\n    private function escape($value)\n    {{\n        return $value;\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn removes_a_method_of_a_class_that_assigns_an_included_file() {
+        check(
+            "<?php\nclass SomeClass\n{\n    public function run()\n    {\n        $config = include 'config.php';\n    }\n\n    private function escape($value)\n    {\n        return $value;\n    }\n}",
+            "<?php\nclass SomeClass\n{\n    public function run()\n    {\n        $config = include 'config.php';\n    }\n}",
+        );
     }
 
     #[test]

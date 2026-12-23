@@ -30,6 +30,7 @@ pub mod groupsplit;
 pub mod headername;
 pub mod ifunwrap;
 pub mod inarraychain;
+pub mod includedfile;
 pub mod infer;
 pub mod inferparam;
 pub mod inferreditem;
