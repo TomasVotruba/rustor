@@ -176,7 +176,7 @@ impl<'a> Flow<'a, '_> {
         if known
             .atoms()
             .iter()
-            .any(|atom| matches!(atom, Atom::Iterable | Atom::Callable))
+            .any(|atom| matches!(atom, Atom::Iterable(_) | Atom::Callable))
         {
             return None;
         }
@@ -189,7 +189,7 @@ impl<'a> Flow<'a, '_> {
             Atom::Static if !self.class.name.is_empty() => Some(self.class.name.clone()),
             _ => None,
         };
-        atom == target
+        atom.is_subtype_of(target)
             || class_name(atom).zip(class_name(target)).is_some_and(|(name, target)| {
                 name.eq_ignore_ascii_case(&target)
                     || self
@@ -301,7 +301,7 @@ impl<'a> Flow<'a, '_> {
                 "is_float" | "is_double" => Atom::Float.into(),
                 "is_bool" => Type::bool(),
                 // a list on success, any value still on failure
-                "is_array" | "array_is_list" => Atom::Array.into(),
+                "is_array" | "array_is_list" => Atom::ARRAY.into(),
                 "is_null" => Atom::Null.into(),
                 _ => return None,
             })
@@ -325,13 +325,13 @@ impl<'a> Flow<'a, '_> {
             if known
                 .atoms()
                 .iter()
-                .any(|atom| matches!(atom, Atom::Iterable | Atom::Callable))
+                .any(|atom| matches!(atom, Atom::Iterable(_) | Atom::Callable))
             {
                 return (None, None);
             }
             (
-                Some(known.keep(|atom| checked.atoms().contains(atom))),
-                Some(known.keep(|atom| !checked.atoms().contains(atom))),
+                Some(known.keep(|atom| checked.atoms().contains(&atom.base()))),
+                Some(known.keep(|atom| !checked.atoms().contains(&atom.base()))),
             )
         })
     }

@@ -21,7 +21,7 @@ mod hierarchy;
 mod requireextends;
 pub mod vendor;
 
-use doctypes::{function_raw_doc_return_type, record_doc_return, record_property_doc_types};
+use doctypes::{function_raw_doc_return_type, record_doc_return, record_property_doc_types, record_property_var_types};
 
 /// Which kind of constant value a literal holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -171,6 +171,8 @@ struct Class {
     require_extends: Vec<String>,
     /// The `@var` type of each property declared without a native type.
     property_doc_types: HashMap<String, String>,
+    /// The `@var` type of each non-static property without hooks, as the flow pass reads it.
+    property_var_types: HashMap<String, String>,
     ambiguous: bool,
     methods: HashMap<String, Method>,
     /// Declared type of each property without hooks, keyed by name without
@@ -861,6 +863,8 @@ impl Collector {
             crate::docblock::doc_comment(crate::docblock::class_leading_token(node)).map(|(_, comment)| comment);
         declared.entity_document = class_doc.is_some_and(is_entity_document);
         let class_no_named_arguments = class_doc.is_some_and(|comment| comment.contains("@no-named-arguments"));
+        let inherits = node.extends.is_some() || node.implements.is_some();
+        let constants = (!inherits).then(|| constant_values(node.stmts.as_deref().unwrap_or_default()));
         for statement in node.stmts.iter().flatten() {
             match statement {
                 Node::StmtTraitUse(trait_use) => {
@@ -874,7 +878,9 @@ impl Collector {
                 }
                 Node::StmtPropertyList(member) => {
                     record_properties(&mut declared, member);
-                    record_property_doc_types(&mut declared.property_doc_types, member, imports);
+                    let constants = constants.as_deref();
+                    record_property_doc_types(&mut declared.property_doc_types, member, imports, constants);
+                    record_property_var_types(&mut declared.property_var_types, member, imports);
                 }
                 Node::StmtClassMethod(member) => {
                     if let Some(mut method) = method(member) {
@@ -2425,6 +2431,36 @@ fn record_constants(declared: &mut Class, constant_list: &php_parser::ast::StmtC
             declared.constants.insert(name.to_string());
         }
     }
+}
+
+/// The constants of a class in order, each with its value as PHPStan describes it when it is a literal.
+fn constant_values(statements: &[Node<'_>]) -> Vec<(String, Option<String>)> {
+    let mut values = Vec::new();
+    for statement in statements {
+        let Node::StmtClassConstList(list) = statement else {
+            continue;
+        };
+        for constant in list.consts.iter().flatten() {
+            let Node::StmtConstant(constant) = constant else {
+                continue;
+            };
+            let Some(name) = identifier_name(constant.name.as_ref()) else {
+                continue;
+            };
+            let literal = constant.expr.as_ref().map(literal_of).unwrap_or_default();
+            let value = match literal.kind {
+                LiteralKind::String => Some(format!(
+                    "'{}'",
+                    literal.value.replace('\\', "\\\\").replace('\'', "\\'")
+                )),
+                LiteralKind::Int | LiteralKind::Bool => Some(literal.value),
+                LiteralKind::Null => Some("null".to_string()),
+                LiteralKind::NotLiteral | LiteralKind::EmptyArray => None,
+            };
+            values.push((name.to_string(), value));
+        }
+    }
+    values
 }
 
 /// Records what each constant of the list holds, for a class of the given

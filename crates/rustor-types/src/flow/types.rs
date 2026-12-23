@@ -1,4 +1,4 @@
-//! The native types the flow pass tracks: a union of atoms, without docblock details.
+//! The types the flow pass tracks: a union of atoms, with the few docblock details a property `@var` may add.
 
 use std::rc::Rc;
 
@@ -9,10 +9,15 @@ pub enum Atom {
     True,
     False,
     Int,
+    /// `int<min, max>`, None for an open end.
+    IntRange(Option<i64>, Option<i64>),
     Float,
     String,
-    Array,
-    Iterable,
+    /// `class-string`, with the class of `class-string<T>`.
+    ClassString(Option<Rc<str>>),
+    /// None for any key and item.
+    Array(Option<Rc<Items>>),
+    Iterable(Option<Rc<Items>>),
     Callable,
     Object,
     Static,
@@ -20,9 +25,50 @@ pub enum Atom {
     Class(Rc<str>),
 }
 
+/// The key and item types of an array or an iterable, None for mixed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Items {
+    pub key: Option<Type>,
+    pub value: Option<Type>,
+}
+
 impl Atom {
+    pub const ARRAY: Atom = Atom::Array(None);
+    pub const ITERABLE: Atom = Atom::Iterable(None);
+
     pub fn class(name: &str) -> Atom {
         Atom::Class(Rc::from(name.trim_start_matches('\\')))
+    }
+
+    pub fn is_array(&self) -> bool {
+        matches!(self, Atom::Array(_))
+    }
+
+    /// The atom without its docblock details: `int<1, 10>` is an int, `class-string` a string.
+    pub fn base(&self) -> Atom {
+        match self {
+            Atom::IntRange(..) => Atom::Int,
+            Atom::ClassString(_) => Atom::String,
+            Atom::Array(_) => Atom::ARRAY,
+            Atom::Iterable(_) => Atom::ITERABLE,
+            atom => atom.clone(),
+        }
+    }
+
+    /// Whether every value of this atom is one of other, by the details both carry.
+    pub fn is_subtype_of(&self, other: &Atom) -> bool {
+        match (self, other) {
+            (Atom::IntRange(..), Atom::Int) | (Atom::ClassString(_), Atom::String | Atom::ClassString(None)) => true,
+            (Atom::IntRange(low, high), Atom::IntRange(other_low, other_high)) => {
+                other_low.is_none_or(|bound| low.is_some_and(|low| low >= bound))
+                    && other_high.is_none_or(|bound| high.is_some_and(|high| high <= bound))
+            }
+            (Atom::Array(items), Atom::Array(other)) | (Atom::Iterable(items), Atom::Iterable(other)) => {
+                Items::is_subtype(items.as_deref(), other.as_deref())
+            }
+            (Atom::Array(items), Atom::Iterable(other)) => Items::is_subtype(items.as_deref(), other.as_deref()),
+            _ => self == other,
+        }
     }
 
     pub fn is_object(&self) -> bool {
@@ -37,6 +83,49 @@ pub struct Type(Vec<Atom>);
 impl PartialEq for Type {
     fn eq(&self, other: &Self) -> bool {
         self.0.len() == other.0.len() && self.0.iter().all(|atom| other.0.contains(atom))
+    }
+}
+
+impl Eq for Type {}
+
+impl Items {
+    /// Whether the items fit the other ones, None for any.
+    fn is_subtype(items: Option<&Items>, other: Option<&Items>) -> bool {
+        let Some(other) = other else {
+            return true;
+        };
+        let fits = |known: &Option<Type>, other: &Option<Type>| match (known, other) {
+            (_, None) => true,
+            (None, Some(_)) => false,
+            (Some(known), Some(other)) => known.is_subtype_of(other),
+        };
+        items.is_some_and(|items| fits(&items.key, &other.key) && fits(&items.value, &other.value))
+    }
+
+    /// The items of both, any where either takes any.
+    fn union(left: Option<&Items>, right: Option<&Items>) -> Option<Rc<Items>> {
+        let (left, right) = left.zip(right)?;
+        if left == right {
+            return Some(Rc::new(left.clone()));
+        }
+        let join = |left: &Option<Type>, right: &Option<Type>| Some(left.as_ref()?.union(right.as_ref()?));
+        Some(Rc::new(Items {
+            key: join(&left.key, &right.key),
+            value: join(&left.value, &right.value),
+        }))
+    }
+
+    /// `<V>`, or `<K, V>` with a key.
+    fn generic(&self) -> String {
+        let print = |known: &Option<Type>| {
+            known
+                .as_ref()
+                .map_or("mixed".to_string(), |known| known.members().join("|"))
+        };
+        match &self.key {
+            None => format!("<{}>", print(&self.value)),
+            key => format!("<{}, {}>", print(key), print(&self.value)),
+        }
     }
 }
 
@@ -70,38 +159,15 @@ impl Type {
     /// Reads a declared type with fully qualified class names; None for `mixed`, an intersection and other types
     /// the pass does not track.
     pub fn parse(source: &str) -> Option<Type> {
-        let (nullable, source) = match source.strip_prefix('?') {
-            Some(rest) => (true, rest),
-            None => (false, source),
-        };
-        let mut atoms = Vec::new();
-        for member in source.split('|') {
-            let atom = match member.trim().to_ascii_lowercase().as_str() {
-                "null" => Atom::Null,
-                "true" => Atom::True,
-                "false" => Atom::False,
-                "bool" => {
-                    atoms.push(Atom::True);
-                    Atom::False
-                }
-                "int" => Atom::Int,
-                "float" => Atom::Float,
-                "string" => Atom::String,
-                "array" => Atom::Array,
-                "iterable" => Atom::Iterable,
-                "callable" => Atom::Callable,
-                "object" => Atom::Object,
-                "static" => Atom::Static,
-                "" | "mixed" | "void" | "never" | "self" | "parent" | "resource" => return None,
-                _ if member.contains(['&', '(', '<', '[', '{']) => return None,
-                _ => Atom::class(member.trim()),
-            };
-            atoms.push(atom);
-        }
-        if nullable {
-            atoms.push(Atom::Null);
-        }
-        Some(atoms.into_iter().collect())
+        Type::parse_doc(source, &|name| name.to_string())
+    }
+
+    /// Reads a docblock type, class names resolved by resolve: generic arrays and iterables, array shapes,
+    /// `class-string` and int ranges besides the native types. None for `mixed` and any type the pass does not track.
+    pub fn parse_doc(source: &str, resolve: &dyn Fn(&str) -> String) -> Option<Type> {
+        let mut parser = Parser { rest: source, resolve };
+        let parsed = parser.union()??;
+        parser.rest.trim().is_empty().then_some(parsed)
     }
 
     pub fn atoms(&self) -> &[Atom] {
@@ -112,17 +178,35 @@ impl Type {
         self.0.is_empty()
     }
 
-    /// Whether every member is the atom.
+    /// Whether the type is the atom alone, docblock details aside: a typed array is an array.
     pub fn is(&self, atom: &Atom) -> bool {
-        self.0.as_slice() == std::slice::from_ref(atom)
+        matches!(self.0.as_slice(), [only] if only.base() == *atom || only == atom)
     }
 
-    /// The members of both, in the order PHPStan keeps: this type first, an array both have last.
+    /// Whether every member is one of other's, by the details both carry.
+    pub fn is_subtype_of(&self, other: &Type) -> bool {
+        self.0
+            .iter()
+            .all(|atom| other.0.iter().any(|known| atom.is_subtype_of(known)))
+    }
+
+    /// The members of both, in the order PHPStan keeps: this type first, an array both have last, as one array of the
+    /// items of both.
     pub fn union(&self, other: &Type) -> Type {
         let mut union: Type = self.0.iter().chain(&other.0).cloned().collect();
-        if self != other && self.0.contains(&Atom::Array) && other.0.contains(&Atom::Array) {
-            union.0.retain(|atom| *atom != Atom::Array);
-            union.0.push(Atom::Array);
+        let array = |known: &Type| {
+            known.0.iter().find_map(|atom| match atom {
+                Atom::Array(items) => Some(items.clone()),
+                _ => None,
+            })
+        };
+        if self != other
+            && let Some((left, right)) = array(self).zip(array(other))
+        {
+            union.0.retain(|atom| !atom.is_array());
+            union
+                .0
+                .push(Atom::Array(Items::union(left.as_deref(), right.as_deref())));
         }
         union
     }
@@ -136,6 +220,11 @@ impl Type {
 
     pub fn keep(&self, keep: impl Fn(&Atom) -> bool) -> Type {
         Type(self.0.iter().filter(|atom| keep(atom)).cloned().collect())
+    }
+
+    /// The type without docblock details.
+    pub fn base(&self) -> Type {
+        self.0.iter().map(Atom::base).collect()
     }
 
     pub fn without_null(&self) -> Type {
@@ -165,8 +254,30 @@ impl Type {
                 Atom::Int => "int",
                 Atom::Float => "float",
                 Atom::String => "string",
-                Atom::Array => "array",
-                Atom::Iterable => "iterable",
+                Atom::Array(None) => "array",
+                Atom::Iterable(None) => "iterable",
+                Atom::IntRange(low, high) => {
+                    let bound =
+                        |bound: &Option<i64>, open: &str| bound.map_or(open.to_string(), |bound| bound.to_string());
+                    members.push(format!("int<{}, {}>", bound(low, "min"), bound(high, "max")));
+                    continue;
+                }
+                Atom::ClassString(class) => {
+                    members.push(
+                        class
+                            .as_ref()
+                            .map_or("class-string".to_string(), |class| format!("class-string<\\{class}>")),
+                    );
+                    continue;
+                }
+                Atom::Array(Some(items)) => {
+                    members.push(format!("array{}", items.generic()));
+                    continue;
+                }
+                Atom::Iterable(Some(items)) => {
+                    members.push(format!("iterable{}", items.generic()));
+                    continue;
+                }
                 Atom::Callable => "callable",
                 Atom::Object => "object",
                 Atom::Static => "static",
@@ -181,4 +292,189 @@ impl Type {
         }
         members
     }
+}
+
+/// Reads a type left to right; each step gives None for a type it cannot read, Some(None) for mixed.
+struct Parser<'s, 'r> {
+    rest: &'s str,
+    resolve: &'r dyn Fn(&str) -> String,
+}
+
+impl<'s> Parser<'s, '_> {
+    fn eat(&mut self, token: &str) -> bool {
+        self.rest = self.rest.trim_start();
+        match self.rest.strip_prefix(token) {
+            Some(rest) => {
+                self.rest = rest;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A name, keyword or number.
+    fn word(&mut self) -> &'s str {
+        self.rest = self.rest.trim_start();
+        let end = self
+            .rest
+            .find(|character: char| {
+                !(character.is_alphanumeric() || "_\\-".contains(character) || !character.is_ascii())
+            })
+            .unwrap_or(self.rest.len());
+        let (word, rest) = self.rest.split_at(end);
+        self.rest = rest;
+        word
+    }
+
+    /// Members joined by `|`; mixed when one is.
+    fn union(&mut self) -> Option<Option<Type>> {
+        let mut union: Option<Type> = None;
+        let mut is_mixed = false;
+        loop {
+            match self.member()? {
+                Some(member) => union = Some(union.map_or(member.clone(), |known| known.union(&member))),
+                None => is_mixed = true,
+            }
+            if !self.eat("|") {
+                break;
+            }
+        }
+        if self.rest.trim_start().starts_with(['&', '[', '(']) {
+            return None;
+        }
+        Some(union.filter(|_| !is_mixed))
+    }
+
+    fn member(&mut self) -> Option<Option<Type>> {
+        if self.eat("?") {
+            let member = self.member()??;
+            return Some(Some(member.union(&Atom::Null.into())));
+        }
+        let word = self.word();
+        let lowered = word.to_ascii_lowercase();
+        let atom = match lowered.as_str() {
+            "mixed" => return Some(None),
+            "null" => Atom::Null,
+            "true" => Atom::True,
+            "false" => Atom::False,
+            "bool" | "boolean" => return Some(Some(Type::bool())),
+            "int" | "integer" if self.eat("<") => self.int_range()?,
+            "int" | "integer" => Atom::Int,
+            "float" | "double" => Atom::Float,
+            "string" => Atom::String,
+            "class-string" if self.eat("<") => {
+                let class = self.word();
+                if !self.eat(">") || !is_class_name(class) {
+                    return None;
+                }
+                Atom::ClassString(Some(Rc::from((self.resolve)(class).trim_start_matches('\\'))))
+            }
+            "class-string" => Atom::ClassString(None),
+            "array" if self.eat("<") => Atom::Array(Some(Rc::new(self.items()?))),
+            "array" if self.eat("{") => Atom::Array(Some(Rc::new(self.shape()?))),
+            "array" => Atom::ARRAY,
+            "iterable" if self.eat("<") => Atom::Iterable(Some(Rc::new(self.items()?))),
+            "iterable" => Atom::ITERABLE,
+            "callable" => Atom::Callable,
+            "object" => Atom::Object,
+            "static" => Atom::Static,
+            "void" | "never" | "self" | "parent" | "resource" => return None,
+            _ if is_class_name(word) && !self.rest.trim_start().starts_with(['<', '{', ':', '(']) => {
+                Atom::class(&(self.resolve)(word))
+            }
+            _ => return None,
+        };
+        Some(Some(atom.into()))
+    }
+
+    /// `int<min, max>` after the `<`.
+    fn int_range(&mut self) -> Option<Atom> {
+        let low = self.bound("min")?;
+        let high = if self.eat(",") { self.bound("max")? } else { return None };
+        if !self.eat(">") {
+            return None;
+        }
+        Some(match (low, high) {
+            (None, None) => Atom::Int,
+            (low, high) => Atom::IntRange(low, high),
+        })
+    }
+
+    /// An int, None for the open end.
+    fn bound(&mut self, open: &str) -> Option<Option<i64>> {
+        let negative = self.eat("-");
+        let word = self.word();
+        if word == open && !negative {
+            return Some(None);
+        }
+        let value: i64 = word.parse().ok()?;
+        Some(Some(if negative { -value } else { value }))
+    }
+
+    /// `<V>` or `<K, V>` after the `<`.
+    fn items(&mut self) -> Option<Items> {
+        let first = self.union()?;
+        let items = if self.eat(",") {
+            Items {
+                key: first,
+                value: self.union()?,
+            }
+        } else {
+            Items {
+                key: None,
+                value: first,
+            }
+        };
+        self.eat(">").then_some(items)
+    }
+
+    /// `{0: A, name?: B, C}` after the `{`, read as the union of its keys and of its values.
+    fn shape(&mut self) -> Option<Items> {
+        let mut key: Option<Type> = None;
+        let mut value: Option<Option<Type>> = None;
+        loop {
+            let before = self.rest;
+            let word = self.word();
+            let is_key = !word.is_empty() && (self.eat("?:") || self.eat(":"));
+            let entry_key: Type = if is_key {
+                match word.parse::<i64>() {
+                    Ok(_) => Atom::Int.into(),
+                    Err(_) if is_class_name(word) => Atom::String.into(),
+                    Err(_) => return None,
+                }
+            } else {
+                self.rest = before;
+                Atom::Int.into()
+            };
+            let entry = self.union()?;
+            key = Some(key.map_or(entry_key.clone(), |known| known.union(&entry_key)));
+            value = Some(match (value, entry) {
+                (None, entry) => entry,
+                (Some(Some(known)), Some(entry)) => Some(known.union(&entry)),
+                _ => None,
+            });
+            if !self.eat(",") {
+                break;
+            }
+            if self.rest.trim_start().starts_with('}') {
+                break;
+            }
+        }
+        self.eat("}").then_some(Items { key, value: value? })
+    }
+}
+
+/// A class name as written: segments of letters, digits and `_`, joined by `\`.
+fn is_class_name(name: &str) -> bool {
+    let name = name.strip_prefix('\\').unwrap_or(name);
+    !name.is_empty()
+        && name.split('\\').all(|segment| {
+            segment
+                .chars()
+                .next()
+                .is_some_and(|first| first.is_alphabetic() || first == '_' || !first.is_ascii())
+                && segment
+                    .chars()
+                    .all(|character| character.is_alphanumeric() || character == '_' || !character.is_ascii())
+        })
 }

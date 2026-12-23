@@ -56,6 +56,17 @@ impl<'a> Flow<'a, '_> {
         found
     }
 
+    /// Records the type PHPStan reads a property fetch as by the `@var` of the property; None for none.
+    fn document(&mut self, expr: &Node<'a>, documented: Option<Type>) {
+        if self.aside {
+            return;
+        }
+        match documented {
+            Some(documented) => self.documented.insert(node_id(expr), documented),
+            None => self.documented.remove(&node_id(expr)),
+        };
+    }
+
     /// Records the bound of an expression, or of a target as it is once written.
     pub(super) fn record_bound(&mut self, expr: &Node<'a>, bound: Option<Type>) {
         match bound.filter(|bound| !bound.is_never()) {
@@ -80,7 +91,7 @@ impl<'a> Flow<'a, '_> {
                 Some(if is_line { Atom::Int } else { Atom::String }.into())
             }
             Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) => self.children(expr, Atom::String.into()),
-            Node::ExprArray(_) | Node::ExprCastArray(_) => self.children(expr, Atom::Array.into()),
+            Node::ExprArray(_) | Node::ExprCastArray(_) => self.children(expr, Atom::ARRAY.into()),
             Node::ExprCastInt(_) => self.children(expr, Atom::Int.into()),
             Node::ExprCastDouble(_) => self.children(expr, Atom::Float.into()),
             Node::ExprCastString(_) => self.children(expr, Atom::String.into()),
@@ -361,8 +372,16 @@ impl<'a> Flow<'a, '_> {
                 if let Some(place @ Place::Property(variable, _)) = Place::of(expr)
                     && self.facts.tracks_property(variable, property)
                 {
-                    return self.known(self.env.as_ref()?, place).filter(|known| !known.is_never());
+                    let env = self.env.as_ref()?;
+                    let documented = self.documented_property(env, variable, property);
+                    let known = self.known(env, place).filter(|known| !known.is_never());
+                    self.document(expr, documented);
+                    return known;
                 }
+                let documented = object
+                    .as_ref()
+                    .and_then(|object| self.documented_read(object, property));
+                self.document(expr, documented);
                 self.property(&object?, property)
             }
             Node::ExprFunctionCall(call) => self.function_call(expr, call),
@@ -519,8 +538,8 @@ impl<'a> Flow<'a, '_> {
                         if let Some(base) = base {
                             self.record_bound(base, bound.clone());
                         }
-                        let kept = self.read(name).filter(|known| {
-                            known.is(&Atom::Array)
+                        let kept = self.read(name).map(|known| known.base()).filter(|known| {
+                            known.is(&Atom::ARRAY)
                                 || known.is(&Atom::String)
                                 || known.atoms().iter().all(Atom::is_object)
                         });
@@ -534,11 +553,11 @@ impl<'a> Flow<'a, '_> {
                         let known = self.expression(base);
                         if let Some(Place::Property(object, property)) = Place::of(base) {
                             let is_array = |known: &Type| {
-                                known.atoms().contains(&Atom::Array) && known.without_null().atoms().len() == 1
+                                known.atoms().iter().any(Atom::is_array) && known.without_null().atoms().len() == 1
                             };
                             match known {
                                 Some(known) if is_array(&known) => {
-                                    self.assign_property(object, property, Some(Atom::Array.into()));
+                                    self.assign_property(object, property, Some(Atom::ARRAY.into()));
                                 }
                                 Some(known) if known.atoms().iter().all(Atom::is_object) => {}
                                 _ => self.forget_property(object, property),
@@ -613,7 +632,7 @@ fn is_number(known: &Type) -> bool {
 /// A string, unless a side may be an array, which PHPStan gives an error type.
 fn concat(left: Option<&Type>, right: Option<&Type>) -> Option<Type> {
     let mut sides = left.into_iter().chain(right);
-    let may_be_array = sides.any(|side| side.atoms().contains(&Atom::Array));
+    let may_be_array = sides.any(|side| side.atoms().iter().any(Atom::is_array));
     (!may_be_array).then(|| Atom::String.into())
 }
 
@@ -646,8 +665,8 @@ fn with_mixed(known: &Type) -> Option<Type> {
 }
 
 fn plus(left: &Type, right: &Type) -> Option<Type> {
-    if left.is(&Atom::Array) && right.is(&Atom::Array) {
-        return Some(Atom::Array.into());
+    if left.is(&Atom::ARRAY) && right.is(&Atom::ARRAY) {
+        return Some(Atom::ARRAY.into());
     }
     math(Math::Keep, left, right)
 }

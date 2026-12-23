@@ -29,6 +29,7 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 - `crates/rustor-types` holds the type system and knows no rules. `rustor-base` re-exports its modules, so rules import
   them from there. A rule never works out types by itself: what is missing goes into the flow pass.
 - `context.types(root, signatures)` gives the exact type of an expression, as PHPStan reads it, narrowed by every check.
+  Its `documented(expr)` adds the `@var` of the properties read, as PHPStan's `getType` does; `get` leaves it out.
 - `context.object_types(root, registry)` gives the classes of an object, what a class name refers to and whether one
   class is a subtype of another. Where no exact type is known, it answers with the declared one.
 - `scope::walk` visits each node with its `Scope`: the class-like and the function around it.

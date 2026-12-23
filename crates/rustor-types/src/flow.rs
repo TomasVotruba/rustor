@@ -13,7 +13,7 @@ use php_parser::ast::Node;
 use super::nodeutil::{identifier_name, node_id};
 use crate::classsignature::Collector;
 use facts::Facts;
-pub use types::{Atom, Type};
+pub use types::{Atom, Items, Type};
 
 mod asserts;
 mod bounds;
@@ -32,6 +32,8 @@ pub struct TypeMap {
     maybe_undefined: HashSet<usize>,
     /// The bound of each expression without a proven type.
     bounds: HashMap<usize, Type>,
+    /// The type of each property fetch whose `@var` PHPStan reads.
+    documented: HashMap<usize, Type>,
 }
 
 impl TypeMap {
@@ -41,6 +43,7 @@ impl TypeMap {
             types: HashMap::new(),
             maybe_undefined: HashSet::new(),
             bounds: HashMap::new(),
+            documented: HashMap::new(),
             aside: false,
             last: None,
             class: ClassScope::default(),
@@ -55,6 +58,7 @@ impl TypeMap {
             types: flow.types,
             maybe_undefined: flow.maybe_undefined,
             bounds: flow.bounds,
+            documented: flow.documented,
         }
     }
 
@@ -67,6 +71,12 @@ impl TypeMap {
     /// code no path reaches. A check PHPStan follows may narrow it further.
     pub fn bound(&self, expr: &Node<'_>) -> Option<&Type> {
         self.get(expr).or_else(|| self.bounds.get(&node_id(expr)))
+    }
+
+    /// The type of an expression as PHPStan's `getType` reads it, with the `@var` of a property the path left as
+    /// declared; [`Self::get`] for any other.
+    pub fn documented(&self, expr: &Node<'_>) -> Option<&Type> {
+        self.documented.get(&node_id(expr)).or_else(|| self.get(expr))
     }
 
     /// Like [`Self::get`], also None for a variable some path leaves undefined, which reads as null.
@@ -145,6 +155,7 @@ struct Flow<'a, 's> {
     types: HashMap<usize, Type>,
     maybe_undefined: HashSet<usize>,
     bounds: HashMap<usize, Type>,
+    documented: HashMap<usize, Type>,
     /// Whether the walk is in code no path reaches, which only gets bounds.
     aside: bool,
     /// Where the last path ended.

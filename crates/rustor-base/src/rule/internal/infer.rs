@@ -71,7 +71,7 @@ pub fn returned_members<'a>(
         {
             let inferred = inferrer.normalize(inferred, scope);
             // an anonymous class has no name to write
-            if !inferred.iter().any(|member| member.starts_with("\\class@anonymous")) {
+            if !inferred.iter().any(|member| scope::is_anonymous_class(member)) {
                 members.insert(address(expr), inferred);
             }
         }
