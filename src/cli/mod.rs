@@ -27,6 +27,7 @@ use crate::rectorphp::{self, RectorPhp};
 use crate::rectorskip::RuleSkips;
 use crate::registry::{ProjectCollector, ProjectData};
 use crate::set;
+use crate::typeguard;
 
 /// The grammar files are parsed with.
 const PHP_VERSION: Version = Version::new(8, 4);
@@ -421,7 +422,12 @@ fn select_rules(
             }
         }
     }
-    Ok(rules)
+    let guarded_classes = match (config, rector_php) {
+        (Some(config), _) => config.type_guarded_classes.clone(),
+        (None, Some(rector_php)) => rector_php.type_guarded_classes(),
+        (None, None) => Vec::new(),
+    };
+    Ok(typeguard::guard(rules, &guarded_classes, data))
 }
 
 /// A bordered table of the rules and how many files each changed, then the changed files.

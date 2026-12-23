@@ -13,6 +13,7 @@ pub mod rule;
 
 pub use rustor_base::{classresolver, classsignature, methodusage, rector, servicemap};
 pub mod set;
+pub mod typeguard;
 
 #[cfg(test)]
 pub(crate) use rustor_base::testing;

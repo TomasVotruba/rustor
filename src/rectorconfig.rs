@@ -284,6 +284,8 @@ pub struct RectorConfig {
     pub(crate) configured: Vec<ConfiguredCall>,
     /// The dumped container of `withSymfonyContainerXml()`.
     pub symfony_container_xml: Option<PathBuf>,
+    /// The classes of `withTypeGuardedClasses()`, whose signatures the type rules keep.
+    pub type_guarded_classes: Vec<String>,
     /// The services of that container, None when it is missing or does not parse.
     pub service_map: Option<Arc<ServiceMap>>,
     /// Rules were picked, but every one needs a package version the project does not have.
@@ -333,6 +335,7 @@ fn read_file(file: &Path, cwd: &Path) -> Result<RectorConfig, String> {
     let mut config = selection.resolve()?;
     config.file = file.to_path_buf();
     config.warnings.extend(rector_php.loading_warning());
+    config.type_guarded_classes = rector_php.type_guarded_classes();
     config.skips = rector_php.skips;
     config.configured = rector_php.configured;
     if let Some(container) = &config.symfony_container_xml {
@@ -530,6 +533,17 @@ impl Selection {
             }
             // read by rectorconfigured.rs
             "withConfiguredRule" | "ruleWithConfiguration" => {}
+            "withTypeGuardedClasses" | "typeGuardedClasses" => {
+                let parameter = if call.name == "typeGuardedClasses" {
+                    "classes"
+                } else {
+                    "typeGuardedClasses"
+                };
+                self.strings(call, parameter, &|value| match value {
+                    Value::String(class_name) => Some(class_name.clone()),
+                    _ => None,
+                });
+            }
             "withComposerBasedRule" => {
                 let rule = match call.argument(0, "rectorClass") {
                     Some(Value::String(class_name)) => short_name(class_name),
@@ -765,6 +779,7 @@ impl Selection {
             skips: Skips::default(),
             configured: Vec::new(),
             symfony_container_xml: self.symfony_container_xml,
+            type_guarded_classes: Vec::new(),
             service_map: None,
             only_version_bound,
             warnings: self.warnings,
@@ -853,13 +868,7 @@ fn is_default(call: &Call) -> bool {
         | "withTreatClassesAsFinal"
         | "treatClassesAsFinal"
         | "removeUnusedImports" => first == Some(&Value::Scalar(Json::Bool(false))),
-        "withTypeGuardedClasses"
-        | "typeGuardedClasses"
-        | "withAutoloadPaths"
-        | "autoloadPaths"
-        | "withBootstrapFiles"
-        | "bootstrapFiles"
-        | "withPHPStanConfigs"
+        "withAutoloadPaths" | "autoloadPaths" | "withBootstrapFiles" | "bootstrapFiles" | "withPHPStanConfigs"
         | "phpstanConfigs" => first == Some(&Value::Array(Vec::new())),
         "withFileExtensions" | "fileExtensions" => {
             first == Some(&Value::Array(vec![(None, Value::String("php".to_string()))]))
@@ -1366,6 +1375,22 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
         );
         assert_eq!(read("import-off", "->withImportNames(importNames: false)"), Some(false));
         assert_eq!(read("import-unset", ""), None);
+    }
+
+    #[test]
+    fn reads_type_guarded_classes() {
+        let config = configure(
+            "type-guarded",
+            "->withTypeGuardedClasses([App\\Repository::class, 'App\\Model', $other])",
+        )
+        .expect("reads");
+        assert_eq!(config.type_guarded_classes, [r"App\Repository", r"App\Model"]);
+        assert_eq!(
+            config.warnings,
+            ["withTypeGuardedClasses() is not fully read, write its arguments as plain values"]
+        );
+        let config = configure("type-guarded-none", "").expect("reads");
+        assert!(config.type_guarded_classes.is_empty());
     }
 
     #[test]

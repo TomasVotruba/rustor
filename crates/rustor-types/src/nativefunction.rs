@@ -309,7 +309,7 @@ fn union_return_type_of(name: &str) -> Option<&'static str> {
     let type_name = match name {
         "abs" => "float|int",
         "file_get_contents" | "json_encode" | "ob_get_clean" | "ob_get_contents" | "realpath" => "string|false",
-        "pathinfo" => "string|array",
+        "pathinfo" => "array|string",
         "strpos" | "strrpos" => "int|false",
         "time_nanosleep" => "array|bool",
         _ => return None,

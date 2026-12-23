@@ -363,14 +363,15 @@ impl AddPrivateMethodCallReturnType {
     }
 
     /// Types a call to a native function from its PHP 8.0+ signature; below
-    /// PHP 8.0 native functions may return null on bad input instead.
+    /// PHP 8.0 native functions may return null on bad input instead. The signature is read, not the type of the
+    /// call: `pathinfo()` with a flag is the union, as in Rector.
     fn native_call_type(&self, expr: &Node<'_>, method: Option<&StmtClassMethod<'_>>) -> Option<String> {
         if self.below(8) {
             return None;
         }
         abs_of_number_parameter(expr, method)
-            .or_else(|| nativefunction::return_type(expr).map(str::to_string))
             .or_else(|| nativefunction::union_return_type(expr).map(str::to_string))
+            .or_else(|| nativefunction::return_type(expr).map(str::to_string))
     }
 
     /// Types a call to a function of another scanned file from the return type
@@ -1255,10 +1256,10 @@ mod tests {
                 ": int|false",
             ),
             (
-                "types pathinfo() with a flag as a string",
+                "types pathinfo() with a flag from its signature",
                 None,
                 "return pathinfo('file.php', PATHINFO_EXTENSION);",
-                ": string",
+                ": array|string",
             ),
             (
                 "joins a native call with a typed method call",
