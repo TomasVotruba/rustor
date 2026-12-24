@@ -95,8 +95,6 @@ rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadIfBlockRector/Fixture/skip_
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/other_class_method_reference_concat.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_invalid_method_reference.php.inc
 rector-src/rules-tests/Php71/Rector/FuncCall/RemoveExtraParametersRector/Fixture/skip_phpstan_phar.php.inc
-rector-src/rules-tests/Php73/Rector/FuncCall/ArrayKeyFirstLastRector/Fixture/key_called_multiple_times.php.inc
-rector-src/rules-tests/Php73/Rector/FuncCall/ArrayKeyFirstLastRector/Fixture/multiple_usage.php.inc
 rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/OnTrait.php.inc
 rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/fixture.php.inc
 rector-src/rules-tests/Php74/Rector/Closure/ClosureToArrowFunctionRector/Fixture/keep_multi_comments_with_variable_assign_on_return.php.inc
@@ -200,8 +198,6 @@ rector-symfony/rules-tests/Symfony73/Rector/Class_/GetFiltersAndFunctionsToAsTwi
 rector-symfony/rules-tests/Symfony73/Rector/Class_/GetFiltersAndFunctionsToAsTwigAttributeRector/Fixture/shared_method_filter_and_function.php.inc
 rector-symfony/rules-tests/Symfony73/Rector/Class_/GetFiltersAndFunctionsToAsTwigAttributeRector/Fixture/some_get_functions.php.inc
 rector-symfony/rules-tests/Symfony73/Rector/Class_/GetFiltersAndFunctionsToAsTwigAttributeRector/Fixture/with_first_class_callable_filter.php.inc
-rector-symfony/rules-tests/Symfony73/Rector/Class_/InvokableCommandInputAttributeRector/Fixture/name_from_constant.php.inc
-rector-symfony/rules-tests/Symfony73/Rector/Class_/InvokableCommandInputAttributeRector/Fixture/option_name_constant.php.inc
 rector-symfony/rules-tests/Symfony80/Rector/MethodCall/ApplicationAddToAddCommandRector/Fixture/add_call_on_framework_bundle_application.php.inc
 rector-symfony/rules-tests/Symfony80/Rector/New_/AddRequireTldToUrlConstraintRector/Fixture/attribute_url.php.inc
 rector-symfony/rules-tests/Symfony80/Rector/New_/AddRequireTldToUrlConstraintRector/Fixture/new_url.php.inc

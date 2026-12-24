@@ -233,10 +233,10 @@ fn reindent_text(text: &[u8], from_indent: &[u8], to_indent: &[u8], at_line_star
 }
 
 /// Drops the statements remove picks. A removed statement takes its comments
-/// with it; when the removed run opens the list, the first survivor inherits
-/// the leading whitespace of the run's first statement, so no stray blank
-/// line is left behind. Elsewhere the survivor keeps the blank lines before the
-/// run when it has fewer of its own, and an open tag the run starts with.
+/// and the whitespace before it with it, as php-parser prints a removal; when
+/// the removed run opens the list, the first survivor inherits the leading
+/// whitespace of the run's first statement instead, so no stray blank line is
+/// left behind. The survivor also keeps an open tag the run starts with.
 pub fn remove_statements<'a>(
     arena: &'a Arena,
     statements: &mut Vec<'a, Node<'a>>,
@@ -273,16 +273,10 @@ struct RemovedRun<'a> {
 
 impl<'a> RemovedRun<'a> {
     fn extend(self, open_tag: Option<&'a Token<'a>>, whitespace: Option<&'a Token<'a>>) -> Self {
-        let whitespace = match (self.whitespace, whitespace) {
-            (Some(own), Some(next)) if !self.opens_list && line_breaks(next.bytes()) > line_breaks(own.bytes()) => {
-                Some(next)
-            }
-            (own, next) => own.or(next),
-        };
         Self {
             opens_list: self.opens_list,
             open_tag: self.open_tag.or(open_tag),
-            whitespace,
+            whitespace: self.whitespace.or(whitespace),
         }
     }
 
@@ -295,7 +289,7 @@ impl<'a> RemovedRun<'a> {
         if let Some(pending) = self.whitespace
             && let Some(first) = rewritten.first_mut()
             && first.id == TokenId::T_WHITESPACE
-            && (self.opens_list || line_breaks(pending.bytes()) > line_breaks(first.bytes()))
+            && self.opens_list
         {
             let value = own_indentation(pending.bytes(), first.bytes());
             first.value = Some(arena.alloc_slice_copy(&value));
@@ -333,10 +327,6 @@ fn leading_trivia_parts<'a>(statement: &Node<'a>) -> (Option<&'a Token<'a>>, Opt
     let rest = if open_tag.is_some() { &trivia[1..] } else { trivia };
     let whitespace = rest.first().filter(|first| first.id == TokenId::T_WHITESPACE);
     (open_tag, whitespace)
-}
-
-fn line_breaks(text: &[u8]) -> usize {
-    text.iter().filter(|&&byte| byte == b'\n').count()
 }
 
 /// The line breaks of the removed run's whitespace with the survivor's own indentation, so a removed
@@ -458,6 +448,22 @@ mod tests {
             assert_eq!(indentation(statement), "");
             reindent(arena, statement, "    ", "  ");
             assert_eq!(print(root), "<?php\nif ($a) {\n  foo();\n\n  bar();\n}\n");
+        });
+    }
+
+    #[test]
+    fn remove_statements_drops_the_blank_line_before_a_removed_statement() {
+        let source = "<?php\nfunction run() {\n    first();\n\n    drop();\n    keep();\n}\n";
+        with_root(source, |arena, root| {
+            let php_parser::ast::Node::Root(file) = root else {
+                panic!("root node");
+            };
+            let php_parser::ast::Node::StmtFunction(function) = &mut file.stmts.as_mut().expect("statements")[0] else {
+                panic!("function");
+            };
+            let body = function.stmts.as_mut().expect("body");
+            remove_statements(arena, body, &mut |statement| token_text(statement) == "drop();");
+            assert_eq!(print(root), "<?php\nfunction run() {\n    first();\n    keep();\n}\n");
         });
     }
 

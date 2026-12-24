@@ -879,7 +879,7 @@ function run()
     }
 
     #[test]
-    fn keeps_the_blank_line_before_a_dropped_assign() {
+    fn drops_the_blank_line_before_a_dropped_assign_as_php_parser_does() {
         check(
             "<?php
 function run()
@@ -894,7 +894,6 @@ function run()
 function run()
 {
     foo();
-
     $list = bar();
     return $list;
 }",
