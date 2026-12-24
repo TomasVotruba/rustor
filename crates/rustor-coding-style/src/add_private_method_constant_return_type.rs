@@ -4,7 +4,7 @@
 //! literal value, a constant of PHP or its extensions, or a `Foo::class` name, which is always a string. Requires
 //! PHP 7.0+. [`AddPrivateMethodConstantReturnType::public_protected`] builds the
 //! sibling typing public and protected methods, held back when they may be
-//! overridden.
+//! overridden, that also reads a constant `self::NAME` inherits or `Foo::NAME` reads from the registry.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::ClassHierarchy;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
@@ -75,7 +76,8 @@ impl Rule for AddPrivateMethodConstantReturnType {
         }
 
         let (class_constants, global_constant_types) = collect_constants(root);
-        let types = match self.class_registry.as_deref().and_then(ClassHierarchy::signatures) {
+        let signatures = self.class_registry.as_deref().and_then(ClassHierarchy::signatures);
+        let types = match signatures {
             Some(signatures) => context.types(root, Some(signatures)),
             None => context.file_types_alone(root),
         };
@@ -84,11 +86,12 @@ impl Rule for AddPrivateMethodConstantReturnType {
             if methodreturn::contains_yield(body) {
                 return None;
             }
-            let constant_types = class_constants.get(&std::ptr::from_ref(body))?;
+            let (constant_types, class_fqn) = class_constants.get(&std::ptr::from_ref(body))?;
+            let inherited = signatures.map(|signatures| (signatures, class_fqn.as_deref()));
             let mut type_name: Option<String> = None;
             for return_node in returns {
                 let expr = return_node.expr.as_ref();
-                let resolved = constant_fetch_type(expr, constant_types, &types)
+                let resolved = constant_fetch_type(expr, constant_types, inherited, &types)
                     .or_else(|| global_constant_fetch_type(expr, &global_constant_types))?;
                 if type_name.as_ref().is_some_and(|type_name| *type_name != resolved) {
                     return None;
@@ -124,10 +127,11 @@ impl Rule for AddPrivateMethodConstantReturnType {
 /// constant whose type cannot be told maps to "".
 type ConstantTypes = HashMap<String, String>;
 
-/// The own constants of the class around each method body, keyed by the body's
-/// address, and the type of each constant the file declares with `const`,
-/// keyed by its fully qualified name.
-fn collect_constants<'a>(root: &Node<'a>) -> (HashMap<*const Node<'a>, ConstantTypes>, HashMap<String, String>) {
+/// The own constants and the name of the class around each method body, keyed by the body's address, and the type
+/// of each constant the file declares with `const`, keyed by its fully qualified name. A trait has no class name.
+type BodyConstants<'a> = HashMap<*const Node<'a>, (ConstantTypes, Option<String>)>;
+
+fn collect_constants<'a>(root: &Node<'a>) -> (BodyConstants<'a>, HashMap<String, String>) {
     let mut class_constants = HashMap::new();
     let mut global_constant_types = HashMap::new();
     inspect(root, &mut |node| {
@@ -142,14 +146,19 @@ fn collect_constants<'a>(root: &Node<'a>) -> (HashMap<*const Node<'a>, ConstantT
                     }
                 }
             }
-            Node::StmtClass(StmtClass { stmts, .. }) | Node::StmtTrait(StmtTrait { stmts, .. }) => {
+            Node::StmtClass(StmtClass { stmts, attributes, .. })
+            | Node::StmtTrait(StmtTrait { stmts, attributes, .. }) => {
+                let class_fqn = match node {
+                    Node::StmtClass(_) => attributes_resolved_name(attributes).map(str::to_string),
+                    _ => None,
+                };
                 let statements = stmts.as_deref().unwrap_or_default();
                 let constant_types = own_constant_types(statements);
                 for statement in statements {
                     if let Node::StmtClassMethod(method) = statement
                         && let Some(body) = &method.stmt
                     {
-                        class_constants.insert(std::ptr::from_ref(body), constant_types.clone());
+                        class_constants.insert(std::ptr::from_ref(body), (constant_types.clone(), class_fqn.clone()));
                     }
                 }
             }
@@ -183,9 +192,15 @@ fn own_constant_types(statements: &[Node<'_>]) -> ConstantTypes {
 }
 
 /// The type of a `Foo::class` name or a `self::NAME` fetch of a constant the
-/// class declares. `static::NAME` is left out, as a subclass may redeclare the
-/// constant with a value of another type.
-fn constant_fetch_type(expr: Option<&Node<'_>>, constant_types: &ConstantTypes, types: &TypeMap) -> Option<String> {
+/// class declares. With the signatures and the name of the class, also of a constant `self::NAME` inherits and of
+/// a `Foo::NAME` fetch. `static::NAME` is left out, as a subclass may redeclare the constant with a value of
+/// another type.
+fn constant_fetch_type(
+    expr: Option<&Node<'_>>,
+    constant_types: &ConstantTypes,
+    inherited: Option<(&Collector, Option<&str>)>,
+    types: &TypeMap,
+) -> Option<String> {
     let Some(Node::ExprClassConstFetch(fetch)) = expr else {
         return None;
     };
@@ -198,13 +213,26 @@ fn constant_fetch_type(expr: Option<&Node<'_>>, constant_types: &ConstantTypes, 
             _ => None,
         };
     }
-    if !is_self(fetch.class.as_ref()) {
+    let (signatures, class_fqn) = match inherited {
+        Some((signatures, class_fqn)) => (Some(signatures), class_fqn),
+        None => (None, None),
+    };
+    let class_fqn = if is_self(fetch.class.as_ref()) {
+        if let Some(type_name) = constant_types.get(name) {
+            return Some(type_name.clone()).filter(|type_name| !type_name.is_empty());
+        }
+        class_fqn?
+    } else {
+        match fetch.class.as_ref()? {
+            class @ (Node::Name(_) | Node::NameFullyQualified(_)) => resolved_name(class)?,
+            _ => return None,
+        }
+    };
+    if matches!(class_fqn.to_ascii_lowercase().as_str(), "self" | "static" | "parent") {
         return None;
     }
-    constant_types
-        .get(name)
-        .filter(|type_name| !type_name.is_empty())
-        .cloned()
+    let type_name = &signatures?.class_constant(class_fqn, name)?.type_name;
+    Some(type_name.clone()).filter(|type_name| !type_name.is_empty())
 }
 
 /// The type of a `NAME` fetch of a constant the file declares with `const`. A
@@ -702,5 +730,32 @@ final class SomeClass
             "<?php\ntrait Named\n{\n    const NAME = 'x';\n    public function name()\n    {\n        return self::NAME;\n    }\n}",
             "<?php\ntrait Named\n{\n    const NAME = 'x';\n    public function name(): string\n    {\n        return self::NAME;\n    }\n}",
         );
+    }
+
+    /// The public_protected rule, with the registry and signatures of the sources.
+    fn with_sources(sources: &[&str]) -> AddPrivateMethodConstantReturnType {
+        let mut registry = rustor_base::testing::registry(sources);
+        registry.set_signatures(Arc::new(rustor_base::testing::collector(sources)));
+        AddPrivateMethodConstantReturnType::public_protected(None, Some(Arc::new(registry)))
+    }
+
+    const COMMAND: &str = "<?php\nnamespace Vendor;\n\nclass Command\n{\n    public const SUCCESS = 0;\n}";
+    const SOURCE: &str = "<?php\nnamespace App;\n\nuse Vendor\\Command;\n\nclass Run extends Command\n{\n    use Helps;\n\n    public function handle()\n    {\n        if (rand()) {\n            return Command::SUCCESS;\n        }\n        return self::SUCCESS;\n    }\n}";
+
+    #[test]
+    fn public_protected_types_from_a_constant_of_a_parent_class() {
+        let helps = "<?php\nnamespace App;\n\ntrait Helps\n{\n}";
+        assert_rule(
+            &with_sources(&[COMMAND, helps, SOURCE]),
+            SOURCE,
+            &SOURCE.replace("handle()", "handle(): int"),
+        );
+    }
+
+    #[test]
+    fn public_protected_leaves_a_constant_a_used_trait_may_declare_untouched() {
+        let helps = "<?php\nnamespace App;\n\ntrait Helps\n{\n    public const SUCCESS = 'yes';\n}";
+        assert_rule(&with_sources(&[COMMAND, helps, SOURCE]), SOURCE, SOURCE);
+        assert_rule(&with_sources(&[COMMAND, SOURCE]), SOURCE, SOURCE);
     }
 }
