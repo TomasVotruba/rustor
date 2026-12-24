@@ -9,20 +9,7 @@
      }
  
      /**
-@@ -723,8 +723,10 @@
- 
-     /**
-      * Determine if the route only responds to HTTPS requests.
--     */
--    public function httpsOnly(): bool
-+     *
-+     * @return bool
-+     */
-+    public function httpsOnly()
-     {
-         return $this->secure();
-     }
-@@ -1001,7 +1003,7 @@
+@@ -1003,7 +1003,7 @@
          return is_string($missing) &&
              Str::startsWith($missing, [
                  'O:47:"' . \Laravel\SerializableClosure\SerializableClosure::class,
@@ -31,3 +18,12 @@
              ]) ? unserialize($missing, ['allowed_classes' => [
                  SerializableClosure::class,
                  \Laravel\SerializableClosure\UnsignedSerializableClosure::class,
+@@ -1131,7 +1131,7 @@
+                     ? $middleware
+                     : new Middleware($middleware);
+             })
+-            ->reject(function ($middleware) use ($method) {
++            ->reject(function ($middleware) use ($method): bool {
+                 return static::methodExcludedByOptions(
+                     $method, ['only' => $middleware->only, 'except' => $middleware->except],
+                 );

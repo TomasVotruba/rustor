@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Console/GeneratorCommand.php
++++ b/src/Illuminate/Console/GeneratorCommand.php
+@@ -499,7 +499,7 @@
+      *
+      * @return array<string, string|array{string, string}|\Closure(): (array<int, string>|string|int|bool)>
+      */
+-    protected function promptForMissingArgumentsUsing()
++    protected function promptForMissingArgumentsUsing(): array
+     {
+         return [
+             'name' => [

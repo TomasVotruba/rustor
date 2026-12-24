@@ -1,17 +1,6 @@
 --- a/src/Illuminate/Foundation/Bus/Dispatchable.php
 +++ b/src/Illuminate/Foundation/Bus/Dispatchable.php
-@@ -12,8 +12,9 @@
-      * Dispatch the job with the given arguments.
-      *
-      * @param  mixed  ...$arguments
-+     * @return \Illuminate\Foundation\Bus\PendingDispatch
-      */
--    public static function dispatch(...$arguments): \Illuminate\Foundation\Bus\PendingDispatch
-+    public static function dispatch(...$arguments)
-     {
-         return static::newPendingDispatch(new static(...$arguments));
-     }
-@@ -79,9 +80,8 @@
+@@ -80,9 +80,8 @@
       * Dispatch a command to its appropriate handler after the current process.
       *
       * @param  mixed  ...$arguments

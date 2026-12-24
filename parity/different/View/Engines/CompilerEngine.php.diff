@@ -1,0 +1,15 @@
+--- a/src/Illuminate/View/Engines/CompilerEngine.php
++++ b/src/Illuminate/View/Engines/CompilerEngine.php
+@@ -49,11 +49,10 @@
+      * Get the evaluated contents of the view.
+      *
+      * @param  string  $path
+-     * @return string
+      *
+      * @throws \Illuminate\View\ViewException
+      */
+-    public function get($path, array $data = [])
++    public function get($path, array $data = []): string
+     {
+         $this->lastCompiled[] = $path;
+ 

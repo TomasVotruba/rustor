@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Cache/ArrayStore.php
 +++ b/src/Illuminate/Cache/ArrayStore.php
-@@ -149,8 +149,9 @@
-      *
-      * @param  string  $key
-      * @param  mixed  $value
--     */
--    public function forever($key, $value): bool
-+     * @return bool
-+     */
-+    public function forever($key, $value)
-     {
-         return $this->put($key, $value, 0);
-     }
-@@ -251,7 +252,7 @@
+@@ -252,7 +252,7 @@
       * @param  int  $seconds
       * @return float
       */
@@ -20,13 +8,4 @@
 +    protected function toTimestamp($seconds): float|int
      {
          return $seconds > 0 ? (Carbon::now()->getPreciseTimestamp(3) / 1000) + $seconds : 0;
-     }
-@@ -276,7 +277,7 @@
-      * @param  string  $owner
-      * @return \Illuminate\Contracts\Cache\Lock
-      */
--    public function restoreLock($name, $owner): \Illuminate\Cache\ArrayLock
-+    public function restoreLock($name, $owner)
-     {
-         return $this->lock($name, 0, $owner);
      }

@@ -36,20 +36,7 @@
      {
          return $this->driver->directoryExists($path);
      }
-@@ -382,10 +379,11 @@
-      *
-      * @param  string  $path
-      * @param  string|null  $name
-+     * @return \Symfony\Component\HttpFoundation\StreamedResponse
-      *
-      * @throws UnableToRetrieveMetadata
-      */
--    public function download($path, $name = null, array $headers = []): \Symfony\Component\HttpFoundation\StreamedResponse
-+    public function download($path, $name = null, array $headers = [])
-     {
-         return $this->response($path, $name, $headers, 'attachment');
-     }
-@@ -509,9 +507,8 @@
+@@ -510,9 +507,8 @@
       * Get the visibility for the given path.
       *
       * @param  string  $path
@@ -61,7 +48,7 @@
      {
          if ($this->driver->visibility($path) == Visibility::PUBLIC) {
              return FilesystemContract::VISIBILITY_PUBLIC;
-@@ -684,9 +681,7 @@
+@@ -685,9 +681,7 @@
          try {
              return $destination->writeStream($to ?? $from, $stream, $options);
          } finally {
@@ -72,7 +59,7 @@
          }
      }
  
-@@ -707,9 +702,8 @@
+@@ -708,9 +702,8 @@
       * Get the file size of a given file.
       *
       * @param  string  $path
@@ -84,7 +71,7 @@
      {
          return $this->driver->fileSize($path);
      }
-@@ -763,9 +757,8 @@
+@@ -764,9 +757,8 @@
       * Get the file's last modification time.
       *
       * @param  string  $path
@@ -96,7 +83,7 @@
      {
          return $this->driver->lastModified($path);
      }
-@@ -955,9 +948,8 @@
+@@ -956,9 +948,8 @@
       *
       * @param  \Psr\Http\Message\UriInterface  $uri
       * @param  string  $url
@@ -108,7 +95,7 @@
      {
          $parsed = parse_url($url);
  
-@@ -974,7 +966,7 @@
+@@ -975,7 +966,7 @@
       * @param  bool  $recursive
       * @return array<string>
       */
@@ -117,7 +104,7 @@
      {
          return $this->driver->listContents($directory ?? '', $recursive)
              ->filter(function (StorageAttributes $attributes): bool {
-@@ -1005,7 +997,7 @@
+@@ -1006,7 +997,7 @@
       * @param  bool  $recursive
       * @return array<string>
       */
@@ -126,7 +113,7 @@
      {
          return $this->driver->listContents($directory ?? '', $recursive)
              ->filter(function (StorageAttributes $attributes): bool {
-@@ -1181,6 +1173,7 @@
+@@ -1182,6 +1173,7 @@
      /**
       * Pass dynamic methods call onto Flysystem.
       *

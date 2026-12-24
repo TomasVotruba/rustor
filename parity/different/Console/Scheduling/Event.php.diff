@@ -13,20 +13,7 @@
      {
          $this->skippedBecauseOverlapping = false;
  
-@@ -177,10 +175,11 @@
-      * Run the command process.
-      *
-      * @param  \Illuminate\Contracts\Container\Container  $container
-+     * @return int
-      *
-      * @throws \Throwable
-      */
--    protected function start($container): int
-+    protected function start($container)
-     {
-         try {
-             $this->callBeforeCallbacks($container);
-@@ -195,6 +194,8 @@
+@@ -196,6 +194,8 @@
  
      /**
       * Run the command process.
@@ -35,7 +22,7 @@
       */
      protected function execute(array $container): int
      {
-@@ -219,7 +220,7 @@
+@@ -220,7 +220,7 @@
          $socket = @stream_socket_client(CloudBootstrapper::socket(), timeout: 2) ?: STDOUT;
  
          try {
@@ -44,7 +31,7 @@
          } finally {
              if ($socket !== STDOUT) {
                  fclose($socket);
-@@ -850,7 +851,7 @@
+@@ -851,7 +851,7 @@
       */
      public function createMutexNameUsing(Closure|string $mutexName): static
      {

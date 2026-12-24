@@ -1,14 +1,5 @@
 --- a/src/Illuminate/View/Compilers/ComponentTagCompiler.php
 +++ b/src/Illuminate/View/Compilers/ComponentTagCompiler.php
-@@ -78,7 +78,7 @@
-      *
-      * @throws \InvalidArgumentException
-      */
--    public function compileTags(string $value): ?string
-+    public function compileTags(string $value)
-     {
-         $value = $this->compileSelfClosingTags($value);
-         $value = $this->compileOpeningTags($value);
 @@ -253,9 +253,9 @@
              ->implode(',').']); ?>
  ';
@@ -29,24 +20,6 @@
 +        $componentPieces = array_map(function ($componentPiece): string {
              return ucfirst(Str::camel($componentPiece));
          }, explode('.', $component));
- 
-@@ -539,7 +539,7 @@
-             >
-         /x";
- 
--        $value = preg_replace_callback($pattern, function ($matches): string {
-+        $value = preg_replace_callback($pattern, function (array $matches): string {
-             $name = $this->stripQuotes($matches['inlineName'] ?: $matches['name'] ?: $matches['boundName']) ?: "'slot'";
- 
-             if (Str::contains($name, '-') && ! empty($matches['inlineName'])) {
-@@ -601,7 +601,7 @@
-             return [];
-         }
- 
--        return (new Collection($matches))->mapWithKeys(function ($match): array {
-+        return (new Collection($matches))->mapWithKeys(function (array $match): array {
-             $attribute = $match['attribute'];
-             $value = $match['value'] ?? null;
  
 @@ -666,7 +666,7 @@
      protected function parseComponentTagClassStatements(string $attributeString): ?string

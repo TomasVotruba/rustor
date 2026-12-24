@@ -13,20 +13,7 @@
      {
          $mailer = new Mailer(
              $config['name'] ?? 'ondemand',
-@@ -183,8 +181,10 @@
- 
-     /**
-      * Create an instance of the Symfony SMTP Transport driver.
--     */
--    protected function createSmtpTransport(array $config): EsmtpTransport
-+     *
-+     * @return \Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport
-+     */
-+    protected function createSmtpTransport(array $config)
-     {
-         $factory = new EsmtpTransportFactory;
- 
-@@ -595,6 +595,7 @@
+@@ -597,6 +595,7 @@
      /**
       * Dynamically call the default driver instance.
       *

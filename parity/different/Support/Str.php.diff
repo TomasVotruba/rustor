@@ -12,19 +12,7 @@
      {
          $length = mb_strlen($subject);
  
-@@ -379,8 +378,9 @@
-      *
-      * @param  string  $value
-      * @param  int|array|\Countable  $count
--     */
--    public static function counted($value, $count): string
-+     * @return string
-+     */
-+    public static function counted($value, $count)
-     {
-         return static::plural($value, $count, prependCount: true);
-     }
-@@ -391,7 +391,7 @@
+@@ -392,7 +391,7 @@
       * @param  array<string>|string  $characters
       * @return ($string is '' ? '' : string)
       */
@@ -33,7 +21,7 @@
      {
          if (is_string($characters)) {
              return preg_replace('/'.preg_quote($characters, '/').'+/u', $characters, $string);
-@@ -399,7 +399,7 @@
+@@ -400,7 +399,7 @@
  
          return array_reduce(
              $characters,
@@ -42,7 +30,7 @@
              $string
          );
      }
-@@ -450,7 +450,7 @@
+@@ -451,7 +450,7 @@
       * @param  array{radius?: int|float, omission?: string}  $options
       * @return string|null
       */
@@ -51,7 +39,7 @@
      {
          $radius = $options['radius'] ?? 100;
          $omission = $options['omission'] ?? '...';
-@@ -894,9 +894,8 @@
+@@ -895,9 +894,8 @@
       *
       * @param  string  $pattern
       * @param  string  $subject
@@ -63,7 +51,7 @@
      {
          preg_match($pattern, $subject, $matches);
  
-@@ -1004,7 +1003,7 @@
+@@ -1005,7 +1003,7 @@
       * @param  string|null  $default
       * @return array<int, string|null>
       */
@@ -72,19 +60,7 @@
      {
          if (static::contains($callback, "@anonymous\0")) {
              if (static::substrCount($callback, '@') > 1) {
-@@ -1056,8 +1055,9 @@
-      *
-      * @param  string  $value
-      * @param  int|array|\Countable  $count
--     */
--    public static function pluralPascal($value, $count = 2): string
-+     * @return string
-+     */
-+    public static function pluralPascal($value, $count = 2)
-     {
-         return static::pluralStudly($value, $count);
-     }
-@@ -1321,7 +1321,7 @@
+@@ -1323,7 +1321,7 @@
  
              $subject = static::isAscii($term)
                  ? str_ireplace($term, $replacement, $subject)
@@ -93,7 +69,7 @@
          }
  
          return $subject;
-@@ -1586,7 +1586,7 @@
+@@ -1588,7 +1586,7 @@
              if (str_contains($lowercaseWord, '-')) {
                  $hyphenatedWords = explode('-', $lowercaseWord);
  
@@ -102,7 +78,7 @@
                      return (in_array($part, $minorWords) && mb_strlen($part) <= 3)
                          ? $part
                          : mb_strtoupper(mb_substr($part, 0, 1)).mb_substr($part, 1);
-@@ -1795,7 +1795,7 @@
+@@ -1797,7 +1795,7 @@
       * @param  bool  $normalize  When true, all-uppercase words (e.g. acronyms) are lowercased before conversion so "CBOR" becomes "Cbor" instead of "CBOR".
       * @return ($value is '' ? '' : string)
       */
@@ -111,7 +87,7 @@
      {
          if ($normalize) {
              $value = preg_replace_callback(
-@@ -1865,7 +1865,7 @@
+@@ -1867,7 +1865,7 @@
       * @param  int|int[]|null  $length
       * @return string|string[]
       */
@@ -120,7 +96,7 @@
      {
          if (! is_array($string) && (is_array($offset) || is_array($length))) {
              return substr_replace($string, $replace, $offset, $length);
-@@ -1952,7 +1952,7 @@
+@@ -1954,7 +1952,7 @@
       * @param  bool  $strict
       * @return ($strict is true ? ($string is '' ? '' : string|false) : ($string is '' ? '' : string))
       */
@@ -129,7 +105,7 @@
      {
          return base64_decode($string, $strict);
      }
-@@ -2001,7 +2001,7 @@
+@@ -2003,7 +2001,7 @@
       * @param  string  $string
       * @return ($string is '' ? array{} : string[])
       */
@@ -138,16 +114,7 @@
      {
          return preg_split('/(?=\p{Lu})/u', $string, -1, PREG_SPLIT_NO_EMPTY);
      }
-@@ -2038,7 +2038,7 @@
- 
-         $replaced = [];
- 
--        $skeleton = preg_replace_callback('/[\x80-\xFF][\x80-\xBF]*|\x1A/', function ($match) use (&$replaced): string {
-+        $skeleton = preg_replace_callback('/[\x80-\xFF][\x80-\xBF]*|\x1A/', function (array $match) use (&$replaced): string {
-             $replaced[] = $match[0];
- 
-             return "\x1A";
-@@ -2052,7 +2052,7 @@
+@@ -2054,7 +2052,7 @@
  
          $index = 0;
  

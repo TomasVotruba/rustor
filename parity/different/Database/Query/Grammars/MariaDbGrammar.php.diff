@@ -1,11 +1,11 @@
 --- a/src/Illuminate/Database/Query/Grammars/MariaDbGrammar.php
 +++ b/src/Illuminate/Database/Query/Grammars/MariaDbGrammar.php
-@@ -45,6 +45,8 @@
- 
+@@ -46,7 +46,7 @@
      /**
       * Compile a query to get the number of open connections for a database.
-+     *
-+     * @return string
       */
-     public function compileThreadCount(): string
+-    public function compileThreadCount(): string
++    public function compileThreadCount(): null
      {
+         return 'select variable_value as `Value` from information_schema.global_status where variable_name = \'THREADS_CONNECTED\'';
+     }

@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Foundation/Exceptions/Renderer/Mappers/BladeMapper.php
 +++ b/src/Illuminate/Foundation/Exceptions/Renderer/Mappers/BladeMapper.php
-@@ -84,7 +84,7 @@
-         }
- 
-         $trace = (new Collection($exception->getTrace()))
--            ->map(function ($frame) {
-+            ->map(function (array $frame): array {
-                 if ($originalPath = $this->findCompiledView((string) Arr::get($frame, 'file', ''))) {
-                     $frame['file'] = $originalPath;
-                     $frame['line'] = $this->detectLineNumber($frame['file'], $frame['line']);
 @@ -287,10 +287,8 @@
  
      /**

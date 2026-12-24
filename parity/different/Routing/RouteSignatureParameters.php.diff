@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Routing/RouteSignatureParameters.php
++++ b/src/Illuminate/Routing/RouteSignatureParameters.php
+@@ -31,7 +31,7 @@
+             : (new ReflectionFunction($callback))->getParameters();
+ 
+         return match (true) {
+-            ! empty($conditions['subClass']) => array_filter($parameters, fn ($p) => Reflector::isParameterSubclassOf($p, $conditions['subClass'])),
++            ! empty($conditions['subClass']) => array_filter($parameters, fn ($p): bool => Reflector::isParameterSubclassOf($p, $conditions['subClass'])),
+             ! empty($conditions['backedEnum']) => array_filter($parameters, Reflector::isParameterBackedEnumWithStringBackingType(...)),
+             default => $parameters,
+         };

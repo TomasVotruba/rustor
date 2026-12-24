@@ -1,81 +1,11 @@
 --- a/src/Illuminate/Foundation/Testing/Concerns/InteractsWithContainer.php
 +++ b/src/Illuminate/Foundation/Testing/Concerns/InteractsWithContainer.php
-@@ -145,42 +145,42 @@
+@@ -195,7 +195,7 @@
                  return '';
              }
  
--            public function useIntegrityKey($key): static
--            {
--                return $this;
--            }
--
--            public function useBuildDirectory($path): static
--            {
--                return $this;
--            }
--
--            public function useHotFile($path): static
--            {
--                return $this;
--            }
--
--            public function withEntryPoints($entryPoints): static
--            {
--                return $this;
--            }
--
--            public function useScriptTagAttributes($attributes): static
--            {
--                return $this;
--            }
--
--            public function useStyleTagAttributes($attributes): static
--            {
--                return $this;
--            }
--
--            public function usePreloadTagAttributes($attributes): static
--            {
--                return $this;
--            }
--
--            public function useFontsManifestFilename($filename): static
-+            public function useIntegrityKey($key): self
-+            {
-+                return $this;
-+            }
-+
-+            public function useBuildDirectory($path): self
-+            {
-+                return $this;
-+            }
-+
-+            public function useHotFile($path): self
-+            {
-+                return $this;
-+            }
-+
-+            public function withEntryPoints($entryPoints): self
-+            {
-+                return $this;
-+            }
-+
-+            public function useScriptTagAttributes($attributes): self
-+            {
-+                return $this;
-+            }
-+
-+            public function useStyleTagAttributes($attributes): self
-+            {
-+                return $this;
-+            }
-+
-+            public function usePreloadTagAttributes($attributes): self
-+            {
-+                return $this;
-+            }
-+
-+            public function useFontsManifestFilename($filename): self
+-            public function content($asset, $buildDirectory = null): string
++            public function content($asset, $buildDirectory = null): string|false
              {
-                 return $this;
+                 return '';
              }

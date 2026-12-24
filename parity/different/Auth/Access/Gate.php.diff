@@ -22,19 +22,7 @@
      {
          return $this->inspect($ability, $arguments)->authorize();
      }
-@@ -442,8 +441,9 @@
-      * @param  \Illuminate\Contracts\Auth\Authenticatable|null  $user
-      * @param  \Closure|string|array  $class
-      * @param  string|null  $method
--     */
--    protected function canBeCalledWithUser($user, $class, $method = null): bool
-+     * @return bool
-+     */
-+    protected function canBeCalledWithUser($user, $class, $method = null)
-     {
-         if (! is_null($user)) {
-             return true;
-@@ -748,7 +748,6 @@
+@@ -749,7 +748,6 @@
       * @param  \Illuminate\Contracts\Auth\Authenticatable  $user
       * @param  string  $ability
       * @param  mixed  $policy
@@ -42,7 +30,7 @@
       */
      protected function resolvePolicyCallback($user, $ability, array $arguments, $policy): false|\Closure
      {
-@@ -838,6 +837,7 @@
+@@ -839,6 +837,7 @@
       * Get a gate instance for the given user.
       *
       * @param  \Illuminate\Contracts\Auth\Authenticatable|mixed  $user

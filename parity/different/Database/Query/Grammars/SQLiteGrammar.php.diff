@@ -1,62 +1,53 @@
 --- a/src/Illuminate/Database/Query/Grammars/SQLiteGrammar.php
 +++ b/src/Illuminate/Database/Query/Grammars/SQLiteGrammar.php
-@@ -87,8 +87,9 @@
-      * Compile a "where date" clause.
+@@ -210,9 +210,8 @@
+      * Prepare the binding for a "JSON contains" statement.
       *
-      * @param  array  $where
+      * @param  mixed  $binding
+-     * @return mixed
 -     */
--    protected function whereDate(Builder $query, $where): string
-+     * @return string
+-    public function prepareBindingForJsonContains($binding)
 +     */
-+    protected function whereDate(Builder $query, $where)
++    public function prepareBindingForJsonContains($binding): string|false
      {
-         return $this->dateBasedWhere('%Y-%m-%d', $query, $where);
+         return $binding;
      }
-@@ -97,8 +98,9 @@
-      * Compile a "where day" clause.
-      *
-      * @param  array  $where
+@@ -231,10 +230,8 @@
+ 
+     /**
+      * Compile a group limit clause.
+-     *
+-     * @return string
 -     */
--    protected function whereDay(Builder $query, $where): string
-+     * @return string
+-    protected function compileGroupLimit(Builder $query)
 +     */
-+    protected function whereDay(Builder $query, $where)
++    protected function compileGroupLimit(Builder $query): string
      {
-         return $this->dateBasedWhere('%d', $query, $where);
-     }
-@@ -107,8 +109,9 @@
-      * Compile a "where month" clause.
-      *
-      * @param  array  $where
+         $version = $query->getConnection()->getServerVersion();
+ 
+@@ -249,10 +246,8 @@
+ 
+     /**
+      * Compile an update statement into SQL.
+-     *
+-     * @return string
 -     */
--    protected function whereMonth(Builder $query, $where): string
-+     * @return string
+-    public function compileUpdate(Builder $query, array $values)
 +     */
-+    protected function whereMonth(Builder $query, $where)
++    public function compileUpdate(Builder $query, array $values): string
      {
-         return $this->dateBasedWhere('%m', $query, $where);
-     }
-@@ -117,8 +120,9 @@
-      * Compile a "where year" clause.
-      *
-      * @param  array  $where
+         if (isset($query->joins) || isset($query->limit)) {
+             return $this->compileUpdateWithJoinsOrLimit($query, $values);
+@@ -404,10 +399,8 @@
+ 
+     /**
+      * Compile a delete statement into SQL.
+-     *
+-     * @return string
 -     */
--    protected function whereYear(Builder $query, $where): string
-+     * @return string
+-    public function compileDelete(Builder $query)
 +     */
-+    protected function whereYear(Builder $query, $where)
++    public function compileDelete(Builder $query): string
      {
-         return $this->dateBasedWhere('%Y', $query, $where);
-     }
-@@ -127,8 +131,9 @@
-      * Compile a "where time" clause.
-      *
-      * @param  array  $where
--     */
--    protected function whereTime(Builder $query, $where): string
-+     * @return string
-+     */
-+    protected function whereTime(Builder $query, $where)
-     {
-         return $this->dateBasedWhere('%H:%M:%S', $query, $where);
-     }
+         if (isset($query->joins) || isset($query->limit)) {
+             return $this->compileDeleteWithJoinsOrLimit($query);

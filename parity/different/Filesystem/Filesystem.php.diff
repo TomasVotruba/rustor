@@ -1,23 +1,5 @@
 --- a/src/Illuminate/Filesystem/Filesystem.php
 +++ b/src/Illuminate/Filesystem/Filesystem.php
-@@ -248,7 +248,7 @@
-      * @param  string  $data
-      * @return int
-      */
--    public function prepend($path, $data): int|false
-+    public function prepend($path, $data)
-     {
-         if ($this->exists($path)) {
-             return $this->put($path, $data.$this->get($path));
-@@ -598,7 +598,7 @@
-      * @param  bool  $hidden
-      * @return \Symfony\Component\Finder\SplFileInfo[]
-      */
--    public function allFiles($directory, $hidden = false): array
-+    public function allFiles($directory, $hidden = false)
-     {
-         return $this->files($directory, $hidden, []);
-     }
 @@ -672,7 +672,7 @@
              return false;
          }
@@ -27,15 +9,3 @@
      }
  
      /**
-@@ -787,8 +787,9 @@
-      * Empty the specified directory of all files and folders.
-      *
-      * @param  string  $directory
--     */
--    public function cleanDirectory($directory): bool
-+     * @return bool
-+     */
-+    public function cleanDirectory($directory)
-     {
-         return $this->deleteDirectory($directory, true);
-     }

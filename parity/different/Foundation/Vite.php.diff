@@ -14,15 +14,6 @@
      {
          $this->prefetchStrategy = $strategy;
  
-@@ -500,7 +499,7 @@
-                             ],
-                         ));
-                 })
--                ->map(function ($chunk) use ($buildDirectory, $manifest) {
-+                ->map(function (array $chunk) use ($buildDirectory, $manifest) {
-                     return (new Collection([
-                         ...$this->resolvePreloadTagAttributes(
-                             $chunk['src'] ?? null,
 @@ -651,7 +650,7 @@
       * @param  array|null  $chunk
       * @param  array|null  $manifest
@@ -55,31 +46,7 @@
      {
          $attributes = $this->isCssPath($url) ? [
              'rel' => 'preload',
-@@ -747,8 +746,9 @@
-      * @deprecated Will be removed in a future Laravel version.
-      *
-      * @param  string  $url
--     */
--    protected function makeScriptTag($url): string
-+     * @return string
-+     */
-+    protected function makeScriptTag($url)
-     {
-         return $this->makeScriptTagWithAttributes($url, []);
-     }
-@@ -759,8 +759,9 @@
-      * @deprecated Will be removed in a future Laravel version.
-      *
-      * @param  string  $url
--     */
--    protected function makeStylesheetTag($url): string
-+     * @return string
-+     */
-+    protected function makeStylesheetTag($url)
-     {
-         return $this->makeStylesheetTagWithAttributes($url, []);
-     }
-@@ -906,7 +907,7 @@
+@@ -908,7 +907,7 @@
       *
       * @throws \Illuminate\Foundation\ViteException
       */
@@ -88,7 +55,7 @@
      {
          $buildDirectory ??= $this->buildDirectory;
  
-@@ -980,9 +981,8 @@
+@@ -982,9 +981,8 @@
       * Get a unique hash representing the current manifest, or null if there is no manifest.
       *
       * @param  string|null  $buildDirectory
@@ -100,18 +67,7 @@
      {
          $buildDirectory ??= $this->buildDirectory;
  
-@@ -1003,20 +1003,17 @@
-      * @param  array  $manifest
-      * @param  array  $chunk
-      * @param  array  $seen
--     */
--    protected function resolveImports($manifest, $chunk, $seen = []): array
-+     * @return array
-+     */
-+    protected function resolveImports($manifest, $chunk, $seen = [])
-     {
-         return $this->collectImports($manifest, $chunk, $seen);
-     }
+@@ -1014,12 +1012,8 @@
  
      /**
       * Recursively collect the imports for the given chunk, visiting each chunk only once.
@@ -126,7 +82,7 @@
      {
          $imports = [];
  
-@@ -1040,13 +1037,12 @@
+@@ -1043,13 +1037,12 @@
      /**
       * Get the chunk for the given entry point / asset.
       *
@@ -141,7 +97,7 @@
      {
          if (! isset($manifest[$file])) {
              throw new ViteException("Unable to locate file in Vite manifest: {$file}.");
-@@ -1097,7 +1093,7 @@
+@@ -1100,7 +1093,7 @@
  
              $fonts->ensureValidFamilies($aliases, $manifest);
  
@@ -150,7 +106,7 @@
          }
  
          $fonts->ensureValidPreloads($preloads, $isHot);
-@@ -1150,7 +1146,7 @@
+@@ -1153,7 +1146,7 @@
       * @param  array<string, string>  $preload
       * @return array<string, string|false>|false
       */

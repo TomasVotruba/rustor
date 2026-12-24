@@ -25,16 +25,3 @@
      {
          $this->put($key, $value = $this->get($key, 0) + $amount);
  
-@@ -570,8 +567,10 @@
- 
-     /**
-      * Flush the session data and regenerate the ID.
--     */
--    public function invalidate(): bool
-+     *
-+     * @return bool
-+     */
-+    public function invalidate()
-     {
-         $this->flush();
- 

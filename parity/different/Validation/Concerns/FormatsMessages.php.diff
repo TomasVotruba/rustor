@@ -18,15 +18,6 @@
          );
      }
  
-@@ -424,7 +424,7 @@
-         }
- 
-         return $this->replaceIndexOrPositionPlaceholder(
--            $message, $attribute, 'ordinal-position', fn ($segment) => Number::ordinal($segment + 1)
-+            $message, $attribute, 'ordinal-position', fn ($segment): string|false => Number::ordinal($segment + 1)
-         );
-     }
- 
 @@ -470,10 +470,8 @@
  
      /**

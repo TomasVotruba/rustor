@@ -30,12 +30,3 @@
      {
          if ($this->bodyFormat === 'body') {
              return [];
-@@ -1740,7 +1739,7 @@
-     public function buildStubHandler()
-     {
-         return function ($handler): \Closure {
--            return function ($request, $options) use ($handler) {
-+            return function ($request, array $options) use ($handler) {
-                 $response = ($this->stubCallbacks ?? new Collection)
-                     ->map
-                     ->__invoke(

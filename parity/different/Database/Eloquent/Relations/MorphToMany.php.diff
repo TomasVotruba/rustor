@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Eloquent/Relations/MorphToMany.php
++++ b/src/Illuminate/Database/Eloquent/Relations/MorphToMany.php
+@@ -108,7 +108,7 @@
+     }
+ 
+     /** @inheritDoc */
+-    public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*'])
++    public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*']): \Illuminate\Database\Eloquent\Builder
+     {
+         return parent::getRelationExistenceQuery($query, $parentQuery, $columns)->where(
+             $this->qualifyPivotColumn($this->morphType), $this->morphClass

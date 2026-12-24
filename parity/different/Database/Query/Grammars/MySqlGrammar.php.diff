@@ -1,11 +1,134 @@
 --- a/src/Illuminate/Database/Query/Grammars/MySqlGrammar.php
 +++ b/src/Illuminate/Database/Query/Grammars/MySqlGrammar.php
-@@ -539,6 +539,8 @@
+@@ -44,9 +44,8 @@
+      * Compile a "where binary" clause.
+      *
+      * @param  array  $where
+-     * @return string
+-     */
+-    protected function whereBinary(Builder $query, $where)
++     */
++    protected function whereBinary(Builder $query, $where): string
+     {
+         $where['operator'] = ($where['not'] ? '!=' : '=').' binary';
+ 
+@@ -57,9 +56,8 @@
+      * Compile a "where like" clause.
+      *
+      * @param  array  $where
+-     * @return string
+-     */
+-    protected function whereLike(Builder $query, $where)
++     */
++    protected function whereLike(Builder $query, $where): string
+     {
+         $where['operator'] = $where['not'] ? 'not ' : '';
+ 
+@@ -82,9 +80,8 @@
+      * Add a "where null" clause to the query.
+      *
+      * @param  array  $where
+-     * @return string
+-     */
+-    protected function whereNull(Builder $query, $where)
++     */
++    protected function whereNull(Builder $query, $where): string
+     {
+         $columnValue = (string) $this->getValue($where['column']);
+ 
+@@ -101,9 +98,8 @@
+      * Add a "where not null" clause to the query.
+      *
+      * @param  array  $where
+-     * @return string
+-     */
+-    protected function whereNotNull(Builder $query, $where)
++     */
++    protected function whereNotNull(Builder $query, $where): string
+     {
+         $columnValue = (string) $this->getValue($where['column']);
+ 
+@@ -166,10 +162,8 @@
  
      /**
-      * Compile a query to get the number of open connections for a database.
-+     *
-+     * @return string
-      */
-     public function compileThreadCount(): string
+      * Compile a group limit clause.
+-     *
+-     * @return string
+-     */
+-    protected function compileGroupLimit(Builder $query)
++     */
++    protected function compileGroupLimit(Builder $query): string
      {
+         return $this->useLegacyGroupLimit($query)
+             ? $this->compileLegacyGroupLimit($query)
+@@ -355,10 +349,8 @@
+ 
+     /**
+      * Compile an insert statement into SQL.
+-     *
+-     * @return string
+-     */
+-    public function compileInsert(Builder $query, array $values)
++     */
++    public function compileInsert(Builder $query, array $values): string
+     {
+         if (empty($values)) {
+             $values = [[]];
+@@ -454,9 +446,8 @@
+      * @param  string  $table
+      * @param  string  $columns
+      * @param  string  $where
+-     * @return string
+-     */
+-    protected function compileUpdateWithoutJoins(Builder $query, $table, $columns, $where)
++     */
++    protected function compileUpdateWithoutJoins(Builder $query, $table, $columns, $where): string
+     {
+         $sql = parent::compileUpdateWithoutJoins($query, $table, $columns, $where);
+ 
+@@ -475,11 +466,9 @@
+      * Prepare the bindings for an update statement.
+      *
+      * Booleans, integers, and doubles are inserted into JSON updates as raw values.
+-     *
+-     * @return array
+      */
+     #[\Override]
+-    public function prepareBindingsForUpdate(array $bindings, array $values)
++    public function prepareBindingsForUpdate(array $bindings, array $values): array
+     {
+         $values = (new Collection($values))
+             ->reject(fn ($value, $column): bool => $this->isJsonSelector($column) && is_bool($value))
+@@ -494,9 +483,8 @@
+      *
+      * @param  string  $table
+      * @param  string  $where
+-     * @return string
+-     */
+-    protected function compileDeleteWithoutJoins(Builder $query, $table, $where)
++     */
++    protected function compileDeleteWithoutJoins(Builder $query, $table, $where): string
+     {
+         $sql = parent::compileDeleteWithoutJoins($query, $table, $where);
+ 
+@@ -520,9 +508,8 @@
+      *
+      * @param  string  $table
+      * @param  string  $where
+-     * @return string
+-     */
+-    protected function compileDeleteWithJoins(Builder $query, $table, $where)
++     */
++    protected function compileDeleteWithJoins(Builder $query, $table, $where): string
+     {
+         $sql = parent::compileDeleteWithJoins($query, $table, $where);
+ 
+@@ -540,7 +527,7 @@
+     /**
+      * Compile a query to get the number of open connections for a database.
+      */
+-    public function compileThreadCount(): string
++    public function compileThreadCount(): null
+     {
+         return 'select variable_value as `Value` from performance_schema.session_status where variable_name = \'threads_connected\'';
+     }
