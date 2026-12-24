@@ -1,6 +1,6 @@
 //! Types the expressions and applies what they write.
 
-use php_parser::ast::{ExprClosure, ExprConstFetch, Node};
+use php_parser::ast::{ExprClosure, ExprConstFetch, ExprInstanceOf, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
@@ -102,8 +102,15 @@ impl<'a> Flow<'a, '_> {
             Node::ExprCastDouble(_) => self.children(expr, Atom::Float.into()),
             Node::ExprCastString(_) => self.children(expr, Atom::String.into()),
             Node::ExprBinaryConcat(_) => self.concat_chain(expr),
+            Node::ExprInstanceOf(check) => {
+                let value = self.children(expr, Type::bool());
+                if self.always_instance(check) {
+                    Some(Atom::True.into())
+                } else {
+                    value
+                }
+            }
             Node::ExprCastBool(_)
-            | Node::ExprInstanceOf(_)
             | Node::ExprBinaryEqual(_)
             | Node::ExprBinaryNotEqual(_)
             | Node::ExprBinaryIdentical(_)
@@ -459,6 +466,23 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// Walks the expressions right below a node whose type does not depend on them.
+    /// Whether what is checked holds nothing but instances of the class.
+    fn always_instance(&self, check: &ExprInstanceOf<'a>) -> bool {
+        let (Some(checked), Some(class)) = (&check.expr, &check.class) else {
+            return false;
+        };
+        let Some(target) = self.class_atom(class) else {
+            return false;
+        };
+        self.types.get(&node_id(checked)).is_some_and(|known| {
+            !known.is_never()
+                && known
+                    .atoms()
+                    .iter()
+                    .all(|atom| atom.is_object() && self.is_instance(atom, &target))
+        })
+    }
+
     fn children(&mut self, expr: &Node<'a>, value: Type) -> Option<Type> {
         for_each_child(expr, &mut |child| match child {
             Node::ExprArrayItem(item) => {

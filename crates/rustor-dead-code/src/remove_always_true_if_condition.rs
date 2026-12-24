@@ -3,20 +3,25 @@
 //! syntax and the native types of its operands prove the value: true/false
 //! literals, `===` between literals, a type check such as is_int() on a typed
 //! parameter that nothing retypes, or `$var === literal` right after the
-//! statement `$var = literal;`. An `if` with an elseif or else, one inside a
-//! trait and any rewrite that would drop a comment are left alone.
+//! statement `$var = literal;`, or variables and `instanceof` checks the flow
+//! pass proves true, unless the loop around the `if` writes the variable. An
+//! `if` with an elseif or else, one inside a trait and any rewrite that would
+//! drop a comment are left alone.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Node, StmtIf};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::alwaysbool::{self, Value};
-use rustor_base::rule::internal::funccall::adopt_leading_trivia;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia};
 use rustor_base::rule::internal::ifunwrap::{self, Branch};
+use rustor_base::rule::internal::methodreturn::is_written;
 use rustor_base::rule::internal::nativetype::{LazyResolver, Resolver};
-use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments};
+use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::sideeffect::pure;
 
 /// Removes if conditions that always hold.
@@ -33,14 +38,24 @@ impl Rule for RemoveAlwaysTrueIfCondition {
 
         let mut changed = false;
         let mut reduced = HashSet::new();
+        // read before the tree changes
+        let mut proven = HashSet::new();
         {
             let resolver = LazyResolver::cached(root, context);
+            let flow = Flow {
+                types: &context.types(root, None),
+                loops: loop_ifs(root),
+                in_closure: closure_ifs(root),
+            };
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && !in_trait.contains(&address(if_node))
-                    && has_true_left_operand(&resolver, if_node)
                 {
-                    reduced.insert(address(if_node));
+                    if has_true_left_operand(&resolver, &flow, if_node) {
+                        reduced.insert(address(if_node));
+                    } else if if_node.cond.as_ref().is_some_and(|cond| flow.proves(if_node, cond)) {
+                        proven.insert(address(if_node));
+                    }
                 }
                 true
             });
@@ -77,7 +92,9 @@ impl Rule for RemoveAlwaysTrueIfCondition {
                 let Some(cond) = &if_node.cond else {
                     return true;
                 };
-                if (alwaysbool::evaluate(&resolver, cond) == Value::True || just_assigned.contains(&address(if_node)))
+                if (alwaysbool::evaluate(&resolver, cond) == Value::True
+                    || just_assigned.contains(&address(if_node))
+                    || proven.contains(&address(if_node)))
                     && pure(Some(cond))
                 {
                     unwrapped.insert(address(if_node));
@@ -104,17 +121,119 @@ fn address(if_node: &StmtIf<'_>) -> usize {
 }
 
 /// Whether an `if (alwaysTrue && $rest)` may become `if ($rest)`.
-fn has_true_left_operand(resolver: &Resolver<'_, '_>, if_node: &StmtIf<'_>) -> bool {
+fn has_true_left_operand(resolver: &Resolver<'_, '_>, flow: &Flow<'_, '_, '_>, if_node: &StmtIf<'_>) -> bool {
     let Some(Node::ExprBinaryBooleanAnd(boolean_and)) = &if_node.cond else {
         return false;
     };
     let (Some(left), Some(_)) = (&boolean_and.left, &boolean_and.right) else {
         return false;
     };
-    alwaysbool::evaluate(resolver, left) == Value::True
+    (alwaysbool::evaluate(resolver, left) == Value::True || flow.proves(if_node, left))
         && pure(Some(left))
         && comment_text(left).is_empty()
         && token_comments(boolean_and.op_tkn).is_empty()
+}
+
+/// Checked by Rector as their result depends on what is loaded.
+const RUNTIME_STATE_FUNCTIONS: [&str; 9] = [
+    "class_exists",
+    "interface_exists",
+    "trait_exists",
+    "enum_exists",
+    "function_exists",
+    "method_exists",
+    "property_exists",
+    "defined",
+    "extension_loaded",
+];
+
+/// What the flow pass knows of the conditions, and where each `if` stands.
+struct Flow<'m, 't, 'a> {
+    types: &'m TypeMap,
+    /// The outermost loop around each `if` inside one.
+    loops: HashMap<usize, &'t Node<'a>>,
+    /// Every `if` inside a closure or an arrow function, where `$this` can be bound to another object.
+    in_closure: HashSet<usize>,
+}
+
+impl Flow<'_, '_, '_> {
+    /// Whether the flow pass proves the expression of the if condition true, and Rector trusts its parts.
+    fn proves(&self, if_node: &StmtIf<'_>, expr: &Node<'_>) -> bool {
+        if !self.types.get(expr).is_some_and(|proven| proven.is(&Atom::True)) {
+            return false;
+        }
+        let enclosing_loop = self.loops.get(&address(if_node));
+        let in_closure = self.in_closure.contains(&address(if_node));
+        let mut trusted = true;
+        inspect(expr, &mut |node| {
+            trusted &= match node {
+                Node::ExprVariable(variable) => identifier_name(variable.name.as_ref()).is_some_and(|name| {
+                    self.types.get_defined(node).is_some()
+                        // the loop can change it later, and reach the `if` again
+                        && !enclosing_loop.is_some_and(|enclosing| is_written(enclosing, name))
+                }),
+                Node::ExprInstanceOf(instance_of) => {
+                    !(in_closure
+                        && matches!(&instance_of.expr, Some(Node::ExprVariable(variable))
+                        if identifier_name(variable.name.as_ref()) == Some("$this")))
+                }
+                Node::ExprConstFetch(_) => ["true", "false", "null"]
+                    .iter()
+                    .any(|name| funccall::is_constant(node, name)),
+                Node::ExprFunctionCall(call) => !funccall::single_name_part(call.function.as_ref())
+                    .is_some_and(|part| RUNTIME_STATE_FUNCTIONS.contains(&text(part.value).to_lowercase().as_str())),
+                Node::ExprPropertyFetch(_)
+                | Node::ExprNullsafePropertyFetch(_)
+                | Node::ExprStaticPropertyFetch(_)
+                | Node::ExprArrayDimFetch(_)
+                | Node::ExprMethodCall(_)
+                | Node::ExprNullsafeMethodCall(_)
+                | Node::ExprStaticCall(_) => false,
+                _ => precedence::level(node) != precedence::ASSIGN,
+            };
+            trusted
+        });
+        trusted
+    }
+}
+
+/// Every `if` inside a loop, with its outermost loop.
+fn loop_ifs<'t, 'a>(root: &'t Node<'a>) -> HashMap<usize, &'t Node<'a>> {
+    let mut loops = HashMap::new();
+    inspect(root, &mut |node| {
+        if !matches!(
+            node,
+            Node::StmtFor(_) | Node::StmtForeach(_) | Node::StmtWhile(_) | Node::StmtDo(_)
+        ) {
+            return true;
+        }
+        inspect(node, &mut |inner| {
+            if let Node::StmtIf(if_node) = inner {
+                loops.insert(address(if_node), node);
+            }
+            true
+        });
+        false
+    });
+    loops
+}
+
+/// Every `if` inside a closure or an arrow function.
+fn closure_ifs(root: &Node<'_>) -> HashSet<usize> {
+    let mut ifs = HashSet::new();
+    inspect(root, &mut |node| {
+        if !matches!(node, Node::ExprClosure(_) | Node::ExprArrowFunction(_)) {
+            return true;
+        }
+        inspect(node, &mut |inner| {
+            if let Node::StmtIf(if_node) = inner {
+                ifs.insert(address(if_node));
+            }
+            true
+        });
+        false
+    });
+    ifs
 }
 
 /// Every `if ($var === literal)` whose previous statement is `$var = literal;`
@@ -288,6 +407,36 @@ mod tests {
         check(
             "<?php\nfunction run()\n{\n    $count = 1;\n    if ($count === 2) {\n        return 'two';\n    }\n}",
             "<?php\nfunction run()\n{\n    $count = 1;\n    if ($count === 2) {\n        return 'two';\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn unwraps_a_variable_holding_true_the_loop_around_does_not_write() {
+        check(
+            "<?php\nfunction run(array $items, ?string $name)\n{\n    $flag = true;\n    foreach ($items as $item) {\n        if ($flag && $name !== null) {\n            echo $name;\n        }\n        if ($flag) {\n            echo $item;\n        }\n    }\n}",
+            "<?php\nfunction run(array $items, ?string $name)\n{\n    $flag = true;\n    foreach ($items as $item) {\n        if ($name !== null) {\n            echo $name;\n        }\n        echo $item;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn unwraps_a_variable_holding_true_a_switch_case_writes_later() {
+        check(
+            "<?php\nfunction run(int $type)\n{\n    $isReady = true;\n    switch ($type) {\n        case 1:\n            if ($isReady) {\n                echo 'ready';\n            }\n            $isReady = false;\n            break;\n    }\n}",
+            "<?php\nfunction run(int $type)\n{\n    $isReady = true;\n    switch ($type) {\n        case 1:\n            echo 'ready';\n            $isReady = false;\n            break;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_the_loop_writes_or_a_call_may_change() {
+        let source = "<?php\nfunction run(array $items)\n{\n    $first = true;\n    foreach ($items as $item) {\n        if ($first) {\n            echo $item;\n        }\n        $first = false;\n    }\n    $flag = true;\n    change($flag);\n    if ($flag) {\n        echo 1;\n    }\n    if ($undefined) {\n        echo 2;\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn unwraps_this_checked_for_its_own_class_but_not_in_a_closure() {
+        check(
+            "<?php\nfinal class Runner\n{\n    public function run()\n    {\n        if ($this instanceof Runner) {\n            echo 1;\n        }\n        return function () {\n            if ($this instanceof Runner) {\n                echo 2;\n            }\n        };\n    }\n}",
+            "<?php\nfinal class Runner\n{\n    public function run()\n    {\n        echo 1;\n        return function () {\n            if ($this instanceof Runner) {\n                echo 2;\n            }\n        };\n    }\n}",
         );
     }
 

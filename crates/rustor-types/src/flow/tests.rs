@@ -602,6 +602,22 @@ fn resets_a_property_after_a_call_with_side_effects() {
 }
 
 #[test]
+fn types_an_instanceof_that_always_holds() {
+    assert_eq!(
+        returned(
+            "class A {}
+            final class B extends A {
+                function own() { return $this instanceof A; }
+                function typed(A $a) { return $a instanceof A; }
+                function maybe(?A $a) { return $a instanceof A; }
+                function any(object $a) { return $a instanceof A; }
+            }"
+        ),
+        ["true", "true", "bool", "bool"]
+    );
+}
+
+#[test]
 fn narrows_by_assert() {
     assert_eq!(
         returned(
