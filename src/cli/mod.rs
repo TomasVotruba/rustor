@@ -26,6 +26,8 @@ use crate::rectorconfigured;
 use crate::rectorphp::{self, RectorPhp};
 use crate::rectorskip::RuleSkips;
 use crate::registry::{ProjectCollector, ProjectData};
+use crate::rule::core::import_fully_qualified_names::ImportFullyQualifiedNames;
+use crate::rule::core::remove_unused_imports::RemoveUnusedImports;
 use crate::set;
 use crate::typeguard;
 
@@ -395,7 +397,7 @@ fn select_rules(
     }
     if let Some(config) = config {
         // as in Rector, rules of other package versions are skipped without an error
-        if rules.is_empty() && !config.only_version_bound {
+        if rules.is_empty() && !config.only_version_bound && post_rules(config, data)?.is_empty() {
             return Err("rector.php selects no rule rustor runs".to_string());
         }
         if report {
@@ -427,7 +429,29 @@ fn select_rules(
         (None, Some(rector_php)) => rector_php.type_guarded_classes(),
         (None, None) => Vec::new(),
     };
-    Ok(typeguard::guard(rules, &guarded_classes, data))
+    let mut rules = typeguard::guard(rules, &guarded_classes, data);
+    if let Some(config) = config {
+        rules.extend(post_rules(config, data)?);
+    }
+    Ok(rules)
+}
+
+/// The imports of rector.php, run on every file after the rules, as Rector's post rectors.
+fn post_rules(config: &RectorConfig, data: &ProjectData) -> Result<Vec<Box<dyn Rule>>, String> {
+    if config.import_names == Some(true) {
+        let mut rule = ImportFullyQualifiedNames::with_registry(data.registry());
+        let configuration = serde_json::json!({
+            "remove_unused_imports": config.remove_unused_imports,
+            "import_short_classes": config.import_short_classes.unwrap_or(true),
+            "import_doc_block_names": config.import_doc_block_names.unwrap_or(true),
+        });
+        rule.configure(&configuration.to_string())?;
+        return Ok(vec![Box::new(rule)]);
+    }
+    if config.remove_unused_imports {
+        return Ok(vec![Box::new(RemoveUnusedImports)]);
+    }
+    Ok(Vec::new())
 }
 
 /// A bordered table of the rules and how many files each changed, then the changed files.

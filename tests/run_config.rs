@@ -160,6 +160,32 @@ fn shortens_added_names_only_when_the_config_imports_names() {
 }
 
 #[test]
+fn imports_names_and_removes_unused_imports_in_every_file() {
+    let source = "<?php\n\nnamespace App;\n\nuse App\\Models\\Unused;\n\nnew \\App\\Models\\Photo();\n";
+    let config = |calls: &str| {
+        format!("<?php\nreturn static function (\\Rector\\Config\\RectorConfig $rectorConfig): void {{\n{calls}}};\n")
+    };
+    for (name, calls, expected) in [
+        (
+            "import-names",
+            "    $rectorConfig->importNames();\n",
+            "<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\nuse App\\Models\\Unused;\n\nnew Photo();\n",
+        ),
+        (
+            "remove-unused",
+            "    $rectorConfig->removeUnusedImports();\n",
+            "<?php\n\nnamespace App;\n\nnew \\App\\Models\\Photo();\n",
+        ),
+    ] {
+        let root = project(name, &[("rector.php", &config(calls)), ("src/A.php", source)]);
+        let output = rustor(&root, &["src"]);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(fs::read_to_string(root.join("src/A.php")).expect("read file"), expected);
+        fs::remove_dir_all(root).expect("clean up");
+    }
+}
+
+#[test]
 fn fails_without_config() {
     let root = project("none", &[("src/A.php", SOURCE)]);
     let output = rustor(&root, &[]);
