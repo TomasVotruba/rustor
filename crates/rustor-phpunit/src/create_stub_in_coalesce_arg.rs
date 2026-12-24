@@ -347,4 +347,33 @@ final class SomeClass
 }"#,
         );
     }
+
+    #[test]
+    fn renames_a_fallback_passed_to_a_method_the_class_does_not_have() {
+        assert_rule(
+            &CreateStubInCoalesceArg::with_signatures(Arc::new(Collector::new())),
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SomeTest extends TestCase
+{
+    public function testThat()
+    {
+        $anyClass = new \stdClass();
+        $anyClass->run($value ?? $this->createMock(\stdClass::class));
+    }
+}"#,
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SomeTest extends TestCase
+{
+    public function testThat()
+    {
+        $anyClass = new \stdClass();
+        $anyClass->run($value ?? $this->createStub(\stdClass::class));
+    }
+}"#,
+        );
+    }
 }

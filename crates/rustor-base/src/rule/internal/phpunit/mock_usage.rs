@@ -53,7 +53,8 @@ impl<'t, 'a> MockUsage<'t, 'a> {
 
     /// Whether the call's argument at the index lands on a parameter typed
     /// MockObject, none when the callee cannot be found. A PHPUnit `assert*()`
-    /// method takes mixed values, so it is known not to.
+    /// method takes mixed values, so it is known not to, as is a method the
+    /// receiver's class is proven not to have.
     pub fn argument_needs_mock(&self, call: &Node<'_>, argument_index: usize) -> Option<bool> {
         let Some(Node::Argument(argument)) = call_arguments(call).get(argument_index) else {
             return None;
@@ -279,7 +280,14 @@ impl<'t, 'a> MockUsage<'t, 'a> {
             Node::ExprNew(_) => "__construct",
             _ => call_name(call)?,
         };
-        let method = signatures.method(&class_name, name)?;
+        let Some(method) = signatures.method(&class_name, name) else {
+            // a method no class on the way declares has no parameter to ask for a mock
+            let missing = |method_name| signatures.declares_or_inherits_method(&class_name, method_name) == Some(false);
+            return [name, "__call", "__callStatic"]
+                .into_iter()
+                .all(missing)
+                .then_some(false);
+        };
         let Some(parameter) = match_signature_param(&method.params, argument, argument_index) else {
             return Some(false);
         };
