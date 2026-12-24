@@ -15,6 +15,8 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::docclass::ClassHierarchy;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, text};
@@ -73,6 +75,10 @@ impl Rule for AddPrivateMethodConstantReturnType {
         }
 
         let (class_constants, global_constant_types) = collect_constants(root);
+        let types = match self.class_registry.as_deref().and_then(ClassHierarchy::signatures) {
+            Some(signatures) => context.types(root, Some(signatures)),
+            None => context.file_types_alone(root),
+        };
         let classify = |returns: &[&StmtReturn<'a>], body: &Node<'a>| -> Option<String> {
             // a generator's runtime return type is Generator, not what it returns
             if methodreturn::contains_yield(body) {
@@ -82,7 +88,7 @@ impl Rule for AddPrivateMethodConstantReturnType {
             let mut type_name: Option<String> = None;
             for return_node in returns {
                 let expr = return_node.expr.as_ref();
-                let resolved = constant_fetch_type(expr, constant_types)
+                let resolved = constant_fetch_type(expr, constant_types, &types)
                     .or_else(|| global_constant_fetch_type(expr, &global_constant_types))?;
                 if type_name.as_ref().is_some_and(|type_name| *type_name != resolved) {
                     return None;
@@ -179,13 +185,18 @@ fn own_constant_types(statements: &[Node<'_>]) -> ConstantTypes {
 /// The type of a `Foo::class` name or a `self::NAME` fetch of a constant the
 /// class declares. `static::NAME` is left out, as a subclass may redeclare the
 /// constant with a value of another type.
-fn constant_fetch_type(expr: Option<&Node<'_>>, constant_types: &ConstantTypes) -> Option<String> {
+fn constant_fetch_type(expr: Option<&Node<'_>>, constant_types: &ConstantTypes, types: &TypeMap) -> Option<String> {
     let Some(Node::ExprClassConstFetch(fetch)) = expr else {
         return None;
     };
     let name = identifier_name(fetch.r#const.as_ref())?;
     if name.eq_ignore_ascii_case("class") {
-        return Some("string".to_string());
+        // `$object::class` by the type of the object, `Foo::class` always a string
+        return match types.get(expr?)?.atoms() {
+            [Atom::String] => Some("string".to_string()),
+            [Atom::String, Atom::Null] => Some("?string".to_string()),
+            _ => None,
+        };
     }
     if !is_self(fetch.class.as_ref()) {
         return None;
@@ -344,6 +355,24 @@ mod tests {
             &run("", "", "return \\App\\Item::class;"),
             &run("", ": string", "return \\App\\Item::class;"),
         );
+    }
+
+    #[test]
+    fn types_the_class_name_of_an_object_by_its_type() {
+        for (members, body, return_type) in [
+            ("private \\App\\Item $item;", "return $this->item::class;", ": string"),
+            ("private ?\\App\\Item $item;", "return $this->item::class;", ": ?string"),
+            ("", "return $this::class;", ": string"),
+            // what may hold anything has no class name PHPStan knows
+            ("private $item;", "return $this->item::class;", ""),
+            ("", "return $x::class;", ""),
+        ] {
+            assert_rule(
+                &AddPrivateMethodConstantReturnType::new(),
+                &run(members, "", body),
+                &run(members, return_type, body),
+            );
+        }
     }
 
     #[test]

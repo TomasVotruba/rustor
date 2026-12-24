@@ -187,7 +187,10 @@ fn class_methods(root: &Node<'_>) -> HashMap<*const (), Rc<ThisMethods>> {
             })
             .collect();
         for method in &class_methods {
-            if let (Some(name), Some(return_type)) = (identifier_name(method.name.as_ref()), &method.return_type) {
+            if let (Some(name), Some(return_type)) = (
+                identifier_name(method.name.as_ref()),
+                methodreturn::declared_return_type(method.return_type.as_ref()),
+            ) {
                 return_types.insert(name.to_lowercase(), this_call_members(return_type));
             }
         }

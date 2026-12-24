@@ -1349,15 +1349,21 @@ pub fn rules(
         }
     }
     move_never_after_void(&mut rules);
-    // a property is privatized only once its class is final; stable, so the other rules keep their order
+    // a property is privatized only once its class is final, the call rewrites and the useless tags go last;
+    // stable, so the other rules keep their order
     rules.sort_by_key(|rule| {
         (
             rule.name() != "finalize-test-case-class",
             USELESS_TAG_RULES.contains(&rule.name()),
+            CALL_REWRITE_RULES.contains(&rule.name()),
         )
     });
     Ok(rules)
 }
+
+/// Run after the rules typing the methods around the call they rewrite, as Rector visits a method before its
+/// calls: they read `get_class()` as PHPStan types it, not the `::class` it becomes.
+const CALL_REWRITE_RULES: [&str; 2] = ["get-class-to-class-constant", "this-class-to-static-class"];
 
 /// Run last, as a tag is useless only once the other rules have added the native type.
 const USELESS_TAG_RULES: [&str; 8] = [
@@ -1446,6 +1452,44 @@ mod tests {
             printed,
             "<?php\n\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    private $item;\n}\n"
         );
+    }
+
+    #[test]
+    fn types_methods_by_what_they_return_before_the_run() {
+        let data = ProjectCollector::default().finish();
+        let picked = rules(
+            &["php80".to_string(), "type-declaration".to_string()],
+            &[],
+            Vec::new(),
+            &data,
+        )
+        .expect("known sets");
+        let method = |name: &str, return_type: &str, body: &str| {
+            format!("    private function {name}(){return_type}\n    {{\n        return {body};\n    }}\n")
+        };
+        let class = |methods: &[String]| {
+            format!(
+                "<?php\n\nfinal class A\n{{\n    public $event;\n\n{}}}\n",
+                methods.join("\n")
+            )
+        };
+        let source = class(&[
+            method("displayName", "", "get_class($this->event)"),
+            method("name", "", "'a'"),
+            method("label", "", "$this->name()"),
+        ]);
+        let printed = crate::testing::with_root(&source, |arena, root| {
+            crate::rector::Rector::new(picked).process(arena, root);
+            crate::testing::print(root)
+        });
+        // get_class() of what may hold anything, read before it becomes `::class`; name() typed in the same run
+        // leaves label() untyped, as Rector reads the methods before its changes
+        let expected = class(&[
+            method("displayName", ": string|false", "$this->event::class"),
+            method("name", ": string", "'a'"),
+            method("label", "", "$this->name()"),
+        ]);
+        assert_eq!(printed, expected);
     }
 
     #[test]

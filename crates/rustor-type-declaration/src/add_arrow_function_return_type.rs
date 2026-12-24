@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{
     ExprArrowFunction, ExprClosure, ExprConstFetch, ExprFunctionCall, ExprMatch, ExprMethodCall, ExprNew,
-    ExprPropertyFetch, ExprStaticCall, Node,
+    ExprPropertyFetch, ExprStaticCall, ExprTernary, Node,
 };
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
@@ -446,6 +446,9 @@ impl TypeResolver<'_> {
                 let Some(if_true) = node.if_true.as_ref() else {
                     return self.truthy_or_throw(node.cond.as_ref()?, node.if_false.as_ref()?);
                 };
+                if is_json_encode_throwing_branch(node) {
+                    return None;
+                }
                 let narrowed = node.cond.as_ref().and_then(|condition| self.narrowed(condition));
                 let mut members = narrowed.as_ref().unwrap_or(self).resolve(if_true)?;
                 members.extend(self.resolve(node.if_false.as_ref()?)?);
@@ -1079,6 +1082,21 @@ fn nullable_members(type_name: &str) -> Members {
         Some(class) => Members::from([class.to_string(), "null".to_string()]),
         None => Members::from([type_name.to_string()]),
     }
+}
+
+/// Whether a branch of the ternary calls `json_encode()` throwing on error: Rector reads it there by its native
+/// `string|false`, too wide for what it returns, and declares no type.
+pub(crate) fn is_json_encode_throwing_branch(ternary: &ExprTernary<'_>) -> bool {
+    fn unwrapped<'t, 'a>(expr: &'t Node<'a>) -> &'t Node<'a> {
+        match expr {
+            Node::ExprBrackets(node) => node.expr.as_ref().map_or(expr, unwrapped),
+            _ => expr,
+        }
+    }
+    [&ternary.if_true, &ternary.if_false]
+        .into_iter()
+        .flatten()
+        .any(|branch| nativefunction::is_json_encode_throwing(unwrapped(branch)))
 }
 
 /// Types a call to a native function by the return type PHPStan knows for it.
@@ -2053,6 +2071,15 @@ class NodeBuilder implements NodeParentInterface
             (
                 "fn ($m) => json_encode($m, JSON_THROW_ON_ERROR)",
                 "fn ($m): string => json_encode($m, JSON_THROW_ON_ERROR)",
+            ),
+            // but by its native string|false in a ternary, too wide for what it returns
+            (
+                "fn ($m) => $m ? json_encode($m, JSON_THROW_ON_ERROR) : null",
+                "fn ($m) => $m ? json_encode($m, JSON_THROW_ON_ERROR) : null",
+            ),
+            (
+                "fn ($m) => $m ? 'a' : (json_encode($m, JSON_THROW_ON_ERROR))",
+                "fn ($m) => $m ? 'a' : (json_encode($m, JSON_THROW_ON_ERROR))",
             ),
             // comparison
             (
