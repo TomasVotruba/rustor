@@ -329,6 +329,8 @@ pub fn import_added_names<'a>(
         {
             given.insert(lowered_short, lowered);
             short_names.insert(name, short);
+        } else if let Some(relative) = file_scope.relative_name(&name, current_namespace.as_deref()) {
+            short_names.insert(name, relative);
         } else if let Some(import) = decision.partial_import(&name) {
             let lowered_import = import.to_ascii_lowercase();
             let import_short = import.rsplit('\\').next().unwrap_or(import);
@@ -522,6 +524,8 @@ struct FileScope {
     taken: HashSet<String>,
     /// Lowercased aliases of the class imports.
     aliases: HashSet<String>,
+    /// Lowercased qualified names the source writes relative to the namespace, as `Laravel\Repo`.
+    relative: HashSet<String>,
 }
 
 impl FileScope {
@@ -530,6 +534,7 @@ impl FileScope {
             imports: HashMap::new(),
             taken: HashSet::new(),
             aliases: HashSet::new(),
+            relative: HashSet::new(),
         };
         inspect(root, &mut |node| {
             match node {
@@ -554,6 +559,9 @@ impl FileScope {
                     if name.parts.as_ref().is_some_and(|parts| parts.len() == 1) && !is_added(node, source) =>
                 {
                     scope.taken.insert(name_text(node).to_ascii_lowercase());
+                }
+                Node::Name(_) if !is_added(node, source) => {
+                    scope.relative.insert(name_text(node).to_ascii_lowercase());
                 }
                 _ => {}
             }
@@ -592,6 +600,18 @@ impl FileScope {
 
     fn alias_of(&self, lowered_name: &str) -> Option<String> {
         self.imports.get(lowered_name).cloned()
+    }
+
+    /// The name relative to the file's namespace, when the source already writes the class so, as
+    /// `Laravel\Repo` in `namespace App;`, and no import takes its first part.
+    fn relative_name(&self, name: &str, lowered_namespace: Option<&str>) -> Option<String> {
+        let namespace = lowered_namespace?;
+        let rest = name.get(namespace.len()..)?.strip_prefix('\\')?;
+        let first = rest.split_once('\\')?.0;
+        (name.get(..namespace.len())?.eq_ignore_ascii_case(namespace)
+            && self.relative.contains(&rest.to_ascii_lowercase())
+            && !self.aliases.contains(&first.to_ascii_lowercase()))
+        .then(|| rest.to_string())
     }
 }
 
@@ -1046,6 +1066,21 @@ mod tests {
         let output = add_types(&source, "\\App\\Models\\Photo", None, &never());
         assert!(output.contains("function (): Photo {"));
         assert!(!output.contains("use "));
+    }
+
+    #[test]
+    fn writes_type_relative_to_the_namespace_as_the_source_does() {
+        let source = "<?php\n\nnamespace App;\n\nfinal class C\n{\n    public function run()\n    {\n        return function () {\n            return new Laravel\\Repo();\n        };\n    }\n}\n";
+        let output = add_types(source, "\\App\\Laravel\\Repo", None, &always());
+        assert!(output.contains("function (): Laravel\\Repo {"));
+        assert!(!output.contains("use "));
+    }
+
+    #[test]
+    fn imports_type_when_the_relative_first_part_is_imported() {
+        let source = "<?php\n\nnamespace App;\n\nuse Other\\Laravel;\n\nfinal class C\n{\n    public function run()\n    {\n        return function () {\n            return new Laravel\\Repo();\n        };\n    }\n}\n";
+        let output = add_types(source, "\\App\\Laravel\\Repo", None, &always());
+        assert!(!output.contains("function (): Laravel\\Repo {"));
     }
 
     #[test]
