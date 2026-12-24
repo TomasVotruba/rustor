@@ -754,8 +754,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::add_default_protocol_to_url_type::AddDefaultProtocolToUrlType::with_registry(registry())),
         Box::new(symfony::add_format_argument_to_ulid_is_valid::AddFormatArgumentToUlidIsValid),
         Box::new(symfony::add_get_supported_types_to_normalizer::AddGetSupportedTypesToNormalizer::with_registry(registry(), signatures())),
-        // reco enables it only for a project proven on symfony/validator 7.1 up to 8.0, rustor reads no composer data
-        Box::new(symfony::add_require_tld_to_url_constraint::AddRequireTldToUrlConstraint::for_validator(false)),
+        Box::new(symfony::add_require_tld_to_url_constraint::AddRequireTldToUrlConstraint::new()),
         Box::new(symfony::add_violation_to_build_violation::AddViolationToBuildViolation::with_registry(registry())),
         Box::new(symfony::add_vote_argument_to_vote_on_attribute::AddVoteArgumentToVoteOnAttribute),
         // reco adds the command only for a project proven on symfony/framework-bundle 7.4 or later
@@ -858,8 +857,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::error_names_property_to_constant::ErrorNamesPropertyToConstant::with_registry(registry())),
         Box::new(symfony::event_listener_to_event_subscriber::EventListenerToEventSubscriber::new(data.php_version, Some(registry()), service_map())),
         Box::new(symfony::event_subscriber_method_return_void::EventSubscriberMethodReturnVoid::with_registry(registry(), signatures())),
-        // reco converts only for a project proven to require symfony/framework-bundle, rustor reads no composer data
-        Box::new(symfony::event_subscriber_to_attribute::EventSubscriberToAttribute::with_registry(false, registry())),
+        Box::new(symfony::event_subscriber_to_attribute::EventSubscriberToAttribute::with_registry(true, registry())),
         Box::new(symfony::form_builder_set_data_mapper::FormBuilderSetDataMapper::with_registry(registry())),
         Box::new(symfony::form_type_get_parent::FormTypeGetParent::with_registry(registry())),
         Box::new(symfony::form_type_instance_to_class_const::FormTypeInstanceToClassConst::with_registry(registry())),
@@ -870,8 +868,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(symfony::get_nested_exceptions_to_get_wrapped_exceptions::GetNestedExceptionsToGetWrappedExceptions::with_registry(registry())),
         // rustor reads no container dump yet, so only `SomeService::class` lookups resolve
         Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(data.php_version, Some(registry()), service_map())),
-        // Rector applies it only for a project on symfony/dependency-injection 8.2 or later, rustor reads no composer data
-        Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType::for_dependency_injection(false)),
+        Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType::new()),
         Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType),
         Box::new(symfony::narrow_rate_limiter_factory_autowiring_type::NarrowRateLimiterFactoryAutowiringType),
         Box::new(symfony::nested_options_set_default_to_set_options::NestedOptionsSetDefaultToSetOptions::with_registry(registry())),
