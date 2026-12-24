@@ -190,7 +190,6 @@ rector-symfony/rules-tests/Symfony30/Rector/MethodCall/StringFormTypeToClassRect
 rector-symfony/rules-tests/Symfony30/Rector/MethodCall/StringFormTypeToClassRector/FixtureWithContainer/fixture.php.inc
 rector-symfony/rules-tests/Symfony34/Rector/Closure/ContainerGetNameToTypeInTestsRector/Fixture/some_class.php.inc
 rector-symfony/rules-tests/Symfony62/Rector/Class_/MessageHandlerInterfaceToAttributeRector/Fixture/manual-service_messagehandler.php.inc
-rector-symfony/rules-tests/Symfony73/Rector/Class_/AuthorizationCheckerToAccessDecisionManagerInVoterRector/Fixture/non_promoted_property.php.inc
 rector-symfony/rules-tests/Symfony73/Rector/Class_/GetFiltersAndFunctionsToAsTwigAttributeRector/Fixture/filter_with_options_argument.php.inc
 rector-symfony/rules-tests/Symfony73/Rector/Class_/GetFiltersAndFunctionsToAsTwigAttributeRector/Fixture/filter_without_return_type_and_function.php.inc
 rector-symfony/rules-tests/Symfony73/Rector/Class_/GetFiltersAndFunctionsToAsTwigAttributeRector/Fixture/function_with_options_argument.php.inc

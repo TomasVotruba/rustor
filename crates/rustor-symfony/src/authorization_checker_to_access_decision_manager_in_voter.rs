@@ -23,13 +23,13 @@ const ACCESS_DECISION_MANAGER: &str =
 const OLD_PROPERTY: &str = "authorizationChecker";
 const NEW_PROPERTY: &str = "accessDecisionManager";
 
-/// Retypes a private promoted `AuthorizationCheckerInterface $authorizationChecker` of a Voter to
-/// `AccessDecisionManagerInterface $accessDecisionManager`, and turns
-/// `$this->authorizationChecker->isGranted($attribute, $subject)` in voteOnAttribute() into
+/// Retypes a private promoted `AuthorizationCheckerInterface $authorizationChecker` of a Voter, or a property of that
+/// type the constructor assigns from such a parameter, to `AccessDecisionManagerInterface $accessDecisionManager`,
+/// and turns `$this->authorizationChecker->isGranted($attribute, $subject)` in voteOnAttribute() into
 /// `$this->accessDecisionManager->decide($token, [$attribute], $subject)`.
 ///
-/// Unlike Rector, the class changes only when every use of the property is such an isGranted() call; a plain
-/// property declaration is left alone, as its constructor assignment would keep the old type.
+/// Unlike Rector, the class changes only when every use of the property is such an isGranted() call, or the
+/// constructor assignment of a property.
 #[derive(Default)]
 pub struct AuthorizationCheckerToAccessDecisionManagerInVoter;
 
@@ -69,6 +69,8 @@ impl Rule for AuthorizationCheckerToAccessDecisionManagerInVoter {
 struct Plan {
     constructor: usize,
     parameter: usize,
+    /// The statement index of the property the constructor assigns, none for a promoted one.
+    property: Option<usize>,
     vote_method: usize,
     token_name: String,
     calls: HashSet<usize>,
@@ -79,13 +81,14 @@ impl Plan {
         let Node::StmtClass(class) = node else {
             return None;
         };
-        let (constructor, parameter) = promoted_checker(class)?;
+        let (constructor, parameter, property) = checker(class)?;
         let constructor_method = method_at(class, constructor)?;
         if declares_property(class, NEW_PROPERTY)
-            || constructor_method
-                .stmt
-                .as_ref()
-                .is_some_and(|body| uses_variable(body, &format!("${OLD_PROPERTY}")))
+            || property.is_none()
+                && constructor_method
+                    .stmt
+                    .as_ref()
+                    .is_some_and(|body| uses_variable(body, &format!("${OLD_PROPERTY}")))
         {
             return None;
         }
@@ -98,10 +101,11 @@ impl Plan {
             return None;
         };
         let token_name = identifier_name(token_variable.name.as_ref())?.to_string();
-        let calls = is_granted_calls(node, vote)?;
+        let calls = is_granted_calls(node, vote, property.map(|_| constructor_method))?;
         Some(Plan {
             constructor,
             parameter,
+            property,
             vote_method,
             token_name,
             calls,
@@ -115,6 +119,28 @@ impl Plan {
         let Some(statements) = class.stmts.as_mut() else {
             return;
         };
+        if let Some(Node::StmtPropertyList(list)) = self.property.and_then(|index| statements.get_mut(index)) {
+            let trivia = list
+                .r#type
+                .as_ref()
+                .and_then(leading_token)
+                .and_then(|token| token.free_floating);
+            list.r#type = Some(fully_qualified_name(arena, ACCESS_DECISION_MANAGER, trivia));
+            for property in list.props.iter_mut().flatten() {
+                if let Node::StmtProperty(property) = property
+                    && let Some(Node::ExprVariable(variable)) = property.var.as_mut()
+                    && let Some(name) = variable.name.as_mut()
+                {
+                    rename(arena, name, &format!("${NEW_PROPERTY}"));
+                }
+            }
+        }
+        if self.property.is_some()
+            && let Some(Node::StmtClassMethod(constructor)) = statements.get_mut(self.constructor)
+            && let Some(body) = constructor.stmt.as_mut()
+        {
+            rename_in_constructor(arena, body);
+        }
         if let Some(Node::StmtClassMethod(constructor)) = statements.get_mut(self.constructor)
             && let Some(Node::Parameter(parameter)) = constructor
                 .params
@@ -185,14 +211,23 @@ fn is_private(parameter: &php_parser::ast::Parameter<'_>) -> bool {
         .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("private")))
 }
 
-/// The constructor and parameter index of the private promoted `$authorizationChecker` typed
-/// AuthorizationCheckerInterface; a plain property of that type stops the rule.
-fn promoted_checker(class: &StmtClass<'_>) -> Option<(usize, usize)> {
-    for statement in class.stmts.iter().flatten() {
+/// The constructor and parameter index of the `$authorizationChecker` typed AuthorizationCheckerInterface, with the
+/// statement index of the one `$authorizationChecker` property of that type it fills, else private promoted.
+fn checker(class: &StmtClass<'_>) -> Option<(usize, usize, Option<usize>)> {
+    let old_variable = format!("${OLD_PROPERTY}");
+    let mut property = None;
+    for (index, statement) in class.stmts.iter().flatten().enumerate() {
         if let Node::StmtPropertyList(list) = statement
             && is_checker_type(list.r#type.as_ref())
         {
-            return None;
+            let props = list.props.as_deref().unwrap_or_default();
+            let [Node::StmtProperty(single)] = props else {
+                return None;
+            };
+            if property.is_some() || variable_name(single.var.as_ref()) != Some(old_variable.as_str()) {
+                return None;
+            }
+            property = Some(index);
         }
     }
     let constructor = method_index(class, "__construct")?;
@@ -206,15 +241,46 @@ fn promoted_checker(class: &StmtClass<'_>) -> Option<(usize, usize)> {
         if !is_checker_type(parameter.r#type.as_ref()) {
             continue;
         }
+        let promoted = parameter
+            .modifiers
+            .as_ref()
+            .is_some_and(|modifiers| !modifiers.is_empty());
         if found.is_some()
             || variable_name(parameter.var.as_ref()) != Some(old_variable.as_str())
-            || !is_private(parameter)
+            || if property.is_some() {
+                promoted
+            } else {
+                !is_private(parameter)
+            }
         {
             return None;
         }
         found = Some(index);
     }
-    found.map(|parameter| (constructor, parameter))
+    found.map(|parameter| (constructor, parameter, property))
+}
+
+/// Renames `$authorizationChecker` and `$this->authorizationChecker` in the constructor body.
+fn rename_in_constructor<'a>(arena: &'a Arena, body: &mut Node<'a>) {
+    let old_variable = format!("${OLD_PROPERTY}");
+    inspect_mut(body, &mut |node| {
+        match node {
+            Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some(old_variable.as_str()) => {
+                if let Some(name) = variable.name.as_mut() {
+                    rename(arena, name, &format!("${NEW_PROPERTY}"));
+                }
+            }
+            Node::ExprPropertyFetch(_) if is_checker_fetch(node) => {
+                if let Node::ExprPropertyFetch(fetch) = node
+                    && let Some(property) = fetch.prop.as_mut()
+                {
+                    rename(arena, property, NEW_PROPERTY);
+                }
+            }
+            _ => {}
+        }
+        true
+    });
 }
 
 fn declares_property(class: &StmtClass<'_>, name: &str) -> bool {
@@ -253,10 +319,26 @@ fn uses_variable(body: &Node<'_>, name: &str) -> bool {
 }
 
 /// The addresses of the `$this->authorizationChecker->isGranted()` calls of voteOnAttribute(), none when the
-/// property is used any other way or anywhere else in the class.
-fn is_granted_calls(class: &Node<'_>, vote: &StmtClassMethod<'_>) -> Option<HashSet<usize>> {
+/// property is used any other way or anywhere else in the class but the constructor it is assigned in.
+fn is_granted_calls(
+    class: &Node<'_>,
+    vote: &StmtClassMethod<'_>,
+    assigning_constructor: Option<&StmtClassMethod<'_>>,
+) -> Option<HashSet<usize>> {
     let mut allowed = HashSet::new();
     let mut calls = HashSet::new();
+    if let Some(body) = assigning_constructor.and_then(|constructor| constructor.stmt.as_ref()) {
+        inspect(body, &mut |node| {
+            if let Node::ExprAssign(assign) = node
+                && let Some(fetch) = assign.var.as_ref()
+                && is_checker_fetch(fetch)
+                && variable_name(assign.expr.as_ref()) == Some(format!("${OLD_PROPERTY}").as_str())
+            {
+                allowed.insert(node_address(fetch));
+            }
+            true
+        });
+    }
     if let Some(body) = vote.stmt.as_ref() {
         inspect(body, &mut |node| {
             if let Node::ExprMethodCall(call) = node
@@ -456,8 +538,9 @@ final class SomeVoter extends Voter
     }
 
     #[test]
-    fn leaves_a_plain_checker_property_untouched() {
-        let source = "<?php
+    fn retypes_a_plain_checker_property_and_its_constructor_assignment() {
+        check(
+            "<?php
 use Symfony\\Component\\Security\\Core\\Authorization\\AuthorizationCheckerInterface;
 use Symfony\\Component\\Security\\Core\\Authorization\\Voter\\Voter;
 final class SomeVoter extends Voter
@@ -466,6 +549,41 @@ final class SomeVoter extends Voter
     public function __construct(AuthorizationCheckerInterface $authorizationChecker)
     {
         $this->authorizationChecker = $authorizationChecker;
+    }
+    protected function voteOnAttribute(string $attribute, $subject, $token): bool
+    {
+        return $this->authorizationChecker->isGranted('ROLE_ADMIN');
+    }
+}",
+            "<?php
+use Symfony\\Component\\Security\\Core\\Authorization\\AuthorizationCheckerInterface;
+use Symfony\\Component\\Security\\Core\\Authorization\\Voter\\Voter;
+final class SomeVoter extends Voter
+{
+    private \\Symfony\\Component\\Security\\Core\\Authorization\\AccessDecisionManagerInterface $accessDecisionManager;
+    public function __construct(\\Symfony\\Component\\Security\\Core\\Authorization\\AccessDecisionManagerInterface $accessDecisionManager)
+    {
+        $this->accessDecisionManager = $accessDecisionManager;
+    }
+    protected function voteOnAttribute(string $attribute, $subject, $token): bool
+    {
+        return $this->accessDecisionManager->decide($token, ['ROLE_ADMIN']);
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_plain_checker_property_assigned_something_else_untouched() {
+        let source = "<?php
+use Symfony\\Component\\Security\\Core\\Authorization\\AuthorizationCheckerInterface;
+use Symfony\\Component\\Security\\Core\\Authorization\\Voter\\Voter;
+final class SomeVoter extends Voter
+{
+    private AuthorizationCheckerInterface $authorizationChecker;
+    public function __construct(AuthorizationCheckerInterface $authorizationChecker)
+    {
+        $this->authorizationChecker = new SomeChecker($authorizationChecker);
     }
     protected function voteOnAttribute(string $attribute, $subject, $token): bool
     {
