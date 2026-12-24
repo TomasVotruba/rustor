@@ -8,3 +8,12 @@
       */
      public function make($name, $value, $minutes = 0, $path = null, $domain = null, $secure = null, $httpOnly = true, $raw = false, $sameSite = null): \Symfony\Component\HttpFoundation\Cookie
      {
+@@ -223,7 +224,7 @@
+      *
+      * @return \Symfony\Component\HttpFoundation\Cookie[]
+      */
+-    public function getQueuedCookies()
++    public function getQueuedCookies(): array
+     {
+         return Arr::flatten($this->queued);
+     }

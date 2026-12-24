@@ -12,15 +12,6 @@
      {
          $records = $this->select($query, $bindings, $useReadPdo);
  
-@@ -475,7 +474,7 @@
-      * @param  bool  $useReadPdo
-      * @return \Generator<int, \stdClass>
-      */
--    public function cursor($query, $bindings = [], $useReadPdo = true, array $fetchUsing = []): \Generator
-+    public function cursor($query, $bindings = [], $useReadPdo = true, array $fetchUsing = [])
-     {
-         $statement = $this->run($query, $bindings, function ($query, $bindings) use ($useReadPdo) {
-             if ($this->pretending()) {
 @@ -627,7 +626,7 @@
       */
      public function unprepared($query)

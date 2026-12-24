@@ -1,17 +1,8 @@
+Rector rules: RemoveUselessParamTagRector, RemoveUselessReturnTagRector, ReturnTypeFromStrictParamRector, StrictArrayParamDimFetchRector
+
 --- a/src/Illuminate/Routing/SortedMiddleware.php
 +++ b/src/Illuminate/Routing/SortedMiddleware.php
-@@ -84,8 +84,9 @@
-      * Resolve the middleware names to look for in the priority array.
-      *
-      * @param  string  $middleware
-+     * @return \Generator
-      */
--    protected function middlewareNames($middleware): \Generator
-+    protected function middlewareNames($middleware)
-     {
-         $stripped = head(explode(':', $middleware));
- 
-@@ -111,12 +112,10 @@
+@@ -112,12 +112,10 @@
      /**
       * Splice a middleware into a new position and remove the old entry.
       *

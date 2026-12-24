@@ -1,6 +1,18 @@
 --- a/src/Illuminate/Foundation/Application.php
 +++ b/src/Illuminate/Foundation/Application.php
-@@ -1101,7 +1101,7 @@
+@@ -922,9 +922,8 @@
+      * Get the registered service provider instances if any exist.
+      *
+      * @param  \Illuminate\Support\ServiceProvider|string  $provider
+-     * @return array
+-     */
+-    public function getProviders($provider)
++     */
++    public function getProviders($provider): array
+     {
+         $name = is_string($provider) ? $provider : $provider::class;
+ 
+@@ -1101,7 +1100,7 @@
          // finished. This is useful when ordering the boot-up processes we run.
          $this->fireAppCallbacks($this->bootingCallbacks);
  
@@ -9,7 +21,7 @@
              $this->bootProvider($p);
          });
  
-@@ -1374,10 +1374,8 @@
+@@ -1374,10 +1373,8 @@
  
      /**
       * Determine if the application is currently down for maintenance.

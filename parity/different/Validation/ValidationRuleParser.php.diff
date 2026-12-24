@@ -1,6 +1,18 @@
 --- a/src/Illuminate/Validation/ValidationRuleParser.php
 +++ b/src/Illuminate/Validation/ValidationRuleParser.php
-@@ -203,7 +203,7 @@
+@@ -86,9 +86,8 @@
+      *
+      * @param  mixed  $rule
+      * @param  string  $attribute
+-     * @return array
+-     */
+-    protected function explodeExplicitRule($rule, $attribute)
++     */
++    protected function explodeExplicitRule($rule, $attribute): array
+     {
+         if (is_string($rule)) {
+             return explode('|', $rule);
+@@ -203,7 +202,7 @@
      public function mergeRules($results, $attribute, $rules = [])
      {
          if (is_array($attribute)) {
@@ -9,7 +21,7 @@
                  $results = $this->mergeRulesForAttribute($results, $innerAttribute, $innerRules);
              }
  
-@@ -233,11 +233,10 @@
+@@ -233,11 +232,10 @@
      /**
       * Merge additional rules into a given attribute by reference.
       *

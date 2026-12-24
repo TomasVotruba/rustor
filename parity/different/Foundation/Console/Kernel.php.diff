@@ -25,20 +25,7 @@
      {
          if (! laravel_cloud() || ! ($_SERVER['__LARAVEL_CLOUD_LOG_OUTPUT'] ?? getenv('__LARAVEL_CLOUD_LOG_OUTPUT'))) {
              return null;
-@@ -436,11 +433,10 @@
-      *
-      * @param  \Symfony\Component\Console\Command\Command|string  $command
-      * @param  \Symfony\Component\Console\Output\OutputInterface|null  $outputBuffer
--     * @return int
-      *
-      * @throws \Symfony\Component\Console\Exception\CommandNotFoundException
-      */
--    public function call($command, array $parameters = [], $outputBuffer = null)
-+    public function call($command, array $parameters = [], $outputBuffer = null): int
-     {
-         if (in_array($command, ['env:encrypt', 'env:decrypt'], true)) {
-             $this->bootstrapWithoutBootingProviders();
-@@ -477,10 +473,8 @@
+@@ -477,10 +474,8 @@
  
      /**
       * Get all of the commands registered with the console.

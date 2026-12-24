@@ -1,6 +1,28 @@
 --- a/src/Illuminate/Foundation/Console/RouteListCommand.php
 +++ b/src/Illuminate/Foundation/Console/RouteListCommand.php
-@@ -365,7 +365,7 @@
+@@ -190,7 +190,7 @@
+      */
+     protected function pluckColumns(array $routes): array
+     {
+-        return array_map(function ($route) {
++        return array_map(function ($route): array {
+             return Arr::only($route, $this->getColumns());
+         }, $routes);
+     }
+@@ -325,10 +325,8 @@
+ 
+     /**
+      * Get the table headers for the visible columns.
+-     *
+-     * @return array
+-     */
+-    protected function getHeaders()
++     */
++    protected function getHeaders(): array
+     {
+         return Arr::only($this->headers, array_keys($this->getColumns()));
+     }
+@@ -365,7 +363,7 @@
       * @param  \Illuminate\Support\Collection  $routes
       * @return string
       */
@@ -9,7 +31,7 @@
      {
          return $routes
              ->map(function ($route) {
-@@ -449,10 +449,9 @@
+@@ -449,10 +447,9 @@
      /**
       * Get the formatted action for display on the CLI.
       *

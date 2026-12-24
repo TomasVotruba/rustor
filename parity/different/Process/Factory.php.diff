@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Process/Factory.php
 +++ b/src/Illuminate/Process/Factory.php
-@@ -306,10 +306,8 @@
+@@ -306,20 +306,16 @@
  
      /**
       * Run a pool of processes and wait for them to finish executing.
@@ -13,7 +13,19 @@
      {
          return (new Pool($this, $callback))->start($output)->wait();
      }
-@@ -327,6 +325,7 @@
+ 
+     /**
+      * Create a new pending process associated with this factory.
+-     *
+-     * @return \Illuminate\Process\PendingProcess
+-     */
+-    public function newPendingProcess()
++     */
++    public function newPendingProcess(): \Illuminate\Process\PendingProcess
+     {
+         return (new PendingProcess($this))->withFakeHandlers($this->fakeHandlers);
+     }
+@@ -327,6 +323,7 @@
      /**
       * Dynamically proxy methods to a new pending process instance.
       *

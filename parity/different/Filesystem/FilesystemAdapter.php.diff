@@ -1,42 +1,6 @@
 --- a/src/Illuminate/Filesystem/FilesystemAdapter.php
 +++ b/src/Illuminate/Filesystem/FilesystemAdapter.php
-@@ -222,9 +222,8 @@
-      * Determine if a file or directory exists.
-      *
-      * @param  string  $path
--     * @return bool
--     */
--    public function exists($path)
-+     */
-+    public function exists($path): bool
-     {
-         return $this->driver->has($path);
-     }
-@@ -243,9 +242,8 @@
-      * Determine if a file exists.
-      *
-      * @param  string  $path
--     * @return bool
--     */
--    public function fileExists($path)
-+     */
-+    public function fileExists($path): bool
-     {
-         return $this->driver->fileExists($path);
-     }
-@@ -264,9 +262,8 @@
-      * Determine if a directory exists.
-      *
-      * @param  string  $path
--     * @return bool
--     */
--    public function directoryExists($path)
-+     */
-+    public function directoryExists($path): bool
-     {
-         return $this->driver->directoryExists($path);
-     }
-@@ -510,9 +507,8 @@
+@@ -507,9 +507,8 @@
       * Get the visibility for the given path.
       *
       * @param  string  $path
@@ -48,7 +12,7 @@
      {
          if ($this->driver->visibility($path) == Visibility::PUBLIC) {
              return FilesystemContract::VISIBILITY_PUBLIC;
-@@ -685,9 +681,7 @@
+@@ -682,9 +681,7 @@
          try {
              return $destination->writeStream($to ?? $from, $stream, $options);
          } finally {
@@ -59,31 +23,7 @@
          }
      }
  
-@@ -708,9 +702,8 @@
-      * Get the file size of a given file.
-      *
-      * @param  string  $path
--     * @return int
--     */
--    public function size($path)
-+     */
-+    public function size($path): int
-     {
-         return $this->driver->fileSize($path);
-     }
-@@ -764,9 +757,8 @@
-      * Get the file's last modification time.
-      *
-      * @param  string  $path
--     * @return int
--     */
--    public function lastModified($path)
-+     */
-+    public function lastModified($path): int
-     {
-         return $this->driver->lastModified($path);
-     }
-@@ -956,9 +948,8 @@
+@@ -951,9 +948,8 @@
       *
       * @param  \Psr\Http\Message\UriInterface  $uri
       * @param  string  $url
@@ -95,7 +35,7 @@
      {
          $parsed = parse_url($url);
  
-@@ -975,7 +966,7 @@
+@@ -970,7 +966,7 @@
       * @param  bool  $recursive
       * @return array<string>
       */
@@ -104,7 +44,7 @@
      {
          return $this->driver->listContents($directory ?? '', $recursive)
              ->filter(function (StorageAttributes $attributes): bool {
-@@ -1006,7 +997,7 @@
+@@ -1001,7 +997,7 @@
       * @param  bool  $recursive
       * @return array<string>
       */
@@ -113,7 +53,7 @@
      {
          return $this->driver->listContents($directory ?? '', $recursive)
              ->filter(function (StorageAttributes $attributes): bool {
-@@ -1182,6 +1173,7 @@
+@@ -1177,6 +1173,7 @@
      /**
       * Pass dynamic methods call onto Flysystem.
       *

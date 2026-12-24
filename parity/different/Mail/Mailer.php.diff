@@ -27,16 +27,3 @@
      {
          if (! is_null($name) && is_string($users)) {
              $users = new Address($users, $name);
-@@ -560,10 +560,8 @@
- 
-     /**
-      * Send a Symfony Email instance.
--     *
--     * @return \Symfony\Component\Mailer\SentMessage|null
--     */
--    protected function sendSymfonyMessage(Email $message)
-+     */
-+    protected function sendSymfonyMessage(Email $message): ?\Symfony\Component\Mailer\SentMessage
-     {
-         try {
-             return $this->transport->send($message, Envelope::create($message));

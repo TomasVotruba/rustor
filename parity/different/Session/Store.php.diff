@@ -13,7 +13,20 @@
      {
          if ($data = $this->handler->read($this->getId())) {
              if ($this->serialization === 'json') {
-@@ -425,9 +423,8 @@
+@@ -246,10 +244,8 @@
+ 
+     /**
+      * Get a subset of the session data.
+-     *
+-     * @return array
+-     */
+-    public function only(array $keys)
++     */
++    public function only(array $keys): array
+     {
+         return Arr::only($this->attributes, $keys);
+     }
+@@ -425,9 +421,8 @@
       *
       * @param  \UnitEnum|string  $key
       * @param  int  $amount

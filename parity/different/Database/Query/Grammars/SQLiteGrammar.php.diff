@@ -1,53 +1,15 @@
 --- a/src/Illuminate/Database/Query/Grammars/SQLiteGrammar.php
 +++ b/src/Illuminate/Database/Query/Grammars/SQLiteGrammar.php
-@@ -210,9 +210,8 @@
-      * Prepare the binding for a "JSON contains" statement.
-      *
-      * @param  mixed  $binding
--     * @return mixed
--     */
--    public function prepareBindingForJsonContains($binding)
-+     */
-+    public function prepareBindingForJsonContains($binding): string|false
-     {
-         return $binding;
-     }
-@@ -231,10 +230,8 @@
+@@ -336,10 +336,8 @@
  
      /**
-      * Compile a group limit clause.
+      * Group the nested JSON columns.
 -     *
--     * @return string
+-     * @return array
 -     */
--    protected function compileGroupLimit(Builder $query)
+-    protected function groupJsonColumnsForUpdate(array $values)
 +     */
-+    protected function compileGroupLimit(Builder $query): string
++    protected function groupJsonColumnsForUpdate(array $values): array
      {
-         $version = $query->getConnection()->getServerVersion();
+         $groups = [];
  
-@@ -249,10 +246,8 @@
- 
-     /**
-      * Compile an update statement into SQL.
--     *
--     * @return string
--     */
--    public function compileUpdate(Builder $query, array $values)
-+     */
-+    public function compileUpdate(Builder $query, array $values): string
-     {
-         if (isset($query->joins) || isset($query->limit)) {
-             return $this->compileUpdateWithJoinsOrLimit($query, $values);
-@@ -404,10 +399,8 @@
- 
-     /**
-      * Compile a delete statement into SQL.
--     *
--     * @return string
--     */
--    public function compileDelete(Builder $query)
-+     */
-+    public function compileDelete(Builder $query): string
-     {
-         if (isset($query->joins) || isset($query->limit)) {
-             return $this->compileDeleteWithJoinsOrLimit($query);

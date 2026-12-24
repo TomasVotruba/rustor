@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Database/Console/TableCommand.php
 +++ b/src/Illuminate/Database/Console/TableCommand.php
-@@ -36,10 +36,8 @@
- 
-     /**
-      * Execute the console command.
--     *
--     * @return int
--     */
--    public function handle(ConnectionResolverInterface $connections)
-+     */
-+    public function handle(ConnectionResolverInterface $connections): int
-     {
-         $connection = $this->resolveDirectConnectionIfPossible($connections, $this->input->getOption('database'));
-         $tables = (new Collection($connection->getSchemaBuilder()->getTables()))
-@@ -59,7 +57,7 @@
+@@ -57,7 +57,7 @@
              Arr::wrap($connection->getSchemaBuilder()->getCurrentSchemaListing()
                  ?? $connection->getSchemaBuilder()->getCurrentSchemaName()),
              fn (Collection $collection, array $currentSchemas) => $collection->sortBy(
@@ -22,7 +9,7 @@
                      $index = array_search($table['schema'], $currentSchemas);
  
                      return $index === false ? PHP_INT_MAX : $index;
-@@ -123,10 +121,9 @@
+@@ -121,10 +121,9 @@
      /**
       * Get the attributes for a table column.
       *
@@ -36,7 +23,7 @@
      {
          return (new Collection([
              $column['type_name'],
-@@ -154,10 +151,9 @@
+@@ -152,10 +151,9 @@
      /**
       * Get the attributes for a table index.
       *

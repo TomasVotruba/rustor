@@ -1,0 +1,17 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnTypeFromStrictNewArrayRector
+
+--- a/src/Illuminate/Database/Connectors/ConnectionFactory.php
++++ b/src/Illuminate/Database/Connectors/ConnectionFactory.php
+@@ -220,11 +220,9 @@
+     /**
+      * Parse the hosts configuration item into an array.
+      *
+-     * @return array
+-     *
+      * @throws \InvalidArgumentException
+      */
+-    protected function parseHosts(array $config)
++    protected function parseHosts(array $config): array
+     {
+         $hosts = Arr::wrap($config['host']);
+ 

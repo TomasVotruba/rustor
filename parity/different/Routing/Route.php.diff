@@ -1,6 +1,19 @@
 --- a/src/Illuminate/Routing/Route.php
 +++ b/src/Illuminate/Routing/Route.php
-@@ -518,7 +518,7 @@
+@@ -254,10 +254,8 @@
+ 
+     /**
+      * Determine if the route action is a serialized Closure.
+-     *
+-     * @return bool
+-     */
+-    protected function isSerializedClosure()
++     */
++    protected function isSerializedClosure(): bool
+     {
+         return RouteAction::containsSerializedClosure($this->action);
+     }
+@@ -518,7 +516,7 @@
      {
          preg_match_all('/\{(.*?)\}/', $this->getDomain().$this->uri, $matches);
  
@@ -9,7 +22,7 @@
      }
  
      /**
-@@ -1003,7 +1003,7 @@
+@@ -1003,7 +1001,7 @@
          return is_string($missing) &&
              Str::startsWith($missing, [
                  'O:47:"' . \Laravel\SerializableClosure\SerializableClosure::class,
@@ -18,7 +31,7 @@
              ]) ? unserialize($missing, ['allowed_classes' => [
                  SerializableClosure::class,
                  \Laravel\SerializableClosure\UnsignedSerializableClosure::class,
-@@ -1131,7 +1131,7 @@
+@@ -1131,7 +1129,7 @@
                      ? $middleware
                      : new Middleware($middleware);
              })

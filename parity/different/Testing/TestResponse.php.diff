@@ -9,7 +9,43 @@
      {
          $contentDisposition = explode(';', $this->headers->get('content-disposition', ''));
  
-@@ -2058,6 +2058,7 @@
+@@ -1092,16 +1092,7 @@
+             $this->assertJsonValidationErrorFor($key, $responseKey);
+ 
+             foreach (Arr::wrap($value) as $expectedMessage) {
+-                $errorMissing = true;
+-
+-                foreach (Arr::wrap($jsonErrors[$key]) as $jsonErrorMessage) {
+-                    if (Str::contains($jsonErrorMessage, $expectedMessage)) {
+-                        $errorMissing = false;
+-
+-                        break;
+-                    }
+-                }
+-
++                $errorMissing = array_all(Arr::wrap($jsonErrors[$key]), fn($jsonErrorMessage): bool => !Str::contains($jsonErrorMessage, $expectedMessage));
+                 if ($errorMissing) {
+                     PHPUnit::withResponse($this)->fail(
+                         "Failed to find a validation error in the response for key and message: '$key' => '$expectedMessage'".PHP_EOL.PHP_EOL.$errorMessage
+@@ -1504,16 +1495,7 @@
+ 
+             foreach (Arr::wrap($value) as $message) {
+                 if (! is_int($key)) {
+-                    $hasError = false;
+-
+-                    foreach (Arr::wrap($sessionErrors[$key]) as $sessionErrorMessage) {
+-                        if (Str::contains($sessionErrorMessage, $message)) {
+-                            $hasError = true;
+-
+-                            break;
+-                        }
+-                    }
+-
++                    $hasError = array_any(Arr::wrap($sessionErrors[$key]), fn($sessionErrorMessage) => Str::contains($sessionErrorMessage, $message));
+                     if (! $hasError) {
+                         PHPUnit::withResponse($this)->fail(
+                             "Failed to find a validation error for key and message: '$key' => '$message'".PHP_EOL.PHP_EOL.$errorMessage
+@@ -2058,6 +2040,7 @@
      /**
       * Handle dynamic calls into macros or pass missing methods to the base response.
       *

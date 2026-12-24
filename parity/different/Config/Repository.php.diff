@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Config/Repository.php
++++ b/src/Illuminate/Config/Repository.php
+@@ -32,9 +32,8 @@
+      * Determine if the given configuration value exists.
+      *
+      * @param  string  $key
+-     * @return bool
+-     */
+-    public function has($key)
++     */
++    public function has($key): bool
+     {
+         return Arr::has($this->items, $key);
+     }

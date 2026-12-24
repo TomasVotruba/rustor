@@ -203,7 +203,20 @@
      {
          $alias = last(explode(' as ', $table));
  
-@@ -1359,9 +1336,8 @@
+@@ -1337,10 +1314,8 @@
+ 
+     /**
+      * Prepare the bindings for a delete statement.
+-     *
+-     * @return array
+-     */
+-    public function prepareBindingsForDelete(array $bindings)
++     */
++    public function prepareBindingsForDelete(array $bindings): array
+     {
+         return Arr::flatten(
+             Arr::except($bindings, 'select')
+@@ -1359,9 +1334,8 @@
       * Compile the lock into SQL.
       *
       * @param  bool|string  $value
@@ -215,7 +228,7 @@
      {
          return is_string($value) ? $value : '';
      }
-@@ -1370,20 +1346,16 @@
+@@ -1370,20 +1344,16 @@
       * Get the lock value for updating rows without blocking foreign key checks.
       *
       * Grammars without a weaker update lock fall back to the regular update lock.
@@ -240,7 +253,7 @@
      {
          return null;
      }
-@@ -1466,9 +1438,8 @@
+@@ -1466,9 +1436,8 @@
       *
       * @param  string  $sql
       * @param  array  $bindings

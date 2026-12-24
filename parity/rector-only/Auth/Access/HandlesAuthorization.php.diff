@@ -1,0 +1,26 @@
+Rector rules: RemoveUselessReturnTagRector, ReturnTypeFromStrictTypedCallRector
+
+--- a/src/Illuminate/Auth/Access/HandlesAuthorization.php
++++ b/src/Illuminate/Auth/Access/HandlesAuthorization.php
+@@ -9,9 +9,8 @@
+      *
+      * @param  string|null  $message
+      * @param  mixed  $code
+-     * @return \Illuminate\Auth\Access\Response
+      */
+-    protected function allow($message = null, $code = null)
++    protected function allow($message = null, $code = null): \Illuminate\Auth\Access\Response
+     {
+         return Response::allow($message, $code);
+     }
+@@ -21,9 +20,8 @@
+      *
+      * @param  string|null  $message
+      * @param  mixed  $code
+-     * @return \Illuminate\Auth\Access\Response
+      */
+-    protected function deny($message = null, $code = null)
++    protected function deny($message = null, $code = null): \Illuminate\Auth\Access\Response
+     {
+         return Response::deny($message, $code);
+     }

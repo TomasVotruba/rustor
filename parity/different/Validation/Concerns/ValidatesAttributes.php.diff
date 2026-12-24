@@ -26,19 +26,7 @@
      {
          return $this->validateSame($attribute, $value, [$parameters[0] ?? $attribute.'_confirmation']);
      }
-@@ -956,8 +957,9 @@
-      * @param  mixed  $value
-      * @param  bool  $ignoreCase
-      * @param  bool  $strict
--     */
--    protected function getDistinctValueCandidates($attribute, $value, $ignoreCase, $strict): \Generator
-+     * @return \Generator
-+     */
-+    protected function getDistinctValueCandidates($attribute, $value, $ignoreCase, $strict)
-     {
-         $values = $this->getDistinctValues($attribute);
- 
-@@ -1144,7 +1146,7 @@
+@@ -1145,7 +1146,7 @@
  
          return [
              array_fill_keys(["$type:$float", ...$exact], ''),
@@ -47,7 +35,7 @@
          ];
      }
  
-@@ -1271,9 +1273,8 @@
+@@ -1272,9 +1273,8 @@
       * Extract the distinct values from the data.
       *
       * @param  string  $attribute
@@ -59,7 +47,7 @@
      {
          $attributeData = ValidationData::extractDataFromPath(
              ValidationData::getLeadingExplicitAttributePath($attribute), $this->data
-@@ -2304,13 +2305,7 @@
+@@ -2305,13 +2305,7 @@
       */
      public function validateNotIn($attribute, $value, $parameters): bool
      {
@@ -74,7 +62,7 @@
      }
  
      /**
-@@ -2360,9 +2355,8 @@
+@@ -2361,9 +2355,8 @@
       *
       * @param  string  $attribute
       * @param  mixed  $value
@@ -86,7 +74,7 @@
      {
          return Arr::has($this->data, $attribute);
      }
-@@ -2498,7 +2492,7 @@
+@@ -2499,7 +2492,7 @@
          } elseif (is_countable($value) && count($value) < 1) {
              return false;
          } elseif ($value instanceof File) {
@@ -95,7 +83,7 @@
          }
  
          return true;
-@@ -3170,9 +3164,9 @@
+@@ -3171,9 +3164,9 @@
       * @param  array<int, int|string>  $parameters
       * @return array
       */

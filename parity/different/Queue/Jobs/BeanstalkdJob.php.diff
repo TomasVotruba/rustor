@@ -1,11 +1,11 @@
 --- a/src/Illuminate/Queue/Jobs/BeanstalkdJob.php
 +++ b/src/Illuminate/Queue/Jobs/BeanstalkdJob.php
-@@ -88,7 +88,7 @@
-      *
-      * @return string
+@@ -85,6 +85,8 @@
+ 
+     /**
+      * Get the job identifier.
++     *
++     * @return string
       */
--    public function getJobId()
-+    public function getJobId(): string
+     public function getJobId(): string
      {
-         return $this->job->getId();
-     }

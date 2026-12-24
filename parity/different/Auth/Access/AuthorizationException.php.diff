@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Auth/Access/AuthorizationException.php
++++ b/src/Illuminate/Auth/Access/AuthorizationException.php
+@@ -100,10 +100,8 @@
+ 
+     /**
+      * Create a deny response object from this exception.
+-     *
+-     * @return \Illuminate\Auth\Access\Response
+      */
+-    public function toResponse()
++    public function toResponse(): \Illuminate\Auth\Access\Response
+     {
+         return Response::deny($this->message, $this->code)->withStatus($this->status);
+     }

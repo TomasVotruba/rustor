@@ -1,18 +1,17 @@
 --- a/src/Illuminate/Routing/UrlGenerator.php
 +++ b/src/Illuminate/Routing/UrlGenerator.php
-@@ -542,11 +542,10 @@
-      * @param  \Illuminate\Routing\Route  $route
-      * @param  mixed  $parameters
-      * @param  bool  $absolute
--     * @return string
+@@ -594,9 +594,8 @@
+      * Format the array of URL parameters.
       *
-      * @throws \Illuminate\Routing\Exceptions\UrlGenerationException
-      */
--    public function toRoute($route, $parameters, $absolute)
-+    public function toRoute($route, $parameters, $absolute): string
+      * @param  mixed  $parameters
+-     * @return array
+-     */
+-    public function formatParameters($parameters)
++     */
++    public function formatParameters($parameters): array
      {
-         return $this->routeUrl()->to(
-             $route, $parameters, $absolute
+         $parameters = Arr::wrap($parameters);
+ 
 @@ -633,7 +632,7 @@
       * @param  string|null  $root
       * @return string

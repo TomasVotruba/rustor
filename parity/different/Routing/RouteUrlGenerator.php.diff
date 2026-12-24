@@ -1,0 +1,23 @@
+--- a/src/Illuminate/Routing/RouteUrlGenerator.php
++++ b/src/Illuminate/Routing/RouteUrlGenerator.php
+@@ -177,9 +177,8 @@
+      * Format the array of route parameters.
+      *
+      * @param  mixed  $parameters
+-     * @return array
+-     */
+-    protected function formatParameters(Route $route, $parameters)
++     */
++    protected function formatParameters(Route $route, $parameters): array
+     {
+         $parameters = Arr::wrap($parameters);
+ 
+@@ -425,7 +424,7 @@
+         if (count($keyed) < count($parameters)) {
+             $query .= '&'.implode(
+                 '&', array_map(
+-                    fn ($value) => $value instanceof EncodedParameter
++                    fn ($value): string => $value instanceof EncodedParameter
+                         ? $value->value()
+                         : rawurlencode((string) $value),
+                     $this->getNumericParameters($parameters)

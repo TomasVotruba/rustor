@@ -9,19 +9,7 @@
          }
  
          if (is_callable($from) && is_null($to)) {
-@@ -845,9 +845,8 @@
-      * Convert a validation exception into a response.
-      *
-      * @param  \Illuminate\Http\Request  $request
--     * @return \Illuminate\Http\Response|\Illuminate\Http\JsonResponse|\Illuminate\Http\RedirectResponse
--     */
--    protected function invalid($request, ValidationException $exception)
-+     */
-+    protected function invalid($request, ValidationException $exception): \Illuminate\Http\RedirectResponse
-     {
-         $errorBag = $request->input('_error_bag');
- 
-@@ -1012,10 +1011,8 @@
+@@ -1012,10 +1012,8 @@
  
      /**
       * Get the view used to render HTTP exceptions.

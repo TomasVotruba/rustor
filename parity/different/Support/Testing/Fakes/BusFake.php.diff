@@ -1,23 +1,5 @@
 --- a/src/Illuminate/Support/Testing/Fakes/BusFake.php
 +++ b/src/Illuminate/Support/Testing/Fakes/BusFake.php
-@@ -351,7 +351,7 @@
- 
-             $command = ChainedBatch::class;
- 
--            $callback = fn ($job) => $instance($job->toPendingBatch());
-+            $callback = fn ($job): bool => $instance($job->toPendingBatch());
-         } elseif (! is_string($command)) {
-             $instance = $command;
- 
-@@ -486,7 +486,7 @@
-      */
-     public function assertBatched(callable|array $callback): void
-     {
--        $callback = is_array($callback) ? fn (PendingBatchFake $batch) => $batch->hasJobs($callback) : $callback;
-+        $callback = is_array($callback) ? fn (PendingBatchFake $batch): bool => $batch->hasJobs($callback) : $callback;
- 
-         PHPUnit::assertTrue(
-             $this->batched($callback)->isNotEmpty(),
 @@ -512,7 +512,7 @@
      public function assertNothingBatched(): void
      {

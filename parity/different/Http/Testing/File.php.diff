@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Http/Testing/File.php
++++ b/src/Illuminate/Http/Testing/File.php
+@@ -81,9 +81,8 @@
+      * @param  string  $name
+      * @param  int  $width
+      * @param  int  $height
+-     * @return \Illuminate\Http\Testing\File
+      */
+-    public static function image($name, $width = 10, $height = 10)
++    public static function image($name, $width = 10, $height = 10): self
+     {
+         return (new FileFactory)->image($name, $width, $height);
+     }

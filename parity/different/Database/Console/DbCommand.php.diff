@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Database/Console/DbCommand.php
 +++ b/src/Illuminate/Database/Console/DbCommand.php
-@@ -32,10 +32,8 @@
- 
-     /**
-      * Execute the console command.
--     *
--     * @return int
--     */
--    public function handle()
-+     */
-+    public function handle(): int
-     {
-         $connection = $this->getConnection();
- 
-@@ -161,10 +159,8 @@
+@@ -159,10 +159,8 @@
  
      /**
       * Get the database client command to run.

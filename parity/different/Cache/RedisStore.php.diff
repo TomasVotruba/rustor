@@ -1,32 +1,6 @@
 --- a/src/Illuminate/Cache/RedisStore.php
 +++ b/src/Illuminate/Cache/RedisStore.php
-@@ -89,10 +89,8 @@
-      * Retrieve multiple items from the cache by key.
-      *
-      * Items not found in the cache will have a null value.
--     *
--     * @return array
--     */
--    public function many(array $keys)
-+     */
-+    public function many(array $keys): array
-     {
-         if ($keys === []) {
-             return [];
-@@ -121,11 +119,9 @@
-     /**
-      * Retrieve multiple items using a pipeline of individual reads.
-      *
--     * @return array
--     *
-      * @internal
-      */
--    public function manyViaPipeline(array $keys)
-+    public function manyViaPipeline(array $keys): array
-     {
-         if (count($keys) < 2) {
-             return $keys === [] ? [] : $this->manyAlias($keys);
-@@ -176,7 +172,7 @@
+@@ -176,7 +176,7 @@
          $connection = $this->connection();
  
          return (bool) $connection->setex(
@@ -35,7 +9,7 @@
          );
      }
  
-@@ -212,7 +208,7 @@
+@@ -212,7 +212,7 @@
  
          foreach ($serializedValues as $key => $value) {
              $result = (bool) $connection->setex(
@@ -44,7 +18,7 @@
              );
  
              $manyResult = is_null($manyResult) ? $result : $result && $manyResult;
-@@ -233,22 +229,14 @@
+@@ -233,22 +233,14 @@
      {
          $results = $connection->idempotentPipeline(function ($pipeline) use ($serializedValues, $seconds): void {
              foreach ($serializedValues as $key => $value) {
@@ -69,7 +43,7 @@
      }
  
      /**
-@@ -258,7 +246,7 @@
+@@ -258,7 +250,7 @@
       *
       * @internal
       */
@@ -78,7 +52,7 @@
      {
          $connection = $this->connection();
  
-@@ -295,7 +283,7 @@
+@@ -295,7 +287,7 @@
          $connection = $this->connection();
  
          return (bool) $connection->eval(
@@ -87,7 +61,7 @@
          );
      }
  
-@@ -306,7 +294,7 @@
+@@ -306,7 +298,7 @@
       * @param  mixed  $value
       * @return int
       */
@@ -96,7 +70,7 @@
      {
          return $this->connection()->incrby($this->prefix.$key, $value);
      }
-@@ -318,7 +306,7 @@
+@@ -318,7 +310,7 @@
       * @param  mixed  $value
       * @return int
       */
@@ -105,7 +79,7 @@
      {
          return $this->connection()->decrby($this->prefix.$key, $value);
      }
-@@ -377,7 +365,7 @@
+@@ -377,7 +369,7 @@
       */
      public function touch($key, $seconds): bool
      {

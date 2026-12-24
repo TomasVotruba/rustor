@@ -35,6 +35,15 @@
              if (! isset($order['direction'])) {
                  return $order;
              }
+@@ -3787,7 +3784,7 @@
+         $orders = ! empty($this->unionOrders) ? $this->unionOrders : $this->orders;
+ 
+         return (new Collection($orders))
+-            ->filter(fn ($order) => Arr::has($order, 'direction'))
++            ->filter(fn ($order): bool => Arr::has($order, 'direction'))
+             ->values();
+     }
+ 
 @@ -3862,7 +3859,7 @@
       */
      protected function withoutSelectAliases(array $columns): array
@@ -78,6 +87,15 @@
              : [];
      }
  
+@@ -4698,7 +4694,7 @@
+      *
+      * @return list<mixed>
+      */
+-    public function getBindings()
++    public function getBindings(): array
+     {
+         return Arr::flatten($this->bindings);
+     }
 @@ -4913,10 +4909,8 @@
  
      /**
