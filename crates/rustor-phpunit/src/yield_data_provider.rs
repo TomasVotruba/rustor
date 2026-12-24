@@ -425,19 +425,64 @@ fn iterator_return_type(carrier: Option<&Token<'_>>) -> Option<String> {
         ("int<0, max>".to_string(), inner.to_string())
     } else {
         let inner = generic_argument(&return_type, "array")?;
-        let (key, value) = inner.split_once(',')?;
-        let key = key.trim();
-        if key != "int" && key != "string" {
-            return None;
+        match split_top_level(inner, ',').as_slice() {
+            [value] => ("int|string".to_string(), value.trim().to_string()),
+            [key, value] if matches!(key.trim(), "int" | "string") => {
+                (key.trim().to_string(), value.trim().to_string())
+            }
+            _ => return None,
         }
-        (key.to_string(), value.trim().to_string())
     };
-    match generic_argument(&value_type, "array") {
-        Some(inner) if is_simple_type(inner) => value_type = format!("{inner}[]"),
-        _ if !is_simple_type(value_type.strip_suffix("[]").unwrap_or(&value_type)) => return None,
-        _ => {}
+    if let Some(shape) = list_shape(&value_type) {
+        value_type = shape;
+    } else {
+        match generic_argument(&value_type, "array") {
+            Some(inner) if is_simple_type(inner) => value_type = format!("{inner}[]"),
+            _ if !is_simple_type(value_type.strip_suffix("[]").unwrap_or(&value_type)) => return None,
+            _ => {}
+        }
     }
     Some(format!("\\Iterator<{key_type}, {value_type}>"))
+}
+
+/// The `array{0: bool|null, 1: string}` shape printed as PHPStan does a list,
+/// `array{bool|null, string}`. None unless the keys count up from zero, or are
+/// left out, and each item is a simple type, nullable at most by a closing `|null`.
+fn list_shape(type_text: &str) -> Option<String> {
+    let inner = type_text.strip_prefix("array{")?.strip_suffix('}')?;
+    let mut items = std::vec::Vec::new();
+    for (index, item) in split_top_level(inner, ',').into_iter().enumerate() {
+        let item = match item.split_once(':') {
+            Some((key, item)) if key.trim() == index.to_string() => item.trim(),
+            Some(_) => return None,
+            None => item.trim(),
+        };
+        if !is_simple_type(item.strip_suffix("|null").unwrap_or(item)) {
+            return None;
+        }
+        items.push(item);
+    }
+    (!items.is_empty()).then(|| format!("array{{{}}}", items.join(", ")))
+}
+
+/// The parts between the separators that sit outside every bracket.
+fn split_top_level(type_text: &str, separator: char) -> std::vec::Vec<&str> {
+    let mut parts = std::vec::Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (index, character) in type_text.char_indices() {
+        match character {
+            '<' | '{' | '(' | '[' => depth += 1,
+            '>' | '}' | ')' | ']' => depth = depth.saturating_sub(1),
+            _ if character == separator && depth == 0 => {
+                parts.push(&type_text[start..index]);
+                start = index + character.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&type_text[start..]);
+    parts
 }
 
 /// The text between the brackets of `name<...>`.
@@ -553,6 +598,15 @@ mod tests {
             &YieldDataProvider::default(),
             "<?php\nfinal class SkipNonTestCase\n{\n    /**\n     * @dataProvider provideData\n     */\n    public function test($value)\n    {\n    }\n\n    public static function provideData()\n    {\n        return [['value']];\n    }\n}",
             "<?php\nfinal class SkipNonTestCase\n{\n    /**\n     * @dataProvider provideData\n     */\n    public function test($value)\n    {\n    }\n\n    public static function provideData()\n    {\n        return [['value']];\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn prints_a_keyless_array_tag_and_a_list_shape_as_phpstan_does() {
+        assert_rule(
+            &YieldDataProvider::default(),
+            "<?php\nfinal class SomeTest extends TestCase\n{\n    /**\n     * @dataProvider provideData\n     */\n    public function test(?bool $first, string $second): void\n    {\n    }\n\n    /**\n     * @return array<array{0: bool|null, 1: string}>\n     */\n    public static function provideData(): array\n    {\n        return [\n            'one' => [null, 'string'],\n        ];\n    }\n}",
+            "<?php\nfinal class SomeTest extends TestCase\n{\n    /**\n     * @dataProvider provideData\n     */\n    public function test(?bool $first, string $second): void\n    {\n    }\n\n    /**\n     * @return \\Iterator<int|string, array{bool|null, string}>\n     */\n    public static function provideData(): \\Iterator\n    {\n        yield 'one' => [null, 'string'];\n    }\n}",
         );
     }
 }
