@@ -21,7 +21,6 @@ use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::samefile::{self, Declarations};
 use rustor_base::rule::internal::scope::{Scope, walk};
-use rustor_base::rule::internal::sideeffect::pure;
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::types::Types;
@@ -425,18 +424,6 @@ fn positional_arguments<'a>(
         written_order.push(index);
     }
 
-    if !written_order.is_sorted() {
-        for index in &written_order {
-            let Some(Node::Argument(argument)) = by_position.get(index).and_then(|position| arguments.get(*position))
-            else {
-                return None;
-            };
-            if !argument.expr.as_ref().is_some_and(is_pure) {
-                return None;
-            }
-        }
-    }
-
     let mut positioned: std::vec::Vec<Slot<'a>> = (0..positional_count).map(Slot::Argument).collect();
     let last = *written_order.iter().max()?;
     for (index, param) in params.iter().enumerate().take(last + 1).skip(positional_count) {
@@ -450,19 +437,6 @@ fn positional_arguments<'a>(
         positioned.push(Slot::Default(parse_expression(arena, &param.default_source)?));
     }
     Some(positioned)
-}
-
-/// [`pure`] extended with creating an arrow function or a closure without by-reference uses.
-fn is_pure(expr: &Node<'_>) -> bool {
-    match expr {
-        Node::ExprArrowFunction(_) => true,
-        Node::ExprClosure(function) => function
-            .uses
-            .iter()
-            .flatten()
-            .all(|use_node| matches!(use_node, Node::ExprClosureUse(use_node) if use_node.ampersand_tkn.is_none())),
-        _ => pure(Some(expr)),
-    }
 }
 
 /// Turns every named argument into a positional one in place.
@@ -614,9 +588,11 @@ mod tests {
     }
 
     #[test]
-    fn skips_a_reorder_of_arguments_with_side_effects() {
-        let source = "<?php class Fixture { private function execute($a = null, $b = null) {} public function run() { $this->execute(b: next($items), a: next($items)); } }";
-        check(source, source);
+    fn reorders_arguments_with_side_effects_as_rector_does() {
+        check(
+            "<?php class Fixture { private function execute($a = null, $b = null) {} public function run() { $this->execute(b: next($items), a: next($items)); } }",
+            "<?php class Fixture { private function execute($a = null, $b = null) {} public function run() { $this->execute(next($items), next($items)); } }",
+        );
     }
 
     #[test]
