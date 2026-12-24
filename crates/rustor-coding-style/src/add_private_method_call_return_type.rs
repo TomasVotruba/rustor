@@ -35,9 +35,9 @@ use rustor_base::rule::internal::docblock::{self, doc_comment, function_leading_
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn::{
-    add_types, always_returns, collect_returns, contains_yield, expression_type, file_registry, is_written,
-    merge_types, parameter_class, public_protected_gate, returns_untyped_this, scalar_parameter_types, type_identifier,
-    type_text,
+    add_types, always_returns, collect_returns, contains_yield, declared_return_type, expression_type, file_registry,
+    is_written, merge_types, parameter_class, public_protected_gate, returns_untyped_this, scalar_parameter_types,
+    type_identifier, type_text,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::node_id;
@@ -592,7 +592,7 @@ impl<'t, 'a> Declarations<'t, 'a> {
                 if is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
                     return None;
                 }
-                self.functions.get(&name.to_lowercase())?.return_type.as_ref()?
+                declared_return_type(self.functions.get(&name.to_lowercase())?.return_type.as_ref())?
             }
             Node::ExprStaticCall(call) => {
                 let class = call.class.as_ref()?;
@@ -606,7 +606,7 @@ impl<'t, 'a> Declarations<'t, 'a> {
                 if !has_modifier(method, "static") {
                     return None;
                 }
-                method.return_type.as_ref()?
+                declared_return_type(method.return_type.as_ref())?
             }
             _ => return None,
         };
@@ -678,8 +678,10 @@ impl ClassInfo {
                     if let Some(name) = identifier_value(method.name.as_ref()) {
                         info.declared_methods.insert(name.to_lowercase());
                     }
-                    let (Some(return_type), Some(name)) = (&method.return_type, identifier_value(method.name.as_ref()))
-                    else {
+                    let (Some(return_type), Some(name)) = (
+                        declared_return_type(method.return_type.as_ref()),
+                        identifier_value(method.name.as_ref()),
+                    ) else {
                         continue;
                     };
                     // void and never cannot be the type of a returned expression

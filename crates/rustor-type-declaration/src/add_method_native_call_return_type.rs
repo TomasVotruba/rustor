@@ -12,7 +12,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtReturn};
+use std::collections::HashSet;
+
+use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtReturn, StmtTrait};
 use php_parser::version::Version;
 
 use crate::add_method_native_bool_call_return_type::is_bool_function_call;
@@ -20,8 +22,9 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
+use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
-use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::funccall::{self, single_name_part};
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
@@ -87,6 +90,7 @@ impl Rule for AddMethodNativeCallReturnType {
         let flow = context.types(root, signatures);
         let mut replacement_types = returned_replacement_types(root, context, signatures, Some(&flow));
         replacement_types.extend(getenv_types(root, &flow));
+        replacement_types.extend(get_class_types(root, &flow));
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
             let type_name = resolve_native_call_return(returns, body, &method_call_types, &replacement_types);
@@ -162,6 +166,135 @@ fn getenv_types(root: &Node<'_>, flow: &TypeMap) -> HashMap<usize, &'static str>
         true
     });
     types
+}
+
+/// The type PHPStan gives each returned `get_class()` call of a method, by call address: `string` without an argument
+/// or of an object, `string|false` of a parameter or a property that may hold anything.
+fn get_class_types(root: &Node<'_>, flow: &TypeMap) -> HashMap<usize, &'static str> {
+    let mut types = HashMap::new();
+    inspect(root, &mut |node| {
+        let (Node::StmtClass(StmtClass { stmts, .. }) | Node::StmtTrait(StmtTrait { stmts, .. })) = node else {
+            return true;
+        };
+        let statements = stmts.as_deref().unwrap_or_default();
+        let mixed_properties = mixed_properties(statements);
+        for statement in statements {
+            let Node::StmtClassMethod(method) = statement else {
+                continue;
+            };
+            let Some(body) = &method.stmt else {
+                continue;
+            };
+            for return_node in methodreturn::collect_returns(body) {
+                let Some(expr) = &return_node.expr else {
+                    continue;
+                };
+                let type_name = if funccall::named(expr, "get_class", 0).is_some() {
+                    Some("string")
+                } else {
+                    funccall::named(expr, "get_class", 1)
+                        .and_then(|call| match call.args.as_deref() {
+                            Some([Node::Argument(argument)]) => argument.expr.as_ref(),
+                            _ => None,
+                        })
+                        .and_then(|argument| get_class_type(argument, method, body, &mixed_properties, flow))
+                };
+                if let Some(type_name) = type_name {
+                    types.insert(std::ptr::from_ref(expr).addr(), type_name);
+                }
+            }
+        }
+        true
+    });
+    types
+}
+
+fn get_class_type(
+    argument: &Node<'_>,
+    method: &StmtClassMethod<'_>,
+    body: &Node<'_>,
+    mixed_properties: &HashSet<String>,
+    flow: &TypeMap,
+) -> Option<&'static str> {
+    if let Some(argument_type) = flow.documented(argument) {
+        let atoms = argument_type.atoms();
+        return (!atoms.is_empty() && atoms.iter().all(Atom::is_object)).then_some("string");
+    }
+    let mixed = match argument {
+        Node::ExprPropertyFetch(fetch) => {
+            matches!(&fetch.var, Some(Node::ExprVariable(variable))
+                if identifier_name(variable.name.as_ref()) == Some("$this"))
+                && identifier_name(fetch.prop.as_ref()).is_some_and(|name| mixed_properties.contains(name))
+        }
+        Node::ExprVariable(variable) => {
+            let name = identifier_name(variable.name.as_ref()).filter(|name| is_untyped_parameter(method, name))?;
+            if methodreturn::is_written(body, name) {
+                return None;
+            }
+            return match parameter_tag_type(method, name) {
+                None => Some("string|false"),
+                Some(tag) if tag.eq_ignore_ascii_case("mixed") => Some("string|false"),
+                Some(tag) if tag.split('|').all(is_object_type) => Some("string"),
+                Some(_) => None,
+            };
+        }
+        _ => false,
+    };
+    mixed.then_some("string|false")
+}
+
+/// Whether a docblock type names an object: a class, `object`, `static` or `$this`.
+fn is_object_type(type_name: &str) -> bool {
+    type_name.starts_with('\\')
+        || type_name.starts_with(|first: char| first.is_ascii_uppercase())
+        || ["object", "static", "self", "$this"]
+            .iter()
+            .any(|keyword| type_name.eq_ignore_ascii_case(keyword))
+}
+
+/// The properties the statements declare with neither a native type nor a `@var` other than `mixed`.
+fn mixed_properties(statements: &[Node<'_>]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for statement in statements {
+        let Node::StmtPropertyList(list) = statement else {
+            continue;
+        };
+        let var_type = docblock::doc_comment(docblock::property_leading_token(list))
+            .map(|(_, comment)| docblock::parse(comment).var_type)
+            .unwrap_or_default();
+        if list.r#type.is_some() || !(var_type.is_empty() || var_type.eq_ignore_ascii_case("mixed")) {
+            continue;
+        }
+        for property in list.props.iter().flatten() {
+            if let Node::StmtProperty(property) = property
+                && let Some(Node::ExprVariable(variable)) = &property.var
+                && let Some(name) = identifier_name(variable.name.as_ref())
+            {
+                names.insert(name.trim_start_matches('$').to_string());
+            }
+        }
+    }
+    names
+}
+
+/// Whether the method declares the parameter, `$` included, without a native type.
+fn is_untyped_parameter(method: &StmtClassMethod<'_>, name: &str) -> bool {
+    method.params.iter().flatten().any(|parameter| {
+        matches!(parameter, Node::Parameter(parameter)
+            if parameter.r#type.is_none()
+                && matches!(&parameter.var, Some(Node::ExprVariable(variable))
+                    if identifier_name(variable.name.as_ref()) == Some(name)))
+    })
+}
+
+/// The type of the `@param` tag of the parameter, `$` included, when the method's docblock types it.
+fn parameter_tag_type(method: &StmtClassMethod<'_>, name: &str) -> Option<String> {
+    let (_, comment) = docblock::doc_comment(docblock::method_leading_token(method))?;
+    docblock::parse(comment)
+        .params
+        .into_iter()
+        .find(|tag| tag.name == name && !tag.r#type.is_empty())
+        .map(|tag| tag.r#type)
 }
 
 fn resolve_native_call_return(
@@ -263,6 +396,28 @@ mod tests {
             &source("", ""),
             &source(": string|false", ": string|false"),
         );
+    }
+
+    #[test]
+    fn types_get_class_by_its_argument() {
+        let source = |body: &str, return_type: &str| {
+            format!(
+                "<?php\nfinal class Event\n{{\n    /** @var mixed */\n    public $event;\n\n    public ?Event $next;\n\n    /**\n     * @param Event $typed\n     */\n    private function name($any, $typed){return_type}\n    {{\n        {body}\n    }}\n}}"
+            )
+        };
+        for (body, return_type) in [
+            ("return get_class();", ": string"),
+            ("return get_class($typed);", ": string"),
+            ("return get_class($this);", ": string"),
+            // what may hold anything gives false too
+            ("return get_class($any);", ": string|false"),
+            ("return get_class($this->event);", ": string|false"),
+            // and null gives false
+            ("return get_class($this->next);", ""),
+            ("$any = 1;\n        return get_class($any);", ""),
+        ] {
+            check(&source(body, ""), &source(body, return_type));
+        }
     }
 
     #[test]

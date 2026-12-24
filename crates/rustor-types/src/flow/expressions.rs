@@ -134,15 +134,22 @@ impl<'a> Flow<'a, '_> {
                 Some(atom.into())
             }
             Node::ExprClassConstFetch(fetch) => {
-                if !matches!(
+                let named = matches!(
                     fetch.class,
                     Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_))
-                ) {
-                    self.optional(fetch.class.as_ref());
-                }
+                );
+                let object = if named {
+                    None
+                } else {
+                    self.optional(fetch.class.as_ref())
+                };
                 let name = identifier_name(fetch.r#const.as_ref())?;
                 if name.eq_ignore_ascii_case("class") {
-                    return Some(Atom::String.into());
+                    return if named {
+                        Some(Atom::String.into())
+                    } else {
+                        class_name_of(&object?)
+                    };
                 }
                 let is_self = resolved_name(fetch.class.as_ref()?)?.eq_ignore_ascii_case("self");
                 self.class.constants.get(name).filter(|_| is_self).cloned()
@@ -703,4 +710,21 @@ fn math(operator: Math, left: &Type, right: &Type) -> Option<Type> {
 
 fn bitwise(left: &Type, right: &Type) -> Option<Type> {
     (left.is(&Atom::Int) && right.is(&Atom::Int)).then(|| Atom::Int.into())
+}
+
+/// The type of `$object::class` by the type of the object, as PHPStan reads it: a string of an object, null of null,
+/// none of what may hold anything else.
+fn class_name_of(object: &Type) -> Option<Type> {
+    let atoms = object.atoms();
+    let has_object = atoms.iter().any(Atom::is_object);
+    let has_null = atoms.contains(&Atom::Null);
+    if !has_object || !atoms.iter().all(|atom| atom.is_object() || *atom == Atom::Null) {
+        return None;
+    }
+    let string = Type::from(Atom::String);
+    Some(if has_null {
+        string.union(&Atom::Null.into())
+    } else {
+        string
+    })
 }

@@ -57,7 +57,8 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
     Members, Php, Scope, TypeResolver, array_map_items, arrow_function_scopes, declared_members, function_call_type,
-    is_never_null, is_object_cast_array, object_parameter_types, parameter_types, render, untyped_parameters,
+    is_json_encode_throwing_branch, is_never_null, is_object_cast_array, object_parameter_types, parameter_types,
+    render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -1567,6 +1568,9 @@ fn return_members(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> Option<Member
         }
         // the branches in their order; the short `?:` yields its unknown condition
         Node::ExprTernary(node) => {
+            if is_json_encode_throwing_branch(node) {
+                return None;
+            }
             let if_true = node.if_true.as_ref()?;
             let mut members = match node.cond.as_ref().and_then(|cond| instanceof_narrowing(cond, if_true)) {
                 Some((name, class)) => return_members(if_true, &narrowed(resolver, name, class))?,
@@ -2497,6 +2501,9 @@ class Tree
             &closure("", "return json_encode($item, JSON_THROW_ON_ERROR);"),
             &closure(": string", "return json_encode($item, JSON_THROW_ON_ERROR);"),
         );
+        // by its native string|false in a ternary, too wide for what it returns
+        let body = "return $item ? json_encode($item, JSON_THROW_ON_ERROR) : null;";
+        check(&closure("", body), &closure("", body));
     }
 
     #[test]

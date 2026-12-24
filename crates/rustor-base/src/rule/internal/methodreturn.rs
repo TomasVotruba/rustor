@@ -12,7 +12,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use super::classscope::has_abstract_modifier;
 use super::nativeclass;
 use super::nodeutil::{has_modifier, identifier_name, is_boolean_constant, text};
-use super::nodewalk::inspect;
+use super::nodewalk::{for_each_token, inspect};
 use super::tokens;
 
 /// The type an expression evaluates to whenever its syntax alone fixes it: a
@@ -290,6 +290,15 @@ fn write_count(target: Option<&Node<'_>>, name: &str) -> usize {
 
 /// Renders a declared type node back to source text: identifiers, class
 /// names, nullable, union and intersection types.
+/// The return type as declared before the run, as Rector reads one of another method through PHPStan's reflection
+/// of the parsed files: None for a type a rule added, whose tokens come from no position in the source.
+pub fn declared_return_type<'t, 'a>(return_type: Option<&'t Node<'a>>) -> Option<&'t Node<'a>> {
+    let return_type = return_type?;
+    let mut parsed = false;
+    for_each_token(return_type, &mut |token| parsed |= token.position.is_some());
+    parsed.then_some(return_type)
+}
+
 pub fn type_text(type_node: &Node<'_>) -> Option<String> {
     match type_node {
         Node::Identifier(node) => Some(text(node.value).to_string()),

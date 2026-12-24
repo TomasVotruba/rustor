@@ -21,6 +21,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use super::boolexpr;
 use super::callarg;
 use super::funccall;
+use super::methodreturn;
 use super::nativeclass;
 use super::nativefunction;
 use super::nodeutil::{identifier_name, text};
@@ -429,8 +430,13 @@ impl<'t, 'a> Resolver<'t, 'a> {
                 }
             }
             Node::ExprFunctionCall(call) if is_function_call(call, INT_FUNCTIONS) => return Kind::Int,
+            // `$object::class` is left to the flow pass, which knows the object
             Node::ExprClassConstFetch(fetch)
-                if identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class")) =>
+                if identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
+                    && matches!(
+                        fetch.class,
+                        Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_) | Node::Identifier(_))
+                    ) =>
             {
                 return Kind::String;
             }
@@ -988,11 +994,12 @@ impl<'t, 'a> Resolver<'t, 'a> {
             if let Node::StmtClassMethod(method) = statement
                 && let Some(name) = identifier_name(method.name.as_ref())
             {
-                let kind = type_kind(method.return_type.as_ref());
+                let return_type = methodreturn::declared_return_type(method.return_type.as_ref());
+                let kind = type_kind(return_type);
                 if kind != Kind::Unknown {
                     kinds.insert(name.to_ascii_lowercase(), kind);
                 }
-                let kind = nullable_type_kind(method.return_type.as_ref());
+                let kind = nullable_type_kind(return_type);
                 if kind != Kind::Unknown {
                     nullable_kinds.insert(name.to_ascii_lowercase(), kind);
                 }
