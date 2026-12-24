@@ -5,11 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::Node;
-use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::nsresolver::{resolve_names, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::doctrine::{CRITERIA_CLASS, arguments, is_instance, is_method};
+use rustor_base::rule::internal::doctrine::{CRITERIA_CLASS, arguments, is_criteria, is_method, is_subtype};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 use rustor_base::rule::internal::phpstring::decode;
@@ -17,12 +17,11 @@ use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::snippet;
 use rustor_base::rule::internal::types::Types;
 
-/// Turns the 'ASC'/'DESC' directions of `$criteria->orderBy([...])` into
-/// `\Doctrine\Common\Collections\Order::Ascending`/`Descending`, and any other
-/// `Criteria::ASC`/`Criteria::DESC` into the plain 'ASC'/'DESC' string.
-///
-/// The orderBy() receiver must be proven a Criteria. Unlike Rector, a direction
-/// written as a constant of a class other than Criteria is left alone.
+const ORDER_CLASS: &str = "Doctrine\\Common\\Collections\\Order";
+
+/// Turns the 'ASC'/'DESC' directions of `$criteria->orderBy([...])` and
+/// `new Criteria($expr, [...])` into `\Doctrine\Common\Collections\Order::Ascending`/`Descending`,
+/// and any other `Criteria::ASC`/`Criteria::DESC` into the plain 'ASC'/'DESC' string.
 #[derive(Default)]
 pub struct CriteriaOrderingConstantsDeprecation {
     class_registry: Option<Arc<Registry>>,
@@ -56,31 +55,31 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
             let resolver = context.object_types(tree, self.class_registry.as_deref());
             let mut in_order_by = HashSet::new();
             scope::walk(tree, &mut |node, scope| {
-                let Node::ExprMethodCall(call) = node else {
+                let orderings = match node {
+                    Node::ExprMethodCall(call) => {
+                        if !is_method(call, &["orderBy"])
+                            || !call.var.as_ref().is_some_and(|var| is_criteria(&resolver, var, scope))
+                        {
+                            return;
+                        }
+                        arguments(call.args.as_deref()).and_then(|arguments| arguments.first().copied())
+                    }
+                    Node::ExprNew(new) => {
+                        let is_criteria_class = new.class.as_ref().is_some_and(|class| {
+                            resolved_name(class).is_some_and(|name| {
+                                is_subtype(&resolver, name.strip_prefix('\\').unwrap_or(name), CRITERIA_CLASS)
+                            })
+                        });
+                        if !is_criteria_class {
+                            return;
+                        }
+                        arguments(new.args.as_deref()).and_then(|arguments| arguments.get(1).copied())
+                    }
+                    _ => return,
+                };
+                let Some(Node::ExprArray(array)) = orderings.and_then(|argument| argument.expr.as_ref()) else {
                     return;
                 };
-                if !is_method(call, &["orderBy"]) {
-                    return;
-                }
-                let Some(arguments) = arguments(call.args.as_deref()) else {
-                    return;
-                };
-                let Some(first) = arguments.first() else {
-                    return;
-                };
-                if first.name.is_some() || first.variadic_tkn.is_some() {
-                    return;
-                }
-                let Some(Node::ExprArray(array)) = first.expr.as_ref() else {
-                    return;
-                };
-                if !call
-                    .var
-                    .as_ref()
-                    .is_some_and(|var| is_instance(&resolver, var, scope, CRITERIA_CLASS))
-                {
-                    return;
-                }
                 for item in array.items.iter().flatten() {
                     let Node::ExprArrayItem(item) = item else {
                         continue;
@@ -88,11 +87,14 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
                     let Some(value) = item.val.as_ref() else {
                         continue;
                     };
-                    if let Some(direction) = direction_of(value, &resolver) {
+                    if let Some(direction) = direction_of(value) {
                         order_cases.insert(std::ptr::from_ref(&**item) as usize, order_case(&direction));
-                        if let Node::ExprClassConstFetch(fetch) = value {
-                            in_order_by.insert(std::ptr::from_ref(&**fetch) as usize);
-                        }
+                        inspect(value, &mut |node| {
+                            if let Node::ExprClassConstFetch(fetch) = node {
+                                in_order_by.insert(std::ptr::from_ref(&**fetch) as usize);
+                            }
+                            true
+                        });
                     }
                 }
             });
@@ -135,6 +137,10 @@ impl Rule for CriteriaOrderingConstantsDeprecation {
             }
             _ => None,
         });
+        if changed {
+            // the rules after this one read the new Order names
+            resolve_names(arena, root);
+        }
         changed
     }
 }
@@ -147,16 +153,43 @@ fn is_direction(text: &str) -> bool {
     text == "ASC" || text == "DESC"
 }
 
-/// An orderBy() direction: an 'ASC'/'DESC' string in any casing, or a Criteria
-/// constant.
-fn direction_of(value: &Node<'_>, resolver: &Types<'_>) -> Option<String> {
+/// An ordering direction: an 'ASC'/'DESC' string in any casing, the ASC or DESC
+/// constant of any class, as Rector's check of the class always passes, or the
+/// value of an Order case.
+fn direction_of(value: &Node<'_>) -> Option<String> {
     match value {
         Node::ScalarString(literal) => {
             let (text, _) = decode(literal.value.unwrap_or_default())?;
             let direction = String::from_utf8_lossy(&text).to_uppercase();
             is_direction(&direction).then_some(direction)
         }
-        Node::ExprClassConstFetch(_) => criteria_constant(value, resolver),
+        Node::ExprClassConstFetch(fetch) => {
+            if !matches!(
+                fetch.class,
+                Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))
+            ) {
+                return None;
+            }
+            let direction = identifier_name(fetch.r#const.as_ref())?.to_uppercase();
+            is_direction(&direction).then_some(direction)
+        }
+        Node::ExprPropertyFetch(fetch) => {
+            if identifier_name(fetch.prop.as_ref()) != Some("value") {
+                return None;
+            }
+            let Some(Node::ExprClassConstFetch(case)) = fetch.var.as_ref() else {
+                return None;
+            };
+            let class_name = case.class.as_ref().and_then(resolved_name)?;
+            if !class_name.trim_start_matches('\\').eq_ignore_ascii_case(ORDER_CLASS) {
+                return None;
+            }
+            match identifier_name(case.r#const.as_ref())? {
+                "Ascending" => Some("ASC".to_string()),
+                "Descending" => Some("DESC".to_string()),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -215,6 +248,26 @@ use Doctrine\Common\Collections\Criteria;
 
 $criteria = new Criteria();
 $criteria->orderBy(['someProperty' => \Doctrine\Common\Collections\Order::Ascending, 'anotherProperty' => \Doctrine\Common\Collections\Order::Descending, 'third' => \Doctrine\Common\Collections\Order::Descending]);"#,
+        );
+    }
+
+    #[test]
+    fn replaces_the_orderings_of_a_new_criteria_and_order_case_values() {
+        check(
+            r#"<?php
+use Doctrine\Common\Collections\Criteria;
+use Doctrine\Common\Collections\Order;
+
+$criteria = new Criteria(null, ['id' => Criteria::ASC, 'name' => 'desc', 'dateAdded' => Order::Descending->value]);
+$criteria = Criteria::create()->orderBy(['dateAdded' => Order::Descending->value, 'id' => Other::ASC]);
+$criteria = new Criteria(null);"#,
+            r#"<?php
+use Doctrine\Common\Collections\Criteria;
+use Doctrine\Common\Collections\Order;
+
+$criteria = new Criteria(null, ['id' => \Doctrine\Common\Collections\Order::Ascending, 'name' => \Doctrine\Common\Collections\Order::Descending, 'dateAdded' => \Doctrine\Common\Collections\Order::Descending]);
+$criteria = Criteria::create()->orderBy(['dateAdded' => \Doctrine\Common\Collections\Order::Descending, 'id' => \Doctrine\Common\Collections\Order::Ascending]);
+$criteria = new Criteria(null);"#,
         );
     }
 
