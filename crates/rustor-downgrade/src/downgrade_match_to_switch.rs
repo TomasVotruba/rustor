@@ -6,8 +6,7 @@
 //!
 //! As in Rector, the switch compares loosely where match compared strictly, and
 //! an unmatched value falls through instead of throwing UnhandledMatchError.
-//! Unlike Rector it leaves a match nested in an expression it would drop, such
-//! as `return (string) match (...)`, and a match carrying comments.
+//! Unlike Rector it leaves a match carrying comments.
 
 use std::collections::HashSet;
 
@@ -15,6 +14,7 @@ use php_parser::ast::{Arena, ExprArrowFunction, ExprMatch, Node, Vec};
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::downgrade::{line_indentation, node_id, use_variables, uses_variable, variable};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia,
@@ -22,7 +22,7 @@ use rustor_base::rule::internal::nodewalk::{
 use rustor_base::rule::internal::snippet::{parse_expression, parse_statements, print};
 use rustor_base::rule::internal::tokens;
 
-/// Stands in for each arm's value while a binary operation around the match is
+/// Stands in for each arm's value while the expression around the match is
 /// printed.
 const ARM_MARKER: &str = "\u{0}match-arm\u{0}";
 
@@ -105,12 +105,30 @@ fn downgrade_statement<'a>(
     let Some((match_id, false)) = found else {
         return vec![statement];
     };
+    if is_first_class_callable_statement(&statement) {
+        return vec![statement];
+    }
     // the switch may take the match out of a binary operation even when it fails
     *any_changed = true;
     match switch_statement(arena, &mut statement, match_id, &indent) {
         Some(statements) => statements,
         None => vec![statement],
     }
+}
+
+/// Whether the statement creates a first-class callable, such as `(match (...) {...})->run(...);`.
+fn is_first_class_callable_statement(statement: &Node<'_>) -> bool {
+    let Node::StmtExpression(typed) = statement else {
+        return false;
+    };
+    let arguments = match typed.expr.as_ref() {
+        Some(Node::ExprFunctionCall(call)) => call.args.as_deref(),
+        Some(Node::ExprMethodCall(call)) => call.args.as_deref(),
+        Some(Node::ExprNullsafeMethodCall(call)) => call.args.as_deref(),
+        Some(Node::ExprStaticCall(call)) => call.args.as_deref(),
+        _ => return false,
+    };
+    is_first_class_callable(arguments.unwrap_or_default())
 }
 
 /// The walk state of [`inline`]: whether a match or an arrow function was
@@ -285,8 +303,7 @@ fn switch_statement<'a>(
             if is_match(&typed.expr) {
                 switch_source(expr_match(typed.expr.as_ref())?, indent, ArmMode::Return, "")
             } else {
-                let expression = typed.expr.as_mut()?;
-                let (template, matched) = binary_template(arena, expression, match_id)?;
+                let (template, matched) = nested_template(arena, typed.expr.as_mut()?, match_id)?;
                 let Node::ExprMatch(matched) = &matched else {
                     return None;
                 };
@@ -310,7 +327,13 @@ fn switch_statement<'a>(
                 let target = assign.var.as_ref().map(print).unwrap_or_default();
                 switch_source(expr_match(assign.expr.as_ref())?, indent, ArmMode::Assign, &target)
             } else {
-                None
+                let (template, matched) = nested_template(arena, typed.expr.as_mut()?, match_id)?;
+                let Node::ExprMatch(matched) = &matched else {
+                    return None;
+                };
+                switch_source_with(matched, indent, &|body| {
+                    format!("{};\nbreak;", template.replace(ARM_MARKER, body))
+                })
             }
         }
         _ => None,
@@ -434,60 +457,27 @@ fn unwrap_brackets<'t, 'a>(mut node: &'t Node<'a>) -> &'t Node<'a> {
     node
 }
 
-macro_rules! binary_operands {
-    ($node:expr, $($variant:ident),*) => {
-        match $node {
-            $(Node::$variant(binary) => Some((&mut binary.left, &mut binary.right)),)*
-            _ => None,
-        }
-    };
-}
-
-/// The operand slots of a binary operation.
-fn binary_operands<'t, 'a>(node: &'t mut Node<'a>) -> Option<(&'t mut Option<Node<'a>>, &'t mut Option<Node<'a>>)> {
-    binary_operands!(
-        node,
-        ExprBinaryBitwiseAnd,
-        ExprBinaryBitwiseOr,
-        ExprBinaryBitwiseXor,
-        ExprBinaryBooleanAnd,
-        ExprBinaryBooleanOr,
-        ExprBinaryCoalesce,
-        ExprBinaryConcat,
-        ExprBinaryDiv,
-        ExprBinaryEqual,
-        ExprBinaryGreater,
-        ExprBinaryGreaterOrEqual,
-        ExprBinaryIdentical,
-        ExprBinaryLogicalAnd,
-        ExprBinaryLogicalOr,
-        ExprBinaryLogicalXor,
-        ExprBinaryMinus,
-        ExprBinaryMod,
-        ExprBinaryMul,
-        ExprBinaryNotEqual,
-        ExprBinaryNotIdentical,
-        ExprBinaryPlus,
-        ExprBinaryPow,
-        ExprBinaryShiftLeft,
-        ExprBinaryShiftRight,
-        ExprBinarySmaller,
-        ExprBinarySmallerOrEqual,
-        ExprBinarySpaceship
-    )
-}
-
-/// Prints a binary operation with the match as one operand, [`ARM_MARKER`]
-/// in the match's place for each arm's value to take. The match is taken out
-/// of the operation and handed back, a placeholder left in its place, as the
-/// statement is replaced anyway.
-fn binary_template<'a>(arena: &'a Arena, expression: &mut Node<'a>, match_id: usize) -> Option<(String, Node<'a>)> {
-    let (left, right) = binary_operands(expression)?;
-    let operand = [left, right]
-        .into_iter()
-        .rfind(|operand| operand.as_ref().is_some_and(|node| node_id(node) == match_id))?;
-    let matched = operand.replace(variable(arena, &format!(" {ARM_MARKER}")))?;
+/// Prints an expression with the match somewhere inside, [`ARM_MARKER`] in the
+/// match's place for each arm's value to take, as Rector replaces the match in
+/// a copy of the expression per arm. The match is taken out and handed back, a
+/// placeholder left in its place, as the statement is replaced anyway.
+fn nested_template<'a>(arena: &'a Arena, expression: &mut Node<'a>, match_id: usize) -> Option<(String, Node<'a>)> {
+    let mut matched = None;
+    take_match(arena, expression, match_id, &mut matched);
+    let matched = matched?;
     Some((print(expression), matched))
+}
+
+fn take_match<'a>(arena: &'a Arena, node: &mut Node<'a>, match_id: usize, matched: &mut Option<Node<'a>>) {
+    if matched.is_some() {
+        return;
+    }
+    if node_id(node) == match_id {
+        let marker = with_leading_of(arena, variable(arena, ARM_MARKER), node);
+        *matched = Some(std::mem::replace(node, marker));
+        return;
+    }
+    for_each_child_mut(node, &mut |child| take_match(arena, child, match_id, matched));
 }
 
 fn indent_unit(indent: &str) -> &'static str {
@@ -640,15 +630,52 @@ function run($c, $n, $v)
     }
 
     #[test]
-    fn keeps_a_match_nested_in_an_expression_it_would_drop() {
-        let source = "<?php
-function run($value)
+    fn puts_each_arm_into_the_expression_around_a_nested_match() {
+        check(
+            "<?php
+function run($value, $first, $second)
 {
     return (string) match ($value) {
         1 => 'one',
         default => 'other',
     };
-}";
-        check(source, source);
+}
+function call($value, $first, $second)
+{
+    $result = (match ($value) {
+        1 => $first,
+        default => $second,
+    })->run();
+    (match ($value) {
+        1 => $first,
+        default => $second,
+    })->run(...);
+}",
+            "<?php
+function run($value, $first, $second)
+{
+    switch ($value) {
+        case 1:
+            return (string) 'one';
+        default:
+            return (string) 'other';
+    }
+}
+function call($value, $first, $second)
+{
+    switch ($value) {
+        case 1:
+            $result = ($first)->run();
+            break;
+        default:
+            $result = ($second)->run();
+            break;
+    }
+    (match ($value) {
+        1 => $first,
+        default => $second,
+    })->run(...);
+}",
+        );
     }
 }

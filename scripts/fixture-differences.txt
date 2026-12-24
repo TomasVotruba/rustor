@@ -20,12 +20,8 @@ rector-doctrine/tests/Set/TypedCollections/Fixture/param_type_position.php.inc
 rector-doctrine/tests/Set/TypedCollections/Fixture/remove_nullable_on_param_array.php.inc
 rector-doctrine/tests/Set/TypedCollectionsWithoutImportNames/Fixture/param_type_position.php.inc
 rector-doctrine/tests/Set/TypedCollectionsWithoutImportNames/Fixture/remove_nullable_on_param_array.php.inc
-rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Expression/DowngradeMatchToSwitchRector/Fixture/assign_method_call_on_match.php.inc
-rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Expression/DowngradeMatchToSwitchRector/Fixture/method_call_on_match.php.inc
-rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Expression/DowngradeMatchToSwitchRector/Fixture/return_method_call_on_match.php.inc
 rector-downgrade-php/rules-tests/DowngradePhp80/Rector/MethodCall/DowngradeNamedArgumentRector/Fixture/rector_configuration.php.inc
 rector-downgrade-php/rules-tests/DowngradePhp84/Rector/FuncCall/DowngradeExitNamedArgumentRector/Fixture/fixture.php.inc
-rector-downgrade-php/rules-tests/DowngradePhp85/Rector/StmtsAwareInterface/DowngradePipeOperatorRector/Fixture/pipe_with_call_returning_callable.php.inc
 rector-downgrade-php/tests/Issues/DowngradeAttributeSameLineWithPromotion/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNamedTrailing/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNewInArrayInitializerPromotion/Fixture/new_in_array.php.inc

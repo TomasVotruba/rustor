@@ -222,6 +222,10 @@ fn stage_call<'a>(arena: &'a Arena, stage: &Node<'a>, input: &str, indent: &str)
         Node::ExprClosure(_) | Node::ExprArrowFunction(_) => {
             Some(format!("({})({input})", reindented_source(arena, stage, indent)?))
         }
+        // a call returning the callable
+        Node::ExprFunctionCall(_) | Node::ExprMethodCall(_) | Node::ExprStaticCall(_) => {
+            Some(format!("{}({input})", reindented_source(arena, stage, indent)?))
+        }
         _ => None,
     }
 }
@@ -297,6 +301,20 @@ $result = trim(strtoupper(\"Hello World\"));",
     }
 
     #[test]
+    fn calls_the_callable_a_call_returns() {
+        check(
+            "<?php
+$result = \"  hello  \" |> $processor->getCallback();
+$result = \"  hello  \" |> Processor::getCallback();
+$result = \"  hello  \" |> getCallback();",
+            "<?php
+$result = $processor->getCallback()(\"  hello  \");
+$result = Processor::getCallback()(\"  hello  \");
+$result = getCallback()(\"  hello  \");",
+        );
+    }
+
+    #[test]
     fn rewrites_a_chain_through_the_assigned_variable() {
         check(
             "<?php
@@ -344,13 +362,6 @@ Logger::log($value);",
     fn skips_a_stage_that_is_not_callable() {
         let source = "<?php
 $result = \"hello\" |> \"not_callable\";";
-        check(source, source);
-    }
-
-    #[test]
-    fn skips_a_call_returning_a_callable() {
-        let source = "<?php
-$result = \"hello\" |> factory();";
         check(source, source);
     }
 
